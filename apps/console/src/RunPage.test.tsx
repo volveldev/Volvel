@@ -174,6 +174,25 @@ test("a script run's page names everything it came from, each as a link", async 
   );
 });
 
+test("a run whose input had long numbers says so beside it, for a script and a flow (#1185)", async () => {
+  const said = (paths: string[], count: number, more = false) => ({
+    type: "webhook",
+    roundedNumbers: { paths, count, ...(more ? { more } : {}) },
+  });
+  routes[`GET ${root}/runs/r1`] = () => [200, { ...scriptRun, trigger: said(["/id"], 1) }];
+  show(<RunPage root={root} link={link} id="r1" />);
+  const note = await screen.findByText(/1 number in this input has too many digits/);
+  expect(note.textContent).toMatch(/Send it as text.*Where: \/id$/);
+  cleanup();
+  routes[`GET ${root}/flow-runs/f2`] = () => [
+    200,
+    { ...flowRun, trigger: said(["/a", "/b"], 1000, true) },
+  ];
+  show(<RunPage root={root} link={link} id="f2" />);
+  const many = await screen.findByText(/More than 1,000 numbers in this input have/);
+  expect(many.textContent).toMatch(/Send them as text.*Some of them: \/a, \/b$/);
+});
+
 test("a run held back by its concurrency key says by what, and shows the key", async () => {
   routes[`GET ${root}/runs/r1`] = () => [
     200,

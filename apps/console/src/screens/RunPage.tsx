@@ -34,6 +34,7 @@ import { Link, navigate, useUrlParam } from "../router.tsx";
 import {
   type LiveRun,
   LogWindowNote,
+  RoundedInputNote,
   startedBy,
   useLiveRun,
   wholeLogDownload,
@@ -619,7 +620,8 @@ function ScriptRunPage({ root, link, id }: { root: string; link: string; id: str
                       id: "input",
                       label: "Input",
                       content: (
-                        <div className="pt-3">
+                        <div className="flex flex-col gap-3 pt-3">
+                          <RoundedInputNote trigger={run.trigger} />
                           <JsonView label="Input" value={run.input} maxHeight="24rem" />
                         </div>
                       ),

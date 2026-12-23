@@ -11,6 +11,7 @@ import {
   type WebhookVerify,
 } from "@volvel/manifest";
 import type { TriggerSource } from "@volvel/sdk";
+import { readJson } from "@volvel/widgets/internal/json";
 import type { Trx } from "../audit.js";
 import { badRequest, conflict, HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
@@ -22,6 +23,7 @@ import { decryptFor, encryptFor } from "./bindings.js";
 import { instanceTriggersPaused } from "./control.js";
 import { isTimeZone, nextCronTime, zoneOffset } from "./cron-times.js";
 import { maskFor, redactText, secretStrings } from "./redact.js";
+import { roundedInValue } from "./rounded-input.js";
 import { callerKey, type Relay, startRun, TAG_PATTERN } from "./runs.js";
 
 export interface ScheduleConfig {
@@ -297,7 +299,7 @@ export function parseWebhookBody(request: WebhookRequest): unknown {
     }
     return fields;
   }
-  if (type === "application/json" || type.endsWith("+json") || type === "") return JSON.parse(text);
+  if (type === "application/json" || type.endsWith("+json") || type === "") return readJson(text);
   return text;
 }
 
@@ -1756,7 +1758,10 @@ export async function fireWebhook(
           body,
           rawBody: request.raw.toString("utf8"),
         },
-        trigger: { type: "webhook", detail: { trigger: label } },
+        trigger: {
+          type: "webhook",
+          detail: { trigger: label, ...roundedInValue(body, "/body") },
+        },
         startedBy: { type: "trigger", id: null },
         idempotencyKey: key,
         relay: { resourceId: state.resource_id, node: state.node_id, mode: "webhook" },
@@ -1783,7 +1788,10 @@ export async function fireWebhook(
         input,
         trigger: {
           type: "webhook",
-          detail: { trigger: state.node_id ? `${state.path}#${state.node_id}` : state.path },
+          detail: {
+            trigger: label,
+            ...roundedInValue(body, config.input === "request" ? "/body" : ""),
+          },
         },
         idempotencyKey: key,
       }),

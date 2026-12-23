@@ -122,8 +122,10 @@ export async function request(
   url: string,
   path: string,
   token?: string,
-  send?: { method: string; body?: unknown },
+  /** `json` is a body that is JSON text already. */
+  send?: { method: string; body?: unknown; json?: string },
 ): Promise<ApiReply> {
+  const body = send?.json ?? (send?.body !== undefined ? JSON.stringify(send.body) : undefined);
   let response: Response;
   try {
     response = await fetch(`${trimTrailingSlashes(url)}/api/v1${path}`, {
@@ -132,21 +134,21 @@ export async function request(
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         // A run the instance starts for this request records that it came from the CLI.
         "x-volvel-client": "cli",
-        ...(send?.body !== undefined ? { "content-type": "application/json" } : {}),
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
       },
-      ...(send?.body !== undefined ? { body: JSON.stringify(send.body) } : {}),
+      ...(body !== undefined ? { body } : {}),
     });
   } catch {
     throw new CliError(`Could not reach ${url}. Check the URL and that the instance is running.`);
   }
   const text = await response.text();
-  let body: unknown = null;
+  let answer: unknown = null;
   try {
-    body = text === "" ? null : JSON.parse(text);
+    answer = text === "" ? null : JSON.parse(text);
   } catch {
     throw new CliError(`${url} did not answer like a platform instance. Check the URL.`);
   }
-  return { status: response.status, body };
+  return { status: response.status, body: answer };
 }
 
 /** What an instance from before types, subjects, moves and dates says of a page that uses them. */
@@ -1280,7 +1282,8 @@ async function runRemote(args: string[], io: Io): Promise<number> {
     throw refusal(uploaded, "upload this build", built.bundle.formatVersion);
   const started = await request(settings.url, `${base}/test-runs`, settings.token, {
     method: "POST",
-    body: { [kind]: path, bundleId: uploaded.body.id, input },
+    // The input is sent as it was written, so that the run can say which numbers were rounded.
+    json: `${JSON.stringify({ [kind]: path, bundleId: uploaded.body.id }).slice(0, -1)},"input":${input.text}}`,
   });
   if (started.status >= 300) throw refusal(started, `start ${path}`);
   io.out(

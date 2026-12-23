@@ -48,7 +48,7 @@ import { Truncate } from "../kit/Truncate.tsx";
 import { Page, when } from "../ListScreen.tsx";
 import { Link, navigate, useUrlParam } from "../router.tsx";
 import { useStreamConnected, useStreamEvents } from "../stream.ts";
-import { LogWindowNote, useLiveRun, wholeLogDownload } from "./Execution.tsx";
+import { LogWindowNote, RoundedInputNote, useLiveRun, wholeLogDownload } from "./Execution.tsx";
 import { FlowCanvas } from "./FlowCanvas.tsx";
 import { TriggersOf } from "./ObjectPages.tsx";
 import { OfferButton } from "./OfferToAgent.tsx";
@@ -459,7 +459,7 @@ interface FlowRunRow {
   status: FlowStatus;
   state: RunState;
   /** How it started; a test run started from a sample names it (`sample`, its id). */
-  trigger: { type: string; sample?: string };
+  trigger: { type: string; sample?: string; [detail: string]: unknown };
   createdAt: string;
   finishedAt: string | null;
 }
@@ -1203,7 +1203,10 @@ export function FlowRunView({
             aria-label="The flow's input and output"
             className="grid gap-3  p-4 md:grid-cols-2"
           >
-            <ResultView label="Flow input" value={run.input} />
+            <div className="flex min-w-0 flex-col gap-3">
+              <RoundedInputNote trigger={run.trigger} />
+              <ResultView label="Flow input" value={run.input} />
+            </div>
             <ResultView label="Flow output" value={run.output} />
           </Panel>
         </div>

@@ -43,7 +43,7 @@ export async function runLocally(args: string[], io: Io) {
   if (!path) throw new CliError("Say which script to run: volvel run <script path>");
   const directory = resolve(values.dir ?? ".");
 
-  const input = await inputOf(values.input);
+  const { value: input } = await inputOf(values.input);
 
   const bundle = await buildBundle({
     directory,

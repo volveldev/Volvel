@@ -180,6 +180,20 @@ describe("a local build, run on the platform", () => {
     expect((await alice.get(`${base}/resources/greet`)).status).toBe(404);
   }, 60_000);
 
+  test("sends the input as it was written, so the run says which numbers were rounded", async () => {
+    const run = async (input: string) =>
+      cli(["run", "greet", "--remote", ...target, "--dir", repo, "--input", input]);
+    const result = await run('{"name":"Ida","id":1234567890123456789}');
+    const id = /Test run (\S+) of/.exec(result.out)?.[1];
+    expect((await alice.get(`${base}/runs/${id}`)).body.trigger).toMatchObject({
+      roundedNumbers: { paths: ["/id"], count: 1 },
+    });
+    // What is no JSON is said here, before anything is built or sent.
+    const bad = await run('{"name":"Ida",}');
+    expect(bad).toMatchObject({ code: 1, err: expect.stringContaining("--input must be JSON") });
+    expect(bad.out).toBe("");
+  }, 60_000);
+
   test("a failing script exits 1 with its error, and input can come from a file", async () => {
     await writeFile(join(repo, "input.json"), "{}");
     const result = await cli([

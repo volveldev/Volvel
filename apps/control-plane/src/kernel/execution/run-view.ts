@@ -12,6 +12,7 @@ import type { Kernel } from "../kernel.js";
 import { resolveResource } from "../resolve.js";
 import { payloadSchemas } from "./bundles.js";
 import { redact, redactError, redactText } from "./redact.js";
+import { withoutPaths } from "./rounded-input.js";
 import { readPayload } from "./runs.js";
 import { servedValues } from "./served.js";
 import { runState } from "./state.js";
@@ -56,7 +57,7 @@ export const toRun = (row: RunRow, bundleVersion: number) => ({
   state: runState(row.status, row.scheduled_for),
   attempt: row.attempt,
   maxAttempts: row.max_attempts,
-  trigger: { type: row.trigger_type, ...row.trigger_detail },
+  trigger: { type: row.trigger_type, ...withoutPaths(row.trigger_detail) },
   startedBy: { type: row.started_by_type, id: row.started_by_id },
   bundleId: row.bundle_id,
   bundleVersion,

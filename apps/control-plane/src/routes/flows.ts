@@ -3,6 +3,7 @@ import { sql } from "@volvel/db";
 import { type FlowBody, keyOf, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import type { Target } from "../kernel/authorize.js";
+import { keepBodies } from "../kernel/data/exact-json.js";
 import {
   badRequest,
   conflict,
@@ -22,6 +23,7 @@ import {
   REDACTED,
   redact,
 } from "../kernel/execution/redact.js";
+import { roundedAgain, roundedInRequest } from "../kernel/execution/rounded-input.js";
 import { callerKey, readPayload } from "../kernel/execution/runs.js";
 import {
   flowStateSql,
@@ -270,6 +272,7 @@ const Position = Type.Object({ x: Type.Number(), y: Type.Number() });
 
 export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
   return async (app) => {
+    keepBodies(app, ["/flow-runs", "/flow-runs/:id/retry"]);
     const { db } = kernel;
     const base = "/tenants/:t/workspaces/:w";
 
@@ -846,7 +849,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 200: FlowRun, 201: FlowRun },
         },
       },
-      async ({ ctx, params, body }, reply) => {
+      async ({ ctx, params, body, raw }, reply) => {
         await findWorkspace(kernel, params.t, params.w);
         // By its path, or by one it had before it was renamed.
         const target = (await resolveResource(db, params.w, body.flow, { kind: "flow" }))?.resource;
@@ -868,7 +871,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             workspaceId: params.w,
             flow: body.flow,
             input: body.input ?? {},
-            trigger: { type: "manual" },
+            trigger: { type: "manual", detail: roundedInRequest(raw) },
             startedBy: { type: ctx.principal.type, id: ctx.principal.id },
             idempotencyKey,
           });
@@ -1204,7 +1207,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 201: FlowRun },
         },
       },
-      async ({ ctx, params, body }, reply) => {
+      async ({ ctx, params, body, raw }, reply) => {
         await authorizeRun(ctx, params, "flow_run:write");
         const { row, body: ranOn, plan } = await retryPlanOf(params.w, params.id);
         if (row.status === "running") {
@@ -1253,7 +1256,14 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             flow: target.path,
             triggerNode: row.trigger_node,
             input,
-            trigger: { type: "retry", detail: { of: row.id, from: body.from } },
+            trigger: {
+              type: "retry",
+              detail: {
+                of: row.id,
+                from: body.from,
+                ...roundedAgain(raw, body.input, row.trigger_detail),
+              },
+            },
             startedBy: { type: ctx.principal.type, id: ctx.principal.id },
             bundleId: target.bundleId,
             tags: row.tags,
