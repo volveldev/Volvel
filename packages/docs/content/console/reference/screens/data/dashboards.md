@@ -25,7 +25,7 @@ The list has a description line, **New dashboard** and a table with these column
 | Column | What it shows |
 | --- | --- |
 | **Dashboard** | The title, as a link. Beside it: the tag **Resource** for one the workspace keeps, and a pill: **Draft, never deployed** for a resource that is only a draft, **Draft** for one a draft changes, **Removing** for one a draft removes. Under it: "Renamed from <path>, once deployed." for a draft that renames it, and its description. |
-| **Whose** | "The workspace's" for a resource, "Yours" for your own, or the owner's name. |
+| **Whose** | "The workspace's" for a resource, "Yours" for your own, or the owner's name. "No longer a member" is under the name when the owner was removed from the tenant. |
 | **Seen by** | "Everyone here" for a resource and for one shared with everyone, the names of the groups it is shared with, or "Only you". |
 | **Changed** | How long ago it changed. Empty for a draft that was never deployed. |
 
@@ -36,6 +36,18 @@ A person who may not read drafts sees dashboards as they are deployed.
 The list shows the dashboards in the workspace's folders. A folder is a part of a path: the dashboard `boards/clinic-visits` is in the folder `boards`. Each folder is a row with its icon, its title, its path and the number of dashboards in it. A folder without a title shows the last part of its path. A folder that holds no dashboards is not in the list. The dashboards that are in no folder come last. Your own dashboards have no path, so they are in no folder.
 
 The folders are open at first. Press a folder's row to close it or open it. With :kbd[Alt], a click also opens or closes the folders in it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The list keeps the closed folders for this browser tab, so a reload keeps them closed. Over the list, **Your order** and **A–Z** set the order of the dashboards in each folder. **A–Z** changes your view only. **Expand all** or **Collapse all** opens or closes every folder. A search shows the dashboards that match in their folders, and it finds a dashboard by the title of its folder too. A folder's **⋯** has **Open folder**, which opens the folder's page on [All resources](../build/resources#a-folders-page). In a dev workspace, with `resource:write`, it then has the actions on a folder: **Edit folder…**, **Move or rename…** and **Delete folder…**. See [A folder's actions](../build/resources#a-folders-actions). A folder in the breadcrumb of a page opens this list at that folder (`?folder=`): the folders above it open, and its row is marked and scrolled to.
+
+### Take over a dashboard
+
+If a member is removed from the tenant, the dashboards that they shared stay open to the people who see them. But nobody can change or delete them, because only the owner can. **Take over…** makes such a dashboard yours. It is in the row on the list, and on the dashboard, when you can use it:
+
+- The owner is no longer a member of the tenant. A suspended member still is one.
+- The dashboard is shared with you. A dashboard that its owner did not share stays hidden.
+- You are a member of the tenant, and you have `workspace:write` and `dashboard:write` in the workspace.
+
+The question "Take over <title>?" says who sees the dashboard. The same people see it after, and its address stays the same. You cannot give the dashboard back. If the earlier owner is added to the tenant again, the dashboard stays yours. They have again only the dashboards that nobody took over. A dashboard that you take over counts to your 20, but you can take one over when you have 20 already. The audit log has an entry `dashboard.taken_over` with the ID of the earlier owner.
+
+On the dashboard, a notice says that the owner is no longer a member. If you cannot take it over, the notice says which permissions are necessary.
 
 ### New dashboard
 
@@ -103,6 +115,7 @@ In a dev workspace a resource is read with its draft over what is deployed. In a
 | --- | --- |
 | See the list, look at a dashboard | `dashboard:read` and, for the rows, `data:read`. A member's dashboard is open to its owner, to everyone if it is shared with everyone, and to the groups it is shared with. A resource is open to everyone who holds `dashboard:read`. |
 | **New dashboard**, **Edit**, **Share**, **Name and description…**, **Delete…** on your own | `dashboard:write`. A dashboard belongs to a member: a service account or an end user has none. |
+| **Take over…** | `workspace:write` and `dashboard:write`, as a member of the tenant. |
 | **Keep it as a resource**, and every change to a resource | `resource:write`, in a dev workspace. A page that holds SQL written in a widget needs `sql:read` of whoever saves it, and one that reads a source's table needs `data_source:read`. |
 | List the groups in **Share** | `group:read` |
 
