@@ -117,6 +117,8 @@ const LISTS = [
   "tenants",
   "workspaces",
   "resources",
+  "tables",
+  "connections",
   "instance-audit-log",
 ];
 
