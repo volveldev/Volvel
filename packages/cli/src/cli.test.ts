@@ -230,8 +230,10 @@ test("a pull puts each file where this repository reads it back, or writes nothi
     code: 0,
     held: ["platform/docs/docs/x/folder.yaml"],
   });
-  expect(await pull("", [x], ["x/folder"])).toMatchObject({
-    held: ["platform/docs/x/folder.yaml"],
+  expect(
+    await pull("", [x, { ...page, path: "docs/x/page.md" }], ["x/folder", "x/page"]),
+  ).toMatchObject({
+    held: ["platform/docs/x/folder.yaml", "platform/docs/x/page.md"],
   });
   const both = await pull("", [x, x], ["docs/x/folder", "x/folder"]);
   expect(both).toMatchObject({ code: 1, held: [] });
