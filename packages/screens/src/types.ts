@@ -5,6 +5,7 @@ import type {
   ColumnInfo,
   RoundedValue,
   WidgetPack as SdkWidgetPack,
+  ValueFormat,
   WidgetDefinition,
   WidgetViewProps,
 } from "@volvel/widgets";
@@ -132,6 +133,11 @@ export interface PageDataClient {
     filter: string,
     filters?: FilterValues,
   ): Promise<readonly (string | { value: string; label: string; count?: number })[]>;
+  /**
+   * How the page's number filters are typed, by name: as the columns they narrow are shown. Asked
+   * once, and only for a page that has a number filter. Left out, a number is typed as it is kept.
+   */
+  formats?(): Promise<Readonly<Record<string, ValueFormat>>>;
   /**
    * Runs an action a widget holds, named by where it is (`on/<event>`,
    * `config/<property>`, `config/<property>/<index>/action`), with the records it

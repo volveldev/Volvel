@@ -561,7 +561,7 @@ describe.skipIf(missing)("an extract of a MySQL table, on a worker", () => {
     });
 
     await db.query(
-      "update orders set qty = 99, updated_at = '2026-03-02 00:00:00' where id = 7; insert into orders values (301, 'PIN-3', 2, '2026-03-20 08:00:00', '2026-03-02 00:30:00')",
+      "update orders set qty = 99, updated_at = '2026-03-02 00:00:00' where id = 7; insert into orders values (301, 'PIN-3', 2, '2026-03-20 08:00:00', '2026-03-02 00:30:00'); insert into orders values (302, 'PIN-4', 2, '2026-03-20 08:00:00', '2037-01-01 00:00:00')",
     );
     const second = runOf(await ran({ model: "supply_orders" }), "supply_orders");
     expect(second.status, JSON.stringify(second.error)).toBe("succeeded");
@@ -570,7 +570,8 @@ describe.skipIf(missing)("an extract of a MySQL table, on a worker", () => {
     expect(second.window).toEqual({
       by: "changed_at",
       from: "2026-03-01 03:59:00+00",
-      to: "2026-03-02 00:30:00+00",
+      // The moment the read was asked for (decision 0034).
+      to: expect.stringMatching(/^\d{4}-\d{2}-\d{2} .*\+00$/),
       watermark: "2026-03-02 00:30:00+00",
     });
     expect(second.snapshot.rows).toBe(63);

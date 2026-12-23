@@ -329,7 +329,7 @@ const DerivedModel = Type.Object(
           ],
           {
             description:
-              "For a run that read by a column: the rows it read, from `from` (included) to `to` (not included), both null for every row, and the highest value its table held after.",
+              "For a run that read by a column: the rows it read, from `from` (included) to `to` (not included), `from` null for every row up to `to`, and the highest value its table held after.",
           },
         ),
         fullRefresh: Type.Boolean({ description: "It was a full refresh: it read every row." }),

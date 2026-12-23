@@ -17,7 +17,7 @@ You need `end_user:write`. Inviting gives no access by itself: you also give acc
 2. Type the **Email** and optionally the **Name**. If the tenant has hostnames of its own that are enabled, choose **On which address** the link should open.
 3. Press **Invite an end user**. The dialog **Invitation link** opens.
    - If the instance sends mail, Volvel emails the link to the person, and you do not see it. The dialog says "It was emailed to" their address, and "The link is not shown here."
-   - If the instance sends no mail, the dialog shows the link one time. It also shows **Copy link**, and when the link stops working. It says "This instance sends no mail, so pass the link on yourself." Give the link to the person.
+   - If the instance sends no mail, the dialog shows the link one time. It also shows **Copy the link**, and when the link stops working. It says "This instance sends no mail, so pass the link on yourself." Give the link to the person.
 4. Give access: put them in a group of end users under the **Groups** tab (**People**, **Add an end user**) and give the group a role under **Access**, or open an app to them.
 5. For a table that shows each customer their own rows, select the person, press **Attributes** and add the attribute the table's rules use, such as `customer_id`.
 :::
@@ -46,7 +46,7 @@ The **End users** screen shows each person's address as **Proved** or **Not prov
 
 ### If it does not work
 
-- The link says it no longer works: select the person and press **New invitation link** or **Password reset link** again.
+- The link says it no longer works: select the person and press **New invitation link** or **Create a password reset link**.
 - `email` cannot be given as an attribute: it is built in, and holds the person's address once it is proved. Saving it is refused.
 - An attribute name must be lowercase letters, digits and underscores, starting with a letter. A name that is not, or is given twice, is refused at the field, and **Save** sends nothing: "<name> cannot be a name. Use lowercase letters, digits and underscores, starting with a letter, up to 63 characters." or "<name> is given twice. Each name takes one value."
 

@@ -26,6 +26,7 @@ import {
   type Ymd,
   ymdText,
 } from "./dates.ts";
+import { HALF_TYPED } from "./halfTyped.ts";
 
 const box =
   "h-control w-full rounded-control border border-line-control bg-field ps-3 pe-11 text-ink placeholder:text-ink-muted/70 disabled:opacity-60 aria-[invalid=true]:border-danger";
@@ -84,7 +85,8 @@ function useCoarse(): boolean {
 /**
  * A date, or a date and a time, in a box the person types in: "Nov 21, 2026" in their locale, with
  * a calendar behind the button at its end. What is typed is read by the locale's order, ISO, month
- * names, "today", "tomorrow", "yesterday"; what can't be read is said and left as it was typed.
+ * names, "today", "tomorrow", "yesterday"; what can't be read is said and left as it was typed, and
+ * is not passed on: the value stays, and a form that asks `stopAtHalfTyped` is not sent.
  * The value in and out is a wall string. On a touch screen the button opens the phone's own picker.
  */
 export function DateInput({
@@ -162,11 +164,11 @@ export function DateInput({
       return;
     }
     const entry = parseEntry(typed, withTime, locale);
-    if (!entry) {
+    // A year below 1000 is one that is half typed.
+    if (!entry || entry.day.y < 1000) {
       if (!settle) return;
       const sample = formatDay(todayYmd(), locale);
-      say(`Couldn't read "${typed.trim()}" as a date. Try ${sample} or ${ymdText(todayYmd())}.`);
-      if (wall !== "") send("");
+      say(`This is not a date. Try ${sample} or ${ymdText(todayYmd())}.`);
       return;
     }
     const next = wallOf(entry.day, entry.time);
@@ -174,7 +176,6 @@ export function DateInput({
     if (outside) {
       if (!settle) return;
       say(outside);
-      if (wall !== "") send("");
       return;
     }
     say(undefined);
@@ -237,6 +238,7 @@ export function DateInput({
           id={(aria.id as string | undefined) ?? id}
           type="text"
           data-date-input=""
+          {...(problem ? { [HALF_TYPED]: "" } : {})}
           inputMode="text"
           autoComplete="off"
           autoCorrect="off"
@@ -366,7 +368,12 @@ export function DateInput({
         {name ? <input type="hidden" name={name} value={formValue ?? wall} /> : null}
       </div>
       {onProblem === undefined && problem ? (
-        <p id={problemId} role="alert" className="m-0 text-body-sm text-danger">
+        <p
+          id={problemId}
+          role="alert"
+          // It repeats what was typed, which can be one long word.
+          className="m-0 text-body-sm text-danger [overflow-wrap:anywhere]"
+        >
           {problem}
         </p>
       ) : null}

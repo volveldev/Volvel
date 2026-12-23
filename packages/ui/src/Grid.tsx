@@ -285,12 +285,19 @@ export function instantFromText(text: string): string {
   return at.toISOString();
 }
 
-/** A stored value as text a person can read and edit. */
-export function showValue(type: string, value: unknown): string {
+/** The text of a value that is read and edited as the same text. */
+function asTyped(type: string, value: unknown): string | undefined {
   if (value === null || value === undefined) return "";
   // Several of a column's values, as they are typed: with commas between.
   if (type === "enum_list" && Array.isArray(value)) return value.join(", ");
   if (type === "json" || typeof value === "object") return exactJson(value);
+  return undefined;
+}
+
+/** A stored value as text a person can read and edit. */
+export function showValue(type: string, value: unknown): string {
+  const written = asTyped(type, value);
+  if (written !== undefined) return written;
   if (type === "boolean") return value ? "Yes" : "No";
   if (type === "timestamp" && typeof value === "string") {
     const at = new Date(value);
@@ -303,10 +310,8 @@ export function showValue(type: string, value: unknown): string {
 
 /** The text a cell is edited as: the stored value, not its friendly form. */
 function editText(type: string, value: unknown): string {
-  if (value === null || value === undefined) return "";
-  // Several of a column's values, as they are typed: with commas between.
-  if (type === "enum_list" && Array.isArray(value)) return value.join(", ");
-  if (type === "json" || typeof value === "object") return exactJson(value);
+  const written = asTyped(type, value);
+  if (written !== undefined) return written;
   if (type === "timestamp" && typeof value === "string") return localWall(value);
   return String(value);
 }

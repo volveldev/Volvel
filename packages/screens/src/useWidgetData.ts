@@ -10,6 +10,8 @@ export interface Reading {
   data: Record<string, WidgetData>;
   /** What was drawn is from before the last change, and a newer read is on its way. */
   stale: boolean;
+  /** What was drawn is of the row chosen before, and the one chosen now is on its way. */
+  ofAnother: boolean;
   /** The next page of a rows input: on its way, or why it did not come. */
   more: { loading: boolean; error?: string; retry: () => void } | undefined;
   /**
@@ -76,6 +78,9 @@ const sentence = (error: unknown): { forbidden: boolean; message: string } => {
 
 const hasRows = (inputs: Record<string, WireData> | undefined) =>
   Object.values(inputs ?? {}).some((one) => one.shape === "rows");
+
+const hasRecord = (inputs: Record<string, WireData> | undefined) =>
+  Object.values(inputs ?? {}).some((one) => one.shape === "record" && one.record !== null);
 
 /**
  * The same rows read again are the ones that are drawn: nothing on the page changes for them. A
@@ -146,6 +151,11 @@ export function useWidgetData({
   const [readUnder, setReadUnder] = useState<string | undefined>(() =>
     kept?.get(widget.id)?.of === of ? filterOf : undefined,
   );
+  // The rows chosen (`{ selected }`) that what is held was read for.
+  const chosenOf = JSON.stringify(chosen ?? {});
+  const [readFor, setReadFor] = useState(chosenOf);
+  // Everything that what is held was read under: when it is all the same, a read is a refresh.
+  const [readOf, setReadOf] = useState(of);
   const [failure, setFailure] = useState<{ forbidden: boolean; message: string }>();
   const [loading, setLoading] = useState(reads);
   const [more, setMore] = useState<{ loading: boolean; error?: string; input?: string }>({
@@ -192,6 +202,8 @@ export function useWidgetData({
           if (controller.signal.aborted) return;
           setInputs((before) => sameOr(before, read.inputs));
           setReadUnder(filterOf);
+          setReadFor(chosenOf);
+          setReadOf(of);
           // Rows that come a page at a time are filtered on the server from now on.
           if (
             Object.values(read.inputs).some((one) => one.shape === "rows" && one.next !== undefined)
@@ -215,8 +227,14 @@ export function useWidgetData({
                   .catch(() => undefined)
               : undefined;
           if (controller.signal.aborted) return;
+          const why = sentence(error);
           if (bare) setInputs(bare.inputs);
-          setFailure(sentence(error));
+          else if (why.forbidden) {
+            // What may no longer be read is not kept, to be shown again under a later failure.
+            setInputs(undefined);
+            kept?.delete(widget.id);
+          }
+          setFailure(why);
           setLoading(false);
         },
       );
@@ -425,11 +443,13 @@ export function useWidgetData({
     state,
     data,
     stale: reads && read && loading,
+    ofAnother: reads && (read || failure?.forbidden === true) && readFor !== chosenOf,
     more:
       reads && (more.loading || more.error)
         ? { loading: more.loading, ...(more.error ? { error: more.error } : {}), retry: retryMore }
         : undefined,
-    keepsView,
+    // A refresh of a record that fails leaves the record there, with what is being typed for it.
+    keepsView: keepsView || (failure?.forbidden === false && readOf === of && hasRecord(inputs)),
     retry,
     all,
     readAfter,

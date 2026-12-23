@@ -572,7 +572,10 @@ export interface RowsData {
   more?: () => void;
   /** With a next page: how many rows there are in all, as the filters leave them. */
   total?: number;
-  /** For rows grouped by a column, with a next page: how many rows each group has in all, by what the group is. */
+  /**
+   * For rows grouped by a column, with a next page: how many rows each group has in all, by what
+   * the group is, in the order the rows have.
+   */
   groups?: readonly { key: unknown; count: number }[];
   /**
    * A table's rows in the order of one column, read from the server over all its rows, not the
@@ -860,6 +863,11 @@ export interface WidgetViewProps<Config = Record<string, unknown>> {
   why?: (at: string, row?: Readonly<Record<string, unknown>>) => string | undefined;
   /** Closes the side sheet or modal the widget is shown in; absent when it is on a page. */
   close?: () => void;
+  /**
+   * Tells the host what the view holds that a person typed and that is not saved, in a sentence, or
+   * nothing. The host says it if another record takes the view's place. Absent while building.
+   */
+  unsaved?: (words: string | undefined) => void;
   /** The person looking, where the host knows who: a form starts a field with them. */
   viewer?: { id: string; email?: string; name?: string };
   /** The record whose side sheet or modal is open over the page: a list marks its row. */
@@ -910,6 +918,15 @@ export interface FilterHost {
    * is looking, each with how many rows hold it under the page's other filters as they are set now.
    */
   options?: (name: string, search: string) => Promise<readonly Choice[]>;
+  /**
+   * How a number filter is typed, by its name: as the columns it narrows are shown, such as dollars
+   * for a column kept in cents. The value stays the number the column keeps. A filter left out is a
+   * plain number. `"reading"` until its format is known, and `"failed"` when that could not be read:
+   * a number typed then could be misread.
+   */
+  formats?: Readonly<Record<string, ValueFormat | "reading" | "failed">>;
+  /** Reads the formats again, after they could not be read. */
+  retryFormats?: () => void;
 }
 
 /** What the inspector writes as a measure, a breakdown and a condition. The manifest checks them. */
@@ -1106,3 +1123,4 @@ export * from "./columns.js";
 export type { RoundedNumber, RoundedValue } from "./json.js";
 export { readerLocale } from "./locale.js";
 export * from "./money.js";
+export * from "./units.js";

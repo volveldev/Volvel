@@ -1,7 +1,14 @@
 import { Field } from "@base-ui/react/field";
 import { moneyText, parseMoney } from "@volvel/widgets";
 import { ChevronDown } from "lucide-react";
-import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent, ReactNode } from "react";
+import type {
+  ChangeEvent,
+  ClipboardEvent,
+  DragEvent,
+  FormEvent,
+  KeyboardEvent,
+  ReactNode,
+} from "react";
 import {
   createContext,
   useCallback,
@@ -12,6 +19,7 @@ import {
   useState,
 } from "react";
 import { DateInput } from "./DateInput.tsx";
+import { HALF_TYPED } from "./halfTyped.ts";
 import { TermText } from "./Term.tsx";
 
 /** A control's own box. An invalid one has a danger edge, beside the words that say why. */
@@ -501,7 +509,10 @@ export interface NumberFieldProps extends Common {
   placeholder?: string;
   required?: boolean;
   disabled?: boolean;
-  /** Called with the number typed, or undefined when the box holds no number. */
+  /**
+   * Called with the number typed, or undefined when the box was emptied. Half a number ("5e") is
+   * neither: the field says so, this is not called, and a form that asks `stopAtHalfTyped` is not sent.
+   */
   onChange?: (value: number | undefined) => void;
 }
 
@@ -510,24 +521,51 @@ export function NumberField(props: NumberFieldProps) {
   // The typed text is kept as it is, so that "1." or "-" is not rewritten half-way through.
   // It gives way only when a value is passed in that is not the number it spells.
   const [text, setText] = useState(() => numberText(value));
-  const held = "value" in props && typedNumber(text) !== value;
+  // Half a number, and the value it was typed over: another value passed in replaces it.
+  const [typedOver, setTypedOver] = useState<{ value: number | undefined }>();
+  const half = typedOver !== undefined && typedOver.value === value;
+  const [left, setLeft] = useState(false);
+  const held = !half && "value" in props && typedNumber(text) !== value;
+  const read = (box: HTMLInputElement) => {
+    // The browser gives half a number as empty, and says that it is not.
+    if (box.validity?.badInput === true) {
+      setTypedOver({ value });
+      setText("");
+      return;
+    }
+    setTypedOver(undefined);
+    setLeft(false);
+    setText(box.value);
+    onChange?.(typedNumber(box.value));
+  };
   return (
     <FieldFrame
       label={label}
       {...(hint ? { hint } : {})}
-      error={error}
+      error={half && left ? "This is not a number." : error}
       required={input.required}
       labelHidden={labelHidden}
     >
       <Field.Control
         {...input}
         type="number"
+        {...(half ? { [HALF_TYPED]: "" } : {})}
         value={held ? numberText(value) : text}
         className={`${control} text-right`}
-        onChange={(event: ChangeEvent<HTMLInputElement>) => {
-          setText(event.currentTarget.value);
-          onChange?.(typedNumber(event.currentTarget.value));
+        onBlur={() => setLeft(true)}
+        // A form that was sent comes back to the field, which may never have been left.
+        onFocus={() => {
+          if (half) setLeft(true);
         }}
+        onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+          if (event.key === "Enter") setLeft(true);
+        }}
+        // From half a number to an empty box, or back, the value stays "": no change is told of it.
+        onInput={(event: FormEvent<HTMLInputElement>) => {
+          const box = event.currentTarget;
+          if (box.value === "" && (box.validity?.badInput === true) !== half) read(box);
+        }}
+        onChange={(event: ChangeEvent<HTMLInputElement>) => read(event.currentTarget)}
       />
     </FieldFrame>
   );
@@ -549,7 +587,7 @@ export interface MoneyFieldProps extends Common {
 }
 
 /** A symbol for a currency: "$", "€". The code itself where there is none. */
-function symbolOf(currency: string): string {
+export function symbolOf(currency: string): string {
   try {
     return (
       new Intl.NumberFormat(undefined, {
@@ -569,7 +607,7 @@ function symbolOf(currency: string): string {
  * An amount of money: typed as the person writes it ("123.45", or "123,45" where a comma is
  * written), with the currency beside the box. It keeps the amount as the column holds it, exactly
  * (12345 for 123.45 in cents), and says in words what is wrong with text that is not an amount
- * or has more than two decimals.
+ * or has more decimals than the currency.
  */
 export function MoneyField(props: MoneyFieldProps) {
   const {

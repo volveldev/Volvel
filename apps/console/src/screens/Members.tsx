@@ -5,6 +5,7 @@ import { ask, notify } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { ResetWidthsSlot } from "../kit/columnWidths.tsx";
+import { Pending } from "../kit/LoadState.tsx";
 import { FilterChips, Inspector, KeyValues, SectionLabel } from "../kit/layout.tsx";
 import { MemberResetLink } from "../kit/MemberResetLink.tsx";
 import { consoleLink, kindName, objectHref } from "../kit/objects.tsx";
@@ -15,6 +16,7 @@ import { Mono, OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Breakable } from "../kit/Truncate.tsx";
 import { CreateDialog, RemoveButton, removeItem } from "../ListScreen.tsx";
+import { MAX_PASSWORD } from "../passwords.ts";
 import { Link, navigate, useQueryValue, useUrlParam } from "../router.tsx";
 import { AccessReleases } from "./AccessReleases.tsx";
 import { DirectGrantNote, GiveAccess } from "./GiveAccess.tsx";
@@ -376,7 +378,10 @@ export function MemberList({ base, framed }: { base: string; framed?: Framed }) 
                 />
                 <div className="flex flex-col gap-2">
                   <SectionLabel>Given directly</SectionLabel>
-                  {held.length === 0 ? (
+                  {bindings.data === undefined ? (
+                    // Not read yet, or not readable: neither is the same as holding nothing.
+                    <Pending of={bindings} what="the roles given directly" />
+                  ) : held.length === 0 ? (
                     <p className="m-0 text-ink-muted">
                       Nothing. Whatever they hold comes from the groups they are in.
                     </p>
@@ -420,8 +425,9 @@ export function MemberList({ base, framed }: { base: string; framed?: Framed }) 
               name: "password",
               label: "Initial password",
               type: "password",
+              maxLength: MAX_PASSWORD,
               required: false,
-              hint: "Only for a new account. At least 12 characters. They can change it on their Account screen after signing in.",
+              hint: "Only for a new account. 12 to 128 characters. They can change it on their Account screen after signing in.",
             },
             {
               name: "grants",
