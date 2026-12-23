@@ -222,3 +222,13 @@ test("a pipeline run's alert names the pipeline by its title, with its path (#81
   const run = await screen.findByRole("link", { name: "Sales sales" });
   expect(run.getAttribute("href")).toBe(`${link}/pipeline-runs/p1`);
 });
+
+test("#1046: with no script and no connection chosen, the page says no alert is sent", async () => {
+  show(<Alerts root={root} link={link} workspaceRoot={root} editable />);
+  const post = (await screen.findByLabelText("Post to a connection")) as HTMLSelectElement;
+  await waitFor(() => expect(post.value).toBe("chat"));
+  fireEvent.change(post, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.some((one) => one.method === "PATCH")).toBe(true));
+  await waitFor(() => expect(document.body.textContent).toContain("sends no alert by default now"));
+});

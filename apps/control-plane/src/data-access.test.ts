@@ -4,7 +4,7 @@ import { Database, newId, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type Bundle, type BundleManifest, bundleDigest, type ModelBody } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
-import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import {
   DESCRIBE_WAIT_MS,
   describeWait,
@@ -505,7 +505,7 @@ describe("an external Postgres database as a data source", () => {
     await sql`create table visit (visit_no int primary key, seen_at timestamp, fee_amt numeric(10,2), photo bytea)`.execute(
       there,
     );
-    await sql`insert into visit values (1, '2026-03-05 08:30:00.5', 12.50, null)`.execute(there);
+    await sql`insert into visit values (1, '2026-03-05 08:30:00.5', 8412.50, null)`.execute(there);
     // What the deploys above read (and the table they named that was not there) is left behind.
     await t.db.deleteFrom("data_source_description").where("workspace_id", "=", dev).execute();
     const ended = async (taskId: string) => {
@@ -561,9 +561,10 @@ describe("an external Postgres database as a data source", () => {
         { name: "seen_at", source: "seen_at", type: "timestamp" },
         { name: "fee", source: "fee_amt", type: "number" },
       ]);
-      expect(preview.rows).toEqual([["1", "2026-03-05 08:30:00.5+00", "12.50"]]);
+      expect(preview.rows).toEqual([["1", "2026-03-05 08:30:00.5+00", "8412.50"]]);
       // The task's own route, read with `run:read`, does not carry the source's rows.
-      expect(JSON.stringify(task.result)).not.toContain("12.50");
+      // The amount is longer than the seconds of a time, which the task has too.
+      expect(JSON.stringify(task.result)).not.toContain("8412.50");
       const audit = (await alice.get(`/tenants/${tenant}/audit?action=data_source.sampled`)).body;
       expect(JSON.stringify(audit)).toContain("visit");
 
@@ -1336,6 +1337,55 @@ describe("files follow the rows that name them (D22)", () => {
     });
     expect((await carol.get(`${ws()}/files/${given}`)).status).toBe(200);
     expect((await carol.get(`${ws()}/files/${given}/content`)).status).toBe(200);
+  });
+
+  describe("a file that a retired table or column names too", () => {
+    const owned = (path: string, ...files: string[]) =>
+      manifest("table", path, {
+        columns: {
+          owner_id: { type: "uuid" },
+          ...Object.fromEntries(files.map((name) => [name, { type: "file" }])),
+        },
+        policy: { type: "owner", column: "owner_id" },
+      });
+    const deployed = async (...tables: BundleManifest[]) => {
+      const made = await deploy(bundle(tables));
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+    };
+    const add = async (table: string, row: Record<string, unknown>) => {
+      const made = await alice.post(`${ws()}/rows/${table}`, row);
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+    };
+    const statusOf = async (id: string) => (await carol.get(`${ws()}/files/${id}`)).status;
+    afterEach(() => deployed());
+
+    test("is read through the live table that names it, and only as that table's rows allow", async () => {
+      const hers = await upload(alice, "invoice.txt");
+      const others = await upload(alice, "others.txt");
+      await deployed(owned("old_papers", "paper"));
+      // Both rows of the table to be retired are Carol's: it gives her nothing once it is retired.
+      await add("old_papers", { paper: hers, owner_id: carolId });
+      await add("old_papers", { paper: others, owner_id: carolId });
+      expect([await statusOf(hers), await statusOf(others)]).toEqual([200, 200]);
+      await deployed();
+      expect([await statusOf(hers), await statusOf(others)]).toEqual([404, 404]);
+      await deployed(owned("papers", "paper"));
+      await add("papers", { paper: hers, owner_id: carolId });
+      await add("papers", { paper: others });
+      expect([await statusOf(hers), await statusOf(others)]).toEqual([200, 404]);
+    });
+
+    test("is read through the column that names it now, not through the retired one", async () => {
+      const hers = await upload(alice, "scan.txt");
+      const before = await upload(alice, "before.txt");
+      await deployed(owned("scans", "scan"));
+      await add("scans", { scan: hers, owner_id: carolId });
+      await add("scans", { scan: before, owner_id: carolId });
+      expect([await statusOf(hers), await statusOf(before)]).toEqual([200, 200]);
+      await deployed(owned("scans", "document"));
+      await add("scans", { document: hers, owner_id: carolId });
+      expect([await statusOf(hers), await statusOf(before)]).toEqual([200, 404]);
+    });
   });
 
   test("a row is given only a file the caller could already read, as an unknown file is refused", async () => {

@@ -28,3 +28,11 @@ Lines are those of the working tree of the branch, before its commit.
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | A worker's user is emptied before another tenant's worker is given it; `MANAGED_WORKERS=host` for tenants who do not trust each other. | `packages/worker/src/host.ts:312-331` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
+
+## When log lines are lost (#1032), 2026-12-22
+
+| Claim | Source (file) | Checked by | Result |
+| --- | --- | --- | --- |
+| At most 5,000 lines or 16 MB wait, the oldest go first. Lines are sent as 500 wait. | `packages/worker/src/worker.ts`, `keep` and `bound` | writer, run in `packages/worker/src/worker.test.ts`, 2026-12-22 | holds |
+| Tried again at each heartbeat, and three times at the end. | `packages/worker/src/worker.ts`, `flush` and `settle` | writer, read in code, 2026-12-22 | holds |
+| A loop that never waits passes its lines to the worker at once. | `packages/worker/src/runner.ts`, `send` | writer, read in code, 2026-12-22 | holds |

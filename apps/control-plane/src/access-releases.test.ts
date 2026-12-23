@@ -494,6 +494,32 @@ describe("a workspace's bindings and the tenant's access", () => {
 });
 
 describe("going back, and asking a second person", () => {
+  test("access changes are read a page at a time to the first, by status, and one by itself (#1045)", async () => {
+    type Listed = { id: string; number: number; status: string };
+    const every = (await alice.get(`${at()}/releases`)).body.items as Listed[];
+    expect(every.length).toBeGreaterThan(2);
+    const paged: Listed[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: Any = (
+        await alice.get(`${at()}/releases?limit=1${cursor ? `&cursor=${cursor}` : ""}`)
+      ).body;
+      expect(page.items.length).toBeLessThanOrEqual(1);
+      paged.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor && paged.length < 500);
+    expect(paged.map((one) => one.number)).toEqual(every.map((one) => one.number));
+    expect(paged.at(-1)?.number).toBe(1);
+    const applied = (await alice.get(`${at()}/releases?status=applied`)).body.items as Listed[];
+    expect(applied.map((one) => one.id)).toEqual(
+      every.filter((one) => one.status === "applied").map((one) => one.id),
+    );
+    const first = paged.at(-1) as Listed;
+    expect((await alice.get(`${at()}/releases/${first.id}`)).body).toEqual(every.at(-1));
+    expect((await alice.get(`${at()}/releases/${newId()}`)).status).toBe(404);
+    expect((await alice.get(`${at()}/releases?cursor=zzz`)).status).toBe(400);
+  });
+
   test("an earlier release is gone back to as a new release of what it left", async () => {
     const releases = (await alice.get(`${at()}/releases`)).body.items as Any[];
     const first = releases.find((one) => one.number === 1);

@@ -4370,3 +4370,188 @@ describe("two people who change the same value of a row (#1189)", () => {
     navigate("/t/t1/workspaces/w1/tables/orders");
   });
 });
+
+/** A table sorted by number, down, whose rows the test changes while a cell is open. */
+function openSorted() {
+  const table = {
+    items: [
+      { ...rows[0], number: "Z-9" },
+      { ...rows[1], number: "M-5" },
+    ] as object[],
+  };
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
+  routes[`GET /api/v1${root}/rows/orders`] = () => [200, { items: table.items, nextCursor: null }];
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  return table;
+}
+const inCell = { selector: "td textarea" };
+const typeInCell = async (was: string, now: string) => {
+  fireEvent.doubleClick(await screen.findByText(was));
+  const box = (await screen.findByLabelText("number", inCell)) as HTMLTextAreaElement;
+  fireEvent.change(box, { target: { value: now } });
+  return box;
+};
+const readAgain = async () => {
+  await act(async () => invalidatePrefix(""));
+  await act(() => new Promise((done) => setTimeout(done, 50)));
+};
+
+test("the open cell stays with its row when the rows change places", async () => {
+  const table = openSorted();
+  for (const id of ["r1", "r2"])
+    routes[`POST /api/v1${root}/row-changes/${id}/orders`] = (body) => {
+      const held = table.items.find((one) => (one as { id: string }).id === id) as object;
+      return [200, Object.assign(held, valuesOf(body))];
+    };
+  const box = await typeInCell("M-5", "M-5 half");
+  // The other row is saved with a value that puts it last.
+  const [first, second] = table.items as [object, object];
+  table.items = [second, { ...first, number: "A-0" }];
+  await readAgain();
+  await screen.findByText("A-0");
+  expect(screen.getAllByLabelText("number", inCell)).toEqual([box]);
+  expect(box.closest("tr")?.getAttribute("aria-rowindex")).toBe("3");
+  fireEvent.change(box, { target: { value: "M-5 half, typed on" } });
+  fireEvent.blur(box);
+  await waitFor(() => expect(patched()).toEqual([{ number: "M-5 half, typed on" }]));
+  expect(calls.find((call) => call.url.includes("/row-changes/"))?.url).toContain("/r2/");
+  // The focus goes to the cell where it is now.
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("M-5 half, typed on"));
+  expect(document.activeElement?.getAttribute("data-cell")).toMatch(/^1:/);
+});
+
+test("a cell whose row leaves the list says what was not saved, and the keys work on", async () => {
+  const table = openSorted();
+  await typeInCell("M-5", "typed and not saved");
+  table.items = table.items.slice(0, 1);
+  await readAgain();
+  expect(
+    await screen.findByText(
+      "Your change to number was not saved, because its row is not in this list any more. You entered: typed and not saved",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy what I entered" })).toBeTruthy();
+  expect(patched()).toEqual([]);
+  // The grid does not wait for the cell that is gone.
+  await waitFor(() => expect(document.activeElement?.getAttribute("data-cell")).toMatch(/^1:/));
+  fireEvent.keyDown(document.activeElement as Element, { key: "Enter" });
+  expect(((await screen.findByLabelText("number", inCell)) as HTMLTextAreaElement).value).toBe(
+    "Z-9",
+  );
+});
+
+test("a long text that was not saved comes back whole where the browser gives no clipboard", async () => {
+  const table = openSorted();
+  const long = `${"many words ".repeat(20)}and the end`;
+  await typeInCell("M-5", long);
+  table.items = table.items.slice(0, 1);
+  await readAgain();
+  expect(screen.queryByText(/and the end/)).toBeNull();
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("no"));
+  fireEvent.click(await screen.findByRole("button", { name: "Copy what I entered" }));
+  expect(await screen.findByText(/^Your change to number.*and the end$/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Copy what I entered" })).toBeNull();
+});
+
+test("a cell that was only opened says nothing when its row leaves the list", async () => {
+  const table = openSorted();
+  fireEvent.doubleClick(await screen.findByText("M-5"));
+  await screen.findByLabelText("number", inCell);
+  table.items = table.items.slice(0, 1);
+  await readAgain();
+  expect(screen.queryByText(/was not saved/)).toBeNull();
+});
+
+test.each([
+  [200, 0],
+  [404, 1],
+])(
+  "a row that leaves the list while its cell is saved: answered %i, it is said %i times",
+  async (status, times) => {
+    const table = openSorted();
+    let go: () => void = () => {};
+    routes[`POST /api/v1${root}/row-changes/r2/orders`] = async (body) => {
+      await new Promise<void>((done) => {
+        go = done;
+      });
+      return status === 200
+        ? [200, { ...rows[1], ...valuesOf(body) }]
+        : [404, { status: 404, detail: "The row was not found." }];
+    };
+    fireEvent.blur(await typeInCell("M-5", "on its way"));
+    await waitFor(() => expect(patched()).toHaveLength(1));
+    table.items = table.items.slice(0, 1);
+    await readAgain();
+    expect(screen.queryByText(/was not saved/)).toBeNull();
+    await act(async () => go());
+    await act(() => new Promise((done) => setTimeout(done, 50)));
+    expect(screen.queryAllByText(/You entered: on its way/)).toHaveLength(times);
+  },
+);
+
+test("a choice that was not saved is said by its name when its row leaves the list", async () => {
+  openEmptyCells();
+  fireEvent.doubleClick(await firstRowCell("state"));
+  const select = (await screen.findByLabelText("state")) as HTMLSelectElement;
+  fireEvent.keyDown(select, { key: "ArrowDown" });
+  fireEvent.change(select, { target: { value: "closed" } });
+  routes[`GET /api/v1${root}/rows/orders`] = () => [200, { items: [], nextCursor: null }];
+  await readAgain();
+  expect(await screen.findByText(/^Your change to state was not saved.*Closed$/)).toBeTruthy();
+});
+
+/** Everything that was written to a row, in any way. */
+const written = () =>
+  calls.filter((call) => call.method !== "GET" && /\/rows?(-changes)?\//.test(call.url));
+
+test.each([
+  ["tags", ["rush"], ["gift"]],
+  ["due", "2026-01-01", "2026-02-02"],
+  ["customer", "c1", "c2"],
+])(
+  "the dialog of %s saved as it was opened leaves another person's change alone (#1189)",
+  async (name, was, theirs) => {
+    openEmptyCells();
+    let value: unknown = was;
+    routes[`GET /api/v1${root}/rows/orders`] = () => [
+      200,
+      {
+        items: [{ ...rows[0], tags: null, due: null, customer: null, [name]: value }],
+        nextCursor: null,
+      },
+    ];
+    await readAgain();
+    await waitFor(async () => expect((await firstRowCell(name)).textContent).not.toBe("empty"));
+    fireEvent.doubleClick(await firstRowCell(name));
+    const dialog = await screen.findByRole("dialog", { name: `Change ${name}` });
+    value = theirs;
+    await readAgain();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(written()).toEqual([]);
+  },
+);
+
+test("a field of the row put back as it was is not saved, and shows what the row holds now (#1189)", async () => {
+  const table = openSorted();
+  table.items = [{ ...rows[0], number: "A-1" }];
+  navigate("/t/t1/workspaces/w1/tables/orders?row=r1");
+  await readAgain();
+  const field = (await screen.findByLabelText("number", {
+    selector: "input[name=number]",
+  })) as HTMLInputElement;
+  fireEvent.input(field, { target: { value: "A-1x" } });
+  table.items = [{ ...rows[0], number: "THEIRS" }];
+  await readAgain();
+  expect(field.value).toBe("A-1x");
+  fireEvent.input(field, { target: { value: "A-1" } });
+  // Nothing jumps under the person's hands: the field changes when they leave it.
+  expect(field.value).toBe("A-1");
+  const save = screen.getByRole("button", { name: "Save row" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.submit(field.closest("form") as HTMLFormElement);
+  fireEvent.blur(field);
+  await waitFor(() => expect(field.value).toBe("THEIRS"));
+  expect(written()).toEqual([]);
+  navigate("/t/t1/workspaces/w1/tables/orders");
+});

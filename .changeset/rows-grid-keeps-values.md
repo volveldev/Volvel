@@ -9,3 +9,4 @@
 - **A cell that you open and leave without a change saves nothing.** This is also true when another person changes the value while the cell is open. Their value stays.
 - **Text that you type in a second cell stays while the first cell is saved.** Before, the second cell closed when the save of the first one ended, and the text was lost.
 - **Text that you type while a row is saved stays in its field.** Before, the text was lost when the console said "Row saved."
+- **The cell that you type in stays with its row when the rows change places.** If the row leaves the list, because someone deleted it or a filter does not match it any more, the console says which change was not saved. **Copy what I entered** gives you the text back.

@@ -419,13 +419,16 @@ export async function composeBundle(
     );
   }
   // A resource is the console's by its key, wherever it is now, or by its path.
-  const taken = new Set(consoleManaged.flatMap((manifest) => [manifest.path, keyOf(manifest)]));
+  // Paths and keys are held apart: a new resource of the console may be at a path that is the key
+  // of one of the repository's, which moved away from it (#1078).
+  const paths = new Set(consoleManaged.map((manifest) => manifest.path));
+  const keys = new Set(consoleManaged.map(keyOf));
   // What refers to a renamed resource by the path it had, which is its key, is built as the
   // path it has now: a flow drawn before a script moved still finds it.
   const { manifests } = resolveKeyReferences([
     ...base.manifests.filter(
       (manifest) =>
-        manifest.ownership === "code" && !taken.has(manifest.path) && !taken.has(keyOf(manifest)),
+        manifest.ownership === "code" && !paths.has(manifest.path) && !keys.has(keyOf(manifest)),
     ),
     ...consoleManaged,
   ]);

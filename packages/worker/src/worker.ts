@@ -151,7 +151,8 @@ const MAX_PENDING_LOG_BYTES = 16 * 1024 * 1024;
 /** The most lines the control plane takes in one request. */
 const LOG_BATCH = 500;
 /**
- * A request of log lines stops near this many bytes, and lines are sent once this many wait. The
+ * A request of log lines stops near this many bytes, and lines are sent once this many bytes, or
+ * `LOG_BATCH` lines, wait. The
  * control plane's body limit is 4 MiB: a request is at most this and one line more, and a line is
  * at most its message of 64 KB, escaped as JSON, and 32 KB of fields.
  */
@@ -815,9 +816,10 @@ export class Worker {
       pending.push(line);
       pendingBytes += sizeOf(line);
       bound();
-      // A script that writes many lines between heartbeats has them sent as they fill a request,
-      // so they do not wait past the limit and go.
-      if (!sendingEarly && !sendFailed && pendingBytes >= LOG_BATCH_BYTES) {
+      // A script that writes many lines between heartbeats has them sent as they fill a request, by
+      // their number or their bytes, so they do not wait past the limit and go.
+      const full = pending.length >= LOG_BATCH || pendingBytes >= LOG_BATCH_BYTES;
+      if (!sendingEarly && !sendFailed && full) {
         sendingEarly = true;
         void flush().finally(() => {
           sendingEarly = false;

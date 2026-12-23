@@ -923,3 +923,74 @@ test("a flow run says that its failure handler failed to start, and that a notif
   expect(screen.getByText(/The script is not deployed\./)).toBeTruthy();
   expect(screen.getByText(/waiting for a worker to post it/)).toBeTruthy();
 });
+
+test("run again with other input asks for the script's fields the first time it opens", async () => {
+  let give = () => {};
+  const asked = new Promise<void>((done) => {
+    give = done;
+  });
+  const inputSchema = { type: "object", properties: { clinic: { type: "string" } } };
+  routes[`GET ${root}/scripts`] = () => [200, { items: [{ path: "reminders/send", inputSchema }] }];
+  const answers = globalThis.fetch;
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    if (address.endsWith("/scripts")) await asked;
+    return answers(address, init);
+  });
+  show(<RunPage root={root} link={link} id="r1" />);
+  fireEvent.click(await screen.findByRole("button", { name: /Re-run/ }));
+  fireEvent.click(await screen.findByText("With other input…"));
+  const dialog = await screen.findByRole("dialog", { name: "Run reminders/send again" });
+  // Until the fields are known there is no form that could be filled in and then lost.
+  expect(within(dialog).queryByRole("button", { name: "Run again" })).toBeNull();
+  give();
+  const clinic = await within(dialog).findByLabelText(/Clinic/);
+  expect(clinic).toHaveProperty("value", "north");
+  fireEvent.input(clinic, { target: { value: "south" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Run again" }));
+  await waitFor(() =>
+    expect(calls.find((one) => one.method === "POST")?.body).toMatchObject({
+      input: { clinic: "south" },
+    }),
+  );
+});
+
+test("run again with other input asks for JSON when the script's fields cannot be loaded", async () => {
+  routes[`GET ${root}/scripts`] = () => [403, { status: 403, detail: "You need resource:read." }];
+  show(<RunPage root={root} link={link} id="r1" />);
+  fireEvent.click(await screen.findByRole("button", { name: /Re-run/ }));
+  fireEvent.click(await screen.findByText("With other input…"));
+  const dialog = await screen.findByRole("dialog", { name: "Run reminders/send again" });
+  expect(await within(dialog).findByText("Could not load the fields.")).toBeTruthy();
+  expect(within(dialog).getByText("You can give the input as JSON.")).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Run again" })).toBeTruthy();
+});
+
+test("a flow run's other input waits for the flow's fields", async () => {
+  let give = () => {};
+  const asked = new Promise<void>((done) => {
+    give = done;
+  });
+  const input = { type: "object", properties: { sku: { type: "string" } } };
+  routes[`GET ${root}/flows/orders/reorder`] = () => [
+    200,
+    {
+      path: "orders/reorder",
+      nodes: { start: { type: "trigger", trigger: { type: "manual", input } } },
+      edges: [],
+      layout: {},
+      triggers: [],
+    },
+  ];
+  const answers = globalThis.fetch;
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    if (address.endsWith("/flows/orders/reorder")) await asked;
+    return answers(address, init);
+  });
+  show(<RunPage root={root} link={link} id="f2" />);
+  fireEvent.click(await screen.findByRole("button", { name: /Re-run|Retry/ }));
+  fireEvent.click(await screen.findByText("Again, with other input…"));
+  const dialog = await screen.findByRole("dialog", { name: "Run orders/reorder again" });
+  expect(within(dialog).queryByRole("button", { name: "Run again" })).toBeNull();
+  give();
+  expect(await within(dialog).findByLabelText(/Sku/)).toHaveProperty("value", "A");
+});

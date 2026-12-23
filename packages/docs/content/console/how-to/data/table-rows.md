@@ -35,7 +35,7 @@ A text column finds rows that contain what you type, ignoring capitals. Any othe
 
 | Type | Finds |
 | --- | --- |
-| `dog` | Text that contains "dog"; for other types, the rows that equal the value. A choice must be spelled as its value. A list of values finds rows that hold that value. |
+| `dog` | Text that contains "dog"; for other types, the rows that equal the value. A choice is found by its name in the cells or by its value, in any case. A list of values finds rows that hold that value. |
 | `> 10`, `>= 10`, `< 10`, `<= 10` | Numbers, dates and times above, at least, below or at most the value. |
 | `10..20`, `10..`, `..20` | A range of numbers, dates or times. Both ends are included. A missing end is open. |
 | `!dog` or `not dog` | Rows that are not exactly the value. |
@@ -46,7 +46,18 @@ A text column finds rows that contain what you type, ignoring capitals. Any othe
 
 A row with no value in the column is not found by `!dog` or by a comparison; use `empty` for those. You cannot filter for the text "empty". JSON columns have no filter box. A box that cannot be read, such as `abc` in a number column, shows a red notice naming the column and the reason; no rows are asked for until it is fixed, and **CSV** is disabled. A column of rows of another table is found by the name or key of the row it points to: `river` finds every row pointing to Riverside. Press a box, or press :kbd[↓] in it, to see the values its column holds, the most common first.
 
+A choice can have the same name as one of these forms, such as "Not started" or "Empty". The box then finds that choice. For the rows with any other choice, type `!Not started`.
+
 A date and time is shown, typed and filtered in your own time zone. Hover over one for the UTC time.
+
+In a date and time column, a day without a time is the whole day in your time zone:
+
+- `2026-06-03` finds every time on 3 June.
+- `2026-06-01..2026-06-03` finds every time from the start of 1 June to the end of 3 June.
+- `<= 2026-06-03` includes 3 June. `> 2026-06-03` starts on 4 June.
+- `!2026-06-03` finds the rows on all other days.
+
+To stop at a moment, type the time too: `..2026-06-03 09:00`.
 
 Press **Keys** for a reminder of the keys and the filter forms on the screen itself. In the grid the arrow keys move between cells, :kbd[Home] and :kbd[End] go to the first and last cell of a row (with :kbd[Ctrl] or :kbd[⌘], of the grid), :kbd[PageUp] and :kbd[PageDown] move ten rows, and :kbd[Space] checks a row.
 
@@ -61,6 +72,7 @@ The rows of a table that a deploy defines can be changed the same way. The colum
 ## If it does not work
 
 - **"Someone else changed status too".** Another person changed the same value after you started, and nothing of yours is saved yet. The console shows both values. Press **Save mine** to put your value in the row, or **Keep theirs** to leave the row as it is. If you press :kbd[Escape], nothing is saved, and what you typed stays so that you can change it. A change of another value in the same row is no conflict.
+- **"Your change to number was not saved, because its row is not in this list any more."** Someone deleted the row while you typed, or a filter does not match it any more. Press **Copy what I entered** to keep your text. Then clear the filters, find the row and make the change again.
 - **"No rows match the filters."** Clear a box, or change **Rows must match** to **any filter**. Two boxes that cannot both be true find nothing.
 - **A red notice under the table names a column.** Its box holds text the column's type cannot read, such as a letter in a number column. Correct or clear it.
 - **The rows do not load and the screen says an index makes it faster.** The table is slow to read for the filter and sort you asked for. Follow **Add an index** (a table made in the console only) or filter on fewer columns. See [Change a table's columns](table-definition).

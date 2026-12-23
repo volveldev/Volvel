@@ -860,7 +860,7 @@ function RowsBrowser(
             onSort={(column, additive) => {
               setUrl({ sort: nextSort(sort, column, additive), ...toFirst });
             }}
-            editor={({ column: edited, value, save, cancel }) => {
+            editor={({ column: edited, value, save, cancel, changed }) => {
               const meta = columns.find((one) => one.name === edited.name);
               return meta && CELL_CONTROLS.has(meta.type) ? (
                 <CellControl
@@ -869,9 +869,11 @@ function RowsBrowser(
                   rowsPath={props.rowsPath}
                   save={save}
                   cancel={cancel}
+                  changed={changed}
                 />
               ) : undefined;
             }}
+            onEditLost={(column, lost) => sayLost(column, lost)}
             filters={typed}
             filterErrors={filterErrors}
             onFilter={(column, text) => {
@@ -1071,6 +1073,28 @@ const listIsOpen = (select: HTMLSelectElement) => {
 const CELL_CONTROLS = new Set(["enum", "enum_list", "reference", "date", "timestamp"]);
 
 /**
+ * Says that a change to a cell was not saved because its row left the list, and offers the text.
+ * Where the browser gives no clipboard, the message comes back with the whole text to copy by hand.
+ */
+function sayLost(column: string, lost: string, whole = false) {
+  const text = lost.length > 80 && !whole ? `${lost.slice(0, 80)}…` : lost;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(lost);
+      notify.success("Copied what you entered.");
+    } catch {
+      sayLost(column, lost, true);
+    }
+  };
+  notify.error(
+    new Error(
+      `Your change to ${column} was not saved, because its row is not in this list any more.${text ? ` You entered: ${text}` : ""}`,
+    ),
+    lost && !whole ? { action: { label: "Copy what I entered", onClick: () => void copy() } } : {},
+  );
+}
+
+/**
  * The control that changes one cell of the grid, where a value is chosen and not typed: a list's
  * value in a select, and a several-valued list, a row of another table, a day or a moment in a
  * small dialog that holds the field the row's inspector has. Escape puts the cell back.
@@ -1081,12 +1105,15 @@ function CellControl({
   rowsPath,
   save,
   cancel,
+  changed,
 }: {
   column: RowColumn;
   value: unknown;
   rowsPath: string;
   save: (next: unknown, from: unknown) => Promise<void>;
   cancel: () => void;
+  /** Told what was chosen and not saved yet, in words. */
+  changed: (chosen: string) => void;
 }) {
   const held = Array.isArray(value) ? value.map(String) : value == null ? [] : [String(value)];
   const [text, setText] = useState(
@@ -1098,6 +1125,11 @@ function CellControl({
           ? ""
           : String(value),
   );
+  const choose = (next: string) => {
+    setText(next);
+    // An ID says nothing to a person: that a row was chosen is said without it.
+    changed(column.type === "reference" ? "" : next.split(",").join(", "));
+  };
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   // An arrow key in a closed select changes its value at once, on the way to the one that is meant:
@@ -1110,6 +1142,7 @@ function CellControl({
   if (chosen === undefined) from.current = held[0] ?? "";
   // The dialog's field begins with the value the cell held when it was opened.
   const [opened] = useState(value);
+  const [start] = useState(text);
   // The dialog is put on the page shut and opened, so that it arrives with its motion.
   const [arrived, setArrived] = useState(false);
   useEffect(() => setArrived(true), []);
@@ -1140,6 +1173,7 @@ function CellControl({
         onChange={(event) => {
           const next = event.currentTarget.value;
           setChosen(next);
+          changed(event.currentTarget.selectedOptions[0]?.textContent ?? next);
           if (!byKey.current) keep(next);
         }}
         onPointerDown={() => {
@@ -1188,6 +1222,11 @@ function CellControl({
           className="flex flex-col gap-4"
           onSubmit={async (event) => {
             event.preventDefault();
+            // Nothing was changed: what someone else saved meanwhile stays.
+            if (text === start) {
+              cancel();
+              return;
+            }
             setError(undefined);
             setBusy(true);
             try {
@@ -1205,10 +1244,10 @@ function CellControl({
               inline
               value={listOf(text)}
               options={options}
-              onChange={(next) => setText(next.join(","))}
+              onChange={(next) => choose(next.join(","))}
             />
           ) : column.type === "reference" ? (
-            <ReferenceField column={column} rowsPath={rowsPath} value={text} onChange={setText} />
+            <ReferenceField column={column} rowsPath={rowsPath} value={text} onChange={choose} />
           ) : (
             <DateField
               name={column.name}
@@ -1216,7 +1255,7 @@ function CellControl({
               value={text}
               required={false}
               {...(column.type === "timestamp" ? { withTime: true, hint: "Your time zone." } : {})}
-              onChange={setText}
+              onChange={choose}
             />
           )}
           {error ? <Notice tone="danger">{error}</Notice> : null}
@@ -1597,20 +1636,24 @@ function RowEditor({
   };
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const shown = (column: RowColumn) =>
+  const inField = (column: RowColumn, value: unknown) =>
     column.type === "enum_list"
-      ? showValue("enum_list", row[column.name])
-      : column.type === "json" || typeof row[column.name] === "object"
-        ? row[column.name] === null || row[column.name] === undefined
-          ? ""
-          : JSON.stringify(row[column.name], null, 2)
-        : row[column.name] === null || row[column.name] === undefined
-          ? ""
+      ? showValue("enum_list", value)
+      : value === null || value === undefined
+        ? ""
+        : column.type === "json" || typeof value === "object"
+          ? JSON.stringify(value, null, 2)
           : column.type === "timestamp"
             ? // The reader's own clock, as a date field holds it; what is stored shows on hover.
-              localWall(String(row[column.name]), "T")
-            : String(row[column.name]);
-  const dirty = Object.keys(text).length > 0;
+              localWall(String(value), "T")
+            : String(value);
+  const shown = (column: RowColumn) => inField(column, row[column.name]);
+  /** Whether a field holds something else than it began with. One put back as it was is no change. */
+  const isChanged = ([name, typed]: [string, string]) => {
+    const column = columns.find((one) => one.name === name);
+    return !column || withItsBreaks(typed, began[name]) !== inField(column, began[name]);
+  };
+  const dirty = Object.entries(text).some(isChanged);
   useNavigationGuard(dirty, "Your changes to this row are not saved.");
   useEffect(() => {
     onDirty(dirty);
@@ -1624,11 +1667,19 @@ function RowEditor({
   return (
     <form
       className="flex flex-col gap-3"
+      // A field left as it began shows what the row holds now, which someone else can have changed.
+      onBlur={() =>
+        setText((current) =>
+          Object.entries(current).every(isChanged)
+            ? current
+            : Object.fromEntries(Object.entries(current).filter(isChanged)),
+        )
+      }
       onSubmit={async (event) => {
         event.preventDefault();
         const values: Record<string, unknown> = {};
         const wrong: Record<string, string> = {};
-        for (const [name, typed] of Object.entries(text)) {
+        for (const [name, typed] of Object.entries(text).filter(isChanged)) {
           const column = columns.find((one) => one.name === name);
           if (!column) continue;
           try {
@@ -1638,7 +1689,7 @@ function RowEditor({
           }
         }
         setErrors(wrong);
-        if (Object.keys(wrong).length > 0) return;
+        if (Object.keys(wrong).length > 0 || !dirty) return;
         setBusy(true);
         try {
           const names = Object.keys(values);
