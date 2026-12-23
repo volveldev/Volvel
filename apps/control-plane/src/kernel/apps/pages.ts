@@ -1,6 +1,7 @@
 /** The platform's own pages for a tenant's apps: signing in, setting a password, and saying no. */
 
 import { FORM_TEXT_LIMIT, type FormTrigger } from "@volvel/manifest";
+import type { FormAnswer } from "./form-answers.js";
 
 const ESCAPES: Record<string, string> = {
   "&": "&amp;",
@@ -56,6 +57,10 @@ a.button.plain { color: var(--vx-ink); background: var(--vx-sunken); margin-top:
 .notice { margin: 0 0 16px; padding: 10px 12px; border-radius: var(--vx-radius-control); font-size: 14px; }
 .notice.danger { background: var(--vx-danger-soft); color: var(--vx-danger); }
 .notice.success { background: var(--vx-success-soft); color: var(--vx-success); }
+.answers { margin: 0 0 16px; padding: 10px 12px; border: 1px solid var(--vx-line); border-radius: var(--vx-radius-control); font-size: 14px; }
+.answers p, .answers dl { margin: 0; }
+.answers dt { margin: 10px 0 0; font-weight: 600; font-size: 13px; }
+.answers dd { margin: 0; white-space: pre-wrap; }
 p.who { margin: 20px 0 0; }
 nav { margin-top: 20px; display: grid; gap: 8px; font-size: 14px; }
 a { color: var(--vx-action); }
@@ -270,6 +275,33 @@ ${body}
   );
 }
 
+/** What a person wrote, as text they can read and copy. */
+const answerList = (intro: string, answers: readonly FormAnswer[] = []) =>
+  answers.length === 0
+    ? ""
+    : `<div class="answers"><p>${escapeHtml(intro)}</p><dl>${answers
+        .map((one) => `<dt>${escapeHtml(one.label)}</dt><dd>${escapeHtml(one.value)}</dd>`)
+        .join("")}</dl></div>`;
+
+/** The answer to a form that was sent without the sign-in it needs. Nothing was sent. */
+export function formSignInPage(
+  frame: PageFrame,
+  at: { signIn: string; answers: readonly FormAnswer[] },
+): string {
+  return page(
+    frame,
+    "Sign in to send this form",
+    `<h1>Sign in to send this form</h1>
+${answerList("Your answers:", at.answers)}
+<a class="button" href="${escapeHtml(at.signIn)}">Sign in</a>`,
+    {
+      kind: "danger",
+      text: "This form needs a sign-in, so nothing was sent. Copy your answers first: they are not kept when you sign in.",
+    },
+    true,
+  );
+}
+
 /**
  * A form trigger's page. It carries no script. `key` is made with the page,
  * so that sending one page twice starts one run, and `website` is a field a
@@ -283,6 +315,8 @@ export function formPage(
     key: string;
     sent?: Record<string, string | undefined>;
     problems?: Record<string, string>;
+    /** Answers that the form has no place for. */
+    left?: readonly FormAnswer[];
   },
   notice?: Notice,
 ): string {
@@ -300,7 +334,7 @@ export function formPage(
       const must = field.required ? ' <span class="must" aria-hidden="true">*</span>' : "";
       if (field.type === "checkbox") {
         return `<label class="tick" for="${id}"><input id="${id}" name="${field.name}" type="checkbox" value="yes"${
-          sent[field.name] ? " checked" : ""
+          sent[field.name] && !at.left?.some((one) => one.name === field.name) ? " checked" : ""
         }${need}><span>${escapeHtml(field.label)}${must}</span></label>${describe}`;
       }
       const label = `<label for="${id}">${escapeHtml(field.label)}${must}</label>`;
@@ -329,6 +363,7 @@ export function formPage(
     at.form.title,
     `<h1>${escapeHtml(at.form.title)}</h1>
 ${at.form.description ? `<p>${escapeHtml(at.form.description)}</p>` : ""}
+${answerList("The form has no place for these answers any more. Copy them if you still need them.", at.left)}
 <form method="post" action="${escapeHtml(at.action)}">
 ${hidden("key", at.key)}
 <div class="trap" aria-hidden="true"><label for="f-website">Leave this empty</label><input id="f-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>

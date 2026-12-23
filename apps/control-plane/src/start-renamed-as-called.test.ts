@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { startTestApp, type TestApp } from "./testing.js";
@@ -90,7 +90,11 @@ async function called(kind: Kind, tenant: object = {}) {
   const p = await place(t, letters(kind, "intake"), "production", tenant);
   const listed = (await t.admin.get(`${p.ws}/triggers`)).body.items as { url?: string }[];
   const url = new URL(listed.find((one) => one.url)?.url as string);
-  const call = (headers: Record<string, string> = {}, letter = "a") =>
+  const call = (
+    headers: Record<string, string> = {},
+    letter = "a",
+    more: Record<string, string> = {},
+  ) =>
     t.app.inject({
       method: "POST",
       url: url.pathname,
@@ -100,7 +104,7 @@ async function called(kind: Kind, tenant: object = {}) {
         "content-type": kind === "form" ? "application/x-www-form-urlencoded" : "application/json",
         ...headers,
       },
-      payload: kind === "form" ? "letter=a" : { letter },
+      payload: kind === "form" ? new URLSearchParams({ letter, ...more }).toString() : { letter },
     });
   const rows = async () => ({
     flows: (
@@ -174,7 +178,9 @@ describe.each(["webhook", "form"] as const)("a %s", (kind) => {
   test.each(MOMENTS)("that a deploy takes away %s starts nothing", async (moment) => {
     const at = await called(kind);
     changesAt(moment, () => at.p.deploy(letters(kind)));
-    expect((await at.call()).statusCode).toBe(kind === "form" ? 409 : 404);
+    const answer = await at.call();
+    expect(answer.statusCode).toBe(404);
+    if (kind === "form") expect(answer.body).toContain("This form is not here");
     expect((await at.rows()).flows).toEqual([]);
   });
 
@@ -354,11 +360,88 @@ describe("a call is checked against the start that it runs", () => {
       const at = await called("form");
       changesAt(moment, () => at.p.deploy(letters("form", "arrived", { access: "signed_in" })));
       const answer = await at.call();
-      expect(answer.statusCode).toBe(409);
-      expect(answer.body).toContain("The form changed while it was sent. Send it again.");
-      // What the person wrote is still in it.
-      expect(answer.body).toContain('value="a"');
+      expect(answer.statusCode).toBe(401);
+      // The answers are not kept at the sign-in, so the person can copy them first.
+      expect(answer.body).toContain("Copy your answers first");
+      expect(answer.body).toContain("<dt>Letter</dt><dd>a</dd>");
+      expect(answer.body).toContain(`/sign-in?return=`);
       expect((await at.rows()).flows).toEqual([]);
     },
   );
+});
+
+describe("a form that a deploy gave other fields", () => {
+  const text = (name: string, label: string, more: object = {}) => ({
+    name,
+    label,
+    type: "text",
+    ...more,
+  });
+  const NOTE = text("note", "Allergies");
+  const CHANGED = "The form changed. Check your answers and send it again.";
+  const PEANUTS = { note: "<b>Peanuts</b>" };
+  const listed = (label: string) => `<dt>${label}</dt><dd>&lt;b&gt;Peanuts&lt;/b&gt;</dd>`;
+  const asking = async (...fields: object[]) => {
+    const at = await called("form");
+    const asks = (...now: object[]) =>
+      at.p.deploy(letters("form", "arrived", { fields: [text("letter", "Letter"), ...now] }));
+    await asks(...fields);
+    return { ...at, asks };
+  };
+
+  test.each(MOMENTS)(
+    "%s is shown as it is now, with the answers that still have a field and those that have none",
+    async (moment) => {
+      const at = await asking(NOTE);
+      changesAt(moment, () => at.asks(text("allergies", "Allergies now", { required: true })));
+      const answer = await at.call({}, "a", PEANUTS);
+      expect(answer.statusCode).toBe(409);
+      expect(answer.body).toContain(CHANGED);
+      expect(answer.body).toContain('name="letter" type="text" maxlength="500" value="a"');
+      expect(answer.body).toContain("Allergies now");
+      expect(answer.body).toContain(listed("Allergies"));
+      expect(answer.body).not.toContain('name="note"');
+      expect((await at.rows()).flows).toEqual([]);
+      // Sent again from that page, it starts the flow.
+      const again = await at.call({}, "a", { allergies: "Peanuts" });
+      expect(again.statusCode).toBe(200);
+      expect((await at.rows()).flows).toEqual(["arrived"]);
+    },
+  );
+
+  test("while the page was open does not drop an answer without a word", async () => {
+    const at = await asking(NOTE);
+    await at.asks();
+    const answer = await at.call({}, "a", PEANUTS);
+    expect([answer.statusCode, answer.body.includes(CHANGED)]).toEqual([409, true]);
+    expect(answer.body).toContain(listed("note"));
+    expect((await at.rows()).flows).toEqual([]);
+    // The form's own hidden fields, and a question left empty, are no answers.
+    const empty = await at.call({}, "a", { note: " ", key: randomUUID(), website: "" });
+    expect(empty.statusCode).toBe(200);
+  });
+
+  test("an answer that its field cannot show any more is shown beside it", async () => {
+    const at = await asking({ name: "note", label: "Allergies", type: "checkbox" });
+    const ticked = await at.call({}, "a", PEANUTS);
+    expect([ticked.statusCode, ticked.body.includes("checked")]).toEqual([409, false]);
+    expect(ticked.body).toContain(listed("Allergies"));
+    await at.asks({ name: "note", label: "Allergies", type: "select", options: ["None"] });
+    const chosen = await at.call({}, "a", PEANUTS);
+    expect(chosen.statusCode).toBe(400);
+    expect(chosen.body).toContain(listed("Allergies"));
+    expect(chosen.body).toContain("Choose one of the options.");
+    expect((await at.rows()).flows).toEqual([]);
+  });
+
+  test("a form that needs a sign-in by now says so before the answers are gone", async () => {
+    const at = await called("form");
+    await at.p.deploy(letters("form", "arrived", { access: "signed_in" }));
+    const answer = await at.call();
+    expect(answer.statusCode).toBe(401);
+    // By the name of the field: what the form asks is not shown without the sign-in.
+    expect(answer.body).toContain("<dt>letter</dt><dd>a</dd>");
+    expect((await at.call({}, "")).statusCode).toBe(303);
+    expect((await at.rows()).flows).toEqual([]);
+  });
 });

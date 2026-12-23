@@ -1808,6 +1808,9 @@ export async function findForm(kernel: Kernel, tenantId: string, token: string) 
   return { state, form: state.config as unknown as FormTrigger, paused };
 }
 
+/** What the person reads when a deploy changed the form they wrote in. Nothing was started. */
+export const FORM_CHANGED = "The form changed. Check your answers and send it again.";
+
 /**
  * Starts what a form starts, with what was sent to it. `key` was made with
  * the page, so sending the same page twice starts one run.
@@ -1840,7 +1843,7 @@ export async function submitForm(
     }
     if (!(error instanceof StartChanged)) throw error;
     // Who may send the form, and what it asks, was checked before: the person sends it again.
-    throw new SendAgain(409, "The form changed while it was sent. Send it again.");
+    throw new SendAgain(409, FORM_CHANGED);
   });
   await markCalled(kernel, found.state);
   await kickStarted(kernel, [started]);

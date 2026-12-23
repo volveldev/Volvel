@@ -72,6 +72,8 @@ A webhook takes 120 requests a minute. A request that repeats an `idempotency-ke
 
 Also: **Title of the form**, **Text under the title (optional)**, **What the button says (optional)**, **What is shown once it was sent (optional)**, and **Who may send it**: **Anyone with the address** or **Only people signed in to the portal**.
 
+If you deploy a change of the form while someone has it open, no answer is lost without a word. When an answer has no field any more, the form is not sent: the person sees the form as it is now, with "The form changed. Check your answers and send it again." Answers that still have a field stay in it. The others are listed above the form. If the form now needs a sign-in, the page lists the answers, so that the person can copy them before they sign in.
+
 ## What each start sends
 
 A flow with two or more starts shows **What each start sends**, at the bottom of each start's panel and under **This flow** when no step is chosen. Each row is a field, and each column a start:
