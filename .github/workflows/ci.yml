@@ -241,6 +241,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      # Text without a heading goes under "Changes", at the end of the release notes.
+      - name: Each changeset starts under a heading for its reader
+        run: node scripts/changeset-headings.mjs check
       # jscpd's count of copied code (scripts/duplication.json) may only go down.
       - name: Duplicated code is not more than the baseline
         run: node scripts/duplication.mjs check
