@@ -35,7 +35,7 @@ By the end you will have a button on a page that starts a flow, shows its status
 
    const followed = useFlowRun<{ id: string }>(runId);
 
-   <p>Check-in {followed.data?.status ?? "starting"}</p>
+   <p>Check-in {followed.data?.status ?? (followed.error ? "could not be read" : "starting")}</p>
    {followed.data?.error ? <p role="alert">{followed.data.error.message}</p> : null}
    ```
 
@@ -85,7 +85,8 @@ The page shows the run's status as it changes, shows the failure's own words whe
 | --- | --- |
 | 403 when you start: "Sign in to start a flow." | The person is a guest. Make the page ask for a sign-in (`signInUrl()`), or use a form. |
 | 403 without that text | The person holds no `flow_run:write` at the flow, or `run:write` at the script. Bind a role that holds it there. |
-| The status stays on "starting". | `useFlowRun` has not had its first answer, or the ID is wrong. Look at `error` in the hook's result. |
+| The status stays on "starting". | `useFlowRun` has not had its first answer. |
+| The status is "could not be read". | The ID is wrong, or the person may not read the run. `error` in the hook's result says which. |
 | The run fails and the page shows the step's message. | Read it as the run's own error. A script that writes a table lists it in `tables`. |
 | The page never shows "live" and looks every two seconds. | The stream is refused, or the person is a guest. The status still arrives. |
 

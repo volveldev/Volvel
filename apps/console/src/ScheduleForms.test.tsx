@@ -142,6 +142,32 @@ test("a schedule that exists keeps its zone, and overlap follows its kind's own 
   );
 });
 
+test("#1052: a schedule's zone is shown whatever name it was stored by, and another change leaves it", async () => {
+  function Stored() {
+    const [value, setValue] = useState<Parameters<typeof WhenFields>[0]["value"]>({
+      cron: "0 2 * * *",
+      timezone: "Asia/Kolkata",
+    });
+    return (
+      <>
+        <WhenFields
+          root={root}
+          value={value}
+          change={(next) => setValue((now) => ({ ...now, ...next }))}
+          readOnly={false}
+          overlapDefault="skip"
+        />
+        <output>{JSON.stringify(value)}</output>
+      </>
+    );
+  }
+  show(<Stored />);
+  const zone = (await screen.findByRole("combobox", { name: "Time zone" })) as HTMLInputElement;
+  await waitFor(() => expect(zone.value).toContain("Asia/Kolkata"));
+  fireEvent.click(screen.getByLabelText(/Skip a time/));
+  expect(document.querySelector("output")?.textContent).toContain('"timezone":"Asia/Kolkata"');
+});
+
 test("Daily, Monday to Friday, at 08:00 is the cron line 0 8 * * 1-5; Custom edits the line and the plain choice follows it", async () => {
   function Daily() {
     const [value, setValue] = useState<{ cron?: string; timezone?: string }>({

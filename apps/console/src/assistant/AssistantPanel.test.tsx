@@ -201,6 +201,27 @@ describe("a reply streams in (#268)", () => {
     expect(location.search).toBe("?assistant=c1");
   });
 
+  test("#1056: words typed while a new chat is made stay in the box, and are not in the next new chat", async () => {
+    const before = globalThis.fetch;
+    let made: (() => void) | undefined;
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+      if (init?.method === "POST" && address.endsWith("/conversations"))
+        await new Promise<void>((done) => (made = done));
+      return before(address, init);
+    });
+    const box = await opened();
+    fireEvent.change(box, { target: { value: "First question" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(made).toBeTruthy());
+    fireEvent.change(composer(), { target: { value: "And one more thing" } });
+    await act(async () => made?.());
+    await waitFor(() => expect(location.search).toBe("?assistant=c1"));
+    expect(composer().value).toBe("And one more thing");
+    act(() => openAssistant(null));
+    fireEvent.click(within(panel()).getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(composer().value).toBe(""));
+  });
+
   test("a read that asks a worker says so while it waits, then says what it did (#601, POLISH-001)", async () => {
     await ask("What changed in the lab results?");
     act(() =>
