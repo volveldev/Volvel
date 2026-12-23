@@ -31,7 +31,9 @@ where same.id = flow_run.id and same.nth > 1;
 create unique index run_resource_key_idx on run (resource_id, idempotency_key);
 create unique index flow_run_resource_key_idx on flow_run (resource_id, idempotency_key);
 
-alter table run drop constraint run_workspace_id_script_path_idempotency_key_key;
-alter table flow_run drop constraint flow_run_workspace_id_flow_path_idempotency_key_key;
 create index run_path_key_idx on run (workspace_id, script_path, idempotency_key);
 create index flow_run_path_key_idx on flow_run (workspace_id, flow_path, idempotency_key);
+
+-- Last: from here to the end of the migration, runs cannot be read either.
+alter table run drop constraint run_workspace_id_script_path_idempotency_key_key;
+alter table flow_run drop constraint flow_run_workspace_id_flow_path_idempotency_key_key;

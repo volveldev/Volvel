@@ -4,8 +4,9 @@
 
 ### For operators
 
-- **This upgrade changes the tables of runs and flow runs, and takes longer when there are many.**
-  In a test, 5 million runs took about one minute. No run can start or end in that time.
+- **The first start of the new version takes longer when there are many runs.** It changes the
+  tables of runs and flow runs. In a test, 5 million runs added about one minute. Runs do not start
+  or end in that time.
 
 ### For tenant developers
 
