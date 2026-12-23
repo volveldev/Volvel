@@ -2148,6 +2148,7 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
     expect(here.decided_at).not.toBeNull();
   });
 
+  // It reads the catalog of a server that other tests share, which can be slow.
   test("every custom table has the same structure and the same rows, in the tenant's own database", async () => {
     for (const workspace of [main, dev]) {
       expect(await structure(dataB, workspace), workspace).toEqual(
@@ -2207,7 +2208,7 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
     const here =
       await sql`select 1 from pg_namespace where nspname = ${workspaceSchema(main)}`.execute(b.db);
     expect(here.rows).toEqual([]);
-  });
+  }, 120_000);
 
   test("every bundle, file and stored payload is there, byte for byte", async () => {
     let compared = 0;

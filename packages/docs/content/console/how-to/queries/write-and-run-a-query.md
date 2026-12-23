@@ -66,7 +66,7 @@ The query is in **Saved queries** in the table browser. In its **Details** tab, 
 - **The editor is read-only and a notice says writing and running SQL takes `sql:read`.** You lack `sql:read`. A deployed query with no unsaved change can still be run by name.
 - **Save query is off, or Save is not there.** It is off while the editor is empty, and says why under it. It is not there when you lack `resource:write`, or the workspace is a production workspace: queries are written in a dev workspace and promoted.
 - **"Something already exists at this path. Choose another, or open that one."** The name is taken. The dialog keeps what you typed.
-- **"Leave without saving?"** You chose **New query** under ⋯ or chose another query with text you have not saved: "Your changes to <path> are not saved." **Stay** keeps it, **Leave** drops it.
+- **"Leave without saving?"** You chose **New query** under ⋯, chose another query or left the screen with text you have not saved: "Your changes to <path> are not saved." **Stay** keeps it, **Leave** drops it.
 - **"Someone else saved this query after you opened it."** Someone saved the draft first. Nothing of theirs was overwritten. **Copy what I wrote** keeps your text, then **Load their version**.
 - **Tab does not leave the editor.** In the editor :kbd[Tab] indents, and a line under the editor says "Tab indents. Press Ctrl+M, then Tab, to move on." while it has focus. :kbd[Ctrl+M] turns that off, and on again.
 - **The result says "and there were more: the result was cut short".** More rows than **Limit**, or more than 5 MB. Raise it to 10,000, or add `where` or `limit` to the query.

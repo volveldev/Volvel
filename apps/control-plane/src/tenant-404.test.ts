@@ -673,6 +673,11 @@ const QUERIES: Record<string, (values: Record<string, string>) => Record<string,
     page: "main",
     widget: "list",
   }),
+  "GET /api/v1/tenants/{t}/workspaces/{w}/filter-formats": (values) => ({
+    of: "interface",
+    path: values.app as string,
+    page: "main",
+  }),
   "GET /api/v1/tenants/{t}/workspaces/{w}/filter-options": (values) => ({
     of: "interface",
     path: values.app as string,

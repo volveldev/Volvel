@@ -959,6 +959,8 @@ export async function completeRun(
         output_summary: summarize(output, schemas.output, 200, known),
         error: null,
         finished_at: finishedAt,
+        // Cleared by the transaction that starts what the answer asks for (`relaySource`).
+        ...(run.trigger_detail?.relay ? { relay_pending_since: finishedAt } : {}),
       })
       .where("id", "=", run.id)
       .where("status", "=", "running")
@@ -971,17 +973,64 @@ export async function completeRun(
     if (error instanceof HttpError) await dropRefused(kernel, run.id, stored.ref);
     throw error;
   });
+  await afterSucceeded(kernel, { ...run, finished_at: finishedAt }, output);
+}
+
+/** What follows a run that succeeded. Called once its transaction committed. */
+async function afterSucceeded(kernel: Kernel, run: Selectable<RunTable>, output: unknown) {
   // Passing a trigger source's answer on may fail the run, so what it came to is counted and
   // traced once that is known: never "succeeded" for a run that then failed.
   await afterRun(kernel, run, "succeeded", output, (status, message) => {
-    observe.runEnded(kernel.metrics, { ...run, finished_at: finishedAt }, status);
-    countEnded(
-      kernel,
-      { ...run, finished_at: finishedAt },
-      status === "succeeded" ? "runs.succeeded" : "runs.failed",
-    );
-    traceRun(kernel, { ...run, finished_at: finishedAt }, status, message);
+    observe.runEnded(kernel.metrics, run, status);
+    countEnded(kernel, run, status === "succeeded" ? "runs.succeeded" : "runs.failed");
+    traceRun(kernel, run, status, message);
   });
+}
+
+/** How long an answer waits before a sweep passes it on: the replica that has it comes first. */
+const ANSWER_WAIT_MS = 30_000;
+/** How long an answer is tried before its source's run fails and says so. */
+const ANSWER_TRIED_MS = 60 * 60_000;
+
+/**
+ * Passes on the answers of trigger sources that were not passed on as their runs ended, because the
+ * database failed or the replica stopped at that moment (#1040). Safe on every replica at once: an
+ * answer is taken by one of them. Returns how many it passed on, or gave up on.
+ */
+export async function passOnAnswers(kernel: Kernel, now = Date.now()): Promise<number> {
+  const waiting = await kernel.db
+    .selectFrom("run")
+    .selectAll()
+    .where("relay_pending_since", "<", new Date(now - ANSWER_WAIT_MS))
+    .orderBy("relay_pending_since")
+    .limit(50)
+    .execute();
+  let settled = 0;
+  for (const run of waiting) {
+    try {
+      await afterSucceeded(kernel, run, await readPayload(kernel, run.output, run.output_ref));
+    } catch (error) {
+      kernel.log.warn({ err: error, run: run.id }, "a trigger source's answer still waits");
+    }
+    const { relay_pending_since: since } = (await kernel.db
+      .selectFrom("run")
+      .select("relay_pending_since")
+      .where("id", "=", run.id)
+      .executeTakeFirst()) ?? { relay_pending_since: null };
+    if (since && since.getTime() < now - ANSWER_TRIED_MS) {
+      const { failSourceRun } = await import("./triggers.js");
+      const message =
+        "Volvel could not pass on what the source gave, and stopped trying after an hour. Nothing was started.";
+      if (!(await failSourceRun(kernel, run.id, message))) continue;
+      await announceEnd(kernel, run, "failed", { message }, (status, said) => {
+        observe.runEnded(kernel.metrics, run, status);
+        countEnded(kernel, run, "runs.failed");
+        traceRun(kernel, run, status, said);
+      });
+    } else if (since) continue;
+    settled += 1;
+  }
+  return settled;
 }
 
 /** Removes the output stored for a report that was refused, unless the run ended with it. */
@@ -1037,17 +1086,21 @@ async function afterRun(
   // what the run came to, not what it was a moment before.
   if (status === "succeeded" && run.trigger_detail?.relay) {
     const { relaySource } = await import("./triggers.js");
-    await relaySource(kernel, run, detail).catch((error: Error) =>
+    const took = await relaySource(kernel, run, detail).catch((error: Error) => {
       kernel.log.warn(
         { run: run.id, reason: error.message },
         "a trigger source's answer could not be passed on",
-      ),
-    );
+      );
+      return undefined;
+    });
     const now = await kernel.db
       .selectFrom("run")
-      .select(["status", "error"])
+      .select(["status", "error", "relay_pending_since"])
       .where("id", "=", run.id)
       .executeTakeFirst();
+    // Another replica passed it on and says what the run came to, or it still waits, and whoever
+    // passes it on (`passOnAnswers`) says so.
+    if (took === false || (took === undefined && now?.relay_pending_since)) return;
     if (now?.status === "failed") {
       status = "failed";
       detail = {
@@ -1055,6 +1108,17 @@ async function afterRun(
       };
     }
   }
+  await announceEnd(kernel, run, status, detail, settled);
+}
+
+/** Counts a script's run that ended, and publishes the platform's events for it. */
+async function announceEnd(
+  kernel: Kernel,
+  run: EndedRun,
+  status: "succeeded" | "failed",
+  detail: unknown,
+  settled?: (status: "succeeded" | "failed", message?: string) => void,
+) {
   settled?.(status, status === "failed" ? (detail as { message?: string }).message : undefined);
   const error = status === "failed" ? { error: (detail as { message: string }).message } : {};
   // The two events for a run that ended well or badly stay. The third says how any run ended,

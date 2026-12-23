@@ -140,6 +140,7 @@ Two fields have more to them:
 | --- | --- |
 | Empty | "This table has no rows yet." |
 | No match | "No rows match the filters." |
+| Empty page | "This page has no rows." You see it on a later page when its rows are gone, for example after you delete them. Select **Previous** to go back. |
 | A filter box cannot be read | A red notice names the column and the reason, for example "size: Enter a number.". The box is marked invalid, nothing is asked of the server, no rows are shown and **CSV** is disabled. |
 | A read took too long | The error state, and for a table managed in the console the line "An index on the columns you filter and sort by makes this faster." with the link **Add an index**, which opens the Indexes section of **Definition**. |
 | A linked row is gone | "That row is gone: it was deleted, or its ID is not one of this table's." with **Close**. |

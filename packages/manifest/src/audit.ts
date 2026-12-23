@@ -59,6 +59,7 @@ export const AUDIT_ACTIONS = [
   "dashboard.saved",
   "dashboard.shared",
   "dashboard.shared_with_groups",
+  "dashboard.taken_over",
   "dashboard.unshared",
   "data_source.bound",
   "data_source.checked",

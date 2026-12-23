@@ -2,7 +2,8 @@
  * Flows canceled, sub-flows canceled, runs reported and canceled, and flows swept, all at once and
  * over many connections: no lock is waited for in a ring, and nothing is left going (#1035).
  *
- * It lasts a few seconds. `FLOW_STORM_SECONDS=60` makes it last longer.
+ * It lasts a few seconds, and longer when a slow machine has not come to every kind of work by then.
+ * `FLOW_STORM_SECONDS=60` makes it last longer.
  */
 import { sql } from "@volvel/db";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -13,6 +14,8 @@ import { startTestApp, type TestApp } from "./testing.js";
 import { manifest, manual, place, script, until } from "./testing-flows.js";
 
 const SECONDS = Number(process.env.FLOW_STORM_SECONDS ?? 4);
+/** How much longer it goes on, at most, for the kinds of work that have not happened yet. */
+const MORE_SECONDS = 60;
 
 let t: TestApp;
 beforeAll(async () => {
@@ -95,6 +98,9 @@ test(
       swept: 0,
     };
     const ends = Date.now() + SECONDS * 1000;
+    const missing = () => Object.entries(did).flatMap(([kind, count]) => (count > 0 ? [] : [kind]));
+    const goesOn = () =>
+      Date.now() < ends || (missing().length > 0 && Date.now() < ends + MORE_SECONDS * 1000);
     const going = (sub: boolean) =>
       t.db
         .selectFrom("flow_run")
@@ -112,7 +118,7 @@ test(
       return answer.status === 200;
     };
     const loop = async (act: () => Promise<unknown>, pause: number) => {
-      while (Date.now() < ends) {
+      while (goesOn()) {
         await act().catch(note);
         await new Promise((resolve) => setTimeout(resolve, Math.random() * pause));
       }
@@ -210,7 +216,8 @@ test(
       job: 0,
     });
     expect(Number(deadlocks.rows[0]?.n)).toBe(0);
-    for (const count of Object.values(did)) expect(count).toBeGreaterThan(0);
+    // Every kind took part.
+    expect(missing()).toEqual([]);
   },
-  (SECONDS + 60) * 1000,
+  (SECONDS + MORE_SECONDS + 60) * 1000,
 );

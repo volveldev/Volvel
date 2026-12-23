@@ -4592,3 +4592,15 @@ test.each([
   expect(alert.textContent).toMatch(/The server failed|Failed to fetch|could not be reached/i);
   expect(patched()).toHaveLength(1);
 });
+
+test("a later page whose rows are gone says so, not that the table has no rows", async () => {
+  routes[`GET /api/v1${root}/rows/orders`] = (_body, url) => [
+    200,
+    url?.searchParams.has("cursor") ? { items: [] } : { items: rows, nextCursor: "NTA" },
+  ];
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  await screen.findByText("A-1");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await screen.findByText("This page has no rows.");
+  expect(screen.queryByText("This table has no rows yet.")).toBeNull();
+});
