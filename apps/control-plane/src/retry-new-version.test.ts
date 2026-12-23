@@ -235,3 +235,113 @@ test("a test from a step does not pass over a step beside it whose own start was
     tell: "succeeded",
   });
 });
+
+/** A start called `begin`, `count` after it, and a last step by the name that is given. */
+const begun = (begin: string, key: string | undefined, value: FlowNode, last = "tell") =>
+  manifest("flow", "it", {
+    nodes: {
+      [begin]: { ...manual, ...(key ? { key } : {}) } as FlowNode,
+      count: value,
+      [last]: set("1"),
+    },
+    edges: [
+      { from: begin, to: "count" },
+      { from: "count", to: last },
+    ],
+  });
+const asked = async (
+  first: ReturnType<typeof begun>,
+  then: ReturnType<typeof begun>,
+  from: string,
+) => {
+  const p = await place(t, [first]);
+  const id = await p.start("it");
+  await ended(p, id);
+  await p.deploy([then]);
+  const plan = await t.admin.get(`${p.ws}/flow-runs/${id}/retry-plan?bundle=active`);
+  const said = await t.admin.post(`${p.ws}/flow-runs/${id}/retry`, { from, bundle: "active" });
+  return { p, plan, said };
+};
+
+test.each(["failed", "start"])(
+  "a retry from %s finds a start that was renamed by its key",
+  async (from) => {
+    // A step has the name that the start had: it is a step like any other.
+    const { p, plan, said } = await asked(
+      begun("start", "by_hand", set("trigger.nothing.here")),
+      begun("begin", "by_hand", set("1"), "start"),
+      from,
+    );
+    expect(plan.body).toMatchObject({ kept: [], changed: [] });
+    expect(said.status, JSON.stringify(said.body)).toBe(201);
+    expect(said.body.triggerNode).toBe("begin");
+    expect((await ended(p, said.body.id)).status).toBe("succeeded");
+    expect((await stepsOf(said.body.id)).status).toMatchObject({
+      begin: "succeeded",
+      count: "succeeded",
+      start: "succeeded",
+    });
+  },
+);
+
+test("a kept step right after a start that was renamed is still the same step", async () => {
+  const two = (begin: string, value: FlowNode) =>
+    manifest("flow", "it", {
+      nodes: { [begin]: { ...manual, key: "by_hand" } as FlowNode, first: set("1"), count: value },
+      edges: [
+        { from: begin, to: "first" },
+        { from: "first", to: "count" },
+      ],
+    });
+  const { p, plan, said } = await asked(two("start", WRONG), two("begin", set("1")), "failed");
+  expect(plan.body).toMatchObject({ kept: ["first"], changed: [], again: ["count"] });
+  expect(said.status, JSON.stringify(said.body)).toBe(201);
+  expect((await ended(p, said.body.id)).status).toBe("succeeded");
+  expect((await stepsOf(said.body.id)).kept).toEqual(["first"]);
+});
+
+test.each([
+  { what: "was given a key", before: undefined, now: "by_hand" },
+  { what: "lost its key", before: "by_hand", now: undefined },
+])("a start that $what since is found by its name", async ({ before, now }) => {
+  const { plan, said } = await asked(
+    begun("start", before, set("trigger.nothing.here")),
+    begun("start", now, set("1")),
+    "failed",
+  );
+  expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+  expect(said.status, JSON.stringify(said.body)).toBe(201);
+});
+
+test("a start that is gone: the question and the retry say so, though another has its name", async () => {
+  const { plan, said } = await asked(
+    begun("start", "by_hand", set("trigger.nothing.here")),
+    begun("start", "other", set("1")),
+    "start",
+  );
+  const words = 'Version 2 does not have the start "start" of this run.';
+  expect([plan.status, plan.body.detail]).toEqual([409, words]);
+  expect([said.status, said.body.detail]).toEqual([409, words]);
+});
+
+test("a test from a step finds the start by its key, and says so when it is gone", async () => {
+  const p = await place(t, [begun("start", "by_hand", set("1"))]);
+  const id = await p.start("it");
+  await ended(p, id);
+  const again = async (now: ReturnType<typeof begun>) => {
+    await p.deploy([now]);
+    const testFrom = { flowRunId: id, node: "tell" };
+    return t.admin.post(`${p.ws}/test-runs`, { flow: "it", testFrom });
+  };
+  const renamed = await again(begun("begin", "by_hand", set("1")));
+  expect(renamed.status, JSON.stringify(renamed.body)).toBe(201);
+  expect((await ended(p, renamed.body.runId)).status).toBe("succeeded");
+  const { status, kept } = await stepsOf(renamed.body.runId);
+  expect([Object.keys(status), kept]).toEqual([["begin", "count", "tell"], ["count"]]);
+  // The step after the start is the same: only the start is gone.
+  const gone = await again(begun("begin", "other", set("1")));
+  expect([gone.status, gone.body.detail]).toEqual([
+    409,
+    'The flow does not have the start "start" of that run any more. Test the whole flow.',
+  ]);
+});

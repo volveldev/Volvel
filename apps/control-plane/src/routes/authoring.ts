@@ -1504,13 +1504,20 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         .select(["node_id", "item_key", "status", "handled", "output_name"])
         .where("flow_run_id", "=", earlier.id)
         .execute();
-      const { kept, changed } = retryPlan({
+      const { start, kept, changed } = retryPlan({
         ranOn,
         runsOn: now,
         steps,
         triggerNode: earlier.trigger_node,
         testFrom: testFrom.node,
       });
+      if (start === undefined) {
+        throw new HttpError(
+          409,
+          "conflict",
+          `The flow does not have the start "${earlier.trigger_node}" of that run any more. Test the whole flow.`,
+        );
+      }
       if (changed.length > 0) {
         throw new HttpError(
           409,
@@ -1521,7 +1528,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       return {
         flowRunId: earlier.id,
         kept,
-        triggerNode: earlier.trigger_node,
+        triggerNode: start,
         input: await valueToStartFrom(
           kernel,
           earlier.input,

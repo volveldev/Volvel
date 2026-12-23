@@ -128,3 +128,17 @@ test(
   },
   PROPERTY_TIMEOUT,
 );
+
+test("on the version that ran, the start is the step it was, whatever that version says of it", () => {
+  const nodes = {
+    first: { ...start, key: "second" } as FlowNode,
+    second: start,
+    a: step(0),
+  };
+  const body: FlowBody = { nodes, edges: [{ from: "second", to: "a" }] };
+  // Two starts by one key, and a start that is no trigger or not there: neither can be deployed.
+  for (const triggerNode of ["first", "second", "a", "gone"]) {
+    const plan = retryPlan({ ranOn: body, runsOn: structuredClone(body), steps: [], triggerNode });
+    expect(plan.start).toBe(triggerNode);
+  }
+});
