@@ -12,7 +12,7 @@ export const SANDBOX_ORIGIN = "null";
 export const SANDBOX_CORS_HEADERS: Readonly<Record<string, string>> = {
   "access-control-allow-origin": "*",
   "access-control-expose-headers":
-    "retry-after, x-request-id, x-trace-id, location, link, deprecation, sunset",
+    "retry-after, x-request-id, x-trace-id, location, link, deprecation, sunset, volvel-rounded, volvel-kept",
 };
 
 /** The headers the app client sends, always allowed. */

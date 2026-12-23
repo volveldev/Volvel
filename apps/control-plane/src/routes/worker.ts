@@ -15,6 +15,7 @@ import {
   storeFile,
   updateRowKeepingFiles,
 } from "../kernel/data/files.js";
+import type { WrittenNumbers } from "../kernel/data/keep-numbers.js";
 import {
   aggregateQueryFrom,
   aggregateRows,
@@ -316,6 +317,47 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           fields: JSON.stringify({ logsLost: lost }),
         })
         .execute();
+    }
+
+    /**
+     * Says in the run's log what became of long numbers in the JSON it wrote. Once for each column
+     * and each attempt: a script that changes a thousand rows does not need a thousand lines. The
+     * rows are written by then, so a line that cannot be saved fails nothing.
+     */
+    async function recordNumbers(
+      run: Parameters<typeof servedValues>[2] & { id: string; attempt: number },
+      table: string,
+      written: ReadonlyMap<string, WrittenNumbers>,
+    ) {
+      if (written.size === 0) return;
+      // A path has keys that the script wrote, so the line is masked as the script's own lines are.
+      const known = await servedValues(kernel, db, run);
+      for (const [column, numbers] of written) {
+        for (const what of ["kept", "rounded"] as const) {
+          const [first] = numbers[what];
+          if (!first) continue;
+          const at = `\`${column}\` of \`${table}\`${first.path ? `, at \`${first.path}\`` : ""}`;
+          const words =
+            what === "kept"
+              ? `The run wrote a rounded number in ${at}. Volvel kept the long number that the row had there.`
+              : `A long number in ${at} can be rounded. A script holds only about 15 digits of a number. To keep each digit, write the number as text.`;
+          const message = storedText(words, known, MAX_LOG_MESSAGE);
+          const paths = numbers[what].slice(0, 10).map(({ path }) => path);
+          const fields = JSON.stringify(
+            cappedFields(storedFields({ longNumbers: what, table, column, paths }, known)),
+          );
+          await sql`
+            insert into run_log (run_id, attempt, logged_at, level, message, fields)
+            select ${run.id}, ${run.attempt}, now(), ${what === "kept" ? "info" : "warn"}, ${message}, ${fields}::jsonb
+            where not exists (
+              select 1 from run_log
+              where run_id = ${run.id} and attempt = ${run.attempt}
+                and fields ->> 'longNumbers' = ${what}
+                and fields ->> 'table' = ${table} and fields ->> 'column' = ${column}
+            )
+          `.execute(db);
+        }
+      }
     }
 
     /** The script manifest a run is pinned to, from the bundle it started on. */
@@ -1339,6 +1381,14 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         };
         // Acting for a person, a file a row is given must be one that person may have.
         let actingFor: FileCaller | undefined;
+        /** What became of the long numbers in the JSON that is written, by column. */
+        const written = new Map<string, WrittenNumbers>();
+        const onNumbers = (column: string, { kept, rounded }: WrittenNumbers) => {
+          const all = written.get(column) ?? { kept: [], rounded: [] };
+          if (all.kept.length === 0) all.kept = kept;
+          if (all.rounded.length === 0) all.rounded = rounded;
+          written.set(column, all);
+        };
         const perform = async (
           data: Parameters<typeof findRows>[0],
           target: RowTarget,
@@ -1368,8 +1418,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                     rows,
                     scope,
                     actingFor,
+                    onNumbers,
                   )
-                : insertRows(data, target, rows, scope);
+                : insertRows(data, target, rows, scope, onNumbers);
             }
             case "update":
               // A workspace table's file column names files Volvel stores: a replaced one is
@@ -1384,8 +1435,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                     String(args.id),
                     args.patch,
                     actingFor,
+                    onNumbers,
                   )
-                : updateRow(data, target, String(args.id), args.patch);
+                : updateRow(data, target, String(args.id), args.patch, onNumbers);
             case "delete":
               if (own) {
                 await deleteRowKeepingFiles(
@@ -1457,9 +1509,14 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             const source = await openSource(kernel, db, run.tenant_id, run.workspace_id, now);
             connector = source.connector;
             const target = await sourceTable(source.db, source.schema, now, body.table);
-            return {
-              result: await perform(source.db, target, { principalId: null, all: true }, false),
-            };
+            const result = await perform(
+              source.db,
+              target,
+              { principalId: null, all: true },
+              false,
+            );
+            await recordNumbers(run, `${now}/${body.table}`, written).catch(() => {});
+            return { result };
           } catch (error) {
             // The engine's refusals, read by its own dialect.
             throw sourceFailure(path, translate(error, undefined, dialectOf({ connector })));
@@ -1503,6 +1560,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           scope,
           (data) => perform(data, target, scope, true),
         );
+        await recordNumbers(run, tablePath, written).catch(() => {});
         // What a model's code read is its run's "rows read", per input (decision 0017 §3).
         if (run.model_run_id) await countRead(run.model_run_id, body.table, body.op, result);
         else if (!isModelWork(run))
