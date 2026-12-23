@@ -9,6 +9,7 @@ import { RowStrip } from "../kit/rowActions.tsx";
 import { StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { removeItem } from "../ListScreen.tsx";
+import { MAX_PASSWORD } from "../passwords.ts";
 import { AuditTable } from "./Audit.tsx";
 
 const OPERATOR_ROLE = "00000000-0000-7000-8000-000000000001";
@@ -166,7 +167,8 @@ export function InstanceMembers() {
             name: "password",
             label: "Initial password",
             type: "password",
-            hint: "At least 12 characters. They can change it on their Account screen after signing in.",
+            maxLength: MAX_PASSWORD,
+            hint: "12 to 128 characters. They can change it on their Account screen after signing in.",
           },
         ],
         submit: (values) => api.post("/members", values),

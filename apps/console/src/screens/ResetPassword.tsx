@@ -5,8 +5,7 @@ import { failureText } from "../ask.tsx";
 import { BrandMark, useBrand } from "../kit/brand.tsx";
 import { Loading } from "../kit/LoadState.tsx";
 import { Time } from "../kit/Time.tsx";
-
-const MIN_PASSWORD = 12;
+import { PASSWORD_HINT, passwordProblem } from "../passwords.ts";
 
 /** Why the page has no form: the link is of no more use, or it could not be looked at this time. */
 interface Refused {
@@ -62,9 +61,9 @@ export function ResetPassword({ token }: { token: string }) {
   }, [token]);
   useEffect(load, [load]);
 
-  const short = next !== "" && next.length < MIN_PASSWORD;
+  const wrongLength = passwordProblem(next);
   const mismatch = again !== "" && next !== again;
-  const ready = next.length >= MIN_PASSWORD && next === again;
+  const ready = next !== "" && !wrongLength && next === again;
 
   return (
     <main className="flex min-h-full flex-col items-center justify-center bg-structure px-4 py-10">
@@ -143,8 +142,8 @@ export function ResetPassword({ token }: { token: string }) {
                   value={next}
                   required
                   autoComplete="new-password"
-                  hint={`At least ${MIN_PASSWORD} characters.`}
-                  error={short ? `Use at least ${MIN_PASSWORD} characters.` : undefined}
+                  hint={PASSWORD_HINT}
+                  error={wrongLength}
                   onChange={setNext}
                 />
                 <TextField

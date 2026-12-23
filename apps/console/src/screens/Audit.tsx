@@ -96,9 +96,65 @@ const SINCE: { value: string; label: string; hours: number | null }[] = [
   { value: "custom", label: "Between dates", hours: null },
 ];
 
-/** A day typed in a date field, as the start or the end of that day where the reader is. */
-const startOfDay = (day: string) => new Date(`${day}T00:00:00`);
-const endOfDay = (day: string) => new Date(`${day}T23:59:59.999`);
+/**
+ * A day typed in a date field, as the start or the end of that day where the reader is. Nothing for
+ * a day that cannot be read, such as one with a year of five digits: a date box takes it (#1048).
+ */
+const dayAt = (day: string | undefined, time: string): string | undefined => {
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
+  const at = new Date(`${day}T${time}`);
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
+};
+/** The last day a date box offers, which keeps the year at four digits as it is typed. */
+const LAST_DAY = "9999-12-31";
+
+const select = "h-8 rounded-control border border-line bg-surface px-2 text-ink";
+
+/**
+ * One filter of what the log holds, each choice with how many there are. What is chosen stays among
+ * them (#1047): a list narrowed by another filter can lose it, and a select with no option for its
+ * value shows its first, "Anyone". What the log counted none of says 0, unless the log named only
+ * its first hundred.
+ */
+function Narrow({
+  label,
+  all,
+  offered,
+  chosen,
+  chosenLabel,
+  onChoose,
+  width = "max-w-40",
+}: {
+  label: string;
+  /** What it says when nothing is chosen. */
+  all: string;
+  offered: { value: string; label: string; count: number }[] | undefined;
+  chosen: string | undefined;
+  chosenLabel: string;
+  onChoose: (value: string | undefined) => void;
+  width?: string;
+}) {
+  const lost = chosen && !offered?.some((one) => one.value === chosen);
+  const none = offered !== undefined && offered.length < 100;
+  return (
+    <label className="flex flex-col text-meta text-ink-muted">
+      <span className="sr-only">{label}</span>
+      <select
+        value={chosen ?? ""}
+        onChange={(event) => onChoose(event.currentTarget.value || undefined)}
+        className={`${select} ${width}`}
+      >
+        <option value="">{all}</option>
+        {offered?.map((one) => (
+          <option key={one.value} value={one.value}>
+            {one.label} ({one.count})
+          </option>
+        ))}
+        {lost ? <option value={chosen}>{none ? `${chosenLabel} (0)` : chosenLabel}</option> : null}
+      </select>
+    </label>
+  );
+}
 
 /** What the log holds in the range shown, to narrow it by. */
 interface Facets {
@@ -205,9 +261,11 @@ export function AuditTable({
     from.setMinutes(0, 0, 0);
     filters.set("from", from.toISOString());
   }
+  const fromAt = dayAt(url.from, "00:00:00");
+  const toAt = dayAt(url.to, "23:59:59.999");
   if (url.since === "custom") {
-    if (url.from) filters.set("from", startOfDay(url.from).toISOString());
-    if (url.to) filters.set("to", endOfDay(url.to).toISOString());
+    if (fromAt) filters.set("from", fromAt);
+    if (toAt) filters.set("to", toAt);
   }
   if (url.workspace && tenantLog) filters.set("workspaceId", url.workspace);
   if (url.about) filters.set("target", url.about);
@@ -217,6 +275,16 @@ export function AuditTable({
   if (url.q) filters.set("q", url.q);
   const asked = filters.toString();
   const facets = useLoad<Facets>(`${path}-facets?${asked}`);
+  const named = facets.data?.actors.find((one) => one.id === url.actor);
+  // Someone chosen who has nothing under the other filters is named by the log without them.
+  const alone = useLoad<Facets>(
+    url.actor && facets.data && !named
+      ? `${path}-facets?${new URLSearchParams({ actorId: url.actor })}`
+      : null,
+  );
+  const actorName = (one: Facets["actors"][number]) =>
+    one.label ?? `${one.type} ${one.id?.slice(-8)}`;
+  const actor = named ?? alone.data?.actors.find((one) => one.id === url.actor);
   const workspaces = useLoad<{ items: { id: string; name?: string }[] }>(
     tenantLog ? `/tenants/${tenantId}/workspaces` : null,
   );
@@ -270,7 +338,10 @@ export function AuditTable({
     setClosed(false);
   };
   const custom = url.since === "custom";
-  const backwards = custom && url.from && url.to && url.to < url.from;
+  const backwards = custom && fromAt && toAt && toAt < fromAt;
+  const unread = custom
+    ? [url.from && !fromAt ? "From" : "", url.to && !toAt ? "To" : ""].filter(Boolean)
+    : [];
   const filtered = Boolean(
     url.area ||
       url.actor ||
@@ -288,7 +359,6 @@ export function AuditTable({
   // row holds the same few whatever the labels are. All are in the address (GOV-P8).
   const moreSet = [url.actor, url.action, url.kind].filter(Boolean).length;
   const moreShown = moreOpen ?? moreSet > 0;
-  const select = "h-8 rounded-control border border-line bg-surface px-2 text-ink";
 
   const columns: CollectionColumn<Entry>[] = [
     {
@@ -441,7 +511,8 @@ export function AuditTable({
                   <input
                     type="date"
                     value={url.from ?? ""}
-                    max={url.to}
+                    max={toAt ? url.to : LAST_DAY}
+                    {...(url.from && !fromAt ? { "aria-invalid": true } : {})}
                     onChange={(event) => setUrl({ from: event.currentTarget.value || undefined })}
                     className={select}
                   />
@@ -451,7 +522,9 @@ export function AuditTable({
                   <input
                     type="date"
                     value={url.to ?? ""}
-                    min={url.from}
+                    min={fromAt ? url.from : undefined}
+                    max={LAST_DAY}
+                    {...(url.to && !toAt ? { "aria-invalid": true } : {})}
                     onChange={(event) => setUrl({ to: event.currentTarget.value || undefined })}
                     className={select}
                   />
@@ -476,6 +549,11 @@ export function AuditTable({
                         {one.name}
                       </option>
                     ))}
+                  {url.workspace &&
+                  !workspaces.data?.items.some((one) => one.id === url.workspace && one.name) ? (
+                    // Still filtered by it: deleted, not readable, or not read yet.
+                    <option value={url.workspace}>Workspace {url.workspace.slice(-8)}</option>
+                  ) : null}
                 </select>
               </label>
             ) : null}
@@ -490,54 +568,48 @@ export function AuditTable({
           </div>
           {moreShown ? (
             <div id="audit-more-filters" className="flex flex-wrap items-end gap-2">
-              <label className="flex flex-col text-meta text-ink-muted">
-                <span className="sr-only">Who</span>
-                <select
-                  value={url.actor ?? ""}
-                  onChange={(event) => setUrl({ actor: event.currentTarget.value || undefined })}
-                  className={`${select} max-w-40`}
-                >
-                  <option value="">Anyone</option>
-                  {(facets.data?.actors ?? [])
-                    .filter((one) => one.id)
-                    .map((one) => (
-                      <option key={one.id} value={one.id ?? ""}>
-                        {one.label ?? `${one.type} ${one.id?.slice(-8)}`} ({one.count})
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label className="flex flex-col text-meta text-ink-muted">
-                <span className="sr-only">Action</span>
-                <select
-                  value={url.action ?? ""}
-                  onChange={(event) => setUrl({ action: event.currentTarget.value || undefined })}
-                  className={`${select} max-w-40`}
-                >
-                  <option value="">Any action</option>
-                  {(facets.data?.actions ?? []).map((one) => (
-                    <option key={one.value} value={one.value}>
-                      {actionWords(one.value)} ({one.count})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex flex-col text-meta text-ink-muted">
-                <span className="sr-only">Done to</span>
-                <select
-                  value={url.kind ?? ""}
-                  onChange={(event) => setUrl({ kind: event.currentTarget.value || undefined })}
-                  className={`${select} max-w-48`}
-                >
-                  <option value="">Anything</option>
-                  {(facets.data?.targetTypes ?? []).map((one) => (
-                    <option key={one.value} value={one.value}>
-                      {targetTypeWords(one.value)} ({one.count})
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <Narrow
+                label="Who"
+                all="Anyone"
+                offered={facets.data?.actors
+                  .filter((one) => one.id)
+                  .map((one) => ({ value: one.id ?? "", label: actorName(one), count: one.count }))}
+                chosen={url.actor}
+                chosenLabel={actor ? actorName(actor) : `ID ${url.actor?.slice(-8)}`}
+                onChoose={(next) => setUrl({ actor: next })}
+              />
+              <Narrow
+                label="Action"
+                all="Any action"
+                offered={facets.data?.actions.map((one) => ({
+                  ...one,
+                  label: actionWords(one.value),
+                }))}
+                chosen={url.action}
+                chosenLabel={actionWords(url.action ?? "")}
+                onChoose={(next) => setUrl({ action: next })}
+              />
+              <Narrow
+                label="Done to"
+                all="Anything"
+                offered={facets.data?.targetTypes.map((one) => ({
+                  ...one,
+                  label: targetTypeWords(one.value),
+                }))}
+                chosen={url.kind}
+                chosenLabel={targetTypeWords(url.kind ?? "")}
+                onChoose={(next) => setUrl({ kind: next })}
+                width="max-w-48"
+              />
             </div>
+          ) : null}
+          {unread.length > 0 ? (
+            <p role="alert" className="m-0 text-meta text-danger">
+              {unread.length === 2
+                ? "The From date and the To date are not real dates, so the list does not use them."
+                : `The ${unread[0]} date is not a real date, so the list does not use it.`}{" "}
+              Use a year of four digits.
+            </p>
           ) : null}
           {backwards ? (
             <p className="m-0 text-meta text-danger">The end date is before the start date.</p>

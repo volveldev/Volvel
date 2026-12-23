@@ -39,6 +39,7 @@ const catalog: Catalog = {
           ],
         },
         { name: "issued_at", type: "timestamp", references: null },
+        { name: "fee", type: "integer", references: null, description: "The fee, in cents." },
       ],
     },
     {
@@ -499,6 +500,37 @@ test("every filter says in one line what it does", () => {
   expect(screen.getByText("Date range · Last 30 days")).toBeTruthy();
   expect(filterLine([], { name: "x", type: "choice" } as Parameters<typeof filterLine>[1])).toBe(
     "Choice · Any",
+  );
+});
+
+test("a number filter over money starts as an amount, and the page keeps the cents", () => {
+  const start = {
+    ...holder(),
+    config: { filters: [{ name: "fee", type: "number", default: 10000 }] },
+  };
+  const seen = mount(filter, start, FilterDisplaySection, {
+    others: [
+      table("t1", {
+        data: {
+          rows: {
+            source: { visual: { table: "invoices" } },
+            filters: [{ filter: "fee", column: "fee" }],
+          },
+        },
+      }),
+    ],
+  });
+  expect(screen.getByText("Number · $100.00")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^Fee/ }));
+  const box = screen.getByLabelText(/^Starts as/) as HTMLInputElement;
+  expect(box.value).toBe("100.00");
+  fireEvent.change(box, { target: { value: "19.99" } });
+  expect(mine(seen, start.id).config.filters).toEqual([
+    { name: "fee", type: "number", default: 1999 },
+  ]);
+  fireEvent.change(box, { target: { value: "" } });
+  expect((mine(seen, start.id).config.filters as { default?: number }[])[0]?.default).toBe(
+    undefined,
   );
 });
 

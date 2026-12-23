@@ -460,3 +460,71 @@ test("w-people 7: with approval on, giving a role straight to a member says it a
   await waitFor(() => expect(screen.getAllByText("Give access").length).toBeGreaterThan(0));
   expect(screen.queryByText(/applies at once and does not wait/)).toBeNull();
 });
+
+test("#1055: roles given that could not be read are said to be unread, not none", async () => {
+  history.replaceState(null, "", "/t/t1/members?member=m1");
+  let refuse = true;
+  routes.push((method, url) => {
+    if (method !== "GET") return undefined;
+    if (url.includes("/members?")) return [200, { items: [member({})], nextCursor: null }];
+    if (url.includes("/bindings"))
+      return refuse ? [500, { status: 500, detail: "The database did not answer." }] : undefined;
+    return undefined;
+  });
+  show(<MemberList base={base} />);
+  await screen.findByRole("heading", { name: "Ada" });
+  const again = await screen.findByRole("button", { name: "Try again" });
+  expect(document.body.textContent).not.toMatch(
+    /Nothing is given directly|No roles? given|Nothing given/i,
+  );
+  expect(document.body.textContent).toContain("The database did not answer.");
+  refuse = false;
+  fireEvent.click(again);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+});
+
+test("#1055: a role whose holders could not be read is not said to be held by nobody", async () => {
+  history.replaceState(null, "", "/t/t1/roles?role=own");
+  routes.push((method, url) => {
+    if (method !== "GET") return undefined;
+    if (url.endsWith("/roles"))
+      return [
+        200,
+        {
+          items: [
+            {
+              id: "own",
+              name: "keeper",
+              description: "",
+              permissions: ["secret:read"],
+              builtin: false,
+              workspaceId: null,
+              managedByResource: false,
+            },
+          ],
+        },
+      ];
+    if (url.endsWith("/bindings"))
+      return [500, { status: 500, detail: "The database did not answer." }];
+    return undefined;
+  });
+  show(<Roles base={base} />);
+  await screen.findByRole("button", { name: "Try again" });
+  screen.getByText("Held by");
+  expect(document.body.textContent).not.toContain("Nobody holds it");
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  expect((await screen.findByRole("dialog")).textContent).toContain(
+    "is not known, because it could not be read.",
+  );
+  // While it is still read, it is not said to have failed.
+  cleanup();
+  const answered = globalThis.fetch;
+  vi.stubGlobal("fetch", (address: string, init?: RequestInit) =>
+    address.endsWith("/bindings") ? new Promise(() => {}) : answered(address, init),
+  );
+  show(<Roles base={base} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  const asked = (await screen.findByRole("dialog")).textContent;
+  expect(asked).toContain("is not known yet: it is still loading.");
+  expect(asked).not.toContain("could not be read");
+});

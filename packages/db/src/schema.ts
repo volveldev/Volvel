@@ -686,6 +686,8 @@ export interface RunTable {
   last_heartbeat_at: Date | null;
   /** The most its script's process was seen to hold, in MB. Null when it was never looked at. */
   peak_memory_mb: Generated<number | null>;
+  /** Since when a trigger source's answer waits to be passed on. Null for any other run. */
+  relay_pending_since: Generated<Date | null>;
   tags: Generated<string[]>;
   /** The first line of the error, kept by the database. */
   error_summary: Generated<string | null>;
