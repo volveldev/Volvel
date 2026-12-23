@@ -1,5 +1,5 @@
 import { Button, Skeleton } from "@volvel/ui";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { type ApiError, askForAccess, type Loaded } from "../api.ts";
 
 /** Waits this long before showing that something loads: most answers come sooner. */
@@ -47,6 +47,30 @@ function RequestId({ id }: { id: string }) {
       </button>
     </span>
   );
+}
+
+/**
+ * The first read of what an editor opens, when it failed. `failed` keeps the error, and
+ * `instead` shows it with Try again. `say` gives the words to an editor that is on the screen already.
+ */
+export function useFirstRead(again: () => void, say: (message: string | undefined) => void) {
+  const [error, setError] = useState<unknown>();
+  const failed = useCallback(
+    (caught: unknown) => {
+      setError(caught);
+      say(messageOf(caught));
+    },
+    [say],
+  );
+  const retry = () => {
+    setError(undefined);
+    say(undefined);
+    again();
+  };
+  /** What is shown in place of the editor until it has something to show. */
+  const instead = (what: string) =>
+    error ? <ErrorState error={error} what={what} onRetry={retry} /> : <Loading />;
+  return { failed, instead };
 }
 
 /**

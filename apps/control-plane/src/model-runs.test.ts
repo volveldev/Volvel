@@ -218,6 +218,40 @@ describe("a replace", () => {
   });
 });
 
+describe("the rows read (#1201)", () => {
+  test("are never more than the table holds, however often the SELECT goes over it", async () => {
+    await deploy([
+      // Goes over the customers once for each order.
+      manifest("model", "read/again", {
+        sql: "select o.region, (select count(*) from customers c where c.name <> coalesce(o.region, '')) as others from orders o",
+      }),
+      // Reads the orders twice.
+      manifest("model", "read/twice", {
+        sql: "select a.amount, count(*) as lower from orders a join orders b on b.amount < a.amount group by a.amount",
+      }),
+      manifest("table", "many", { columns: { n: { type: "integer" } } }),
+      manifest("model", "read/many", {
+        sql: "select a.n % 10 as digit, count(*) as pairs from many a join many b on b.n = a.n where b.n <> 7 group by 1",
+      }),
+      manifest("model", "read/part", { sql: "select region from orders where amount > 5" }),
+    ]);
+    const again = await run("read/again");
+    expect(again.status, JSON.stringify(again.error)).toBe("succeeded");
+    expect(again.rows_read).toEqual({ orders: 4, customers: 2 });
+    expect((await run("read/twice")).rows_read).toEqual({ orders: 4 });
+    // Many rows: the plan says how many the table holds, those that a filter left out as well.
+    const wide = sql.table(`${workspaceSchema(dev)}.${(await tableOf("many")).physical_name}`);
+    await sql`insert into ${wide} (id, n) select gen_random_uuid(), g from generate_series(1, 60000) g`.execute(
+      t.db,
+    );
+    const many = await run("read/many");
+    expect(many.status, JSON.stringify(many.error)).toBe("succeeded");
+    expect(many.rows_read).toEqual({ many: 60000 });
+    // A part of the table is still said as a part.
+    expect((await run("read/part")).rows_read).toEqual({ orders: 2 });
+  });
+});
+
 describe("an append", () => {
   test("adds the SELECT's rows to the ones there are", async () => {
     await deploy([

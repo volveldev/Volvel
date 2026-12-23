@@ -32,6 +32,8 @@ let wide = false;
 let graph: unknown = DEPLOYED;
 let status: unknown = { runsAtOnce: 4, pausedFolders: [], models: [] };
 let statusFails = false;
+/** How a read of one draft is answered: 502 when it fails, 404 when the draft is gone. */
+let draftAnswer = 404;
 let posted: { path: string; method: string; body: unknown }[] = [];
 let plan: unknown;
 
@@ -99,6 +101,7 @@ beforeEach(() => {
     if (path === `${api}/models/status`)
       return statusFails ? json({ error: { message: "no" } }, 500) : json(status);
     if (path === `${api}/models/graph`) return json(graph);
+    if (path?.startsWith(`${api}/drafts/`)) return json({ title: "no" }, draftAnswer);
     if (path === `${api}/move-effects/sales`) {
       const to = new URLSearchParams(address.split("?")[1]).get("to") ?? "";
       const moves = ["sales/daily", "sales/weekly", "sales/folder"].map((one) => ({
@@ -498,4 +501,19 @@ test("a sub-pipeline whose parent is paused says so, with a link to the parent, 
   const toggle = screen.getByRole("switch", { name: /Pause this pipeline/ }) as HTMLInputElement;
   expect(toggle.getAttribute("aria-checked") ?? String(toggle.checked)).toBe("true");
   expect(toggle.disabled || toggle.getAttribute("aria-disabled") === "true").toBe(true);
+});
+
+test("a draft that cannot be read is said, not drawn as it is deployed, and Try again reads it (#1222)", async () => {
+  graph = {
+    ...DEPLOYED,
+    models: DEPLOYED.models.map((one, at) => (at === 0 ? { ...one, draft: true } : one)),
+  };
+  draftAnswer = 502;
+  show(<PipelinePage root={root} link={link} path="sales" editable />);
+  await screen.findByText(/Could not load the pipeline/);
+  expect(screen.queryByText("sales/weekly")).toBeNull();
+  draftAnswer = 404;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect((await screen.findAllByText(/weekly/)).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/Could not load the pipeline/)).toBeNull();
 });

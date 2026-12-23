@@ -64,7 +64,7 @@ import {
 import { access, findWorkspace, guestLimit } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { resolveResource } from "../kernel/resolve.js";
-import { valueToStartFrom } from "../kernel/stored-values.js";
+import { missingFrom, valueToStartFrom } from "../kernel/stored-values.js";
 import { listOf, PageQuery, pageOf } from "../pagination.js";
 import { PREVIEW_LIMIT } from "./preview-limit.js";
 import {
@@ -921,8 +921,12 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             .onRef("service_account.id", "=", "step_run.decided_by")
             .on("step_run.decided_by_type", "=", "service_account"),
         )
+        .leftJoin("run", "run.id", "step_run.run_id")
+        .leftJoin("flow_run as child", "child.id", "step_run.child_flow_run_id")
         .selectAll("step_run")
         .select([
+          "run.output_ref as run_output_ref",
+          "child.output_ref as child_output_ref",
           "member.email as decided_by_email",
           "member.name as decided_by_name",
           "service_account.name as decided_by_service",
@@ -936,6 +940,14 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       return {
         row,
         body,
+        // The files that a retry copies, and the step that each is of.
+        files: steps
+          .filter((step) => step.node_id !== row.trigger_node && kept.has(step.node_id))
+          .flatMap((step) =>
+            [step.input_ref, step.output_ref, step.run_output_ref, step.child_output_ref].map(
+              (ref) => ({ node: step.node_id, ref }),
+            ),
+          ),
         plan: {
           kept: nodes.filter((node) => kept.has(node)),
           again: nodes.filter((node) => !kept.has(node)),
@@ -1041,6 +1053,11 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         description:
           "Kept steps that are different, or gone, in that version. A retry from the failed step " +
           "is refused while any is.",
+      }),
+      missing: Type.Array(Type.String(), {
+        description:
+          "Kept steps with a large value whose file is not in the file storage any more. A retry " +
+          "from the failed step is refused while any is.",
       }),
       kept: Type.Array(Type.String(), { description: "Nodes whose steps are kept as they were." }),
       again: Type.Array(Type.String(), {
@@ -1171,13 +1188,21 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, query }) => {
         await authorizeRun(ctx, params, "flow_run:read");
-        const { row, body, plan } = await retryPlanOf(params.w, params.id);
+        const { row, body, plan, files } = await retryPlanOf(params.w, params.id);
         const target = await retryTarget(params.w, row, query.bundle);
+        const gone = await missingFrom(
+          kernel,
+          files.map((file) => file.ref),
+        );
+        const without = new Set(
+          files.filter(({ ref }) => ref !== null && gone.has(ref)).map((file) => file.node),
+        );
         return {
           ...plan,
           flow: target.path,
           bundleVersion: target.version,
           changed: changedKept(plan.kept, body, target.body),
+          missing: plan.kept.filter((node) => without.has(node)),
         };
       },
     );

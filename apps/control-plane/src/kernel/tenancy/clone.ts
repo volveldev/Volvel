@@ -1,6 +1,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { newId, sql } from "@volvel/db";
+import type { Bundle } from "@volvel/manifest";
 import { type Actor, type Audit, mutate, type Trx } from "../audit.js";
+import { accessAsItStands } from "../authoring.js";
 import {
   checkRulePaths,
   loadCatalog,
@@ -352,38 +354,22 @@ const cloneRefusal: SaysRefusal = ({ kind, path }, lacking, why) =>
  * is copied: the copying asks the same again, but by then an empty workspace is left behind
  * (#928). Called inside the transaction that made `target`, so a refusal takes that back too.
  *
- * It reads what the copying makes: first the deployed bundle's, which can hold one that the console
- * changed or deleted since, then the console's own as they are now.
+ * It reads the roles and bindings as they are now, which is what the copy gets.
  */
 export async function requireToCloneAccess(
-  kernel: Kernel,
   trx: Trx,
   by: Actor["principal"],
   source: { id: string },
   target: { id: string; tenantId: string },
 ): Promise<void> {
-  const deployed = await trx
-    .selectFrom("workspace")
-    .innerJoin("bundle", "bundle.id", "workspace.active_bundle_id")
-    .select(["bundle.id", "bundle.storage_key"])
-    .where("workspace.id", "=", source.id)
-    .executeTakeFirst();
-  const carried = deployed ? (await loadUpgradedBundle(kernel, deployed)).manifests : [];
-  const made = await trx
+  const access = await trx
     .selectFrom("resource")
     .select(["path", "kind", "body"])
     .where("workspace_id", "=", source.id)
-    .where("ownership", "=", "ui")
     .where("kind", "in", ["role", "binding"])
     .orderBy("path")
     .execute();
-  await requireToChangeAccessByDeploy(
-    trx,
-    by,
-    target,
-    accessAdded([...carried, ...made]),
-    cloneRefusal,
-  );
+  await requireToChangeAccessByDeploy(trx, by, target, accessAdded(access), cloneRefusal);
 }
 
 /** The roles and bindings among some resources, as a new workspace gets them. */
@@ -391,6 +377,29 @@ const accessAdded = (resources: readonly { kind: string; path: string; body: unk
   resources.flatMap(({ kind, path, body }) =>
     isAccessKind(kind) ? [{ kind, path, body, change: "added" as const }] : [],
   );
+
+/**
+ * What a clone deploys: the version its source runs, with the roles and bindings the source has
+ * now. Undefined when the version says the same, and is copied as it is.
+ */
+async function withAccessNow(
+  kernel: Kernel,
+  trx: Trx,
+  source: { id: string },
+  ran: { id: string; storage_key: string },
+): Promise<Omit<Bundle, "digest"> | undefined> {
+  const { digest: _digest, ...content } = await loadUpgradedBundle(kernel, ran);
+  const now = await accessAsItStands(trx, source.id, content);
+  if (now === content) return undefined;
+  // A binding to a resource that no version carries, such as a table made by `PUT resources`,
+  // is copied with that resource, after the deploy.
+  const paths = new Set(now.manifests.map((manifest) => manifest.path));
+  const manifests = now.manifests.filter(({ kind, ownership, body }) => {
+    const to = kind === "binding" && ownership === "ui" ? body.resource : undefined;
+    return typeof to !== "string" || paths.has(to);
+  });
+  return { ...now, manifests };
+}
 
 /** Does the copying, in the caller's transaction. */
 async function copyWorkspace(
@@ -419,19 +428,16 @@ async function copyWorkspace(
 
   const from = await trx
     .selectFrom("workspace")
-    .select("active_bundle_id")
-    .where("id", "=", source.id)
-    .executeTakeFirstOrThrow();
-  if (from.active_bundle_id) {
-    const bundle = await adoptBundle(
-      kernel,
-      trx,
-      audit,
-      from.active_bundle_id,
-      target,
-      actor.principal,
-      { storing: (key) => objects.plan([key]) },
-    );
+    .innerJoin("bundle", "bundle.id", "workspace.active_bundle_id")
+    .select(["bundle.id", "bundle.storage_key"])
+    .where("workspace.id", "=", source.id)
+    .executeTakeFirst();
+  if (from) {
+    const made = await withAccessNow(kernel, trx, source, from);
+    const bundle = await adoptBundle(kernel, trx, audit, from.id, target, actor.principal, {
+      storing: (key) => objects.plan([key]),
+      ...(made ? { made } : {}),
+    });
     const deployed = await deployBundle(kernel, trx, audit, target, actor.principal, bundle.id, {
       promotedFrom: source.id,
       // With safety on the clone is unbound on purpose. Its scripts say so when they run.

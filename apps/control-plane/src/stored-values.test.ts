@@ -3,7 +3,7 @@
  * nothing starts again with an empty value in its place.
  */
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { completeRun } from "./kernel/execution/runs.js";
 import { createWorkerCredential } from "./kernel/execution/workers.js";
 import type { MemoryObjectStore } from "./storage.js";
@@ -26,6 +26,17 @@ beforeAll(async () => {
       manifest("flow", "child", {
         nodes: { start: manual, one: half, two: half },
         edges: ["one", "two"].map((to) => ({ from: "start", to })),
+      }),
+      manifest("flow", "scripted", {
+        nodes: {
+          start: manual,
+          work: { type: "script", script: "work" },
+          stop: { type: "fail", message: "'Broke'" },
+        },
+        edges: [
+          { from: "start", to: "work" },
+          { from: "work", to: "stop" },
+        ],
       }),
       manifest("flow", "parent", {
         nodes: {
@@ -54,6 +65,7 @@ const items = Array.from({ length: 2000 }, () => "y".repeat(80));
 const large = { items: [...items, ...items] };
 const ended = (id: string) => until(async () => (await p.flowRun(id)).status !== "running");
 const flowPage = async (id: string) => (await t.admin.get(`${p.ws}/flow-runs/${id}`)).body;
+const planOf = async (id: string) => (await t.admin.get(`${p.ws}/flow-runs/${id}/retry-plan`)).body;
 const retry = (id: string, body: object) => t.admin.post(`${p.ws}/flow-runs/${id}/retry`, body);
 
 test("a retry, and a test from a step, are refused when they would keep a step without its answer", async () => {
@@ -68,6 +80,7 @@ test("a retry, and a test from a step, are refused when they would keep a step w
   const child = step.child_flow_run_id as string;
   const { output_ref: ref } = await p.flowRun(child);
   expect((await flowPage(child)).output).toEqual({ stored: ref });
+  expect(await planOf(id)).toMatchObject({ kept: ["copy", "sub"], missing: [] });
   await t.kernel.storage.remove(ref as string);
   expect((await flowPage(child)).output).toEqual({ stored: ref, missing: true });
 
@@ -78,12 +91,50 @@ test("a retry, and a test from a step, are refused when they would keep a step w
   const refused = await retry(id, { from: "failed" });
   expect([refused.status, refused.body.detail]).toEqual([409, said]);
   expect(kept()).toEqual(before);
+  // The plan says it before anybody tries.
+  expect(await planOf(id)).toMatchObject({ kept: ["copy", "sub"], missing: ["sub"] });
   const fromStep = await t.admin.post(`${p.ws}/test-runs`, {
     flow: "parent",
     testFrom: { flowRunId: id, node: "stop" },
   });
   expect([fromStep.status, fromStep.body.detail]).toEqual([409, said]);
   expect((await retry(id, { from: "start" })).status).toBe(201);
+});
+
+test("the plan of a retry names a kept step whose own answer or large input is gone", async () => {
+  const id = await p.start("parent", { items });
+  await ended(id);
+  const copy = await t.db
+    .selectFrom("step_run")
+    .select("output_ref")
+    .where("flow_run_id", "=", id)
+    .where("node_id", "=", "copy")
+    .executeTakeFirstOrThrow();
+  expect((await planOf(id)).missing).toEqual([]);
+  await t.kernel.storage.remove(copy.output_ref as string);
+  expect((await planOf(id)).missing).toEqual(["copy"]);
+  // An input that was kept with its step, and whose file is not there.
+  await t.db
+    .updateTable("step_run")
+    .set({ input_ref: `flow-runs/${id}/gone.json` })
+    .where("flow_run_id", "=", id)
+    .where("node_id", "=", "sub")
+    .execute();
+  expect((await planOf(id)).missing).toEqual(["copy", "sub"]);
+  // A storage that does not answer is not said to have lost anything.
+  const asked = vi.spyOn(t.kernel.storage, "has").mockRejectedValue(new Error("No answer."));
+  expect((await planOf(id)).missing).toEqual([]);
+  asked.mockRestore();
+});
+
+test("the plan of a retry names a kept script step whose large answer is gone", async () => {
+  const id = await p.start("scripted");
+  const claimed = await until(() => p.claim().catch(() => undefined));
+  await completeRun(t.kernel, p.scope, claimed.id, claimed.attempt, large);
+  await ended(id);
+  expect(await planOf(id)).toMatchObject({ kept: ["work"], missing: [] });
+  await t.kernel.storage.remove((await p.run(claimed.id)).output_ref as string);
+  expect(await planOf(id)).toMatchObject({ kept: ["work"], missing: ["work"] });
 });
 
 test("a flow run whose input is gone says so, and runs again with a new one only", async () => {

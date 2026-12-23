@@ -968,7 +968,7 @@ export interface ModelRunTable {
   rows_closed: ColumnType<string | null, number | null | undefined, number | null>;
   /** A history run: versions closed because a full read no longer gave their key. */
   rows_gone: ColumnType<string | null, number | null | undefined, number | null>;
-  /** Rows read from each input, by its path. */
+  /** How many rows of each input the run read, by its path: never more than the input held. */
   rows_read: ColumnType<Record<string, number> | null, string | null | undefined, string | null>;
   /** The version of the model it read. Null for a run made before 0.15. */
   model_version: Generated<number | null>;

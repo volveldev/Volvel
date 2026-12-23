@@ -57,6 +57,9 @@ beforeEach(() => {
     const method = init.method ?? "GET";
     calls.push(`${method} ${address}`);
     if (address === `${api}/summary`) return new Response(JSON.stringify(summary), { status: 200 });
+    // Listed from the refusal on: the draft is the one that someone else saved.
+    if (address.startsWith(`${api}/drafts?`) && calls.some((call) => call.startsWith("PUT")))
+      return Response.json({ items: [{ path: "screens/sales", change: "update" }] });
     const [status, reply] = routes[`${method} ${address.split("?")[0]}`] ?? [
       404,
       { detail: "No mock" },

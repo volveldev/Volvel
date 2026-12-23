@@ -147,6 +147,7 @@ test("a deploy takes the draft: saves wait for it, and the next one makes a new 
   act(() => {
     done = result.current.deploying({
       read: async () => ({ revision: 4 }),
+      live: async () => undefined,
       deploy: async () => {
         await new Promise<void>((resolve) => {
           answer = resolve;
@@ -185,6 +186,7 @@ test("a forced save of what a deploy took sends nothing, and a refused deploy le
     await expect(
       result.current.deploying({
         read,
+        live: async () => undefined,
         found,
         deploy: async () => {
           throw new ApiError(409, { code: "deploy_refused", detail: "refused" });
@@ -194,7 +196,12 @@ test("a forced save of what a deploy took sends nothing, and a refused deploy le
   });
   expect(result.current.revision).toBe(4);
   await act(async () => {
-    const deploy = result.current.deploying({ read, found, deploy: async () => "done" });
+    const deploy = result.current.deploying({
+      read,
+      live: async () => undefined,
+      found,
+      deploy: async () => "done",
+    });
     expect(await result.current.save(true)).toBe(true);
     await deploy;
   });
@@ -213,6 +220,7 @@ test("a draft that is not the one the editor holds is a clash, and is not deploy
       expect(
         await result.current.deploying({
           read: async () => now,
+          live: async () => undefined,
           deploy: async () => {
             ran = true;
           },
@@ -238,6 +246,7 @@ test("a deploy that did not go through before its answer was lost leaves the dra
     await expect(
       result.current.deploying({
         read: async () => ({ revision: 4 }),
+        live: async () => undefined,
         deploy: lost,
         found: () => {},
       }),
@@ -264,6 +273,7 @@ test("while it is not known whether a deploy went through, a save finds out firs
     await expect(
       result.current.deploying({
         read,
+        live: async () => undefined,
         found,
         deploy: async () => {
           connected = false;
@@ -303,3 +313,57 @@ test("Name and path gives the editor its revision, unless it was saved over some
   expect(result.current.revision).toBe(5);
   expect(result.current.clashed).toBe(true);
 });
+
+test.each([
+  ["the same, with its keys in another order", { b: { c: 2 }, a: 1 }, null, true],
+  [
+    "the same, with the order of its fields noted",
+    { a: 1, b: { c: 2, "x-order": ["c"] } },
+    null,
+    true,
+  ],
+  ["another value", { a: 1, b: { c: 3 } }, null, false],
+  ["one value more", { a: 1, b: { c: 2 }, d: 4 }, null, false],
+  ["the same with another title", { a: 1, b: { c: 2 } }, "Theirs", false],
+])(
+  "a deploy that ends after its answer was lost, and what is deployed is %s (#1265)",
+  async (_what, body, title, mine) => {
+    const sent: (number | undefined)[] = [];
+    const found = vi.fn();
+    const kept = {
+      revision: 4,
+      body: { a: 1, b: { c: 2 } },
+      title: title === null ? null : "Mine",
+    };
+    let there: typeof kept | undefined = kept;
+    const { result } = renderHook(() =>
+      useDraftSave<string, { revision: number }>({
+        send: async (_value, at) => {
+          sent.push(at);
+          if (at !== undefined)
+            throw new ApiError(409, { code: "draft_changed", detail: "Someone else saved it." });
+          return { revision: 1 };
+        },
+      }),
+    );
+    act(() => result.current.reset("mine", 4));
+    await act(async () => {
+      await expect(
+        result.current.deploying({
+          read: async () => there,
+          live: async () => ({ body, title }),
+          found,
+          deploy: lost,
+        }),
+      ).rejects.toThrow("Failed to fetch");
+    });
+    there = undefined;
+    act(() => result.current.edit("typed since"));
+    await act(async () => {
+      expect(await result.current.save()).toBe(mine);
+    });
+    expect(result.current.clashed).toBe(!mine);
+    expect(sent).toEqual(mine ? [4, undefined] : [4]);
+    expect(found.mock.calls).toEqual(mine ? [[true]] : []);
+  },
+);

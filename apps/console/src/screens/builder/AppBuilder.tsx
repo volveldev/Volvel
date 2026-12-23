@@ -5,8 +5,8 @@ import { ApiError, api, useLoad } from "../../api.ts";
 import { ask, failureText, notify, takenText } from "../../ask.tsx";
 import { sayDeployFailed, sayNotDeployed } from "../../kit/DeployMenu.tsx";
 import { DraftClash } from "../../kit/DraftClash.tsx";
-import { putDraft, readDraft } from "../../kit/draftApi.ts";
-import { DeployUnknown, useDraftSave } from "../../kit/draftSave.ts";
+import { putDraft, readDeployed, readDraft } from "../../kit/draftApi.ts";
+import { DeployUnknown, type Live, useDraftSave } from "../../kit/draftSave.ts";
 import { ago } from "../../kit/format.ts";
 import { useHistory } from "../../kit/history.ts";
 import { DraftPresence } from "../../kit/presence.tsx";
@@ -386,6 +386,7 @@ export function AppBuilder({
       }
       const published = await draft.deploying({
         read: () => readDraft(root, path),
+        live: () => readDeployed<Live>(root, path, undefined),
         deploy: async () => {
           await api.post(`${root}/changes/deploy`, { paths, message: `Deploy ${body.title}` });
           return true;
@@ -624,11 +625,11 @@ export function AppBuilder({
         {clash ? (
           <DraftClash
             what="app"
+            at={{ root, path }}
             mine={() => (body ? JSON.stringify(body, null, 2) : undefined)}
             onTake={async () => {
-              const theirs = await api
-                .get<DraftAnswer>(`${root}/drafts/${path}`)
-                .catch(() => undefined);
+              // Only a draft that is not there leads to what is published: a read that failed is said.
+              const theirs = (await readDraft(root, path)) as DraftAnswer | undefined;
               if (theirs) {
                 draft.reset(theirs.body, theirs.revision);
                 setProblems(theirs.problems ?? []);

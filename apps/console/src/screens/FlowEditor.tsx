@@ -72,7 +72,7 @@ import { type RefusalItem, refusedCount, splitRefusal } from "../kit/flowRefusal
 import { startPathIn } from "../kit/folderTree.ts";
 import { useHistory } from "../kit/history.ts";
 import { formatCombo, isTyping, keysOf, useShortcut } from "../kit/keys.ts";
-import { Loading } from "../kit/LoadState.tsx";
+import { useFirstRead } from "../kit/LoadState.tsx";
 import { useWide } from "../kit/layout.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { DraftPresence } from "../kit/presence.tsx";
@@ -579,6 +579,7 @@ export function FlowEditor({
   const [gaveUp, setGaveUp] = useState(false);
   // Counted up to read the flow again, as when someone else's version is loaded.
   const [again, setAgain] = useState(0);
+  const first = useFirstRead(() => setAgain((n) => n + 1), setProblem);
   const [savedAt, setSavedAt] = useState<number>();
   // What a save sends is read from the newest render when it goes out, so that a change made
   // while one is in flight is in the next. The hook counts the changes and sends again.
@@ -889,11 +890,11 @@ export function FlowEditor({
         draft.reset(null);
         setState(resource.ownership === "ui" ? "deployed" : "repository");
       }
-    })().catch((error) => current && setProblem(failureText(error)));
+    })().catch((error) => current && first.failed(error));
     return () => {
       current = false;
     };
-  }, [root, opened, open, draft.reset, again]);
+  }, [root, opened, open, draft.reset, again, first.failed]);
 
   const flowNodes = useMemo(
     () => Object.fromEntries(nodes.map((node) => [node.id, node.data.node])),
@@ -2148,7 +2149,8 @@ export function FlowEditor({
     setTestSample(shownRun.trigger.sample);
   }, [shownRun?.id]);
 
-  if (!loaded) return problem ? <Notice tone="danger">{problem}</Notice> : <Loading />;
+  // The canvas has the page to its edges; what is said in its place has a margin.
+  if (!loaded) return <div className="flex flex-col p-4">{first.instead("this flow")}</div>;
 
   const node = chosen?.data.node;
   /**
@@ -2242,7 +2244,7 @@ export function FlowEditor({
 
   const saveState = dirty
     ? draft.clashed
-      ? "Not saved: someone else saved this flow"
+      ? "Not saved: someone else changed this flow"
       : state === "new" || state === "repository"
         ? "Not saved"
         : gaveUp
@@ -3361,6 +3363,7 @@ export function FlowEditor({
           {draft.clashed ? (
             <DraftClash
               what="flow"
+              at={{ root, path: pathNow.current }}
               mine={() => JSON.stringify(toSend.current(), null, 2)}
               onTake={() => setAgain((n) => n + 1)}
             />

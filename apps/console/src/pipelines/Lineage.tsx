@@ -10,7 +10,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useLoad } from "../api.ts";
 import { useMay } from "../kit/Can.tsx";
 import { counted } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
@@ -24,17 +23,7 @@ import { Code, DraftMark, lookUp, StatePill } from "../kit/status.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { Link, navigate, useUrlParam } from "../router.tsx";
 import { PipelineFacts } from "../screens/Pipelines.tsx";
-import { useStreamConnected } from "../stream.ts";
-import { useDraftBodies } from "./draftBodies.ts";
-import {
-  buildPipeline,
-  factsOf,
-  type ModelGraphAnswer,
-  type ModelResource,
-  type ModelStatusList,
-  type Pipeline,
-  type TableAnswer,
-} from "./graph.ts";
+import type { Pipeline } from "./graph.ts";
 import {
   type Feed,
   type Lane,
@@ -45,6 +34,7 @@ import {
 import { ModelCard, ModelChip } from "./ModelCard.tsx";
 import { openNewModel } from "./newModel.ts";
 import { type PipelinesViewName, PipelinesViewSwitch } from "./PipelinesView.tsx";
+import { usePipelineReads } from "./pipelineReads.ts";
 import { newPipelineHref, pipelineHref } from "./pipelineRows.ts";
 
 /**
@@ -81,46 +71,13 @@ export function Lineage({
     [openParam],
   );
 
-  const deployed = useLoad<ModelGraphAnswer>(`${root}/models/graph`);
-  const drafted = useLoad<ModelGraphAnswer>(editable ? `${root}/models/graph?drafts=true` : null);
-  const resources = useLoad<{ items: ModelResource[] }>(`${root}/resources?kind=model`);
-  const tables = useLoad<{ items: TableAnswer[] }>(
-    `${root}/tables${editable ? "?drafts=true" : ""}`,
+  const { deployed, drafted, runner, unknown, pipeline, error, reload } = usePipelineReads(
+    root,
+    editable,
   );
-  const streaming = useStreamConnected();
-  const runner = useLoad<ModelStatusList>(`${root}/models/status`, {
-    every: streaming ? undefined : 10_000,
-  });
-  const unknown = Boolean(runner.error) && !runner.data;
   const may = useMay(root, "resource:write");
   const writable = editable && may("resource:write");
-  const draftBodies = useDraftBodies(
-    root,
-    editable ? (drafted.data?.models.filter((one) => one.draft).map((one) => one.path) ?? []) : [],
-  );
-  const facts = useMemo(() => factsOf(runner.data), [runner.data]);
 
-  const pipeline = useMemo<Pipeline | undefined>(() => {
-    if (!deployed.data || (editable && !drafted.data)) return undefined;
-    return buildPipeline({
-      deployed: deployed.data,
-      drafted: editable ? drafted.data : undefined,
-      resources: resources.data?.items ?? [],
-      draftBodies,
-      tables: tables.data?.items ?? [],
-      facts,
-      factsKnown: !unknown,
-    });
-  }, [
-    deployed.data,
-    drafted.data,
-    editable,
-    resources.data,
-    tables.data,
-    draftBodies,
-    facts,
-    unknown,
-  ]);
   const lineage = useMemo(
     () =>
       pipeline
@@ -191,19 +148,8 @@ export function Lineage({
     </div>
   );
 
-  const error = deployed.error ?? drafted.error ?? resources.error;
   if (error)
-    return page(
-      <ErrorState
-        error={error}
-        what="the pipelines' lineage"
-        onRetry={() => {
-          deployed.reload();
-          drafted.reload();
-          resources.reload();
-        }}
-      />,
-    );
+    return page(<ErrorState error={error} what="the pipelines' lineage" onRetry={reload} />);
   if (!lineage || !pipeline) return page(<Loading what="the pipelines' lineage" />);
   if (lineage.lanes.length === 0)
     return page(
