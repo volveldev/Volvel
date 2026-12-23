@@ -465,7 +465,8 @@ test("a change that says what it was made from keeps a long number, and names it
     const answer = await raw("POST", `${on.ws}/${path}`, payload);
     expect([path, answer.status]).toEqual([path, 200]);
     expect(answer.headers["volvel-kept"]).toBe(`/${column}/id=${ID}`);
-    expect(answer.headers["volvel-rounded"]).toBe(`/${column}/id=${ID}`);
+    // The row has other columns with such a number too.
+    expect(answer.headers["volvel-rounded"]).toContain(`/${column}/id=${ID}`);
   }
   await reset();
 });
