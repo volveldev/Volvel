@@ -3,7 +3,7 @@ import type {
   TypeBoxTypeProvider,
 } from "@fastify/type-provider-typebox";
 import { newId } from "@volvel/db";
-import type { FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { challengeOf, challengeProblem } from "../kernel/apps/challenge.js";
 import { actorOf } from "../kernel/apps/sessions.js";
@@ -41,6 +41,7 @@ import {
 } from "../kernel/sso/providers.js";
 import { samlMetadata } from "../kernel/sso/saml.js";
 import { listOf, PageQuery, pageOf } from "../pagination.js";
+import { errorHandler } from "../problem.js";
 import {
   AnyObject,
   Id,
@@ -49,6 +50,7 @@ import {
   NoContent,
   NullableId,
   NullableTime,
+  nameOf,
   pageArgs,
   toPage,
 } from "./shared.js";
@@ -144,7 +146,7 @@ const LinkView = Type.Object({
 });
 const _ProviderParams = Type.Object({ t: Type.Optional(Id), p: Id });
 const Settings = {
-  name: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+  name: Type.Optional(nameOf(80)),
   config: Type.Optional(AnyObject),
   clientSecret: Type.Optional(
     Type.Union([Type.String({ minLength: 1, maxLength: 4000 }), Type.Null()], {
@@ -277,7 +279,7 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   : Type.Literal("members"),
               protocol: Type.Union([Type.Literal("oidc"), Type.Literal("saml")]),
               ...Settings,
-              name: Type.String({ minLength: 1, maxLength: 80 }),
+              name: nameOf(80),
             }),
             response: { 201: ProviderView },
           },
@@ -541,8 +543,9 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           schema: {
             summary: "Remove a domain from a provider",
             description:
-              "People already tied to the provider still sign in. A provider of members with " +
-              "no proved domain left is turned off.",
+              "People already tied to the provider still sign in. When the last proved domain " +
+              "goes, a provider of members is turned off, and a provider of end users is no " +
+              "longer required.",
             tags,
             params: Type.Object({ ...Params.properties, d: Id }),
             response: { 204: NoContent },
@@ -552,7 +555,19 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           const current = await provider(params as { p: string });
           const domain = await findDomain(db, current, (params as { d: string }).d);
           await ctx.mutate(async (trx, audit) => {
-            await trx.deleteFrom("identity_domain").where("id", "=", domain.id).execute();
+            // Held first: of two domains removed at once, the second sees that none is left.
+            const now = await trx
+              .selectFrom("identity_provider")
+              .select(["enabled", "enforce"])
+              .where("id", "=", current.id)
+              .forUpdate()
+              .executeTakeFirst();
+            const gone = await trx
+              .deleteFrom("identity_domain")
+              .where("id", "=", domain.id)
+              .returning("verified_at")
+              .executeTakeFirst();
+            if (!now || !gone) throw notFound("The domain");
             await audit({
               action: "identity_domain.removed",
               targetType: "identity_domain",
@@ -566,7 +581,8 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               .where("provider_id", "=", current.id)
               .where("verified_at", "is not", null)
               .executeTakeFirst();
-            if (!left && current.audience === "members" && current.enabled) {
+            if (left) return;
+            if (current.audience === "members" && now.enabled) {
               await trx
                 .updateTable("identity_provider")
                 .set({ enabled: false, enforce: false, updated_at: new Date() })
@@ -574,6 +590,22 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 .execute();
               await audit({
                 action: "identity_provider.disabled",
+                targetType: "identity_provider",
+                targetId: current.id,
+                tenantId: current.tenantId,
+                details: { name: current.name, because: "its last proved domain was removed" },
+              });
+            }
+            // With no proved domain a required provider covers every end user. That is for someone
+            // to choose: it does not come of taking a domain away.
+            if (current.audience === "end_users" && now.enforce && gone.verified_at) {
+              await trx
+                .updateTable("identity_provider")
+                .set({ enforce: false, updated_at: new Date() })
+                .where("id", "=", current.id)
+                .execute();
+              await audit({
+                action: "identity_provider.enforcement_lifted",
                 targetType: "identity_provider",
                 targetId: current.id,
                 tenantId: current.tenantId,
@@ -862,6 +894,19 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         .header("location", `/?sso_error=${encodeURIComponent(reason)}`)
         .header("cache-control", "no-store")
         .send(null);
+    /**
+     * For the addresses a browser opens: past the limit, the person is back at the sign-in screen,
+     * which says why. The console is at the instance's own address only.
+     */
+    const limitInBrowser = async (
+      error: FastifyError,
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ) => {
+      if (error.statusCode === 429 && (await kernel.hosts.place(request)).kind === "main")
+        return toConsole(reply, "too_many_tries");
+      return errorHandler(error, request, reply);
+    };
 
     app.get(
       "/sso/providers",
@@ -939,6 +984,7 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     app.get(
       "/sso/:p/start",
       {
+        errorHandler: limitInBrowser,
         config: { access: access.public, rateLimit: SSO_LIMIT },
         schema: {
           summary: "Begin a member's single sign-on",
@@ -1016,6 +1062,7 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     app.get(
       "/sso/:p/callback",
       {
+        errorHandler: limitInBrowser,
         config: {
           access: access.publicWith(
             "Needs the `state` of a sign-in that this instance began, which the provider sends back.",
@@ -1082,6 +1129,7 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       posted.post(
         "/sso/:p/acs",
         {
+          errorHandler: limitInBrowser,
           config: {
             access: access.publicWith(
               "Needs a SAML response from the provider for a sign-in that this instance began.",

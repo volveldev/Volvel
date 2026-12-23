@@ -21,7 +21,8 @@ import {
   request,
   wholeNumber,
 } from "./cli.js";
-import { CliError, UsageError } from "./errors.js";
+import { CliError, Unfinished, UsageError } from "./errors.js";
+import { isProxys, patientRequest } from "./patience.js";
 
 /**
  * `volvel sources bind | test | unbind`: where a data source points in one workspace, set from a
@@ -493,12 +494,21 @@ export async function testSource(args: string[], io: Io): Promise<number> {
   if (binding.reach === "workers" && !values.json) {
     io.out(`Asking a worker of ${poolPhrase(binding.readBy?.pool)}…`);
   }
-  const checked: ApiReply = await request(
-    settings.url,
-    `${base}/data-source-checks/${path}`,
-    settings.token,
-    { method: "POST", body: {} },
-  );
+  // A test changes nothing, so it is sent again when no answer comes. The instance's own refusal,
+  // such as no worker online, is an answer.
+  const ask = patientRequest(settings, io, {
+    gaveUp: (happened, long) =>
+      new Unfinished(
+        `${happened} for ${long}, so this command does not know whether ${path} can be reached. Run it again when the instance answers.`,
+      ),
+  });
+  const checked: ApiReply = await ask(`${base}/data-source-checks/${path}`, {
+    method: "POST",
+    body: {},
+    changes: false,
+    hurry: false,
+    answers: (reply) => !isProxys(reply.status, reply.body),
+  });
   if (checked.status === 503 && checked.body?.code === "no_worker") {
     const words = String(checked.body?.detail ?? "No worker of its pool is online.");
     if (values.json) io.out(JSON.stringify({ ok: false, code: "no_worker", problem: words }));

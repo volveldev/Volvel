@@ -311,6 +311,43 @@ describe("before any worker runs", () => {
     expect(gone.status, JSON.stringify(gone.body)).toBe(204);
   });
 
+  test("one that waits for its turn waits on while a worker is there, and fails once none is", async () => {
+    const limit = (modelRunsAtOnce: number | null) =>
+      alice.patch(`/tenants/${tenant}/workspaces/${dev}`, { modelRunsAtOnce });
+    const before = (await alice.get(`/tenants/${tenant}/workspaces/${dev}`)).body.modelRunsAtOnce;
+    expect((await limit(1)).status).toBe(200);
+    const claim = (n: number) =>
+      asWorker("POST", "/claim", {
+        workerId: `0190a0b0-0000-7000-8000-00000000000${n}`,
+        waitSeconds: 0,
+        kinds: ["run"],
+      });
+    const first = await start({ model: "shop/slow" });
+    const second = await start({ model: "shop/feed" });
+    try {
+      expect((await claim(1)).body.job.script.path).toBe("shop/slow");
+      // A second worker is there and asks for work: the workspace's limit holds the model back.
+      expect((await claim(2)).body?.job ?? null).toBeNull();
+      const later = new Date(Date.now() + 11 * 60_000);
+      const heardAt = (at: Date) =>
+        t.db
+          .updateTable("worker")
+          .set({ last_seen_at: at })
+          .where("tenant_id", "=", tenant)
+          .execute();
+      // Eleven minutes on, both workers are still heard from.
+      await heardAt(later);
+      expect(await failUntakenModelRuns(t.kernel, later)).toBe(0);
+      expect((await pipelineRun(second.id)).modelRuns[0].status).toBe("queued");
+      // Neither was heard from in the ten minutes before.
+      await heardAt(new Date(later.getTime() - 11 * 60_000));
+      expect(await failUntakenModelRuns(t.kernel, later)).toBe(1);
+    } finally {
+      await alice.post(`${ws()}/pipeline-runs/${first.id}/cancel`, {});
+      expect((await limit(before)).status).toBe(200);
+    }
+  });
+
   test("a preview with no worker is canceled after thirty seconds, in words, and audited", async () => {
     const workspace = await t.db
       .selectFrom("workspace")

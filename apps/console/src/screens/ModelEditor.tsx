@@ -1015,7 +1015,7 @@ function OpenModel({
             {/* Said once its runs are read: "Never built" is not said of one whose runs are loading. */}
             {deployed && statusAnswer.data ? (
               <span className="shrink-0 text-body-sm" data-model-status={status}>
-                <ModelStatusPill status={status} built={Boolean(facts?.last)} />
+                <ModelStatusPill status={status} built={Boolean(facts?.last || facts?.copied)} />
               </span>
             ) : null}
             {badge}
@@ -1034,6 +1034,7 @@ function OpenModel({
               deployed={deployed !== undefined && !removing}
               drafted={draft !== undefined}
               may={mayRun}
+              full={(deployed?.body as ModelBody | undefined)?.writeMode === "append" && "adds"}
             />
             {tablet && draft && maySave ? (
               <Button size="small" variant="primary" onClick={() => void deploy()}>

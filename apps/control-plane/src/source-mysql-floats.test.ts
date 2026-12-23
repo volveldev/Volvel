@@ -1,5 +1,9 @@
 import { openExternalMysql } from "@volvel/db";
-import { createTestMysql, type TestSourceDatabase } from "@volvel/db/testing-sources";
+import {
+  createTestMysql,
+  sourceEngineMissing,
+  type TestSourceDatabase,
+} from "@volvel/db/testing-sources";
 import { openSourceReader } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { aggregateRows, findRows, type RowTarget } from "./kernel/data/rows.js";
@@ -10,6 +14,8 @@ import { mysqlSourceTables } from "./kernel/data/sources-mysql.js";
 const HELD = ["16777216", "1234567", "0.1", "-0.30000004", "3.4e38", "1e-20", "0", null];
 /** A `double` that is the same digits must not be shortened to a float's. */
 const DOUBLE = 0.10000000149011612;
+
+const missing = await sourceEngineMissing("mysql");
 
 let db: TestSourceDatabase;
 let pool: ReturnType<typeof openExternalMysql>;
@@ -24,6 +30,7 @@ const settings = () => ({
 });
 
 beforeAll(async () => {
+  if (missing) return;
   db = await createTestMysql();
   await db.query("create table reading (id int primary key, r float, d double)");
   await db.query(
@@ -39,7 +46,7 @@ afterAll(async () => {
 
 const numbers = HELD.map((value) => (value === null ? null : Number(value)));
 
-describe("a MySQL float is read with every digit it holds", () => {
+describe.skipIf(missing)("a MySQL float is read with every digit it holds", () => {
   test("in an extract and in the sample of its preview", async () => {
     const reader = openSourceReader("s", { connector: "mysql", ...settings() });
     const columns = [{ name: "id" }, { name: "r" }, { name: "d" }];
