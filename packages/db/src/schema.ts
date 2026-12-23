@@ -1131,6 +1131,7 @@ export interface StepRunTable {
   input: NullableJson;
   input_ref: string | null;
   error: ErrorColumn;
+  /** Of a failed step: its error path was taken. Of a decision: the flow run has moved on since. */
   handled: Generated<boolean>;
   run_id: string | null;
   child_flow_run_id: string | null;

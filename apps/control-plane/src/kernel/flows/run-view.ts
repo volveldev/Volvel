@@ -362,7 +362,7 @@ export async function flowRunDetail(
               ),
       ),
       error: step.error ? { message: redactText(step.error.message, known) } : null,
-      handled: step.handled,
+      handled: step.status === "failed" && step.handled,
       runId: step.run_id,
       childFlowRunId: step.child_flow_run_id,
       wakeAt: isoOrNull(step.wake_at),
