@@ -1,5 +1,5 @@
 import type { Page, PageFilter, PageWidget, WidgetIn } from "@volvel/manifest";
-import { type ActingUser, type Condition, conditionWords } from "@volvel/manifest/action";
+import { type ActingUser, conditionWords } from "@volvel/manifest/action";
 import { own } from "@volvel/manifest/own";
 import { childrenOf, isContainer, type Roles, tabsOf, topLevel } from "@volvel/manifest/parts";
 import { EmptyState, Panel, useFlip, useToastIfAny } from "@volvel/ui";
@@ -30,6 +30,7 @@ import {
 import {
   type ActionsHost,
   actionAt,
+  asksOfThis,
   groupOf,
   holds,
   mayRun,
@@ -245,6 +246,12 @@ function useNarrow(ref: RefObject<HTMLElement | null>, under = NARROW_REM): bool
   return narrow;
 }
 
+/** Whether a widget reads the record the page is open on. */
+const readsThis = (widget: PageWidget) =>
+  Object.values(widget.data ?? {}).some(
+    (one) => "record" in one.source && one.source.record === "this",
+  );
+
 /** What the page shares with every grid it draws, the page's own and each container's. */
 interface GridContext {
   /** The page itself is narrower than its breakpoint. */
@@ -312,7 +319,7 @@ interface GridContext {
   stored: ReadonlyMap<string, PageWidget>;
   /** The widgets seen since the page was opened: those not in it have just arrived. */
   known: ReadonlySet<string>;
-  shownNow(conditions: readonly Condition[] | undefined): boolean;
+  shownNow(widget: PageWidget): boolean;
   /** Where what is held or carried would land, when that is a grid it is not on. */
   landing: { card: PlaceCard; in: WidgetIn | undefined } | undefined;
   /** The tab of a container that is open, and how to open another. */
@@ -658,11 +665,7 @@ function Cell({
     }
   }, [seen, record]);
   // It says where the read is too, before the page is painted: an action that needs the record waits.
-  const readsRecord =
-    record !== undefined &&
-    Object.values(widget.data ?? {}).some(
-      (one) => "record" in one.source && one.source.record === "this",
-    );
+  const readsRecord = record !== undefined && readsThis(widget);
   const { status } = reading.state;
   const readNow =
     status === "loading" || (status === "ready" && before)
@@ -1175,7 +1178,7 @@ function WidgetGrid({
         }
         // Served, a widget whose conditions do not hold is not drawn; building, it is drawn faded and says when.
         const showWhen = widget.rules?.showWhen;
-        if (!editing && !ctx.shownNow(showWhen)) return null;
+        if (!editing && !ctx.shownNow(widget)) return null;
         if (!editing && !seenByUser(widget.rules, ctx.user)) return null;
         // Building as a group: a widget it may not see is drawn faded, and says for whom it is hidden.
         const viewing = ctx.viewing;
@@ -1487,8 +1490,31 @@ export function PageView({
   };
   const actions = useActions(host);
   // What decides whether a widget is shown, as far as the browser knows it.
-  const shownNow = (conditions: readonly Condition[] | undefined) =>
-    holds(conditions, { this: record ? thisRow : null }, user);
+  // The widgets that read the page's record, and the boxes they are in.
+  const readers = useMemo(() => {
+    const ids = new Set<string>();
+    for (const widget of widgets) {
+      if (!readsThis(widget)) continue;
+      for (let one: PageWidget | undefined = widget; one && !ids.has(one.id); ) {
+        ids.add(one.id);
+        const box: string | undefined = one.in?.widget;
+        one = widgets.find((other) => other.id === box);
+      }
+    }
+    return ids;
+  }, [widgets]);
+  /**
+   * A rule about the record is not guessed while the record is read, or when it could not be. A
+   * widget that reads the record itself is drawn all the same: without it, nothing might read it.
+   */
+  const shownNow = (widget: PageWidget) => {
+    const conditions = widget.rules?.showWhen;
+    if (asksOfThis(conditions) && !readers.has(widget.id)) {
+      const state = recordState();
+      if (state === "loading" || state === "failed") return false;
+    }
+    return holds(conditions, { this: record ? thisRow : null }, user);
+  };
   // Another page's client is another page's rows.
   const kept = useRef(new KeptReads());
   const keptFor = useRef(client);

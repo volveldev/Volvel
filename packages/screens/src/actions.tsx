@@ -114,6 +114,10 @@ const ofThis = (value: unknown): boolean => {
   return "record" in value && ((value as { of?: unknown }).of ?? "this") === "this";
 };
 
+/** Whether a condition asks about the page's record. */
+export const asksOfThis = (conditions: readonly Condition[] | undefined) =>
+  (conditions ?? []).some((one) => !("user" in one) && (one.of ?? "this") === "this");
+
 /**
  * Why an action has to wait for the page's record, in words, or nothing when it does not. One that
  * asks first names the record in its question (unless it runs on a row, which the question then
@@ -128,7 +132,7 @@ export function waitsForRecord(
   if (!action || state === "ready" || state === "none") return undefined;
   const needs =
     (action.confirm !== undefined && !onRow) ||
-    (action.when ?? []).some((one) => !("user" in one) && (one.of ?? "this") === "this") ||
+    asksOfThis(action.when) ||
     action.steps.some((one) => STEP_EFFECT[one.do] === "write" && ofThis(one));
   if (!needs) return undefined;
   return state === "loading" ? "The record is loading." : "The record could not be loaded.";

@@ -163,3 +163,73 @@ test("a question that the address names is asked when the record is read, with i
   waiting[0]?.answer(recordWire("a"));
   expect((await screen.findByRole("dialog")).textContent).toContain("Mark INV-A as paid?");
 });
+
+const note = (showWhen: unknown[], extra: Record<string, unknown> = {}) =>
+  ({
+    id: "note",
+    type: "core/text",
+    at: at(8, 1),
+    config: { text: "Not paid yet." },
+    rules: { showWhen },
+    ...extra,
+  }) as unknown as PageWidget;
+const ABOUT_B = { field: "notes", of: "this", test: "is", value: "about b" };
+
+test("a widget with a rule about the record is shown when the record is read and the rule holds", async () => {
+  const { client, waiting } = held();
+  const widgets = [note([{ record: "exists" }, ABOUT_B]), detail(RECORD)];
+  const { rerender } = render(<Page client={client} widgets={widgets} record="a" />);
+  expect(screen.queryByText("Not paid yet.")).toBeNull();
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  expect(screen.queryByText("Not paid yet.")).toBeNull();
+  waiting[0]?.answer(recordWire("a"));
+  await screen.findByText("about a");
+  expect(screen.queryByText("Not paid yet.")).toBeNull();
+  rerender(<Page client={{ ...client }} widgets={widgets} record="b" />);
+  await waitFor(() => expect(waiting).toHaveLength(2));
+  expect(screen.queryByText("Not paid yet.")).toBeNull();
+  waiting[1]?.answer(recordWire("b"));
+  expect(await screen.findByText("Not paid yet.")).toBeTruthy();
+});
+
+test("a widget with a rule about a record that could not be read is not shown", async () => {
+  const { client, waiting } = held();
+  render(<Page client={client} widgets={[note([ABOUT_B]), detail(RECORD)]} record="a" />);
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  waiting[0]?.fail("The database did not answer.");
+  await screen.findByRole("button", { name: "Try again" });
+  expect(screen.queryByText("Not paid yet.")).toBeNull();
+});
+
+test("a widget that reads the record its own rule asks about is still drawn, and so reads it", async () => {
+  const { client, waiting } = held();
+  const own = { ...detail(RECORD), rules: { showWhen: [ABOUT_B] } } as unknown as PageWidget;
+  render(<Page client={client} widgets={[own, note([ABOUT_B])]} record="b" />);
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  waiting[0]?.answer(recordWire("b"));
+  expect(await screen.findByText("about b")).toBeTruthy();
+  expect(screen.getByText("Not paid yet.")).toBeTruthy();
+  cleanup();
+  // A box is drawn for what is in it.
+  const box = {
+    id: "box",
+    type: "core/section",
+    at: at(0, 8),
+    config: {},
+    rules: { showWhen: [ABOUT_B] },
+  } as unknown as PageWidget;
+  const inside = { ...detail(RECORD), in: { widget: "box" } } as unknown as PageWidget;
+  render(<Page client={client} widgets={[box, inside]} record="b" />);
+  await waitFor(() => expect(waiting).toHaveLength(2));
+  waiting[1]?.answer(recordWire("b"));
+  expect(await screen.findByText("about b")).toBeTruthy();
+});
+
+test("a rule about the person does not wait for the record", async () => {
+  const { client, waiting } = held();
+  const user = { groups: ["billing"] } as unknown as NonNullable<PageViewProps["user"]>;
+  const widgets = [note([{ user: "in", group: "billing" }]), detail(RECORD)];
+  render(<Page client={client} widgets={widgets} record="a" user={user} />);
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  expect(screen.getByText("Not paid yet.")).toBeTruthy();
+});
