@@ -311,20 +311,22 @@ export function assistantCaller(
     allowed: (permission, target) => ctx.allowed(permission, target),
     allowedMany: (permission, targets) => ctx.allowedMany(permission, targets),
     authorize: (permission, target) => ctx.authorize(permission, target),
-    mutate: (change) =>
-      ctx.mutate((trx, audit) =>
-        change(trx, (input) =>
-          audit({
-            ...input,
-            details: {
-              ...input.details,
-              via: "assistant",
-              conversationId: at.conversationId,
-              ...(at.actionId ? { actionId: at.actionId } : {}),
-              ...(at.mode ? { mode: at.mode } : {}),
-            },
-          }),
-        ),
+    mutate: (change, first) =>
+      ctx.mutate(
+        (trx, audit) =>
+          change(trx, (input) =>
+            audit({
+              ...input,
+              details: {
+                ...input.details,
+                via: "assistant",
+                conversationId: at.conversationId,
+                ...(at.actionId ? { actionId: at.actionId } : {}),
+                ...(at.mode ? { mode: at.mode } : {}),
+              },
+            }),
+          ),
+        first,
       ),
   };
 }

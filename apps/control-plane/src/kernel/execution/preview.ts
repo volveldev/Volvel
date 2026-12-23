@@ -6,8 +6,8 @@ import { HttpError } from "../errors.js";
 const PREVIEW_LOCK_WAIT = "5s";
 
 /**
- * A preview gives way to a deploy or a run that holds what it would change. Called first in its
- * transaction: the one on the tenant's own database, opened later, waits as long (`within`).
+ * A preview gives way to a deploy or a run that holds what it would change. Given to `mutate` as what
+ * it does first: the transaction on the tenant's own database, opened later, waits as long (`within`).
  */
 export const waitBriefly = (trx: Trx) =>
   sql`select set_config('lock_timeout', ${PREVIEW_LOCK_WAIT}, true)`.execute(trx);

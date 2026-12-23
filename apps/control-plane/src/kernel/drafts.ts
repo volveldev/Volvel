@@ -307,14 +307,13 @@ export async function previewDrafts(
       deploying: true,
     });
     await caller.mutate(async (trx, audit) => {
-      await waitBriefly(trx);
       summary = (
         await deployDrafts(kernel, trx, audit, workspace, caller.principal, {
           paths: paths ? [...paths] : undefined,
         })
       ).summary;
       throw new DryRun();
-    });
+    }, waitBriefly);
   } catch (error) {
     const refusal = refusalOf(error, "this workspace");
     if (refusal) return { possible: false, refusal, summary: null };

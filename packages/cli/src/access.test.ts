@@ -92,6 +92,26 @@ afterAll(async () => {
 });
 
 describe("a tenant's access, from its repository", () => {
+  test("the plan stops waiting for another change, and says so", async () => {
+    const other = await t.db.startTransaction().execute();
+    try {
+      await other
+        .selectFrom("tenant")
+        .select("id")
+        .where("slug", "=", "lakeshore")
+        .forUpdate()
+        .execute();
+      const planned = await tenant("plan");
+      expect(planned.code).toBe(1);
+      expect(planned.err).toContain(
+        "Another change to this tenant's access is in progress. Check again in a moment.",
+      );
+      expect(planned.err).not.toContain("It cannot be released");
+    } finally {
+      await other.rollback().execute();
+    }
+  }, 20_000);
+
   test("the plan says what a release would make, and makes nothing", async () => {
     const planned = await tenant("plan");
     expect(planned.err).toBe("");

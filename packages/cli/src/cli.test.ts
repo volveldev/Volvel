@@ -474,6 +474,37 @@ test("promote says why the instance refuses it, with or without --preview", asyn
   }
 });
 
+test("a check that gave way to another change is not said to be refused", async () => {
+  const detail = "Another change to live is in progress. Check again in a moment.";
+  const busy = await standIn(
+    tenantRoutes((_method, path) => {
+      if (path === "/api/v1/tenants/t1/workspaces/w1/promotion-preview")
+        return [
+          200,
+          {
+            target: { slug: "live", type: "production" },
+            bundle: { digest: "abcdef0123456789", version: 4 },
+            possible: false,
+            refusal: { code: "busy", detail, errors: [] },
+            summary: null,
+          },
+        ];
+      return undefined;
+    }, "dev"),
+  );
+  try {
+    const result = await cli(["promote", "--tenant", "acme", "--workspace", "main", "--preview"], {
+      VOLVEL_URL: busy.address,
+      VOLVEL_TOKEN: "k",
+    });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(detail);
+    expect(result.err).not.toContain("It cannot be promoted");
+  } finally {
+    await busy.close();
+  }
+});
+
 test("promote shows a failed release push as a warning and a done one as the branch (CLI-11, D49)", async () => {
   const summary = { created: 0, updated: 1, deleted: 0, unchanged: 2 };
   const target = ["--tenant", "acme", "--workspace", "main", "--confirm-breaking"];

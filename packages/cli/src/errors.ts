@@ -40,3 +40,10 @@ export class NoAnswer extends CliError {
     this.happened = happened;
   }
 }
+
+/**
+ * The first line of a check's refusal. One that gave way to another change found nothing wrong with
+ * what was asked, so it says only that.
+ */
+export const whyNot = (said: string, why: { code: string; detail: string }) =>
+  why.code === "busy" ? why.detail : `${said} ${why.detail}`;

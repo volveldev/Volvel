@@ -4,6 +4,7 @@ import { renderTenantFiles, TENANT_FOLDER } from "@volvel/manifest";
 import { tenantHolders } from "../kernel/administer.js";
 import { mutate } from "../kernel/audit.js";
 import { badRequest, HttpError, notFound } from "../kernel/errors.js";
+import { refusalOf, waitBriefly } from "../kernel/execution/preview.js";
 import { access, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import {
@@ -303,31 +304,27 @@ export function accessReleaseRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         ctx.mutated = true;
         let summary: AccessSummary | undefined;
         try {
-          await mutate(db, ctx.actor, async (trx, audit) => {
-            summary = (
-              await releaseAccess(trx, audit, params.t, ctx.principal, {
-                scope: "full",
-                asks: asksOf(body.resources),
-                origin: "cli",
-                allowDelete: body.allowDelete,
-                approved: true,
-              })
-            ).summary;
-            throw new DryRun();
-          });
+          await mutate(
+            db,
+            ctx.actor,
+            async (trx, audit) => {
+              summary = (
+                await releaseAccess(trx, audit, params.t, ctx.principal, {
+                  scope: "full",
+                  asks: asksOf(body.resources),
+                  origin: "cli",
+                  allowDelete: body.allowDelete,
+                  approved: true,
+                })
+              ).summary;
+              throw new DryRun();
+            },
+            waitBriefly,
+          );
         } catch (error) {
-          if (error instanceof HttpError && error.statusCode < 500) {
-            return {
-              possible: false,
-              refusal: {
-                code: error.problemCode,
-                detail: error.message,
-                errors: error.issues ?? [],
-              },
-              summary: null,
-              waits: tenant.access_approval,
-            };
-          }
+          const refusal = refusalOf(error, "this tenant's access");
+          if (refusal)
+            return { possible: false, refusal, summary: null, waits: tenant.access_approval };
           if (!(error instanceof DryRun)) throw error;
         }
         return {

@@ -15,7 +15,15 @@ import { convertRepository, describeConvert } from "./convert.js";
 import { startDevServer } from "./dev.js";
 import { siteApps } from "./dev-site.js";
 import { startWidgetServer, widgetsOf } from "./dev-widgets.js";
-import { CliError, NoAnswer, Stopped, UNFINISHED_EXIT, Unfinished, UsageError } from "./errors.js";
+import {
+  CliError,
+  NoAnswer,
+  Stopped,
+  UNFINISHED_EXIT,
+  Unfinished,
+  UsageError,
+  whyNot,
+} from "./errors.js";
 import {
   type FlowRun,
   type Followed,
@@ -636,7 +644,7 @@ async function deploy(args: string[], io: Io) {
     if (!possible) {
       throw new CliError(
         [
-          `It cannot be deployed. ${why.detail}`,
+          whyNot("It cannot be deployed.", why),
           ...(why.errors as { path?: string; message: string }[]).map((problem) =>
             problemLine(why.code, problem),
           ),
@@ -904,7 +912,7 @@ async function promote(args: string[], io: Io): Promise<number> {
   if (!possible) {
     throw new CliError(
       [
-        `It cannot be promoted. ${why.detail}`,
+        whyNot("It cannot be promoted.", why),
         ...(why.errors as { message: string }[]).map((problem) => `  - ${problem.message}`),
       ].join("\n"),
     );

@@ -245,18 +245,22 @@ export async function previewPromotion(
   };
   let summary: Awaited<ReturnType<typeof deployBundle>>["summary"] | undefined;
   try {
-    await mutate(kernel.db, actor, async (trx, audit) => {
-      await waitBriefly(trx);
-      summary = (
-        await promote(kernel, trx, audit, source, actor.principal, {
-          dryRun: true,
-          ...(bundleId ? { bundleId } : {}),
-          ...(allowDelete ? { allowDelete } : {}),
-          ...(targetId ? { targetId } : {}),
-        })
-      ).summary;
-      throw new DryRun();
-    });
+    await mutate(
+      kernel.db,
+      actor,
+      async (trx, audit) => {
+        summary = (
+          await promote(kernel, trx, audit, source, actor.principal, {
+            dryRun: true,
+            ...(bundleId ? { bundleId } : {}),
+            ...(allowDelete ? { allowDelete } : {}),
+            ...(targetId ? { targetId } : {}),
+          })
+        ).summary;
+        throw new DryRun();
+      },
+      waitBriefly,
+    );
   } catch (error) {
     const refusal = refusalOf(error, promotion.targetName);
     if (refusal) return { ...about, possible: false, refusal, summary: null };
@@ -281,28 +285,32 @@ export async function previewDeployment(
 ) {
   let summary: Awaited<ReturnType<typeof deployBundle>>["summary"] | undefined;
   try {
-    await mutate(kernel.db, actor, async (trx, audit) => {
-      await waitBriefly(trx);
-      // As a deploy does: a bundle that says nothing about console resources keeps the workspace's.
-      const kept = await keepConsoleManaged(
-        kernel,
-        trx,
-        audit,
-        workspace,
-        actor.principal,
-        bundleId,
-      );
-      summary = (
-        await deployBundle(kernel, trx, audit, workspace, actor.principal, kept, {
-          // What would break is in the summary; only the deploy itself has to be told it may.
-          confirmBreaking: true,
-          ...(allowDelete ? { allowDelete } : {}),
-          // A preview is of a deploy from a repository, which is what it is held to.
-          repository: { force, ...(allowMove ? { allowMove } : {}) },
-        })
-      ).summary;
-      throw new DryRun();
-    });
+    await mutate(
+      kernel.db,
+      actor,
+      async (trx, audit) => {
+        // As a deploy does: a bundle that says nothing about console resources keeps the workspace's.
+        const kept = await keepConsoleManaged(
+          kernel,
+          trx,
+          audit,
+          workspace,
+          actor.principal,
+          bundleId,
+        );
+        summary = (
+          await deployBundle(kernel, trx, audit, workspace, actor.principal, kept, {
+            // What would break is in the summary; only the deploy itself has to be told it may.
+            confirmBreaking: true,
+            ...(allowDelete ? { allowDelete } : {}),
+            // A preview is of a deploy from a repository, which is what it is held to.
+            repository: { force, ...(allowMove ? { allowMove } : {}) },
+          })
+        ).summary;
+        throw new DryRun();
+      },
+      waitBriefly,
+    );
   } catch (error) {
     const refusal = refusalOf(error, "this workspace");
     if (refusal) return { possible: false as const, refusal, summary: null };

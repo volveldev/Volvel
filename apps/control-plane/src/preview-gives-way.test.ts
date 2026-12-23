@@ -1,6 +1,7 @@
 import { sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { lockAccess } from "./kernel/access-lock.js";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import { type Client, putSeen, startTestApp, type TestApp } from "./testing.js";
 
@@ -73,6 +74,40 @@ describe.each([
       await asked;
     }
   }
+  test("while someone changes the tenant's access", async () => {
+    const id = await upload({ more: { type: "text" } });
+    const drafted = await alice.put(`${ws()}/drafts/halls`, {
+      kind: "table",
+      schemaVersion: 1,
+      body: { columns: columns() },
+      create: true,
+    });
+    expect(drafted.status, JSON.stringify(drafted.body)).toBeLessThan(300);
+    const other = await t.db.startTransaction().execute();
+    await lockAccess(other, tenant, "exclusive");
+    const asked = Promise.all([
+      alice.get(`${ws()}/deployment-preview?bundleId=${id}`),
+      alice.get(`${ws()}/promotion-preview`),
+      alice.get(`${ws()}/changes/preview`),
+    ]);
+    try {
+      const seen = await Promise.race([
+        asked,
+        new Promise<null>((done) => setTimeout(() => done(null), 9_000)),
+      ]);
+      expect(seen, "a preview waited for the lock").not.toBeNull();
+      expect(seen?.map((one) => one.body)).toMatchObject([
+        busy("this workspace"),
+        busy("Prod"),
+        // The check of drafts asks for no lock on access.
+        { possible: true, refusal: null },
+      ]);
+    } finally {
+      await other.rollback().execute();
+      await asked;
+    }
+  }, 20_000);
+
   const busy = (place: string) => ({
     possible: false,
     refusal: {

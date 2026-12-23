@@ -309,9 +309,12 @@ export class RequestContext {
   }
 
   /** Runs a change through the one write path. */
-  mutate<T>(change: (trx: Trx, audit: Audit) => Promise<T>): Promise<T> {
+  mutate<T>(
+    change: (trx: Trx, audit: Audit) => Promise<T>,
+    first?: (trx: Trx) => Promise<unknown>,
+  ): Promise<T> {
     this.mutated = true;
-    return mutate(this.db, this.actor, change);
+    return mutate(this.db, this.actor, change, first);
   }
 }
 
