@@ -5,7 +5,7 @@ import type { Db, Trx } from "../audit.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
 import { loadBundle } from "../execution/bundles.js";
 import type { Kernel } from "../kernel.js";
-import { removeStored } from "../tenancy/remove.js";
+import { removeObjects, removeObjectsLater } from "../object-removal.js";
 
 /** The largest single file of an app. */
 export const MAX_ASSET_BYTES = 25 * 1024 * 1024;
@@ -87,7 +87,10 @@ export async function storeAsset<T>(
   });
   // Another upload of the file came first: no row names this object. After a save that failed the
   // object stays, because the row can be there although the answer to its commit was lost.
-  if (!added) await removeStored(kernel, [key]);
+  if (!added) {
+    await removeObjectsLater(kernel.db, [key]);
+    await removeObjects(kernel, [key]);
+  }
   return result;
 }
 

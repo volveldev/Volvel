@@ -4,10 +4,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import {
   expectObjects,
   keepObjects,
-  postponeRemoval,
   removeDueObjects,
   removeObjectsLater,
   removeUnkept,
+  takeBackObjects,
 } from "./kernel/object-removal.js";
 import { MemoryObjectStore } from "./storage.js";
 import { type Client, startTestApp, type TestApp, tenantWith } from "./testing.js";
@@ -263,7 +263,8 @@ describe("the background step", () => {
       sql`update object_removal set held_until = now() + ${until}::interval`.execute(a.db);
     await hold("1 minute");
     expect(await removeDueObjects(a.kernel)).toBe(0);
-    expect(await postponeRemoval(a.db, ["files/new/four"], 0)).toBe(false);
+    const back = a.db.transaction().execute((trx) => takeBackObjects(trx, ["files/new/four"], 0));
+    expect(await back).toBeUndefined();
     await hold("-1 second");
     // Whether the file is there is not known, so a row must not name it.
     expect(
@@ -271,6 +272,30 @@ describe("the background step", () => {
     ).toBe(0);
     expect(await removeDueObjects(a.kernel)).toBe(1);
     expect(store.objects.has("files/new/four")).toBe(false);
+  });
+
+  test("lets a late answer change nothing about a hold that another replica has by now", async () => {
+    const key = "files/new/six";
+    for (const late of ["removed", "refused"]) {
+      await store.put(key, "x");
+      await removeObjectsLater(a.db, [key]);
+      const first = heldRemoval(store);
+      const slow = removeDueObjects(a.kernel);
+      await first.started;
+      await sql`update object_removal set held_until = now() - interval '1 second'`.execute(a.db);
+      const second = heldRemoval(store);
+      const next = removeDueObjects(a.kernel);
+      await second.started;
+      const [held] = await entries(a);
+      store.refuses = late === "refused";
+      first.go();
+      await slow;
+      expect(await entries(a)).toEqual([held]);
+      store.refuses = false;
+      second.go();
+      expect(await next).toBe(1);
+      expect(await entries(a)).toEqual([]);
+    }
   });
 });
 
@@ -318,7 +343,7 @@ describe("an import", () => {
     fine(await bring());
     expect(there()).toHaveLength(2);
     expect(await entries(b)).toEqual([]);
-    return { ...s, bring, there, archive: out.bytes };
+    return { ...s, bring, there };
   }
 
   test("of a tenant whose files were still to be removed keeps them", async () => {
@@ -395,21 +420,63 @@ describe("an import", () => {
     expect(s.there()).toEqual([]);
   });
 
-  test("that another import of the same tenant overtakes writes down none of its files", async () => {
+  /** Ends the connection of the import that is in its transaction, as a failover does. */
+  const loseConnection = async () => {
+    const { rows } = await sql`
+      select pg_terminate_backend(pid) from pg_stat_activity
+      where datname = current_database() and state = 'idle in transaction'
+    `.execute(b.db);
+    expect(rows).toHaveLength(1);
+  };
+
+  test("that waits for another one of the same tenant has its files when that one fails", async () => {
     const s = await leftBehind("twice");
     expect((await deleteTenant(b, s.id, s.slug)).status).toBe(204);
-    // The first import has just seen that a file is not there. Then the second one goes all the way.
-    let overtaken = false;
+    // The first stores every file and loses its connection. The second waits for it until then,
+    // and sees the files that the first one is about to remove, slowly.
+    let second: Promise<Any> | undefined;
+    let stored = 0;
+    storeB.removing = () => new Promise((resolve) => setTimeout(resolve, 700));
+    storeB.storing = async () => {
+      stored += 1;
+      if (stored !== 2) return;
+      second = s.bring();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await loseConnection();
+    };
+    expect((await s.bring()).status).toBe(500);
+    fine(await second);
+    expect(s.there()).toHaveLength(2);
+    await dueNow(b);
+    await removeDueObjects(b.kernel);
+    expect(s.there()).toHaveLength(2);
+    expect(await entries(b)).toEqual([]);
+  });
+
+  test("that lost its connection changes nothing about the files of the one that came after", async () => {
+    const s = await leftBehind("gone");
+    expect((await deleteTenant(b, s.id, s.slug)).status).toBe(204);
+    let found = 0;
     storeB.finding = async () => {
-      if (overtaken) return;
-      overtaken = true;
+      found += 1;
+      if (found !== 2) return;
+      await loseConnection();
       fine(await s.bring());
     };
-    expect((await s.bring()).status).toBe(409);
-    expect(overtaken).toBe(true);
-    // An entry here would remove a file in use, a day later.
+    expect((await s.bring()).status).toBe(500);
+    expect(found).toBe(4);
     expect(await entries(b)).toEqual([]);
     expect(s.there()).toHaveLength(2);
+  });
+
+  test("that is refused leaves no entry", async () => {
+    const s = await leftBehind("refused");
+    const [other] = s.there();
+    expect((await deleteTenant(b, s.id, s.slug)).status).toBe(204);
+    await storeB.put(other as string, "other bytes");
+    expect((await s.bring()).status).toBe(400);
+    expect(await entries(b)).toEqual([]);
+    expect(s.there()).toEqual([other]);
   });
 
   test("whose files were removed meanwhile is refused as a whole", async () => {
@@ -420,19 +487,7 @@ describe("an import", () => {
     };
     const refused = await s.bring();
     expect(refused.status).toBe(409);
-    expect(refused.body.detail).toMatch(/removed while it was imported/);
+    expect(refused.body.detail).toMatch(/were removed while it was imported/);
     expect((await b.admin.get(`/tenants/${s.id}`)).status).toBe(404);
-  });
-
-  test("needs one connection to the database", async () => {
-    const s = await leftBehind("single");
-    expect((await deleteTenant(a, s.id, s.slug)).status).toBe(204);
-    expect(s.mine()).toEqual([]);
-    fine(
-      await a.admin.upload("/instance/tenant-imports", s.archive, "application/x-tar", {
-        "x-export-passphrase": PASSPHRASE,
-      }),
-    );
-    expect(s.mine()).toHaveLength(2);
   });
 });

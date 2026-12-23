@@ -26,7 +26,7 @@ const AT_ONCE = 20;
  */
 const HOLD = "10 minutes";
 
-/** How long an import waits for files of its tenant that are being removed at this moment. */
+/** How long is waited for files that are being removed at this moment. */
 const HOLD_WAIT_MS = 30_000;
 
 /** The background step goes on for no longer than this, and takes the rest at its next turn. */
@@ -56,30 +56,35 @@ export async function expectObjects(db: Db | Trx, keys: string[]) {
 }
 
 /**
- * Leaves files that are to be removed alone for as long as a new file has to get its row. One
- * that is being removed at this moment is waited for. False when that takes too long: then it is
- * not known which of them are there.
+ * Takes files back that are to be removed, because rows of this transaction name them again. The
+ * caller must have made sure that they are its own. Until the transaction ends nobody else can
+ * remove them, and when it rolls back they are to be removed as before.
+ *
+ * Answers the keys that had an entry. A file that is being removed at this moment is waited for:
+ * undefined when that takes too long. Only after this does the storage say what is there.
  */
-export async function postponeRemoval(
-  db: Db,
+export async function takeBackObjects(
+  trx: Trx,
   keys: string[],
   waitMs = HOLD_WAIT_MS,
-): Promise<boolean> {
+): Promise<Set<string> | undefined> {
+  const taken = new Set<string>();
   const until = Date.now() + waitMs;
   for (;;) {
-    await sql`
-      update object_removal set
-        not_before = now() + ${TIME_FOR_ITS_ROW}::interval, held_until = null
+    const free = await sql<{ key: string }>`
+      delete from object_removal
       where key = any(${keys}::text[]) and (held_until is null or held_until < now())
-    `.execute(db);
-    const held = await db
+      returning key
+    `.execute(trx);
+    for (const { key } of free.rows) taken.add(key);
+    const held = await trx
       .selectFrom("object_removal")
       .select("key")
-      .where(sql<boolean>`key = any(${keys}::text[]) and held_until is not null`)
+      .where(sql<boolean>`key = any(${keys}::text[])`)
       .limit(1)
       .execute();
-    if (held.length === 0) return true;
-    if (Date.now() >= until) return false;
+    if (held.length === 0) return taken;
+    if (Date.now() >= until) return undefined;
     await sleep(250);
   }
 }
@@ -127,7 +132,8 @@ interface Batch {
  * replica takes other files.
  */
 async function removeBatch(kernel: Kernel, keys?: string[]): Promise<Batch> {
-  const { rows: entries } = await sql<{ key: string; since: Date }>`
+  // The time that a hold ends says whose it is: when it ran out, another replica can have its own.
+  const { rows: entries } = await sql<{ key: string; since: Date; hold: string }>`
     update object_removal set held_until = now() + ${HOLD}::interval
     where key in (
       select key from object_removal
@@ -136,8 +142,9 @@ async function removeBatch(kernel: Kernel, keys?: string[]): Promise<Batch> {
       order by not_before limit ${AT_ONCE}
       for update skip locked
     )
-    returning key, since
+    returning key, since, held_until::text as hold
   `.execute(kernel.db);
+  const hold = entries[0]?.hold ?? null;
   const gone: string[] = [];
   const left: { key: string; since: Date; error: unknown }[] = [];
   await Promise.all(
@@ -149,7 +156,10 @@ async function removeBatch(kernel: Kernel, keys?: string[]): Promise<Batch> {
     ),
   );
   if (gone.length > 0) {
-    await kernel.db.deleteFrom("object_removal").where("key", "in", gone).execute();
+    await sql`
+      delete from object_removal
+      where key = any(${gone}::text[]) and held_until = ${hold}::timestamptz
+    `.execute(kernel.db);
   }
   const first = left[0];
   if (first) {
@@ -159,7 +169,7 @@ async function removeBatch(kernel: Kernel, keys?: string[]): Promise<Batch> {
         tries = tries + 1,
         held_until = null,
         not_before = now() + least(interval '1 minute' * (2 ^ least(tries, 10)), interval '6 hours')
-      where key = any(${left.map((one) => one.key)}::text[])
+      where key = any(${left.map((one) => one.key)}::text[]) and held_until = ${hold}::timestamptz
     `.execute(kernel.db);
     const since = new Date(Math.min(...left.map((one) => one.since.getTime())));
     kernel.log.warn(
