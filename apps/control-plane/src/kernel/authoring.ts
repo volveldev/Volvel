@@ -54,7 +54,7 @@ import type { Kernel } from "./kernel.js";
 import { keyForNew, sourceWithKey } from "./keys.js";
 import { INSTANCE_ROLES } from "./kinds.js";
 import { keepsRepository, withoutMark } from "./repository-draft.js";
-import { holdWorkspace, lockWorkspace } from "./workspace-lock.js";
+import { holdWorkspace, lockNewKeys, lockWorkspace } from "./workspace-lock.js";
 
 /**
  * Resources written in the console.
@@ -659,19 +659,27 @@ export async function saveDraft(
       },
     ]);
   }
-  const resource = await trx
-    .selectFrom("resource")
-    .select(["kind", "ownership", "key"])
-    .where("workspace_id", "=", workspace.id)
-    .where("path", "=", input.path)
-    .executeTakeFirst();
-  const existing = await trx
-    .selectFrom("resource_draft")
-    .selectAll()
-    .where("workspace_id", "=", workspace.id)
-    .where("path", "=", input.path)
-    .forUpdate()
-    .executeTakeFirst();
+  const there = async () => ({
+    resource: await trx
+      .selectFrom("resource")
+      .select(["kind", "ownership", "key"])
+      .where("workspace_id", "=", workspace.id)
+      .where("path", "=", input.path)
+      .executeTakeFirst(),
+    existing: await trx
+      .selectFrom("resource_draft")
+      .selectAll()
+      .where("workspace_id", "=", workspace.id)
+      .where("path", "=", input.path)
+      .forUpdate()
+      .executeTakeFirst(),
+  });
+  let { resource, existing } = await there();
+  if (!resource && !existing) {
+    // Something new. What was made at this path while this waited is what the draft is of.
+    await lockNewKeys(trx, workspace.id);
+    ({ resource, existing } = await there());
+  }
   // A create never overwrites: the path must hold neither a draft nor a deployed resource.
   if (input.create && (existing || resource)) {
     throw pathTaken(input.path, existing?.kind ?? resource?.kind ?? input.kind);

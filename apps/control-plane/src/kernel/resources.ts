@@ -9,7 +9,7 @@ import { keyForNew } from "./keys.js";
 import type { KindHook } from "./kinds.js";
 import { renamePathState } from "./rename.js";
 import { dropAlias, leaveAlias } from "./resolve.js";
-import { holdWorkspace } from "./workspace-lock.js";
+import { holdWorkspace, lockNewKeys } from "./workspace-lock.js";
 
 export interface ResourceInput {
   path: string;
@@ -137,6 +137,11 @@ export async function putResource(
     );
   }
 
+  // A deploy says each key, and has the workspace alone.
+  const given = existing?.key ?? input.key;
+  if (given === undefined) await lockNewKeys(trx, workspace.id);
+  const key = given ?? (await keyForNew(trx, workspace.id, input.path));
+
   const id = existing?.id ?? newId();
   const version = (existing?.version ?? 0) + 1;
   const body = JSON.stringify(input.body);
@@ -153,7 +158,7 @@ export async function putResource(
   const columns = {
     kind: input.kind,
     schema_version: input.schemaVersion,
-    key: existing?.key ?? input.key ?? (await keyForNew(trx, workspace.id, input.path)),
+    key,
     path: input.path,
     title: input.title !== undefined ? input.title : (existing?.title ?? null),
     meta: JSON.stringify(meta),

@@ -1,5 +1,10 @@
+import { sql } from "@volvel/db";
 import { bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { type Actor, mutate } from "./kernel/audit.js";
+import { saveDraft } from "./kernel/authoring.js";
+import type { WorkspaceRef } from "./kernel/http.js";
+import { putResource } from "./kernel/resources.js";
 import { type Client, CORE_VERSION, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -541,5 +546,138 @@ describe("a deleted draft that is restored from its history (#1080)", () => {
     });
     await deployed(id);
     expect(await live(id)).toEqual([["stock/limit", "inventory/limit"]]);
+  });
+});
+
+describe("two new resources made at the same moment (#1144)", () => {
+  /** How many connections wait for a lock now. */
+  const waiting = async () =>
+    Number(
+      (
+        await sql<{ n: string }>`select count(*) as n from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`.execute(t.db)
+      ).rows[0]?.n,
+    );
+  const place = async (id: string): Promise<WorkspaceRef> => {
+    const row = await t.db
+      .selectFrom("workspace")
+      .select(["tenant_id", "slug"])
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    return { id, tenantId: row.tenant_id, slug: row.slug };
+  };
+  const actor: Actor = { principal: { type: "system", id: null } };
+  /** Writes a resource straight to the workspace, and holds the transaction open for `meanwhile`. */
+  const written = async (id: string, path: string, meanwhile: () => Promise<void>) => {
+    const workspace = await place(id);
+    await mutate(t.db, actor, async (trx, audit) => {
+      await putResource(t.kernel, trx, audit, workspace, {
+        ...variable("straight"),
+        path,
+        ownership: "ui",
+      });
+      await meanwhile();
+    });
+  };
+  /** Starts a request, and goes on once it is answered or waits for a lock. */
+  const begun = async (request: Promise<Any>) => {
+    let done = false;
+    void request.then(() => {
+      done = true;
+    });
+    await expect.poll(async () => done || (await waiting()) > 0, { timeout: 10_000 }).toBe(true);
+  };
+
+  test("a draft, while a resource is written straight to the workspace, gets another key", async () => {
+    const id = await space();
+    await renamed(id, "one", "uno", variable("first"));
+    let draft: Promise<Any> | undefined;
+    await written(id, "one-2", async () => {
+      draft = alice.put(`${ws(id)}/drafts/one`, { ...variable("new"), create: true });
+      await begun(draft);
+    });
+    const answer = await draft;
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect((await drafts(id)).map((row) => [row.path, row.key])).toEqual([["one", "one-3"]]);
+    await deployed(id);
+    expect(await live(id)).toEqual([
+      ["one", "one-3"],
+      ["one-2", "one-2"],
+      ["uno", "one"],
+    ]);
+  });
+
+  test("a resource written straight to the workspace, while a draft is saved, gets another key", async () => {
+    const id = await space();
+    await renamed(id, "one", "uno", variable("first"));
+    const workspace = await place(id);
+    let put: Promise<Any> | undefined;
+    await mutate(t.db, actor, async (trx, audit) => {
+      await saveDraft(t.kernel, trx, audit, workspace, actor.principal, {
+        ...variable("new"),
+        path: "one",
+        create: true,
+      });
+      put = alice.put(`${ws(id)}/resources/one-2`, { ...variable("straight"), ownership: "ui" });
+      await begun(put);
+    });
+    const answer = await put;
+    expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
+    expect((await drafts(id)).map((row) => row.key)).toEqual(["one-2"]);
+    expect(await live(id)).toEqual([
+      ["one-2", "one-2-2"],
+      ["uno", "one"],
+    ]);
+  });
+
+  test("a draft at the same path as the resource written meanwhile is of that resource", async () => {
+    const id = await space();
+    let draft: Promise<Any> | undefined;
+    await written(id, "two", async () => {
+      draft = alice.put(`${ws(id)}/drafts/two`, variable("new"));
+      await begun(draft);
+    });
+    expect((await draft).status).toBe(200);
+    expect((await drafts(id)).map((row) => [row.path, row.key])).toEqual([["two", "two"]]);
+    expect(await live(id)).toEqual([["two", "two"]]);
+  });
+
+  test("the next save of a draft does not wait for a new key", async () => {
+    const id = await space();
+    const { revision } = await save(id, "mine", variable("1"));
+    await written(id, "other", async () => {
+      const answer = await alice.put(`${ws(id)}/drafts/mine`, { ...variable("2"), revision });
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    });
+  }, 15_000);
+
+  test("two batches that each change a draft and make one do not wait in a circle", async () => {
+    const id = await space();
+    const { revision } = await save(id, "mine", variable("1"));
+    const change = { path: "mine", ...variable("2"), revision };
+    const make = (path: string) => ({ path, ...variable("1"), create: true });
+    const batch = (changes: object[]) => alice.post(`${ws(id)}/drafts/batch`, { changes });
+    let answers: Promise<Any>[] = [];
+    await t.db.transaction().execute(async (trx) => {
+      await trx
+        .selectFrom("resource_draft")
+        .select("key")
+        .where("workspace_id", "=", id)
+        .forUpdate()
+        .execute();
+      // The first is where it changes the draft, before the second has made its own.
+      const first = batch([change, make("a")]);
+      await expect.poll(waiting, { timeout: 10_000 }).toBe(1);
+      const second = batch([make("b"), change]);
+      await expect.poll(waiting, { timeout: 10_000 }).toBe(2);
+      answers = [first, second];
+    });
+    const said = (await Promise.all(answers)).map((one) => [one.status, one.body.code]);
+    // The first changed the draft: the second is told so, and has made nothing.
+    expect(said).toEqual([
+      [200, undefined],
+      [409, "draft_changed"],
+    ]);
+    expect((await drafts(id)).map((row) => row.path)).toEqual(["a", "mine"]);
   });
 });

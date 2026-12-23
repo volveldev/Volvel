@@ -49,6 +49,7 @@ import { requireStanding } from "../kernel/pages/standing.js";
 import { dashboardProblems, interfaceProblems } from "../kernel/pages.js";
 import { keepsRepository, withoutMark } from "../kernel/repository-draft.js";
 import { valueToStartFrom } from "../kernel/stored-values.js";
+import { lockNewKeys } from "../kernel/workspace-lock.js";
 import { listOf } from "../pagination.js";
 import { ProblemIssue } from "../problem.js";
 import {
@@ -1046,6 +1047,8 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         );
         const paths = await ctx.mutate(async (trx, audit) => {
           const out: string[] = [];
+          // Before any draft's row, or two batches could wait for each other in a circle.
+          if (changes.some((change) => !change.deleted)) await lockNewKeys(trx, workspace.id);
           for (const change of changes) {
             // What is at a path is deleted as it is there: a deployed resource by a draft that
             // deletes it, and a draft alone (a new page, or one a rename moved here) by deleting
