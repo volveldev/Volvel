@@ -303,8 +303,8 @@ test("CFG-11, CFG-12: the settings and the clone say what a clone with Safety of
   const dialog = await screen.findByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText("Safety"), { target: { value: "off" } });
   fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
-  await waitFor(() => expect(screen.getByRole("dialog").textContent).toMatch(/group members/));
-  expect(screen.getByRole("dialog").textContent).toMatch(/connect it again/);
+  await waitFor(() => expect(screen.getByRole("dialog").textContent).toMatch(/connect it again/));
+  expect(screen.getByRole("dialog").textContent).toMatch(/group members and secrets were copied/);
 });
 
 test("CFG-19: a provider's word that comes back to the home page is said, once, and taken out of the address", async () => {

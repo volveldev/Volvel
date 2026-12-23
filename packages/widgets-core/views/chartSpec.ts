@@ -143,15 +143,94 @@ export type Period = "day" | "week" | "month" | "quarter" | "year";
 
 const MONTHS: Record<Period, number> = { day: 0, week: 0, month: 1, quarter: 3, year: 12 };
 
-/** The first day of the period a day is in, as the query cuts it (weeks begin on Monday). */
-function periodStart(stamp: number, period: Period): number {
+/**
+ * How the dates of a chart are read: as the clock says it, in milliseconds as if that clock were
+ * UTC, so that a day is always 24 hours. A day alone, or times that are all midnight in UTC, is read
+ * in UTC. Other times are read on the reader's clock, where a day the clocks change on is shorter.
+ */
+interface Clock {
+  read: (value: unknown) => number;
+  write: (stamp: number) => string;
+}
+
+const parsed = (value: unknown) =>
+  value === null || value === undefined ? Number.NaN : Date.parse(String(value));
+
+function clockOf(values: readonly unknown[]): Clock {
+  const dated = values.filter((value) => !Number.isNaN(parsed(value)));
+  const dateOnly = dated.every((value) => String(value).length === 10);
+  if (dateOnly || dated.every((value) => parsed(value) % DAY === 0)) {
+    return {
+      read: parsed,
+      write: (stamp) => {
+        const iso = new Date(stamp).toISOString();
+        return dateOnly ? iso.slice(0, 10) : iso;
+      },
+    };
+  }
+  // The offset is that of the moment itself, so a time is moved by the clock its own day has.
+  const offset = (stamp: number) => new Date(stamp).getTimezoneOffset() * 60_000;
+  return {
+    read: (value) => parsed(value) - offset(parsed(value)),
+    write: (stamp) => {
+      const at = new Date(stamp);
+      return new Date(
+        at.getUTCFullYear(),
+        at.getUTCMonth(),
+        at.getUTCDate(),
+        at.getUTCHours(),
+        at.getUTCMinutes(),
+        at.getUTCSeconds(),
+        at.getUTCMilliseconds(),
+      ).toISOString();
+    },
+  };
+}
+
+/** The place of the period a day is in, counted so that the next period is one more (weeks begin on Monday). */
+function placeOf(stamp: number, period: Period): number {
+  const day = Math.floor(stamp / DAY);
+  if (period === "day") return day;
+  if (period === "week") return Math.floor((day + 3) / 7);
   const at = new Date(stamp);
-  const [year, month] = [at.getUTCFullYear(), at.getUTCMonth()];
-  if (period === "day") return stamp;
-  if (period === "week") return stamp - ((at.getUTCDay() + 6) % 7) * DAY;
-  if (period === "month") return Date.UTC(year, month, 1);
-  if (period === "quarter") return Date.UTC(year, month - (month % 3), 1);
-  return Date.UTC(year, 0, 1);
+  return Math.floor((at.getUTCFullYear() * 12 + at.getUTCMonth()) / MONTHS[period]);
+}
+
+/** The first day of the period at a place. */
+function startOf(place: number, period: Period): number {
+  if (period === "day") return place * DAY;
+  if (period === "week") return (place * 7 - 3) * DAY;
+  return Date.UTC(1970, place * MONTHS[period] - 1970 * 12, 1);
+}
+
+/** The date of the period at a place, as far into it as `like` is into its own (weeks that begin on a Sunday). */
+function dateAt(place: number, period: Period, like: number): number {
+  const stamp = startOf(place, period) + like - startOf(placeOf(like, period), period);
+  return placeOf(stamp, period) === place ? stamp : startOf(place, period);
+}
+
+/** The rows in the order of their dates, those with no date last. */
+function byDate(rows: Record<string, unknown>[], x: string, clock: Clock) {
+  const at = (row: Record<string, unknown>) => {
+    const stamp = clock.read(row[x]);
+    return Number.isNaN(stamp) ? Number.MAX_VALUE : stamp;
+  };
+  return rows.sort((a, b) => at(a) - at(b));
+}
+
+/**
+ * The period dates seem to be cut into, from the smallest step between them, for a query that does
+ * not say. None when they are a step apart that no period has.
+ */
+function guessedPeriod(stamps: readonly number[]): Period | undefined {
+  const distinct = [...new Set(stamps)].sort((a, b) => a - b);
+  const smallest = distinct
+    .slice(1)
+    .reduce((least, stamp, at) => Math.min(least, stamp - (distinct[at] as number)), Infinity);
+  if (smallest <= DAY) return "day";
+  if (smallest === 7 * DAY) return "week";
+  if (smallest >= 27 * DAY && smallest <= 32 * DAY) return "month";
+  return smallest >= 88 * DAY && smallest <= 93 * DAY ? "quarter" : undefined;
 }
 
 /** A Vega expression naming each folded value by its label. */
@@ -167,7 +246,7 @@ export function seriesLabels(names: readonly string[], label: (name: string) => 
  * Periods the data skips, put back as zero, for each series alike. The step is the period the
  * query cut the dates into, when it is known (`period`), and then the first and last day the page
  * asks for (`span`) are the ends; without them it is guessed from the smallest step between the
- * dates, which is wrong for data that skips every other period.
+ * dates, which is wrong for data that skips every other period. Rows with no date are kept, last.
  */
 export function fillGapsIn(
   rows: Record<string, unknown>[],
@@ -176,61 +255,136 @@ export function fillGapsIn(
   series?: string,
   how: { period?: Period | undefined; span?: { from: string; to: string } | undefined } = {},
 ): Record<string, unknown>[] {
-  const stamps = rows.map((row) => Date.parse(String(row[x])));
-  if (rows.length < 1 || stamps.some((stamp) => Number.isNaN(stamp))) return rows;
-  const distinct = [...new Set(stamps)].sort((a, b) => a - b);
-  let months = 0;
-  let days = 0;
-  if (how.period) {
-    months = MONTHS[how.period];
-    days = how.period === "week" ? 7 : how.period === "day" ? 1 : 0;
-  } else {
-    if (rows.length < 2 || distinct.length < 2) return rows;
-    const smallest = Math.min(
-      ...distinct.slice(1).map((stamp, at) => stamp - (distinct[at] as number)),
-    );
-    months =
-      smallest >= 27 * DAY && smallest <= 32 * DAY
-        ? 1
-        : smallest >= 88 * DAY && smallest <= 93 * DAY
-          ? 3
-          : 0;
-    days = smallest <= DAY ? 1 : smallest === 7 * DAY ? 7 : 0;
-  }
-  if (months === 0 && days === 0) return rows;
-  const dateOnly = String(rows[0]?.[x]).length === 10;
-  const write = (stamp: number) => {
-    const iso = new Date(stamp).toISOString();
-    return dateOnly ? iso.slice(0, 10) : iso;
-  };
-  const next = (stamp: number) => {
-    if (days > 0) return stamp + days * DAY;
-    const at = new Date(stamp);
-    return Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + months, at.getUTCDate());
-  };
-  const spanFrom = how.span ? Date.parse(how.span.from) : Number.NaN;
-  const spanTo = how.span ? Date.parse(how.span.to) : Number.NaN;
-  const first =
-    how.period && !Number.isNaN(spanFrom)
-      ? Math.min(periodStart(spanFrom, how.period), distinct[0] as number)
-      : (distinct[0] as number);
-  const last = Math.max(distinct.at(-1) as number, Number.isNaN(spanTo) ? 0 : spanTo);
+  const clock = clockOf(rows.map((row) => row[x]));
+  const stamps = rows.map((row) => clock.read(row[x])).filter((stamp) => !Number.isNaN(stamp));
+  const like = stamps[0];
+  const period = how.period ?? guessedPeriod(stamps);
+  if (like === undefined || period === undefined) return rows;
+  const place = (stamp: number) => placeOf(stamp, period);
+  const places = stamps.map(place);
+  const from = how.period && how.span ? Date.parse(how.span.from) : Number.NaN;
+  const to = how.span ? Date.parse(how.span.to) : Number.NaN;
+  const first = places.reduce(
+    (a, b) => Math.min(a, b),
+    Number.isNaN(from) ? Infinity : place(from),
+  );
+  const last = places.reduce((a, b) => Math.max(a, b), Number.isNaN(to) ? -Infinity : place(to));
   const keys = series === undefined ? [undefined] : [...new Set(rows.map((row) => row[series]))];
+  const nameOf = (key: unknown, at: number) => `${key === undefined ? "" : String(key)}|${at}`;
   const have = new Set(
-    rows.map((row, at) => `${series === undefined ? "" : String(row[series])}|${stamps[at]}`),
+    rows.map((row) =>
+      nameOf(series === undefined ? undefined : row[series], place(clock.read(row[x]))),
+    ),
   );
   const out = [...rows];
   for (const key of keys) {
-    for (let stamp = first; stamp <= last; stamp = next(stamp)) {
-      if (have.has(`${key === undefined ? "" : String(key)}|${stamp}`)) continue;
-      const row: Record<string, unknown> = { [x]: write(stamp) };
+    for (let at = first; at <= last; at++) {
+      if (have.has(nameOf(key, at))) continue;
+      const row: Record<string, unknown> = { [x]: clock.write(dateAt(at, period, like)) };
       if (series !== undefined) row[series] = key;
       for (const name of measured) row[name] = 0;
       row[BEFORE] = null;
       out.push(row);
     }
   }
-  return out.sort((a, b) => Date.parse(String(a[x])) - Date.parse(String(b[x])));
+  return byDate(out, x, clock);
+}
+
+/** How many periods the one before is earlier: that of most of its days, as months are not all as long. */
+function periodsBetween(before: { from: number; days: number }, period: Period): number {
+  const votes = new Map<number, number>();
+  // A long range is looked at every few days: enough to know which months stand against which.
+  const step = Math.max(1, Math.ceil(before.days / 2000));
+  for (let day = 0; day < before.days; day += step) {
+    const stamp = before.from + day * DAY;
+    const apart = placeOf(stamp + before.days * DAY, period) - placeOf(stamp, period);
+    votes.set(apart, (votes.get(apart) ?? 0) + 1);
+  }
+  return [...votes].reduce((most, one) => (one[1] > most[1] ? one : most), [0, 0])[0];
+}
+
+/**
+ * The period before, set against the rows (under `BEFORE`): each date by its distance from the
+ * start of its own period, and each series and category by its value. Never by place: a day with
+ * no rows is in neither list. An earlier figure that has no row now gets one of its own.
+ */
+function withBefore(
+  rows: Record<string, unknown>[],
+  previous: readonly Record<string, unknown>[],
+  how: {
+    x: string;
+    /** The other breakdowns: a row stands against one with the same values in them. */
+    others: readonly string[];
+    measured: readonly string[];
+    /** The earlier figure of a row, as it is drawn. */
+    figure: (row: Record<string, unknown>) => number | undefined;
+    temporal: boolean;
+    /** The days the rows are of, which the period before is as long as. */
+    range: { from: string; to: string } | undefined;
+    period: Period | undefined;
+    /** Periods with nothing are drawn as zero, in both. */
+    fill: boolean;
+    span: { from: string; to: string } | undefined;
+    series: string | undefined;
+  },
+): Record<string, unknown>[] {
+  const { x, others, measured, temporal, range } = how;
+  const all = [...rows, ...previous];
+  const clock = clockOf(all.map((row) => row[x]));
+  const stamps = all.map((row) => clock.read(row[x])).filter((stamp) => !Number.isNaN(stamp));
+  const period = how.period ?? guessedPeriod(stamps) ?? "day";
+  // Hours, or minutes, of a query: each stands against the same time, days earlier.
+  const times = [...new Set(stamps)].sort((a, b) => a - b);
+  const within = !how.period && times.some((at, i) => i > 0 && at - (times[i - 1] as number) < DAY);
+  const place = (stamp: number) => (within ? stamp : placeOf(stamp, period));
+  const days = range ? (Date.parse(range.to) - Date.parse(range.from)) / DAY + 1 : 0;
+  const start = range ? Date.parse(range.from) - days * DAY : 0;
+  const apart = within ? days * DAY : periodsBetween({ from: start, days }, period);
+
+  const keyOf = (row: Record<string, unknown>, moved: number) => {
+    const stamp = temporal ? clock.read(row[x]) : Number.NaN;
+    const along = Number.isNaN(stamp) ? String(row[x]) : place(stamp) + moved;
+    return JSON.stringify([along, ...others.map((name) => String(row[name]))]);
+  };
+  const earlier = new Map<string, Record<string, unknown>[]>();
+  // With no days to measure from, a date stands against nothing: a guess would be a wrong figure.
+  for (const row of temporal && !range ? [] : previous) {
+    const key = keyOf(row, apart);
+    earlier.set(key, [...(earlier.get(key) ?? []), row]);
+  }
+  const taken = (key: string) => {
+    const row = earlier.get(key)?.shift();
+    return row ? (how.figure(row) ?? null) : null;
+  };
+  let out = rows.map((row) => ({ ...row, [BEFORE]: taken(keyOf(row, 0)) }) as typeof row);
+
+  const drawn = new Set(rows.map((row) => String(row[x])));
+  const first = range ? place(Date.parse(range.from)) : 0;
+  const last = range ? place(Date.parse(range.to) + DAY - 1) : 0;
+  for (const row of [...earlier.values()].flat()) {
+    const stamp = temporal ? clock.read(row[x]) : Number.NaN;
+    const dated = !Number.isNaN(stamp);
+    const now = place(stamp) + apart;
+    // What falls outside the days asked for, or in a category no longer drawn, has no place on the chart.
+    if (dated ? now < first || now > last : !drawn.has(String(row[x]))) continue;
+    const own: Record<string, unknown> = { [x]: row[x], [BEFORE]: how.figure(row) ?? null };
+    if (dated) {
+      own[x] = clock.write(within ? now : dateAt(now, period, stamps[0] as number));
+    }
+    for (const name of others) own[name] = row[name];
+    for (const name of measured) own[name] = how.fill ? 0 : null;
+    out.push(own);
+  }
+  if (!temporal) return out;
+  if (!how.fill) return byDate(out, x, clock);
+  out = fillGapsIn(out, x, measured, how.series, { period: how.period, span: how.span });
+  if (!range) return out;
+  const [from, to] = [place(start), place(start + days * DAY - 1)];
+  for (const row of out) {
+    const at = place(clock.read(row[x])) - apart;
+    if (row[BEFORE] === null && at >= from && at <= to) row[BEFORE] = 0;
+  }
+  return out;
 }
 
 /** What is along the bottom, in the order asked: the biggest total first, the smallest, or by name. */
@@ -302,15 +456,11 @@ export function chartFor(
     ],
   };
 
-  let rows = data.rows.map((row, at) => {
+  let rows = data.rows.map((row) => {
     const copy: Record<string, unknown> = { ...row };
     for (const name of measured) {
       const value = numberOf(row[name]);
       if (value !== undefined) copy[name] = value / (axis?.divide ?? 1);
-    }
-    if (compared) {
-      const before = numberOf(data.previous?.[at]?.[y]);
-      copy[BEFORE] = before === undefined ? null : before / (axis?.divide ?? 1);
     }
     return copy;
   });
@@ -333,12 +483,28 @@ export function chartFor(
     }
     return field;
   };
-  if (temporal && config.fillGaps && mark !== "scatter" && mark !== "heatmap") {
-    rows = fillGapsIn(rows, x, measured, several ? undefined : series, {
-      period: data.buckets?.[x],
-      span: x === data.breakdowns[0] ? data.span : undefined,
+  const period = data.buckets?.[x];
+  const span = x === data.breakdowns[0] ? data.span : undefined;
+  if (compared) {
+    rows = withBefore(rows, data.previous ?? [], {
+      x,
+      others,
+      measured,
+      figure: (row) => {
+        const value = numberOf(row[y]);
+        return value === undefined ? undefined : value / (axis?.divide ?? 1);
+      },
+      temporal,
+      range: data.compared,
+      period,
+      fill: temporal && config.fillGaps === true,
+      span,
+      series,
     });
-  } else if (!temporal && config.order && (mark === "bar" || mark === "pie")) {
+  } else if (temporal && config.fillGaps && mark !== "scatter" && mark !== "heatmap") {
+    rows = fillGapsIn(rows, x, measured, series, { period, span });
+  }
+  if (!temporal && config.order && (mark === "bar" || mark === "pie")) {
     // By name, a reference is ordered by the name of the row it points to, as it is drawn.
     const pointed =
       data.columns.find((c) => c.name === x)?.type === "reference" ? data.names?.[x] : undefined;
@@ -362,7 +528,9 @@ export function chartFor(
   // The values up the side are written short ("$40k"), as the boards draw them.
   const biggest = Math.max(
     0,
-    ...rows.flatMap((row) => measured.map((name) => Math.abs(numberOf(row[name]) ?? 0))),
+    ...rows.flatMap((row) =>
+      [...measured, BEFORE].map((name) => Math.abs(numberOf(row[name]) ?? 0)),
+    ),
   );
   const shortFormat = shortAxisFormat(axis?.format, biggest);
   const valueAxis = {
@@ -454,6 +622,15 @@ export function chartFor(
             grid: false,
             labelExpr: `!isValid(datum.value) ? 'No date' : utcFormat(toDate(datum.value), '${timeFormat}')`,
           },
+          // A row that has only an earlier figure is left out of the marks, not off the axis.
+          ...(compared
+            ? {
+                scale: {
+                  domain: [...new Set(rows.map((row) => row[x] ?? null))],
+                  ...(mark === "bar" ? { paddingInner: spacing, paddingOuter: spacing / 2 } : {}),
+                },
+              }
+            : {}),
         }
       : temporal
         ? { axis: dayAxis }
@@ -571,7 +748,7 @@ export function chartFor(
 
   const lone =
     rows.length === 1 && (mark === "line" || mark === "area")
-      ? (numberOf(rows[0]?.[y]) ?? 0)
+      ? Math.max(numberOf(rows[0]?.[y]) ?? 0, numberOf(rows[0]?.[BEFORE]) ?? 0)
       : undefined;
   const color = several ? "series" : seriesField;
   const value = several ? "value" : y;
@@ -581,6 +758,8 @@ export function chartFor(
     mark: {
       type: mark,
       tooltip: true,
+      // A date with an earlier figure only is stepped over, as one with no row at all is.
+      ...(compared ? { invalid: "filter" } : {}),
       ...(drawing ? { interpolate: config.smooth ? "monotone" : "linear" } : {}),
       // A line has always marked its points; an area does when it is asked to, and is filled under its line.
       ...(mark === "line"
@@ -646,6 +825,7 @@ export function chartFor(
       mark: {
         type: "area",
         interactive: false,
+        ...(compared ? { invalid: "filter" } : {}),
         fillOpacity: 0.08,
         line: false,
         interpolate: config.smooth ? "monotone" : "linear",
@@ -657,19 +837,32 @@ export function chartFor(
   }
   layers.push(drawn);
   if (compared && !lying) {
-    // The period before, point for point, on the same scale.
+    // The period before, on the same scale: a line for each series, or their total where they are stacked.
+    const stacked = !several && color !== undefined && !grouped && mark !== "line";
+    const each = !several && color !== undefined && !stacked;
+    const before = rows.filter((row) => numberOf(row[BEFORE]) !== undefined);
+    const alone = new Set(before.map((row) => String(row[x]))).size === 1;
     layers.push({
+      transform: [{ filter: `isValid(datum['${BEFORE}'])` }],
       mark: {
         type: "line",
         strokeDash: [4, 4],
         tooltip: true,
-        color: "currentColor",
+        ...(each ? {} : { color: "currentColor" }),
         opacity: 0.6,
+        // One figure alone makes no line: it is marked.
+        ...(alone ? { point: true } : {}),
         ...(config.smooth ? { interpolate: "monotone" } : {}),
       },
       encoding: {
         x: xEncoding,
-        y: { field: BEFORE, type: "quantitative", title: null },
+        y: {
+          field: BEFORE,
+          type: "quantitative",
+          title: null,
+          ...(stacked ? { aggregate: "sum" } : {}),
+        },
+        ...(each ? { color: (base.encoding as { color?: object }).color } : {}),
       },
     });
   }

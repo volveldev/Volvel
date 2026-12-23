@@ -59,13 +59,14 @@ Only with history: runs and their logs, flow runs and their steps, events, and t
 | --- | --- |
 | API keys and worker credentials | Make new ones where the tenant goes. |
 | Operator access grants | They belong to the instance the tenant leaves. |
-| Runs that were queued or going, and work handed to workers | A run belongs to the instance that started it. With history, a waiting run arrives recorded as canceled. |
+| Runs that were queued or going, and work handed to workers | A run belongs to the instance that started it. With history, a run, flow run or pipeline run that was not finished arrives recorded as canceled. |
 | End users' sign-ins, and unused invitation and reset links | People sign in again with the password they had. |
 | Hostnames registered for apps | A name points at one instance. Register it again. |
 | Provisioning tokens, and refused pushes | A directory is given a new token at the new address. |
 | Refused webhook requests, sign-ins in progress, approval links sent by mail, saved views, end users' own settings (such as the order of a table's columns) | They answer to the instance that made them. |
 | Passwords of members who also belong to another tenant or hold access at the instance | Their account is for the whole instance. |
 | Recovery codes | They are a member's own. |
+| Dashboards of a removed member that nobody else could open | The import leaves them out. One that was shared arrives, and a tenant admin becomes its owner. |
 | The audit log older than the tenant's retention period | It is cut at the period. |
 | The instance master key | Never. |
 

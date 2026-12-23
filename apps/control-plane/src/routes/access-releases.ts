@@ -3,8 +3,8 @@ import type { TenantResource } from "@volvel/db";
 import { renderTenantFiles, TENANT_FOLDER } from "@volvel/manifest";
 import { tenantHolders } from "../kernel/administer.js";
 import { mutate } from "../kernel/audit.js";
-import { HttpError } from "../kernel/errors.js";
-import { access } from "../kernel/http.js";
+import { badRequest, HttpError, notFound } from "../kernel/errors.js";
+import { access, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import {
   type AccessAsk,
@@ -15,8 +15,8 @@ import {
   releaseAccess,
   rollbackAsks,
 } from "../kernel/tenant/releases.js";
-import { listOf } from "../pagination.js";
-import { Id, NullableId, NullableString, Time, waiting } from "./shared.js";
+import { PageQuery, pageOf } from "../pagination.js";
+import { Id, NullableId, NullableString, pageArgs, Time, toPage, waiting } from "./shared.js";
 
 const Resource = Type.Object({
   kind: Type.String(),
@@ -53,6 +53,13 @@ const WaitingRelease = Type.Object(
   },
   { description: "Nothing changed yet. The tenant asks for a second person to approve it." },
 );
+const ReleaseStatus = Type.Union([
+  Type.Literal("applied"),
+  Type.Literal("awaiting_approval"),
+  Type.Literal("declined"),
+  Type.Literal("withdrawn"),
+  Type.Literal("superseded"),
+]);
 const Release = Type.Object({
   id: Id,
   number: Type.Integer(),
@@ -111,15 +118,30 @@ export function accessReleaseRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         .execute();
       return new Map([...rows, ...accounts].map((row) => [row.id, row.name]));
     };
+    /**
+     * The access changes the caller may read. Whoever may not read access reads what they asked
+     * for (as `askedBy` has it), and nothing else. Someone who asked for nothing, or has no
+     * standing in the tenant, is refused, as for a tenant that is not there.
+     */
+    const readable = async (ctx: RequestContext, tenantId: string) => {
+      const at = { tenantId };
+      const every = db.selectFrom("tenant_release").where("tenant_id", "=", tenantId);
+      if (await ctx.allowed("access:read", at)) return every;
+      const { type, id } = ctx.principal;
+      const own = every.where((eb) =>
+        id === null
+          ? eb.lit(false)
+          : eb.or([
+              eb.and([eb("created_by_type", "=", type), eb("created_by_id", "=", id)]),
+              ...(type === "member" ? [eb("asked_through", "=", id)] : []),
+            ]),
+      );
+      const any = await own.select("id").limit(1).executeTakeFirst();
+      if (!any || !(await ctx.standsIn(tenantId))) await ctx.authorize("access:read", at);
+      return own;
+    };
+    const load = (from: Awaited<ReturnType<typeof readable>>) => from.selectAll().execute();
     type Row = Awaited<ReturnType<typeof load>>[number];
-    const load = (tenantId: string) =>
-      db
-        .selectFrom("tenant_release")
-        .selectAll()
-        .where("tenant_id", "=", tenantId)
-        .orderBy("number", "desc")
-        .limit(200)
-        .execute();
     const show = (row: Row, who: Map<string, string>) => ({
       id: row.id,
       number: row.number,
@@ -378,23 +400,57 @@ export function accessReleaseRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         schema: {
           summary: "The access changes of the tenant's access, newest first",
           description:
-            "Each access change of the tenant's access as a set: who asked, what it changed and how it ended.",
+            "Each access change of the tenant's access as a set: who asked, what it changed and how " +
+            "it ended. `nextCursor` pages through them to the first one. Without a `limit`, a page is 200.",
           tags: ["access"],
           params: Type.Object({ t: Id }),
-          response: { 200: listOf(Release) },
+          querystring: Type.Object({
+            ...PageQuery.properties,
+            limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, default: 200 })),
+            status: Type.Optional(ReleaseStatus),
+          }),
+          response: { 200: pageOf(Release) },
+        },
+      },
+      async ({ ctx, params, query }) => {
+        const page = pageArgs(query);
+        const after = page.after === undefined ? undefined : Number(page.after);
+        if (after !== undefined && !Number.isSafeInteger(after))
+          throw badRequest("The cursor is not valid.");
+        let select = await readable(ctx, params.t);
+        if (query.status) select = select.where("status", "=", query.status);
+        if (after !== undefined) select = select.where("number", "<", after);
+        const rows = await load(select.orderBy("number", "desc").limit(page.limit + 1));
+        const who = await names(rows.flatMap((row) => [row.created_by_id, row.decided_by_id]));
+        return toPage(
+          rows,
+          page,
+          (row) => String(row.number),
+          (row) => show(row, who),
+        );
+      },
+    );
+
+    app.get(
+      "/tenants/:t/access/releases/:id",
+      {
+        config: {
+          access: access.custom(
+            "Needs access:read. Without it, a person reads the access changes they asked for themselves.",
+          ),
+        },
+        schema: {
+          summary: "One access change",
+          description: "For a link to an access change, however old it is.",
+          tags: ["access"],
+          params: Type.Object({ t: Id, id: Id }),
+          response: { 200: Release },
         },
       },
       async ({ ctx, params }) => {
-        const at = { tenantId: params.t };
-        const all = await ctx.allowed("access:read", at);
-        // Whoever may not read access reads what they asked for, and nothing else. Someone with
-        // no standing in the tenant reads nothing, and is answered as for a tenant that is not there.
-        const rows = (await load(params.t)).filter((row) => all || askedBy(row, ctx.principal));
-        if (!all && (rows.length === 0 || !(await ctx.standsIn(params.t)))) {
-          await ctx.authorize("access:read", at);
-        }
-        const who = await names(rows.flatMap((row) => [row.created_by_id, row.decided_by_id]));
-        return { items: rows.map((row) => show(row, who)) };
+        const [row] = await load((await readable(ctx, params.t)).where("id", "=", params.id));
+        if (!row) throw notFound("The access change");
+        return show(row, await names([row.created_by_id, row.decided_by_id]));
       },
     );
 

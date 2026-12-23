@@ -35,3 +35,9 @@ Every claim read against the code and matched; commands and messages were also r
 ## Reporting a fault (issue #44, 2026-11-29)
 
 Owner's decision, 2026-11-29: issues and Discussions are answered as time allows, with no promised time; support and pricing are not this repository's to say (#44 closed as not applicable). The 3 working days for a vulnerability report: `SECURITY.md`. The sentence giving the tree's version and migration level was removed: it was out of date (0.5.0 and 99) and a page cannot keep it current; `GET /api/v1/instance` says it.
+
+## Changed on 2026-12-22: the images named are the release's (#1146)
+
+| Claim | Where it was checked | By | Result |
+| --- | --- | --- | --- |
+| The image the page names is the one of the current release, 0.14.0 now, and it is on Docker Hub. | `scripts/release-version.mjs` (writes it at each release); `packages/docs/src/versions.test.ts`; `docker manifest inspect` | writer, 2026-12-22 | holds |

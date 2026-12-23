@@ -1,0 +1,18 @@
+# For a trial only: the instance writes each mail to a file in a folder of this machine, and sends
+# none. The files hold one-time links. Never use this file for an instance that people use.
+#
+#   MAIL_DIR=/a/folder docker compose -f deploy/compose/compose.yaml \
+#     -f deploy/compose/compose.captured-mail.yaml up -d --wait
+#
+# See /docs/self-host/how-to/running/set-up-mail on an instance.
+services:
+  control-plane:
+    environment:
+      MAIL_CAPTURE_DIR: /mail
+    volumes:
+      - type: bind
+        source: ${MAIL_DIR:?set MAIL_DIR to a folder for the mail, as a full path}
+        target: /mail
+        bind:
+          # Docker would make a missing folder as root, and the instance could not write there.
+          create_host_path: false

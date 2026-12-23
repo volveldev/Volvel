@@ -61,7 +61,9 @@ export function DriftView({ root, hereName }: { root: string; hereName: string }
       </SectionLabel>
       {drift.error ? <ErrorState error={drift.error} onRetry={drift.reload} /> : null}
       {!data ? (
-        <p className="m-0 text-ink-muted">Comparing…</p>
+        drift.error ? null : (
+          <p className="m-0 text-ink-muted">Comparing…</p>
+        )
       ) : (
         <Panel className="flex flex-col gap-3 p-4">
           <p className="m-0 text-meta text-ink-muted">
@@ -179,7 +181,7 @@ function DriftSheet({
             afterLabel={hereName}
             testId="drift-diff"
           />
-        ) : (
+        ) : one.error ? null : (
           <Loading />
         )}
       </div>

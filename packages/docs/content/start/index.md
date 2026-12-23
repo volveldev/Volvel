@@ -6,7 +6,7 @@ Everything here happens on an instance of Volvel that is running, in a browser s
 
 1. Get the repository: it is `volveldev/volvel` on GitHub. Clone it, or download it, and work from its root folder.
 2. [Install an instance with Compose](../self-host/how-to/running/install-with-compose). It needs Docker, and ends with you signed in as its first operator. Keep `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` until step 3 has run: the setup signs in with them.
-3. For the tutorials, [set up the Fernhill example](how-to/example/set-up-the-fernhill-example) on it. It needs Node 24 and pnpm, and takes about a minute.
+3. For the tutorials, [set up the Fernhill example](how-to/example/set-up-the-fernhill-example) on it. It needs Node 26 or later and pnpm, and takes about a minute.
 
 Then [the tutorials](tutorials) each build something on Fernhill, from start to a result you can see.
 

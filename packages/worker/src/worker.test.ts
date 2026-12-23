@@ -20,6 +20,13 @@ const RUNNER_CHANNEL = new URL("../dist/runner-channel.js", import.meta.url).hre
 /** The runner itself: a script runs in its process, so this is the module already loaded there. */
 const RUNNER = new URL("../dist/runner.js", import.meta.url).href;
 
+/**
+ * How often a job asks for a heartbeat, as a control plane says it: `HEARTBEAT_SECONDS / 3`, in
+ * `/worker/claim`. It is written here because the worker imports nothing of the control plane's.
+ * Lines wait this long for the next heartbeat: a shorter one here hid lines lost on every instance.
+ */
+const BEAT_SECONDS = 10;
+
 /** A value the control plane knows a run was given, and masks in what the run says. */
 const KNOWN = "kv-7Hq2-known-value-Zp9";
 
@@ -376,6 +383,15 @@ export const manyLong = {
   },
 };
 
+/** Writes 7,000 short lines while its control plane takes none, then tells it to take them again. */
+export const manyShort = {
+  async execute(input, ctx) {
+    for (let i = 0; i < 7000; i += 1) ctx.log.info("line " + i);
+    await ctx.events.publish("open-logs", {});
+    return { ok: true };
+  },
+};
+
 /** Writes a line of 5 MB, then one more. */
 export const fiveMb = {
   async execute(input, ctx) {
@@ -453,6 +469,8 @@ interface Asked {
   input?: unknown;
   timeoutSeconds?: number;
   memoryMb?: number;
+  /** Asks for a heartbeat this often, in place of what an instance asks for. */
+  heartbeatSeconds?: number;
 }
 
 const servers: Server[] = [];
@@ -531,7 +549,7 @@ async function platform(jobs: Asked[], failLogs = 0): Promise<Platform & { runId
             request: { ...next.task.request, bundle: { id: randomUUID(), digest: content.digest } },
             timeoutSeconds: 30,
             memoryMb: 256,
-            heartbeatSeconds: 1,
+            heartbeatSeconds: BEAT_SECONDS,
           },
         });
       }
@@ -545,7 +563,7 @@ async function platform(jobs: Asked[], failLogs = 0): Promise<Platform & { runId
           bundle: { id: randomUUID(), digest: content.digest },
           timeoutSeconds: next.timeoutSeconds ?? 30,
           ...(next.memoryMb ? { memoryMb: next.memoryMb } : {}),
-          heartbeatSeconds: 1,
+          heartbeatSeconds: next.heartbeatSeconds ?? BEAT_SECONDS,
           idempotencyKey: "key",
           trigger: { type: "api" },
         },
@@ -640,12 +658,28 @@ const pidOf = (state: Platform) =>
 
 describe("log delivery", () => {
   it("keeps lines the control plane could not take and delivers them all, in order", async () => {
-    // About four seconds of writing: the heartbeats' sends fail three times, then succeed.
+    // About four seconds of writing: the first three sends fail, then they succeed.
     const state = await platform([{ entry: "chatty", input: { count: 1200, pause: 150 } }], 3);
     await work(state, () => state.ended.length === 1);
     expect(state.ended[0]?.kind).toBe("complete");
     expect(state.ended[0]?.body.logsLost).toBeUndefined();
     expect(state.lines).toEqual(Array.from({ length: 1200 }, (_, i) => `line ${i}`));
+  });
+
+  it("delivers every one of many short lines written between two heartbeats", async () => {
+    // About five seconds of writing, 90 KB in all: far fewer bytes than fill a request.
+    const state = await platform([{ entry: "chatty", input: { count: 12_000, pause: 20 } }]);
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]?.kind).toBe("complete");
+    expect(state.ended[0]?.body.logsLost).toBeUndefined();
+    expect(state.lines).toEqual(Array.from({ length: 12_000 }, (_, i) => `line ${i}`));
+  });
+
+  it("keeps the newest 5,000 lines while the control plane takes none", async () => {
+    const state = await platform([{ entry: "manyShort" }], Number.POSITIVE_INFINITY);
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]?.body.logsLost).toBe(2000);
+    expect(state.lines).toEqual(Array.from({ length: 5000 }, (_, i) => `line ${2000 + i}`));
   });
 
   it("says how many lines were lost when the control plane never takes them", async () => {
@@ -818,7 +852,8 @@ describe("a process per attempt", () => {
   });
 
   it("ends a canceled run's process, and reports nothing for it", async () => {
-    const state = await platform([{ entry: "spin", timeoutSeconds: 60 }]);
+    // The worker hears of the cancel at a heartbeat: what is timed here is what it does then.
+    const state = await platform([{ entry: "spin", timeoutSeconds: 60, heartbeatSeconds: 1 }]);
     const [runId] = state.runIds;
     const worker = new Worker({
       url: state.url,

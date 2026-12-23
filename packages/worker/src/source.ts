@@ -27,6 +27,7 @@ import {
 } from "@volvel/manifest/addresses";
 import { isSourceHost, sourceConnectorTitle } from "@volvel/manifest/source-connectors";
 import {
+  float32Text,
   type PostgresType,
   type SourceColumnType,
   type SourceConversion,
@@ -413,8 +414,26 @@ export class AddressRefused extends Error {
   }
 }
 
-/** Every type as Postgres's text: no value becomes a `Date` or a number on the way. */
-const asText = { getTypeParser: () => (value: string) => value };
+/** Postgres's OID of a `real`. */
+const FLOAT4 = 700;
+/**
+ * Every type as Postgres's text: no value becomes a `Date` or a number on the way. A `real` keeps
+ * its shortest text, as Postgres writes it from 12 on: an older one, asked for every digit
+ * (`TEXT_SETTINGS`), writes 0.1 as `0.100000001`.
+ */
+const asText = {
+  getTypeParser: (type: number) => (type === FLOAT4 ? float32Text : (value: string) => value),
+};
+
+/**
+ * How Postgres writes a value's text, set in each transaction that reads values, whatever the
+ * server, the database or the user is set to: the landing reads `ISO, YMD` in UTC (#1022), and
+ * `extra_float_digits` gives every digit of a float, which a Postgres before 12 rounds (#1023).
+ * `pg_dump` sets the same. In the transaction, so it also holds behind a pooler that gives each
+ * transaction another connection to the server.
+ */
+const TEXT_SETTINGS =
+  "set local timezone = 'UTC'; set local datestyle = 'ISO, YMD'; set local intervalstyle = 'postgres'; set local extra_float_digits = 3";
 
 /**
  * What `allowance` lets a reader reach: the check of every address a connection uses (a name's,
@@ -514,8 +533,7 @@ export function openSourceReader(
       await made.connect();
       // Set once connected, not as startup options, which some poolers in front of Postgres refuse.
       await made.query(
-        `select set_config('TimeZone', 'UTC', false),
-          set_config('default_transaction_read_only', 'on', false),
+        `select set_config('default_transaction_read_only', 'on', false),
           set_config('statement_timeout', '${SOURCE_STATEMENT_MS}', false),
           set_config('idle_in_transaction_session_timeout', '${SOURCE_STATEMENT_MS}', false)`,
       );
@@ -656,7 +674,7 @@ export function openSourceReader(
 
     sample: (table, columns, rows) =>
       hold(async (db) => {
-        await db.query("begin isolation level repeatable read read only");
+        await db.query(`begin isolation level repeatable read read only; ${TEXT_SETTINGS}`);
         try {
           const found = await db.query({
             text: `select ${columns.map(selected).join(", ")} from ${from(table)} limit ${Math.max(0, Math.floor(rows))}`,
@@ -681,7 +699,7 @@ export function openSourceReader(
         let ended = false;
         try {
           db = await open();
-          await db.query("begin isolation level repeatable read read only");
+          await db.query(`begin isolation level repeatable read read only; ${TEXT_SETTINGS}`);
           // The first statement takes the snapshot: the columns are checked in it.
           const at = (await db.query<{ at: string }>("select now()::text as at")).rows[0]?.at ?? "";
           let described: SourceTable | null | undefined;
@@ -759,7 +777,9 @@ export function openSourceReader(
 
     select: (statement, limits) =>
       hold(async (db) => {
-        await db.query("begin transaction isolation level read committed, read only");
+        await db.query(
+          `begin transaction isolation level read committed, read only; ${TEXT_SETTINGS}`,
+        );
         try {
           await db.query(`select set_config('statement_timeout', '${SELECT_MS}', true)`);
           const found = await db.query({

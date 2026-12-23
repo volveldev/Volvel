@@ -77,7 +77,7 @@ When it works, the screen moves to **Deploy to dev**, and a message says "Deploy
 
 ### Earlier saves of a draft
 
-**History** opens the sheet "History of *path*": "Each save keeps what it replaced. Restoring one makes it the draft again." Each row says "Revision N", with a **Deleted** tag for a draft that was deleted, when it was saved, and **Restore**. A draft with no earlier save says "No earlier versions yet." The newest 30 saves of each resource are kept.
+**History** opens the sheet "History of *path*": "Each save keeps what it replaced. Restoring one makes it the draft again." Each row says "Revision N", with a **Deleted** tag for a draft that was deleted, when it was saved, and **Restore**. A save from before a rename also says "Its path was *path*", and **Restore** gives the resource that path again. A draft with no earlier save says "No earlier versions yet." The newest 30 saves of each resource are kept.
 
 ### States of the step
 

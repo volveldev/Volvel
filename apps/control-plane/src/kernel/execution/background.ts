@@ -20,7 +20,7 @@ import { removeExpiredSso } from "../sso/flow.js";
 import { removeExpiredImports } from "../tenancy/staging.js";
 import { removeOldPreviews } from "./bundles.js";
 import { removeExpiredAuthorizations } from "./oauth.js";
-import { reapDeadRuns, requeueLostRuns } from "./runs.js";
+import { endRunsWithoutJob, reapDeadRuns, requeueLostRuns } from "./runs.js";
 import type { WorkerSupervisor } from "./supervisor.js";
 import { sweepTasks } from "./tasks.js";
 import { fireDueSchedules } from "./triggers.js";
@@ -117,6 +117,7 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["schedules", () => fireDueSchedules(kernel)],
     ["lost runs", () => requeueLostRuns(kernel)],
     ["dead runs", () => reapDeadRuns(kernel)],
+    ["runs without a job", () => endRunsWithoutJob(kernel)],
     ["tasks", () => sweepTasks(kernel)],
     ["flows", () => advanceDueFlows(kernel)],
     // Each table's change log into its mark (#423): on one replica per database at a time.
