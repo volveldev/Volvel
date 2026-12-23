@@ -76,6 +76,7 @@ export {
   type GridColumn,
   type GridSort,
   instantFromText,
+  isUntouched,
   keepsKey,
   localWall,
   parseValue,

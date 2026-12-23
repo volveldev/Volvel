@@ -227,7 +227,7 @@ describe("grid", () => {
     fireEvent.click(screen.getByText(/^Numbers here can be rounded: {/));
     const input = screen.getByLabelText("extra") as HTMLInputElement;
     expect(input.value).toMatch(/^Numbers here can be rounded: {/);
-    for (const value of [`${input.value} `.replace("{", "{ "), '{"a":1}']) {
+    for (const value of [input.value.replace(/: {/, ": { "), '{"a":1}']) {
       fireEvent.input(input, { target: { value } });
       fireEvent.focusOut(input);
       expect((await screen.findByRole("alert")).textContent).toMatch(
