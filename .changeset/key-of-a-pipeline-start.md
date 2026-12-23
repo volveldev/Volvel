@@ -10,6 +10,6 @@
   the error 409. The error says what the key started. The same request with the same key still
   returns the first run.
 - **A repeat of `POST …/models/run` now answers 200, not 201.** Scripts and flows already do this. The
-  audit log gets no second entry for the start.
+  audit log marks a repeat as repeated.
 - **What to do.** If your program uses one key for more than one model, pipeline or range, give each
   of them its own key. If your program checks for 201, let it accept 200 too.

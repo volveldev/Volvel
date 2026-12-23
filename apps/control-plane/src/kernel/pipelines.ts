@@ -792,27 +792,6 @@ export async function startPipelineRun(
   return { id };
 }
 
-/** Undoes a change that started nothing: a repeat finds the first run, and records no start. */
-class RanBefore extends Error {}
-
-/**
- * Makes a change that starts a pipeline run. A repeat of an earlier start says so with `repeated`:
- * the change is then undone, its audit entry with it, and this is true.
- */
-export async function wasRepeated(
-  change: (repeated: () => never) => Promise<unknown>,
-): Promise<boolean> {
-  try {
-    await change(() => {
-      throw new RanBefore();
-    });
-    return false;
-  } catch (error) {
-    if (error instanceof RanBefore) return true;
-    throw error;
-  }
-}
-
 /**
  * Starts a pipeline run and moves it on: the start for a route or the CLI. `existing` when the
  * request's key had started it before.

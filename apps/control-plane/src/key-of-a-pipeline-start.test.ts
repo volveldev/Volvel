@@ -127,16 +127,20 @@ test("a trigger's key is its own: its time starts one run", async () => {
   expect(await fire("two")).toEqual({ ...made, existing: true });
 });
 
-test("a repeat records no second start", async () => {
+test("the audit log marks a repeat as repeated, as it does for a script", async () => {
   const body = { model: "one", idempotencyKey: newKey() };
   const id = await first(body);
   await again(body);
   const entries = await t.db
     .selectFrom("audit_entry")
-    .select("action")
+    .select(["action", "details"])
     .where("target_id", "=", id)
+    .orderBy("id")
     .execute();
-  expect(entries).toEqual([{ action: "pipeline_run.started" }]);
+  expect(entries).toMatchObject([
+    { action: "pipeline_run.started", details: { model: "one", repeated: false } },
+    { action: "pipeline_run.started", details: { model: "one", repeated: true } },
+  ]);
 });
 
 test("a slice left out is the day it means, or a partitioned model's own", async () => {

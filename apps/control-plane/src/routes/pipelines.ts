@@ -27,7 +27,6 @@ import {
   retryPipelineRun,
   runModels,
   type StartedFrom,
-  wasRepeated,
 } from "../kernel/pipelines.js";
 import { pipelineTitleOf } from "../kernel/run-title.js";
 import { PipelineSchema } from "./models.js";
@@ -870,43 +869,43 @@ export const pipelineRoutes =
           ctx.principal.id ?? ctx.principal.type,
           body.idempotencyKey,
         );
-        const again = await wasRepeated((repeated) =>
-          ctx.mutate(async (_trx, audit) => {
-            const run = await runModels(kernel, {
-              workspaceId: params.w,
-              ...asked,
+        let repeated = false;
+        await ctx.mutate(async (_trx, audit) => {
+          const run = await runModels(kernel, {
+            workspaceId: params.w,
+            ...asked,
+            ...(body.downstream ? { downstream: true } : {}),
+            ...(toModels ? { to: toModels } : {}),
+            ...(range ? { range } : {}),
+            trigger: { type: "manual" },
+            startedBy: { type: ctx.principal.type, id: ctx.principal.id },
+            from,
+            idempotencyKey,
+            ...(body.full ? { fullRefresh: true } : {}),
+          });
+          id = run.id;
+          repeated = run.existing;
+          await audit({
+            action: "pipeline_run.started",
+            targetType: "pipeline_run",
+            targetId: id,
+            tenantId: params.t,
+            workspaceId: params.w,
+            details: {
+              ...(body.model !== undefined ? { model: body.model } : {}),
+              ...(body.pipeline !== undefined ? { pipeline: body.pipeline } : {}),
+              ...(body.upstream ? { upstream: true } : {}),
               ...(body.downstream ? { downstream: true } : {}),
               ...(toModels ? { to: toModels } : {}),
               ...(range ? { range } : {}),
-              trigger: { type: "manual" },
-              startedBy: { type: ctx.principal.type, id: ctx.principal.id },
+              ...(body.full ? { full: true } : {}),
               from,
-              idempotencyKey,
-              ...(body.full ? { fullRefresh: true } : {}),
-            });
-            id = run.id;
-            if (run.existing) repeated();
-            await audit({
-              action: "pipeline_run.started",
-              targetType: "pipeline_run",
-              targetId: id,
-              tenantId: params.t,
-              workspaceId: params.w,
-              details: {
-                ...(body.model !== undefined ? { model: body.model } : {}),
-                ...(body.pipeline !== undefined ? { pipeline: body.pipeline } : {}),
-                ...(body.upstream ? { upstream: true } : {}),
-                ...(body.downstream ? { downstream: true } : {}),
-                ...(toModels ? { to: toModels } : {}),
-                ...(range ? { range } : {}),
-                ...(body.full ? { full: true } : {}),
-                from,
-              },
-            });
-          }),
-        );
+              repeated,
+            },
+          });
+        });
         return reply
-          .code(again ? 200 : 201)
+          .code(repeated ? 200 : 201)
           .send({ pipelineRun: await onePipelineRun(params.w, id) });
       },
     );
