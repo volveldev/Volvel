@@ -2,6 +2,7 @@ import { sql } from "@volvel/db";
 import { sqlserverTextSql } from "@volvel/manifest";
 import type { AnyDb, RowDialect, RowFailure, Sql } from "../dialect.js";
 import type { ColumnMeta } from "../rows.js";
+import { isSqlCollation, SQL_COLLATIONS } from "./sqlserver-collations.js";
 
 /**
  * SQL Server, read-only (decision 0023 §8, #591): the row layer's reads, spoken in T-SQL,
@@ -44,6 +45,9 @@ const BINARY = new Set(["binary", "varbinary", "image"]);
 /** A time as SQL Server holds it, as a moment in UTC: a `datetimeoffset` moved to `+00:00`. */
 const inUtc = (ref: Sql) =>
   sql`cast(switchoffset(cast(${ref} as datetimeoffset), '+00:00') as datetime2)`;
+
+/** The text types of one byte a character, which a value of a statement (`nvarchar`) is not. */
+const NARROW = new Set(["char", "varchar", "text"]);
 
 /** The first day of 1900, a Monday: what days, weeks, months and years are counted from. */
 const EPOCH = sql.raw("cast('19000101' as datetime2)");
@@ -122,6 +126,21 @@ export const sqlserverDialect: RowDialect = {
     // A list column is a workspace table's: no source has one.
     throw new Error("A SQL Server table has no list columns.");
   },
+  // SQL Server orders a `varchar` whose collation is named `SQL_…`, its default, by older rules
+  // than an `nvarchar`: `AB-11` comes before `AB10` in one and after it in the other. A value cast
+  // to the column's own type and collation is compared by the column's rules, and an index on it
+  // serves the read. Any other collation has one set of rules for both.
+  typed: (column, value) => {
+    const { collation, sourceType = "" } = column;
+    if (typeof value !== "string" || !NARROW.has(sourceType)) return undefined;
+    if (!collation || !isSqlCollation(collation)) return undefined;
+    return sql`cast(${value} collate ${sql.raw(SQL_COLLATIONS[collation])} as varchar(${sql.raw(value.length > 8000 ? "max" : "8000")}))`;
+  },
+  // Described by a worker older than 0.15, which does not say the collation, or of the older kind
+  // with a name this list does not have.
+  unsure: ({ collation, sourceType = "" }) =>
+    NARROW.has(sourceType) &&
+    (!collation || (/^SQL_/i.test(collation) && !isSqlCollation(collation))),
   // A bare name in `order by` is the select list's first, and a column read as text there would be
   // sorted as text: inside an expression, a name is always the table's column.
   order: (ref, descending) =>
