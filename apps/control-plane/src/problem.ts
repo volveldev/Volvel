@@ -5,6 +5,7 @@ import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
 import { type Static, Type } from "typebox";
 import { EgressRefused } from "./kernel/egress.js";
 import { busy, HttpError, readOnly } from "./kernel/errors.js";
+import { oddBodyText } from "./kernel/request-text.js";
 
 /**
  * One thing a refusal names: a path and a sentence. A flow's type error also says, as fields, which
@@ -182,6 +183,8 @@ export function errorHandler(
       })),
     });
   }
+  const odd = oddBodyText(error, request);
+  if (odd) return errorHandler(odd, request, reply);
   const database = typeof error.code === "string" ? DATABASE_ERRORS[error.code] : undefined;
   if (database) {
     return sendProblem(request, reply, database[0], { code: database[1], detail: database[2] });

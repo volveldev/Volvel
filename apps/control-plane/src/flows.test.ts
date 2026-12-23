@@ -2418,6 +2418,7 @@ describe("retrying a flow run", () => {
     expect(step(failed, "c")).toBeUndefined();
 
     expect((await alice.get(`${ws()}/flow-runs/${id}/retry-plan`)).body).toEqual({
+      flow: "retrying",
       bundleVersion: failed.bundleVersion,
       changed: [],
       kept: ["a"],
@@ -3540,6 +3541,11 @@ describe("who decides an approval, and what an idempotency key stands for", () =
       .where("workspace_id", "=", dev)
       .where("path", "=", "sink")
       .executeTakeFirstOrThrow();
+    // The run says where its script is now, for the question asked before it is run again (#934).
+    expect((await alice.get(`${ws()}/runs/${first.body.id}`)).body).toMatchObject({
+      script: "sink",
+      scriptNow: "sink-moved",
+    });
     for (const bundleChoice of ["active", "original"] as const) {
       const again = await alice.post(`${ws()}/runs/${first.body.id}/rerun`, {
         bundle: bundleChoice,
@@ -3578,6 +3584,13 @@ describe("who decides an approval, and what an idempotency key stands for", () =
     );
     expect(moved.status, JSON.stringify(moved.body)).toBe(201);
     for (const bundleChoice of ["active", "original"] as const) {
+      // The plan names the flow as the retry will run it (#934).
+      const said = await alice.get(
+        `${ws()}/flow-runs/${first.id}/retry-plan?bundle=${bundleChoice}`,
+      );
+      expect(said.body.flow, bundleChoice).toBe(
+        bundleChoice === "active" ? "cutting-moved" : "cutting",
+      );
       const again = await alice.post(`${ws()}/flow-runs/${first.id}/retry`, {
         from: "start",
         bundle: bundleChoice,

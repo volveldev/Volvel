@@ -49,10 +49,10 @@ export function RetryOnVersion({
   const go = () => {
     if (!chosen) return;
     const named: FlowVersion = { bundleId: chosen.id, version: chosen.version };
-    const again = { root, id, started };
+    const again = { root, id, flow, started };
     onClose();
     if (from === "failed") void flowFromFailed(again, named);
-    else void flowFromStart({ ...again, flow, bundleVersion: chosen.version }, named);
+    else void flowFromStart({ ...again, bundleVersion: chosen.version }, named);
   };
   return (
     <Dialog

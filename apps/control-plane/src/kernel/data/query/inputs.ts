@@ -96,6 +96,8 @@ export type WireData =
       span?: { from: string; to: string };
       /** There were more groups than a read gives: these are the first of them, in their order. */
       cut?: true;
+      /** The days `previous` is compared with, both ends: the period before is as long, and ends the day before. */
+      compared?: { from: string; to: string };
       /** A figure's number over the time it covers, oldest first. */
       trend?: { at: string; value: number }[];
       /** For a breakdown by a reference column: the name of the row each id points to. */
@@ -1067,18 +1069,6 @@ export async function readWidget(
         ...(result.truncated ? { cut: true } : {}),
       };
       if (asked.followed) wire.followed = asked.followed;
-      // A breakdown by a reference is drawn by the names of the rows it points to, not their IDs.
-      if (visual) {
-        const keys: Record<string, Record<string, string>> = {};
-        const pointed = await namesOf(
-          asRows(visual),
-          rows,
-          columns.filter((one) => breakdowns.includes(one.name)),
-          keys,
-        );
-        if (Object.keys(pointed).length > 0) wire.names = pointed;
-        if (Object.keys(keys).length > 0) wire.keys = keys;
-      }
       // The period of each date breakdown, and the days the page asks for it, so that a chart can
       // put back the periods with nothing in them by the step the query took, to the page's ends.
       if (visual) {
@@ -1126,9 +1116,23 @@ export async function readWidget(
         );
         const earlier = await run(before, WHOLE);
         wire.previous = asRecords(earlier, before.columns);
+        wire.compared = { from: range.from, to: range.to };
         if (earlier.truncated) wire.cut = true;
       }
 
+      // A breakdown by a reference is drawn by the names of the rows it points to, not their IDs:
+      // those of the period before too, which can have a group that has nothing now.
+      if (visual) {
+        const keys: Record<string, Record<string, string>> = {};
+        const pointed = await namesOf(
+          asRows(visual),
+          [...rows, ...(wire.previous ?? [])],
+          columns.filter((one) => breakdowns.includes(one.name)),
+          keys,
+        );
+        if (Object.keys(pointed).length > 0) wire.names = pointed;
+        if (Object.keys(keys).length > 0) wire.keys = keys;
+      }
       // A figure's number over the time it covers.
       const trendBy =
         typeof widget.config?.trendBy === "string" ? widget.config.trendBy : undefined;

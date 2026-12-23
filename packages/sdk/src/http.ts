@@ -68,7 +68,37 @@ export class HttpError extends Error {
   }
 }
 
-/** The built-in connector for any HTTP API. */
+/** A name and a colon with no slash after it: how a path such as `messages:send` begins. */
+const COLON_IN_FIRST_PART = /^[a-z][a-z0-9+.-]*:(?![/\\])/i;
+/** The schemes whose address `new URL` reads as a full one, even with no slashes after the colon. */
+const WEB_SCHEME = /^(https?|wss?|ftp|file):/i;
+/** `new URL` drops a tab and a line break wherever they are, so what follows one is not what it seems. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it looks for
+const CONTROL = /[\u0000-\u001f]/;
+
+/**
+ * The address a path means on a connection, or an error when it is not on the connection's own
+ * scheme, host and port. This is what keeps a connection's credential at its own address.
+ *
+ * `new URL` reads `messages:send` as an address of the scheme `messages:`. Such a path, common in
+ * Google's APIs, is read as `./messages:send`, which is always under the base URL. Everything else
+ * is read as `new URL` reads it, so a full address is seen as one, and refused.
+ */
+export function addressUnder(path: string, baseUrl: string): URL {
+  // An empty path means the base URL exactly as given, which is what a chat webhook needs.
+  if (path === "") return new URL(baseUrl);
+  const base = new URL(baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
+  const rest = path.replace(/^\/+/, "");
+  const colon = COLON_IN_FIRST_PART.test(rest) && !WEB_SCHEME.test(rest) && !CONTROL.test(rest);
+  const url = new URL(colon ? `./${rest}` : rest, base);
+  if (url.origin !== base.origin || url.protocol !== base.protocol) {
+    const other =
+      url.origin === "null" ? `an address that starts with "${url.protocol}"` : url.origin;
+    throw new Error(`A connection can only call its own base URL, not ${other}.`);
+  }
+  return url;
+}
+
 /** How many redirects of one request are followed. */
 const MAX_REDIRECTS = 5;
 
@@ -168,11 +198,7 @@ export const httpConnector: Connector<HttpConfig, HttpClient> = {
     }
 
     const request = async (path: string, options: HttpRequest = {}): Promise<HttpResponse> => {
-      // An empty path means the base URL exactly as given, which is what a chat webhook needs.
-      const url = path === "" ? new URL(config.baseUrl) : new URL(path.replace(/^\/+/, ""), base);
-      if (url.origin !== new URL(base).origin) {
-        throw new Error(`A connection can only call its own base URL, not ${url.origin}.`);
-      }
+      const url = addressUnder(path, config.baseUrl);
       for (const [name, value] of Object.entries(options.query ?? {})) {
         if (value !== undefined) url.searchParams.set(name, String(value));
       }

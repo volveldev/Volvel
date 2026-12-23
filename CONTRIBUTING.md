@@ -26,6 +26,21 @@ pnpm check:migrations
 pnpm check:licenses
 ```
 
+**A fix comes with a test that failed before it.** Write the test first, and see it fail for the reason in the issue. Then fix the bug, and see the test pass. A test that also passes without the fix does not show that the bug is gone.
+
+The check **Fix has a failing test** (`.github/workflows/fix-test.yml`, `scripts/fix-test.mjs`) looks at each pull request whose title starts with `fix`. It takes the unit test files that the pull request adds or changes. It runs them on the pull request, where they must pass. Then it runs them on the commit before it, with only those files added, where at least one test must fail. The job's summary names the tests that failed first, and the new or changed tests that did not.
+
+If a unit test cannot show the bug, say why under `## Why no failing test` in the description. Start the line with one of these reasons:
+
+- `CI or build configuration`, when the fix changes nothing else.
+- `Documentation or copy only`, with the text that changed.
+- `Browser spec`, with the path of the spec that failed before the fix.
+- `Service CI does not run`, with the service and what you ran instead.
+
+For any other reason, the owner adds the label `no-failing-test`. The check reports only: a pull request can merge without it.
+
+To run the check yourself, commit the fix and use a worktree of its own, because the script checks out other commits. The tests run in a process namespace of their own, so that they can signal only the processes that they started. This needs Linux, and either unprivileged user namespaces or `sudo` without a password. Without them, the script runs no test and says so. The commands are `node scripts/fix-test.mjs run origin/main HEAD /tmp/fix-test.json`, then `node scripts/fix-test.mjs answer origin/main HEAD /tmp/fix-test.json`.
+
 ## How CI runs
 
 CI has two speeds, so that a small change is checked in minutes. One check, **CI passed**, sums up the rest, and it is the one a pull request needs, with **Conventional title**, both on the pull request and again in the merge queue.
@@ -69,6 +84,7 @@ A test that fails now and then costs a whole rerun, and teaches everyone to reru
     "runner": "playwright",
     "file": "e2e/phase-28.suite.ts",
     "test": "POLISH-010: the publish check blocks what cannot work, …",
+    "category": "async-wait",
     "issue": 275,
     "since": "2026-12-01",
     "flaked": "https://github.com/volveldev/volvel/actions/runs/46701203442"
@@ -76,9 +92,21 @@ A test that fails now and then costs a whole rerun, and teaches everyone to reru
   ```
 
   `runner` is `vitest` or `playwright`. `file` is from the repository's root, and is the file the test is written in (for a part of a split spec, its `*.suite.ts`). `test` is the test's name with the names of the `describe` blocks around it, joined by ` > ` (`running a flow > a For each's options …`), as the run's summary and the flake report print it.
-- **A test on the list still runs.** Its result, passed or failed, is in the job's summary under "Quarantined tests", and a failure is a warning in the log. When the only tests that failed are on the list, the job passes. A failure of any other test, an error outside a test, or a run with no results is never set aside.
+- **`category` says what kind of flake it is.** Each kind has its own fix:
+
+  | Category | What it means | What a fix looks like |
+  | --- | --- | --- |
+  | `async-wait` | The test acts or asserts before what it waits for has happened | Wait for the condition (`expect.poll`, a locator's state, the end of the run), not for a time |
+  | `time` | The result depends on the clock, the date, a time zone or a timer | Pass the time in, or freeze it |
+  | `order` | The test passes alone and fails after another test, or the reverse | Make the test set up what it needs |
+  | `shared-state` | Tests share a database, a tenant, a file or a port, and change it under each other | Give the test its own: a throwaway database, a copy of Fernhill |
+  | `environment` | The test depends on the machine: CPU, memory, a service that starts, the network | Make the dependency explicit, or wait for it to be ready |
+  | `unknown` | The kind is not known yet | Allowed for 3 days, then one of the kinds above |
+
+- **A test on the list still runs.** Its result, passed or failed, and its category are in the job's summary under "Quarantined tests", and a failure is a warning in the log. When the only tests that failed are on the list, the job passes. A failure of any other test, an error outside a test, or a run with no results is never set aside.
 - **A test goes on the list only when it has flaked:** it failed and then passed on a rerun of the same commit. `flaked` links that run. A test that fails every time is broken, not flaky, and is fixed.
-- **The list cannot grow quietly.** The check `node scripts/quarantine.mjs check` runs in "Lint, types, build and checks": an entry whose issue is closed, or that has been on the list more than 14 days (`since`), fails CI. Fixing the test closes its issue and takes it off the list in the same pull request.
+- **The list cannot grow quietly.** The check `node scripts/quarantine.mjs check` runs in "Lint, types, build and checks": an entry whose issue is closed, or that has been on the list more than 14 days (`since`), fails CI. An entry with no `category`, or with `unknown` for more than 3 days, fails too. Fixing the test closes its issue and takes it off the list in the same pull request.
+- **A retry is not a fix.** The same check compares the list with the pull request's base. If a pull request takes a test off and changes only retries, timeouts or skips, the check fails. It also fails if the pull request changes no test and no code. It does not judge whether another change fixes the test: the review does. One case is allowed: when the issue is already closed, a pull request that changes only the list can take its test off.
 
 ### Fuzzing
 

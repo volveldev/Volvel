@@ -31,6 +31,7 @@ import { defaultIcon, icoOf, webManifest } from "./kernel/icons.js";
 import { createKernel, type Kernel } from "./kernel/kernel.js";
 import { observe } from "./kernel/metrics.js";
 import { postgresRateLimitStore } from "./kernel/ratelimit.js";
+import { refuseOddParameters } from "./kernel/request-text.js";
 import {
   newSpanId,
   newTraceId,
@@ -233,6 +234,11 @@ export async function buildApp(options: AppOptions) {
   });
   // What the handler starts, a run or a flow run, is found to belong to the request's trace.
   app.addHook("preHandler", (request, _reply, done) => withTrace(request.trace, done));
+  // A webhook takes its query as it was sent, and refuses what it cannot start with in its own words.
+  app.addHook("preValidation", async (request) => {
+    const { url, config } = request.routeOptions;
+    if (url?.startsWith(`${API_PREFIX}/`) && !config.anyQuery) refuseOddParameters(request);
+  });
   app.addHook("onResponse", async (request, reply) => {
     const route = request.routeOptions.url ?? "unmatched";
     const status = String(reply.statusCode);

@@ -18,6 +18,15 @@ Closes #
 
 <!-- Leave empty unless the check **Tests kept** lists something. Then name each file it lists, with why: a moved test says where it went, a removed one what replaced it or why nothing needs to. For example: - `e2e/folders.spec.ts`: moved to `e2e/folder-menu.spec.ts`. -->
 
+## Why no failing test
+
+<!-- For a `fix` only, and only when no unit test failed before it (the check **Fix has a failing test**). Write one line that starts with one of these reasons:
+- CI or build configuration: the fix changes nothing else.
+- Documentation or copy only: which text.
+- Browser spec: the spec that failed before the fix, such as `e2e/folders.spec.ts`.
+- Service CI does not run: which service, and what you ran instead.
+For any other reason, the owner adds the label `no-failing-test`. -->
+
 ## Polish gate
 
 <!-- For anything a person sees. Answer each step of docs/engineering/milestone-polish-quality-gate.md, and the §5 review checklist of docs/engineering/ui-design-framework.md, or say "not applicable: no screen changed". -->

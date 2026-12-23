@@ -1258,6 +1258,37 @@ describe("database locations", () => {
   });
 });
 
+describe("a workspace's settings", () => {
+  const make = async (slug: string) =>
+    (await alice.post(`/tenants/${tenant}/workspaces`, { slug, name: slug, type: "dev" })).body
+      .id as string;
+
+  test("two changes at the same moment are both kept (#1062)", async () => {
+    const id = await make("raced");
+    for (let round = 0; round < 20; round += 1) {
+      await alice.patch(ws(id), { triggersPaused: false });
+      const answers = await Promise.all([
+        alice.patch(ws(id), { triggersPaused: true }),
+        alice.patch(ws(id), { name: `Round ${round}` }),
+        alice.patch(ws(id), { concurrencyLimit: round + 1 }),
+      ]);
+      expect(answers.map((one) => one.status)).toEqual([200, 200, 200]);
+      expect((await alice.get(ws(id))).body).toMatchObject({
+        triggersPaused: true,
+        name: `Round ${round}`,
+        concurrencyLimit: round + 1,
+      });
+    }
+  });
+
+  test("a request that names nothing changes nothing", async () => {
+    const id = await make("unnamed");
+    const before = (await alice.get(ws(id))).body;
+    const same = await alice.patch(ws(id), {});
+    expect([same.status, same.body]).toEqual([200, before]);
+  });
+});
+
 describe("the list of tenant-owned tables", () => {
   test("names every table in the database, so none is forgotten when a tenant is deleted or exported", async () => {
     const present = (

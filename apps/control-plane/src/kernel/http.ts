@@ -114,6 +114,8 @@ declare module "fastify" {
      * names itself; the request hook does not guess from the end of a name.
      */
     traced?: false;
+    /** The route takes any text in its query: see `refuseOddParameters`. */
+    anyQuery?: true;
   }
   interface FastifyRequest {
     ctx: RequestContext;

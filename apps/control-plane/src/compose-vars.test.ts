@@ -18,9 +18,18 @@ const NOT_PASSED: Record<string, string> = {
   SCREENS_DIR: "the image sets it",
   HOST: "the published port and the health check assume the image's address",
   PORT: "the published port and the health check assume 8080",
-  MAIL_CAPTURE_DIR: "a test setting: it writes mail to a folder in the container",
+  MAIL_CAPTURE_DIR: "for a trial: compose.captured-mail.yaml sets it, with a folder of the machine",
   ASSISTANT_SCRIPTS_DIR: "a test setting: the assistant plays scripts in place of a provider",
 };
+
+test("mail is kept in a folder only with the second file, which needs the folder named (#1027)", () => {
+  const captured = readFileSync(`${folder}compose.captured-mail.yaml`, "utf8");
+  const target = /^ {6}MAIL_CAPTURE_DIR: (\/\S+)$/m.exec(captured)?.[1];
+  expect(target).toBeTruthy();
+  expect(captured).toContain(`target: ${target}\n`);
+  expect(captured).toMatch(/source: \$\{MAIL_DIR:\?/);
+  expect(compose).not.toContain("MAIL_CAPTURE_DIR");
+});
 
 describe("compose lets what is running finish (HOST-10)", () => {
   const worker = readFileSync(`${folder}../worker/compose.yaml`, "utf8");

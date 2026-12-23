@@ -435,6 +435,24 @@ test("Header seeds a usual header name with no value yet, and a refused one is s
   expect(COMMON_HEADERS).not.toContain("set-cookie");
 });
 
+test("a header name another row has is offered grayed out with the reason, so no two rows are one header (#934)", async () => {
+  const saved: Record<string, unknown>[] = [];
+  render(
+    <AnswerInput
+      node={{ type: "respond", headers: { "x-a": "'1'", "x-b": "'2'" } }}
+      onChange={(change) => saved.push(change)}
+    />,
+  );
+  const second = screen.getAllByLabelText("Header name")[1] as HTMLElement;
+  fireEvent.click(second);
+  fireEvent.keyDown(second, { key: "ArrowDown" });
+  fireEvent.change(second, { target: { value: "X-A" } });
+  const taken = await screen.findByRole("option", { name: "X-A (already in the list)" });
+  expect(taken.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(taken);
+  expect(saved).toEqual([]);
+});
+
 test("an answer's status is one of the usual ones, or any typed from 200 to 599 (POLISH-011)", () => {
   expect(statusOf("418")).toBe(418);
   expect(statusOf("199")).toBeUndefined();
