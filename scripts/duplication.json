@@ -52,7 +52,7 @@
   "apps/console/src/screens/Authoring.tsx apps/console/src/screens/FlowEditor.tsx": 7,
   "apps/console/src/screens/Authoring.tsx apps/console/src/screens/ModelEditor.tsx": 10,
   "apps/console/src/screens/Authoring.tsx apps/console/src/screens/ResourceEditor.tsx": 47,
-  "apps/console/src/screens/Branding.tsx apps/console/src/screens/InstanceBranding.tsx": 34,
+  "apps/console/src/screens/Branding.tsx apps/console/src/screens/InstanceBranding.tsx": 33,
   "apps/console/src/screens/CaseSentenceEditor.tsx apps/console/src/screens/CaseSentenceEditor.tsx": 8,
   "apps/console/src/screens/CodeSettings.tsx apps/console/src/screens/CodeSettings.tsx": 34,
   "apps/console/src/screens/ColumnControls.tsx apps/console/src/screens/Data.tsx": 14,

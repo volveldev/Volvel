@@ -22,9 +22,10 @@
  *     Runs knip and writes what it reports to scripts/unused.json.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { writeBaseline } from "./baseline.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const BASELINE = join(ROOT, "scripts/unused.json");
@@ -188,7 +189,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     console.log(`knip: ${summary(now)} unused, as the baseline says.`);
   } else if (command === "record") {
     const now = scanOrStop();
-    writeFileSync(BASELINE, `${JSON.stringify(now, null, 2)}\n`);
+    writeBaseline(BASELINE, now);
     console.log(`scripts/unused.json: ${summary(now)}.`);
   } else {
     console.error("Usage: node scripts/unused.mjs check | record");
