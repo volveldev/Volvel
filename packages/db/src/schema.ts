@@ -1792,12 +1792,13 @@ export interface TaskTable {
   expires_at: Date;
 }
 
-/** A file to remove from the file storage. Its entry goes when the file is gone (#1324). */
+/** A file to remove from the file storage. Its entry goes when the file is gone. */
 interface ObjectRemovalTable {
   key: string;
   not_before: Generated<Date>;
   tries: Generated<number>;
   since: Generated<Date>;
+  held_until: Date | null;
 }
 
 /** One rate-limited key's count in its current window, shared by every replica. */

@@ -107,7 +107,7 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     await eraseReadRows(kernel);
   };
   let removed = 0;
-  /** Every 15 seconds: files that could not be removed with their rows (#1324). */
+  /** Every 15 seconds: files that could not be removed with their rows. */
   const files = async () => {
     if (Date.now() - removed < 15_000) return;
     removed = Date.now();

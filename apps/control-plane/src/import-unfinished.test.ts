@@ -251,3 +251,24 @@ describe("a removed member's own dashboards (#1061)", () => {
     ).toEqual([{ group_id: group }]);
   });
 });
+
+test("an import that fails after its commit keeps the files, because the tenant is there", async () => {
+  const s = await setUp("late-fault");
+  fine(await s.alice.upload(`${s.ws}/files?name=a.txt`, "bytes", "text/plain"));
+  const { storage_key: key } = await a.db
+    .selectFrom("file")
+    .select("storage_key")
+    .where("tenant_id", "=", s.id)
+    .executeTakeFirstOrThrow();
+  const forget = b.kernel.data.forgetTenant;
+  b.kernel.data.forgetTenant = () => {
+    throw new Error("Failed after the commit.");
+  };
+  try {
+    expect((await move(s.alice, s.id, false)).status).toBe(500);
+  } finally {
+    b.kernel.data.forgetTenant = forget;
+  }
+  expect((await b.admin.get(`/tenants/${s.id}`)).status).toBe(200);
+  expect((await b.kernel.storage.get(key)).toString()).toBe("bytes");
+});

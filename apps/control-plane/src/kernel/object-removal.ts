@@ -1,9 +1,10 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { sql } from "@volvel/db";
 import type { Db, Trx } from "./audit.js";
 import type { Kernel } from "./kernel.js";
 
 /**
- * How a file leaves the file storage (#1324). The storage is not part of a transaction, and it
+ * How a file leaves the file storage. The storage is not part of a transaction, and it
  * may not answer. So a file that has to go is first written down, in the transaction that removes
  * the last row that names it. Its entry goes when the file is gone, and a background step tries
  * again until then.
@@ -16,8 +17,17 @@ import type { Kernel } from "./kernel.js";
 /** The time a file has to get its row. A slow upload of a large file must fit in it. */
 const TIME_FOR_ITS_ROW = "24 hours";
 
-/** Files removed at the same time. Their entries are held while the storage is asked. */
+/** Files removed at the same time. */
 const AT_ONCE = 20;
+
+/**
+ * An entry is held while the storage is asked, for at most this long. No transaction and no
+ * connection is open meanwhile: a storage that is slow must not use up the platform's pool.
+ */
+const HOLD = "10 minutes";
+
+/** How long an import waits for files of its tenant that are being removed at this moment. */
+const HOLD_WAIT_MS = 30_000;
 
 /** The background step goes on for no longer than this, and takes the rest at its next turn. */
 const STEP_MS = 30_000;
@@ -35,7 +45,7 @@ export async function removeObjectsLater(db: Db | Trx, keys: string[]) {
 }
 
 /** Files that are about to be stored and have no row yet. Commit this before they are stored. */
-export async function expectObjects(db: Db, keys: string[]) {
+export async function expectObjects(db: Db | Trx, keys: string[]) {
   if (keys.length === 0) return;
   await sql`
     insert into object_removal (key, not_before, since)
@@ -46,27 +56,64 @@ export async function expectObjects(db: Db, keys: string[]) {
 }
 
 /**
- * Leaves files that are to be removed alone for as long as a new file has to get its row. A file
- * that is being removed at this moment is waited for, so what is true after this stays true.
+ * Leaves files that are to be removed alone for as long as a new file has to get its row. One
+ * that is being removed at this moment is waited for. False when that takes too long: then it is
+ * not known which of them are there.
  */
-export async function postponeRemoval(db: Db, keys: string[]) {
-  await sql`
-    update object_removal set not_before = now() + ${TIME_FOR_ITS_ROW}::interval
-    where key = any(${keys}::text[])
-  `.execute(db);
+export async function postponeRemoval(
+  db: Db,
+  keys: string[],
+  waitMs = HOLD_WAIT_MS,
+): Promise<boolean> {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    await sql`
+      update object_removal set
+        not_before = now() + ${TIME_FOR_ITS_ROW}::interval, held_until = null
+      where key = any(${keys}::text[]) and (held_until is null or held_until < now())
+    `.execute(db);
+    const held = await db
+      .selectFrom("object_removal")
+      .select("key")
+      .where(sql<boolean>`key = any(${keys}::text[]) and held_until is not null`)
+      .limit(1)
+      .execute();
+    if (held.length === 0) return true;
+    if (Date.now() >= until) return false;
+    await sleep(250);
+  }
 }
 
 /**
  * Files that a row names from this transaction on: they are not removed. Answers the keys that
- * had an entry. A key that is not in the answer was never expected, or its time was over.
+ * had an entry. When a key is not in the answer, its file is gone or is being removed: the caller
+ * must not add the row.
  */
 export async function keepObjects(trx: Trx, keys: string[]): Promise<Set<string>> {
   const kept = await trx
     .deleteFrom("object_removal")
-    .where(sql<boolean>`key = any(${keys}::text[])`)
+    .where(sql<boolean>`key = any(${keys}::text[]) and held_until is null`)
     .returning("key")
     .execute();
   return new Set(kept.map((row) => row.key));
+}
+
+/**
+ * Removes files whose row did not come, at once. Only those that still have an entry: a change
+ * can fail after its commit, or its answer can be lost, and then rows name the files. It never
+ * throws, and the background step does what is left.
+ */
+export async function removeUnkept(kernel: Kernel, keys: string[]) {
+  try {
+    await sql`
+      update object_removal set not_before = now(), since = now()
+      where key = any(${keys}::text[])
+    `.execute(kernel.db);
+  } catch (error) {
+    kernel.log.warn({ err: error }, "files that got no row are removed later");
+    return;
+  }
+  await removeObjects(kernel, keys);
 }
 
 interface Batch {
@@ -75,52 +122,54 @@ interface Batch {
 }
 
 /**
- * Removes one batch of files that are due, of these keys or of all. The entries are locked until
+ * Removes one batch of files that are due, of these keys or of all. It holds their entries until
  * the storage has answered: nobody can take a file back while it is being removed, and another
  * replica takes other files.
  */
 async function removeBatch(kernel: Kernel, keys?: string[]): Promise<Batch> {
-  return kernel.db.transaction().execute(async (trx) => {
-    let due = trx
-      .selectFrom("object_removal")
-      .select(["key", "since"])
-      .where("not_before", "<=", sql<Date>`now()`)
-      .orderBy("not_before")
-      .limit(AT_ONCE)
-      .forUpdate()
-      .skipLocked();
-    if (keys) due = due.where(sql<boolean>`key = any(${keys}::text[])`);
-    const entries = await due.execute();
-    const gone: string[] = [];
-    const left: { key: string; since: Date; error: unknown }[] = [];
-    await Promise.all(
-      entries.map(({ key, since }) =>
-        kernel.storage.remove(key).then(
-          () => gone.push(key),
-          (error) => left.push({ key, since, error }),
-        ),
+  const { rows: entries } = await sql<{ key: string; since: Date }>`
+    update object_removal set held_until = now() + ${HOLD}::interval
+    where key in (
+      select key from object_removal
+      where not_before <= now() and (held_until is null or held_until < now())
+        ${keys ? sql`and key = any(${keys}::text[])` : sql``}
+      order by not_before limit ${AT_ONCE}
+      for update skip locked
+    )
+    returning key, since
+  `.execute(kernel.db);
+  const gone: string[] = [];
+  const left: { key: string; since: Date; error: unknown }[] = [];
+  await Promise.all(
+    entries.map(({ key, since }) =>
+      kernel.storage.remove(key).then(
+        () => gone.push(key),
+        (error) => left.push({ key, since, error }),
       ),
+    ),
+  );
+  if (gone.length > 0) {
+    await kernel.db.deleteFrom("object_removal").where("key", "in", gone).execute();
+  }
+  const first = left[0];
+  if (first) {
+    // After 1, 2, 4 … minutes, and then every six hours.
+    await sql`
+      update object_removal set
+        tries = tries + 1,
+        held_until = null,
+        not_before = now() + least(interval '1 minute' * (2 ^ least(tries, 10)), interval '6 hours')
+      where key = any(${left.map((one) => one.key)}::text[])
+    `.execute(kernel.db);
+    const since = new Date(Math.min(...left.map((one) => one.since.getTime())));
+    kernel.log.warn(
+      { err: first.error, key: first.key, files: left.length, since },
+      Date.now() - since.getTime() > LATE_MS
+        ? "files of deleted data are in the file storage for more than a day, because they cannot be removed; Volvel tries again"
+        : "files could not be removed from the file storage; Volvel tries again",
     );
-    if (gone.length > 0) await trx.deleteFrom("object_removal").where("key", "in", gone).execute();
-    const first = left[0];
-    if (first) {
-      // After 1, 2, 4 … minutes, and then every six hours.
-      await sql`
-        update object_removal set
-          tries = tries + 1,
-          not_before = now() + least(interval '1 minute' * (2 ^ least(tries, 10)), interval '6 hours')
-        where key = any(${left.map((one) => one.key)}::text[])
-      `.execute(trx);
-      const since = new Date(Math.min(...left.map((one) => one.since.getTime())));
-      kernel.log.warn(
-        { err: first.error, key: first.key, files: left.length, since },
-        Date.now() - since.getTime() > LATE_MS
-          ? "files of deleted data are in the file storage for more than a day, because they cannot be removed; Volvel tries again"
-          : "files could not be removed from the file storage; Volvel tries again",
-      );
-    }
-    return { tried: entries.length, removed: gone.length };
-  });
+  }
+  return { tried: entries.length, removed: gone.length };
 }
 
 /**

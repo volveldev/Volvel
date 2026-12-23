@@ -700,13 +700,5 @@ export async function storedKeys(
       keys.push(...found.rows.map((row) => row.key));
     }
   }
-  // The icons made from a tenant's logo: a map of keys in one column.
-  if ("tenantId" in scope) {
-    const icons = await sql<{ key: string }>`
-      select icon.value as key from tenant_portal p, jsonb_each_text(p.icons) icon
-      where p.tenant_id = ${scope.tenantId} and icon.value <> ''
-    `.execute(db);
-    keys.push(...icons.rows.map((row) => row.key));
-  }
   return keys;
 }

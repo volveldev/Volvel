@@ -1,16 +1,17 @@
-import { newId, sql } from "@volvel/db";
+import { sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import {
   expectObjects,
   keepObjects,
+  postponeRemoval,
   removeDueObjects,
   removeObjectsLater,
 } from "./kernel/object-removal.js";
 import { MemoryObjectStore } from "./storage.js";
 import { type Client, startTestApp, type TestApp, tenantWith } from "./testing.js";
 
-/** Files of data that was deleted leave the file storage, later when it does not answer (#1324). */
+/** Files of data that was deleted leave the file storage, later when it does not answer. */
 
 // biome-ignore lint/suspicious/noExplicitAny: answers are inspected freely
 type Any = any;
@@ -22,16 +23,16 @@ class Store extends MemoryObjectStore {
   asked = 0;
   removing: ((key: string) => Promise<void>) | undefined;
   storing: ((key: string) => Promise<void>) | undefined;
-  reading: (() => Promise<void>) | undefined;
+  finding: (() => Promise<void>) | undefined;
   override async remove(key: string) {
     this.asked += 1;
     await this.removing?.(key);
     if (this.refuses) throw new Error("The store does not answer.");
     await super.remove(key);
   }
-  override async get(key: string) {
-    const found = await super.get(key);
-    await this.reading?.();
+  override async find(key: string) {
+    const found = await super.find(key);
+    await this.finding?.();
     return found;
   }
   override async put(key: string, body: string | Buffer) {
@@ -40,19 +41,38 @@ class Store extends MemoryObjectStore {
   }
 }
 
+/** Holds the next removal in a store until `go` is called. */
+function heldRemoval(of: Store) {
+  let go = () => {};
+  const held = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    of.removing = async () => {
+      resolve();
+      await held;
+    };
+  });
+  return { started, go: () => go() };
+}
+
 let a: TestApp;
 let b: TestApp;
 const store = new Store();
 const storeB = new Store();
 beforeAll(async () => {
-  [a, b] = await Promise.all([startTestApp({ storage: store }), startTestApp({ storage: storeB })]);
+  // One connection: nothing may need a second one while it holds the first.
+  [a, b] = await Promise.all([
+    startTestApp({ maxConnections: 1, storage: store }),
+    startTestApp({ storage: storeB }),
+  ]);
 }, 120_000);
 afterEach(async () => {
   for (const one of [store, storeB]) {
     one.refuses = false;
     one.removing = undefined;
     one.storing = undefined;
-    one.reading = undefined;
+    one.finding = undefined;
     one.asked = 0;
   }
   await a.db.deleteFrom("object_removal").execute();
@@ -75,7 +95,7 @@ const table: BundleManifest = {
   body: { columns: { name: { type: "text" } } },
 };
 
-/** A tenant with a bundle, a file and an icon in the store. */
+/** A tenant with a bundle and a file in the store. */
 async function filled(slug: string) {
   const made = await tenantWith(a, slug, ["alice"]);
   const alice = made.clients.alice as Client;
@@ -142,14 +162,8 @@ describe("a deletion", () => {
     expect(s.mine()).toEqual([]);
   });
 
-  test("leaves nothing to do when the store answers, and takes the icons too", async () => {
+  test("leaves nothing to do when the store answers", async () => {
     const s = await filled("clean");
-    const icon = `branding/${s.id}/icon-192-${newId()}`;
-    await store.put(icon, "png");
-    await sql`
-      insert into tenant_portal (tenant_id, icons) values (${s.id}, ${JSON.stringify({ 192: icon })}::jsonb)
-      on conflict (tenant_id) do update set icons = excluded.icons
-    `.execute(a.db);
     expect((await deleteTenant(a, s.id, s.slug)).status).toBe(204);
     expect(s.mine()).toEqual([]);
     expect(await entries(a)).toEqual([]);
@@ -165,6 +179,30 @@ describe("a deletion", () => {
     await removeDueObjects(a.kernel);
     expect(s.mine()).toHaveLength(2);
   });
+});
+
+test("a promoted bundle has a file of its own, so the deletion of one workspace leaves the other's", async () => {
+  const s = await filled("promoted");
+  const prod = fine(
+    await s.alice.post(`/tenants/${s.id}/workspaces`, {
+      slug: "prod",
+      name: "Prod",
+      type: "production",
+    }),
+  ).id as string;
+  fine(await s.alice.patch(s.ws, { linkedWorkspaceId: prod }));
+  const [source] = fine(await s.alice.get(`${s.ws}/bundles`)).items;
+  fine(await s.alice.post(`${s.ws}/deployments`, { bundleId: source.id }));
+  fine(await s.alice.post(`${s.ws}/promotions`));
+  expect((await s.alice.delete(`${s.ws}?confirm=dev`)).status).toBe(204);
+  const rows = await a.db
+    .selectFrom("bundle")
+    .select("storage_key")
+    .where("workspace_id", "=", prod)
+    .execute();
+  expect(rows).toHaveLength(1);
+  expect(s.mine()).toEqual(rows.map((row) => row.storage_key));
+  expect(await entries(a)).toEqual([]);
 });
 
 describe("the background step", () => {
@@ -202,32 +240,36 @@ describe("the background step", () => {
     expect([...(await keep())]).toEqual([]);
   });
 
-  test("a row that comes while its file is being removed waits, and is told", async () => {
+  test("holds no connection while the store is asked, and a row that comes then is refused", async () => {
     await removeObjectsLater(a.db, ["files/new/three"]);
-    let go = () => {};
-    const held = new Promise<void>((resolve) => {
-      go = resolve;
-    });
-    const started = new Promise<void>((resolve) => {
-      store.removing = async () => {
-        resolve();
-        await held;
-      };
-    });
+    const { started, go } = heldRemoval(store);
     const step = removeDueObjects(a.kernel);
     await started;
-    let answered = false;
-    const kept = a.db
-      .transaction()
-      .execute((trx) => keepObjects(trx, ["files/new/three"]))
-      .finally(() => {
-        answered = true;
-      });
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(answered).toBe(false);
+    // The pool has one connection. This would wait for the store otherwise.
+    const kept = await a.db.transaction().execute((trx) => keepObjects(trx, ["files/new/three"]));
+    expect(kept.size).toBe(0);
+    // Nobody else removes it meanwhile.
+    expect(await removeDueObjects(a.kernel)).toBe(0);
     go();
-    expect((await kept).size).toBe(0);
     expect(await step).toBe(1);
+    expect(await entries(a)).toEqual([]);
+  });
+
+  test("takes over a file whose removal was cut off, once its hold has run out", async () => {
+    await store.put("files/new/four", "x");
+    await removeObjectsLater(a.db, ["files/new/four"]);
+    const hold = (until: string) =>
+      sql`update object_removal set held_until = now() + ${until}::interval`.execute(a.db);
+    await hold("1 minute");
+    expect(await removeDueObjects(a.kernel)).toBe(0);
+    expect(await postponeRemoval(a.db, ["files/new/four"], 0)).toBe(false);
+    await hold("-1 second");
+    // Whether the file is there is not known, so a row must not name it.
+    expect(
+      (await a.db.transaction().execute((trx) => keepObjects(trx, ["files/new/four"]))).size,
+    ).toBe(0);
+    expect(await removeDueObjects(a.kernel)).toBe(1);
+    expect(store.objects.has("files/new/four")).toBe(false);
   });
 });
 
@@ -244,7 +286,7 @@ describe("an import", () => {
     fine(await bring());
     expect(there()).toHaveLength(2);
     expect(await entries(b)).toEqual([]);
-    return { ...s, bring, there };
+    return { ...s, bring, there, archive: out.bytes };
   }
 
   test("of a tenant whose files were still to be removed keeps them", async () => {
@@ -255,13 +297,35 @@ describe("an import", () => {
     storeB.refuses = false;
     await dueNow(b);
     // The step runs each time the import has just seen that a file is there, and after it.
-    storeB.reading = async () => {
+    storeB.finding = async () => {
       await removeDueObjects(b.kernel);
     };
     fine(await s.bring());
-    storeB.reading = undefined;
+    storeB.finding = undefined;
     await dueNow(b);
     await removeDueObjects(b.kernel);
+    expect(s.there()).toHaveLength(2);
+    expect(await entries(b)).toEqual([]);
+  });
+
+  test("waits for files that are being removed at this moment, and stores them again", async () => {
+    const s = await leftBehind("now");
+    storeB.refuses = true;
+    expect((await deleteTenant(b, s.id, s.slug)).status).toBe(204);
+    storeB.refuses = false;
+    await dueNow(b);
+    const { started, go } = heldRemoval(storeB);
+    const step = removeDueObjects(b.kernel);
+    await started;
+    let answered = false;
+    const brought = s.bring().finally(() => {
+      answered = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(answered).toBe(false);
+    go();
+    expect(await step).toBe(2);
+    fine(await brought);
     expect(s.there()).toHaveLength(2);
     expect(await entries(b)).toEqual([]);
   });
@@ -299,15 +363,44 @@ describe("an import", () => {
     expect(s.there()).toEqual([]);
   });
 
-  test("has its files written down before it stores the first one", async () => {
-    const s = await leftBehind("first");
+  test("that another import of the same tenant overtakes writes down none of its files", async () => {
+    const s = await leftBehind("twice");
     expect((await deleteTenant(b, s.id, s.slug)).status).toBe(204);
-    const seen: number[] = [];
-    storeB.storing = async () => {
-      seen.push((await entries(b)).length);
+    // The first import has just seen that a file is not there. Then the second one goes all the way.
+    let overtaken = false;
+    storeB.finding = async () => {
+      if (overtaken) return;
+      overtaken = true;
+      fine(await s.bring());
     };
-    fine(await s.bring());
-    expect(seen).toEqual([2, 2]);
+    expect((await s.bring()).status).toBe(409);
+    expect(overtaken).toBe(true);
+    // An entry here would remove a file in use, a day later.
     expect(await entries(b)).toEqual([]);
+    expect(s.there()).toHaveLength(2);
+  });
+
+  test("whose files were removed meanwhile is refused as a whole", async () => {
+    const s = await leftBehind("meanwhile");
+    expect((await deleteTenant(b, s.id, s.slug)).status).toBe(204);
+    storeB.storing = async () => {
+      await b.db.deleteFrom("object_removal").execute();
+    };
+    const refused = await s.bring();
+    expect(refused.status).toBe(409);
+    expect(refused.body.detail).toMatch(/removed while it was imported/);
+    expect((await b.admin.get(`/tenants/${s.id}`)).status).toBe(404);
+  });
+
+  test("needs one connection to the database", async () => {
+    const s = await leftBehind("single");
+    expect((await deleteTenant(a, s.id, s.slug)).status).toBe(204);
+    expect(s.mine()).toEqual([]);
+    fine(
+      await a.admin.upload("/instance/tenant-imports", s.archive, "application/x-tar", {
+        "x-export-passphrase": PASSPHRASE,
+      }),
+    );
+    expect(s.mine()).toHaveLength(2);
   });
 });
