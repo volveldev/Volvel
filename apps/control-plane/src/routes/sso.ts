@@ -541,8 +541,9 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           schema: {
             summary: "Remove a domain from a provider",
             description:
-              "People already tied to the provider still sign in. A provider of members with " +
-              "no proved domain left is turned off.",
+              "People already tied to the provider still sign in. When the last proved domain " +
+              "goes, a provider of members is turned off, and a provider of end users is no " +
+              "longer required.",
             tags,
             params: Type.Object({ ...Params.properties, d: Id }),
             response: { 204: NoContent },
@@ -552,7 +553,19 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           const current = await provider(params as { p: string });
           const domain = await findDomain(db, current, (params as { d: string }).d);
           await ctx.mutate(async (trx, audit) => {
-            await trx.deleteFrom("identity_domain").where("id", "=", domain.id).execute();
+            // Held first: of two domains removed at once, the second sees that none is left.
+            const now = await trx
+              .selectFrom("identity_provider")
+              .select(["enabled", "enforce"])
+              .where("id", "=", current.id)
+              .forUpdate()
+              .executeTakeFirst();
+            const gone = await trx
+              .deleteFrom("identity_domain")
+              .where("id", "=", domain.id)
+              .returning("verified_at")
+              .executeTakeFirst();
+            if (!now || !gone) throw notFound("The domain");
             await audit({
               action: "identity_domain.removed",
               targetType: "identity_domain",
@@ -566,7 +579,8 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               .where("provider_id", "=", current.id)
               .where("verified_at", "is not", null)
               .executeTakeFirst();
-            if (!left && current.audience === "members" && current.enabled) {
+            if (left) return;
+            if (current.audience === "members" && now.enabled) {
               await trx
                 .updateTable("identity_provider")
                 .set({ enabled: false, enforce: false, updated_at: new Date() })
@@ -574,6 +588,22 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 .execute();
               await audit({
                 action: "identity_provider.disabled",
+                targetType: "identity_provider",
+                targetId: current.id,
+                tenantId: current.tenantId,
+                details: { name: current.name, because: "its last proved domain was removed" },
+              });
+            }
+            // With no proved domain a required provider covers every end user. That is for someone
+            // to choose: it does not come of taking a domain away.
+            if (current.audience === "end_users" && now.enforce && gone.verified_at) {
+              await trx
+                .updateTable("identity_provider")
+                .set({ enforce: false, updated_at: new Date() })
+                .where("id", "=", current.id)
+                .execute();
+              await audit({
+                action: "identity_provider.enforcement_lifted",
                 targetType: "identity_provider",
                 targetId: current.id,
                 tenantId: current.tenantId,
