@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Button } from "./Button.tsx";
+import { Dialog } from "./Dialog.tsx";
 import { SideSheet } from "./SideSheet.tsx";
 import { ToastProvider, type Toasts, useToast } from "./Toast.tsx";
 
@@ -97,3 +98,57 @@ test("#1259: messages stay above the foot of an open sheet, and come down when i
   await waitFor(() => expect(lift()).toBe(""));
   height.mockRestore();
 });
+
+const over = {
+  nothing: () => null,
+  "a side sheet": (open: boolean) => (
+    <SideSheet open={open} onClose={() => {}} title="A schedule">
+      It fires each hour.
+    </SideSheet>
+  ),
+  "a dialog": (open: boolean) => (
+    <Dialog open={open} onClose={() => {}} title="Pause it?">
+      It stops until you resume it.
+    </Dialog>
+  ),
+};
+
+/** The live regions that hold this text and would read it out, from the inside out. */
+function readBy(text: string) {
+  const regions: string[] = [];
+  let hidden = false;
+  for (let at: Element | null = screen.getByText(text); at; at = at.parentElement) {
+    if (at.getAttribute("aria-hidden") === "true" || at.hasAttribute("inert")) hidden = true;
+    const live =
+      at.getAttribute("aria-live") ?? (at.getAttribute("role") === "alert" ? "assertive" : "off");
+    if (live !== "off") regions.push(live);
+  }
+  return hidden ? "hidden" : regions;
+}
+
+test.each(Object.entries(over))(
+  "#1266: with %s open, a screen reader is given each message once",
+  async (name, layer) => {
+    const into: { toasts?: Toasts } = {};
+    const page = (open: boolean) => (
+      <ToastProvider>
+        <Grab into={into} />
+        {layer(open)}
+      </ToastProvider>
+    );
+    const { rerender } = render(page(false));
+    // One is there before it opens, and the others come while it is open.
+    act(() => into.toasts?.danger("It failed before."));
+    rerender(page(true));
+    if (name !== "nothing") await screen.findByRole("dialog");
+    act(() => into.toasts?.danger("It failed after."));
+    act(() => into.toasts?.success("It is saved."));
+    await waitFor(() => expect(readBy("It failed before.")).toEqual(["assertive"]));
+    expect(readBy("It failed after.")).toEqual(["assertive"]);
+    expect(readBy("It is saved.")).toEqual(["polite"]);
+    expect(screen.getAllByRole("alert").map((one) => one.textContent)).toEqual([
+      "It failed before.",
+      "It failed after.",
+    ]);
+  },
+);

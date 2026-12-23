@@ -256,11 +256,14 @@ export function ToastProvider({
         {/*
          * Both lists are always on the page, so what is added to them is read out once, as it
          * appears: the others politely, a failure as an alert. The text is never in the page twice.
+         * An open sheet or dialog hides all that is outside it from a screen reader, but not what has
+         * `aria-live`. For the failures that is `off`: each is an alert itself, and a second live
+         * region around it could read it twice (#1266).
          */}
         <div aria-live="polite" className="flex flex-col items-end gap-2 md:items-center">
           {visible.filter((toast) => toast.tone !== "danger").map(card)}
         </div>
-        <div className="flex flex-col items-end gap-2 md:items-center">
+        <div aria-live="off" className="flex flex-col items-end gap-2 md:items-center">
           {visible.filter((toast) => toast.tone === "danger").map(card)}
         </div>
       </div>

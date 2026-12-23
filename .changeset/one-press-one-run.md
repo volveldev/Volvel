@@ -14,3 +14,5 @@
   now stays and says why.
 - **A message in the corner no longer covers the buttons of a side panel.** It now stays above them.
   Before, you had to close a message about an error before you could click **Fire now** again.
+- **A screen reader can read a message about an error while a side panel or a dialog is open.** The
+  message was on the screen, but hidden from the screen reader.
