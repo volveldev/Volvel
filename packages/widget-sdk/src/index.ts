@@ -315,6 +315,13 @@ export function definitionProblems(definition: WidgetDefinition): string[] {
   if (size.w < min.w || size.h < min.h) say("its default size is smaller than its smallest");
   if (max && (size.w > max.w || size.h > max.h)) say("its default size is larger than its largest");
   for (const [property, schema] of Object.entries(definition.config.properties)) {
+    // A definition comes from a repository or the API too, where no type checked it.
+    if (schema === null || typeof schema !== "object" || Array.isArray(schema)) {
+      say(
+        `config "${property}" is not a JSON Schema: write it as an object, such as { type: "string" }`,
+      );
+      continue;
+    }
     const hint = schema["x-volvel"];
     if (!hint) {
       say(`config "${property}" has no x-volvel hint, so the inspector can't draw it`);
@@ -846,6 +853,11 @@ export interface WidgetViewProps<Config = Record<string, unknown>> {
   why?: (at: string, row?: Readonly<Record<string, unknown>>) => string | undefined;
   /** Closes the side sheet or modal the widget is shown in; absent when it is on a page. */
   close?: () => void;
+  /**
+   * Tells the host what the view holds that a person typed and that is not saved, in a sentence, or
+   * nothing. The host says it if another record takes the view's place. Absent while building.
+   */
+  unsaved?: (words: string | undefined) => void;
   /** The person looking, where the host knows who: a form starts a field with them. */
   viewer?: { id: string; email?: string; name?: string };
   /** The record whose side sheet or modal is open over the page: a list marks its row. */

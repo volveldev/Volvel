@@ -92,6 +92,17 @@ export interface RowDialect {
   among(ref: Sql, values: readonly unknown[], type: "text" | "uuid"): Sql;
   /** A list column (a workspace's `enum_list`) holding one value: `@> array[…]`. Postgres only. */
   holds(ref: Sql, value: string): Sql;
+  /**
+   * A value to compare with a column as the engine orders that column, where a value as it is sent
+   * would be compared by other rules: SQL Server's `varchar` (#1302). Absent, or `undefined`: the
+   * value as it is sent.
+   */
+  typed?(column: ColumnMeta, value: unknown): Sql | undefined;
+  /**
+   * Whether the rules a column is ordered by are not known, so that no page may start after one of
+   * its values: pages are then counted. Absent: they always are.
+   */
+  unsure?(column: ColumnMeta): boolean;
   /** A sort term with empty values last: `nulls last`; `case when x is null then 1 else 0 end, x`. */
   order(ref: Sql, descending: boolean): Sql;
   /**

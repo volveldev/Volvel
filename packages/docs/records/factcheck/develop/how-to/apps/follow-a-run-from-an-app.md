@@ -15,6 +15,7 @@ Lines are current at commit `14f7d5b9` (branch phase-31-write-the-docs). Paths a
 | Stream: one EventSource, closed 5 s after last listener, limits 2 and 5 per replica, 429 too_many_streams, guest 401, refused not retried. | `stream.ts:60-125`; `routes/stream.ts:99-104`; `kernel/stream.ts:67-69` | writer, run on the instance 2026-11-23; second agent, 2026-11-23 | 429 seen once on the instance; the page kept working by polling |
 | No row-change subscription. | `packages/app/src/index.ts` exports | writer, read in code, not run; second agent, 2026-11-23 | holds |
 | A failed flow shows the step's message. | run: "The step \"add\" failed: POST /runs/…/data answered 403: This needs a declared use of the table \"visits\"." | writer, run on the instance 2026-11-23; second agent, 2026-11-23 | holds as run |
+| `useFlowRun` sets `error` when the run cannot be read, with no `data` when it was never read. | `packages/app/src/hooks.ts` (`useFollowed`) | writer, read in code, not run, 2026-12-23 | holds |
 
 ## Second check, 2026-11-23 (Checked by: second agent, 2026-11-23)
 

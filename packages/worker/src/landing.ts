@@ -81,6 +81,10 @@ const gzipped = (data: Buffer) =>
     gzip(data, { level: 6 }, (error, result) => (error ? reject(error) : resolve(result))),
   );
 
+/** How often a call is made before it is given up on, and the first wait between two of them. */
+const TRIES = 6;
+const BACKOFF_MS = 500;
+
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
@@ -180,18 +184,27 @@ export class Lander {
       chunkRows: Math.max(1, Math.min(options.chunkRows ?? Infinity, session.limits.chunkRows)),
       chunkBytes: Math.max(1, Math.min(options.chunkBytes ?? Infinity, session.limits.chunkBytes)),
       inFlight: Math.max(1, Math.min(options.inFlight ?? Infinity, session.limits.inFlight)),
-      tries: options.tries ?? 6,
+      tries: options.tries ?? TRIES,
       waits: options.waits ?? 600,
-      backoffMs: options.backoffMs ?? 500,
+      backoffMs: options.backoffMs ?? BACKOFF_MS,
       ...(options.signal ? { signal: options.signal } : {}),
     };
     this.#header = csvHeader(session.columns);
     this.#index = new Map(session.columns.map((column, at) => [column.name, at]));
   }
 
-  /** Opens the attempt's session (or the one it has), for its columns. */
+  /**
+   * Opens the attempt's session, for its columns. An opening whose answer was lost is sent again:
+   * the second gets the session of the first.
+   */
   static async open(transport: LandingTransport, options: LanderOptions = {}): Promise<Lander> {
-    return new Lander(await transport.open(), transport, options);
+    options.signal?.throwIfAborted();
+    const session = await tried(() => transport.open(), {
+      tries: options.tries ?? TRIES,
+      backoffMs: options.backoffMs ?? BACKOFF_MS,
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    return new Lander(session, transport, options);
   }
 
   /** Rows written so far. */
@@ -340,18 +353,14 @@ export class Lander {
     this.#ended = true;
     const totals = { chunks: this.#sequence, rows: this.#rows };
     // A commit whose answer was lost is sent again: the second finds it committed.
-    for (let failed = 0; ; failed += 1) {
-      try {
-        await this.#transport.commit(this.session, totals);
-        return totals;
-      } catch (error) {
-        const status = (error as LandingError).status;
-        if (failed > 0 && status === 409) return totals;
-        if ((status !== undefined && status < 500) || failed + 1 >= this.#options.tries)
-          throw error;
-        await sleep(Math.min(this.#options.backoffMs * 2 ** failed, 8000), this.#options.signal);
-      }
-    }
+    await tried(
+      (failed) =>
+        this.#transport.commit(this.session, totals).catch((error) => {
+          if (failed === 0 || !ended(error)) throw error;
+        }),
+      this.#options,
+    );
+    return totals;
   }
 
   /** Drops the session: what was landed is not written. Safe to call after a failure. */
@@ -380,6 +389,25 @@ export async function landRows(
   } catch (error) {
     await lander.abort((error as Error).message ?? String(error));
     throw error;
+  }
+}
+
+/**
+ * Makes a call until it is answered: again, after a wait, when it got no answer or a 5xx. The
+ * call is told how many times it has failed.
+ */
+async function tried<T>(
+  call: (failed: number) => Promise<T>,
+  options: { tries: number; backoffMs: number; signal?: AbortSignal },
+): Promise<T> {
+  for (let failed = 0; ; failed += 1) {
+    try {
+      return await call(failed);
+    } catch (error) {
+      const status = (error as LandingError).status;
+      if ((status !== undefined && status < 500) || failed + 1 >= options.tries) throw error;
+      await sleep(Math.min(options.backoffMs * 2 ** failed, 8000), options.signal);
+    }
   }
 }
 

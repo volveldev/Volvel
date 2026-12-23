@@ -165,7 +165,12 @@ export class StreamHub {
       onError: (error) =>
         this.#log.warn({ err: error }, "the run event stream lost its connection"),
     });
-    return this.#listener;
+    const listener = this.#listener;
+    // A first try that failed is not remembered: the next stream, or the next claim, tries again.
+    listener.catch(() => {
+      if (this.#listener === listener) this.#listener = undefined;
+    });
+    return listener;
   }
 
   /**

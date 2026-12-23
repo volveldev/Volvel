@@ -538,18 +538,18 @@ async function windowReach(
   const type = column ? BOUND_TYPES[column.type] : undefined;
   if (!by || !type || body.sql === undefined) return undefined;
   try {
-    const catalog = await loadCatalog(data, workspaceId);
-    const select = await rebuiltSelect(
-      path,
-      body,
-      catalog.filter((one) => one.name !== path),
-      workspaceId,
-    );
-    const name = `"${by.replaceAll('"', '""')}"`;
-    // In a savepoint: a plan Postgres refuses must not end the deploy's transaction.
+    // In a savepoint, whatever is asked: nothing Postgres refuses here ends the deploy's transaction.
     await sql`savepoint vx_window_reach`.execute(data);
     let plan: WindowPlanNode | undefined;
     try {
+      const catalog = await loadCatalog(data, workspaceId);
+      const select = await rebuiltSelect(
+        path,
+        body,
+        catalog.filter((one) => one.name !== path),
+        workspaceId,
+      );
+      const name = `"${by.replaceAll('"', '""')}"`;
       await sql`set local enable_seqscan = off`.execute(data);
       // Planned as a run plans it (model-run.ts): Postgres's own functions only.
       await sql`select set_config('search_path', 'pg_catalog', true)`.execute(data);

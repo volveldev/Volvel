@@ -1092,7 +1092,10 @@ class Advance {
               `A foreach runs at most ${MAX_FOREACH_ITEMS} items, and "items" gave ${items.length}. Process a list this long inside a script.`,
             );
           }
-          const waiting = await this.#update(step, { status: "waiting", detail: { items } });
+          const waiting = await this.#update(step, {
+            status: "waiting",
+            detail: { items, ...(node.continueOnError === true ? { carryOn: true } : {}) },
+          });
           await this.#settleForeach(waiting);
           break;
         }
@@ -1305,10 +1308,7 @@ class Advance {
     const failed = carryOn ? undefined : itemSteps().find((item) => item.status === "failed");
     if (failed) {
       for (const item of itemSteps().filter(isActive)) await this.#cancelStep(item);
-      await this.#fail(
-        step,
-        `Item ${failed.item_key} failed: ${failed.error?.message ?? "no reason was given"}`,
-      );
+      await this.#fail(step, itemFailed(failed));
       return true;
     }
 
@@ -1332,19 +1332,10 @@ class Advance {
       }
     }
 
-    const done = itemSteps();
-    const ended = (item: StepRow) =>
-      item.status === "succeeded" || (carryOn && item.status === "failed");
-    if (done.length === items.length && done.every(ended)) {
-      const ordered = done.sort((a, b) => Number(a.item_key) - Number(b.item_key));
-      const outputs = [];
-      for (const item of ordered) {
-        outputs.push(
-          item.status === "failed"
-            ? { error: { message: item.error?.message ?? "No reason was given." } }
-            : await this.#outputOf(item),
-        );
-      }
+    const outputs = await outputsOfItems(items.length, carryOn, itemSteps(), (item) =>
+      this.#outputOf(item),
+    );
+    if (outputs) {
       await this.#succeed(step, outputs);
       return true;
     }
@@ -1365,7 +1356,13 @@ class Advance {
     status: "succeeded" | "failed" | "cancelled",
     error?: { message: string },
   ): Promise<Finished> {
-    for (const step of [...this.#steps.values()].filter(isActive)) await this.#cancelStep(step);
+    const stopped = [...this.#steps.values()].filter(isActive);
+    for (const step of stopped) await this.#cancelStep(step);
+    for (const step of stopped) {
+      const ended = await endOfForeach(this.#kernel, this.#trx, step);
+      if (ended) await keepEnd(this.#trx, step, ended);
+    }
+    if (stopped.length > 0) await this.#load();
     // A flow's output is what its last steps produced: the nodes nothing leads on from. A step
     // that went well has no use for an error path, so one with only that after it is last too.
     const output: Record<string, unknown> = {};
@@ -1519,27 +1516,113 @@ async function stopStep(
   return { status: "cancelled" };
 }
 
+/** What a stopped step is kept as. */
+interface StepEnd {
+  status: "succeeded" | "failed" | "cancelled";
+  error?: { message: string };
+  output?: string | null;
+  output_ref?: string | null;
+}
+
+/** Keeps what a stopped step came to. An output is as `storePayload` gives it. */
+async function keepEnd(
+  trx: Trx,
+  step: Pick<StepRow, "flow_run_id" | "node_id" | "item_key">,
+  { error, ...came }: StepEnd,
+) {
+  await trx
+    .updateTable("step_run")
+    .set({
+      ...came,
+      finished_at: new Date(),
+      ...(error ? { error: JSON.stringify(storable(error)) } : {}),
+    })
+    .where("flow_run_id", "=", step.flow_run_id)
+    .where("node_id", "=", step.node_id)
+    .where("item_key", "=", step.item_key)
+    .execute();
+}
+
+const itemFailed = (item: Pick<StepRow, "item_key" | "error">) =>
+  `Item ${item.item_key} failed: ${item.error?.message ?? "no reason was given"}`;
+
+/**
+ * What a For each gives: its items' outputs in order, and the error of a failed one in its place
+ * where it goes on past a failure. Undefined while an item has not ended so.
+ */
+async function outputsOfItems<Item extends ContextStep>(
+  count: number,
+  carryOn: boolean,
+  items: Item[],
+  outputOf: (item: Item) => Promise<unknown>,
+): Promise<unknown[] | undefined> {
+  const ended = (item: Item) =>
+    item.status === "succeeded" || (carryOn && item.status === "failed");
+  if (items.length !== count || !items.every(ended)) return undefined;
+  const outputs: unknown[] = [];
+  for (const item of [...items].sort((a, b) => Number(a.item_key) - Number(b.item_key))) {
+    outputs.push(
+      item.status === "failed"
+        ? { error: { message: item.error?.message ?? "No reason was given." } }
+        : await outputOf(item),
+    );
+  }
+  return outputs;
+}
+
+/**
+ * What a For each came to whose flow ends before it, once its items are stopped: what they came
+ * to, so that a retry does not do them twice. Undefined for another step, and where an item was
+ * stopped or never started. It is read from the steps alone: a flow is also ended when its bundle
+ * or the object store cannot be reached.
+ */
+async function endOfForeach(
+  kernel: Kernel,
+  trx: Trx,
+  step: Pick<StepRow, "flow_run_id" | "node_id" | "item_key" | "detail">,
+): Promise<StepEnd | undefined> {
+  if (step.item_key !== "" || !Array.isArray(step.detail.items)) return undefined;
+  const carryOn = step.detail.carryOn === true;
+  const items = await trx
+    .selectFrom("step_run")
+    .selectAll()
+    .where("flow_run_id", "=", step.flow_run_id)
+    .where("node_id", "=", step.node_id)
+    .where("item_key", "!=", "")
+    .execute();
+  const failed = carryOn ? undefined : items.find((item) => item.status === "failed");
+  if (failed) return { status: "failed", error: { message: itemFailed(failed) } };
+  const outputs = await outputsOfItems(step.detail.items.length, carryOn, items, (item) =>
+    readOutput(trx, item),
+  );
+  if (!outputs) return undefined;
+  try {
+    const name = stepPayload(step, "output");
+    const stored = await storePayload(kernel, step.flow_run_id, name, outputs, "flow-runs");
+    return { status: "succeeded", output: stored.inline, output_ref: stored.ref };
+  } catch (error) {
+    kernel.log.warn(
+      { err: error, flowRunId: step.flow_run_id, node: step.node_id },
+      "what a For each gave could not be stored as its flow ended: a retry runs its items again",
+    );
+    return undefined;
+  }
+}
+
 /** Stops every active step of a flow run that ends, and keeps what each came to. */
 async function stopSteps(kernel: Kernel, trx: Trx, flowRun: { id: string; workspace_id: string }) {
   const active = await trx
     .selectFrom("step_run")
-    .select(["node_id", "item_key", "run_id", "child_flow_run_id"])
+    .select(["flow_run_id", "node_id", "item_key", "run_id", "child_flow_run_id", "detail"])
     .where("flow_run_id", "=", flowRun.id)
     .where("status", "in", ACTIVE)
     .execute();
   for (const step of active) {
-    const { status, error } = await stopStep(kernel, trx, flowRun.workspace_id, step);
-    await trx
-      .updateTable("step_run")
-      .set({
-        status,
-        finished_at: new Date(),
-        ...(error ? { error: JSON.stringify(storable(error)) } : {}),
-      })
-      .where("flow_run_id", "=", flowRun.id)
-      .where("node_id", "=", step.node_id)
-      .where("item_key", "=", step.item_key)
-      .execute();
+    await keepEnd(trx, step, await stopStep(kernel, trx, flowRun.workspace_id, step));
+  }
+  for (const step of active) {
+    const ended = await endOfForeach(kernel, trx, step);
+    if (ended) await keepEnd(trx, step, ended);
   }
 }
 

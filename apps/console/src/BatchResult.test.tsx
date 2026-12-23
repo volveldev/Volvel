@@ -93,3 +93,17 @@ test("p31 fc: a cancel that finds a run finished leaves it alone, and says so, n
   await act(() => start(async () => mixed));
   expect(await screen.findByText("1 runs canceled.")).toBeTruthy();
 });
+
+test("a retry that is refused as a whole is said, and what was not done stays listed", async () => {
+  const retry = vi.fn(async () => {
+    throw new Error("The instance could not be reached.");
+  });
+  show(<Harness retry={retry} />);
+  await act(() =>
+    start(async () => answer([{ id: "r2", ok: false, status: 409, detail: "It is locked." }])),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Canceling runs" });
+  fireEvent.click(screen.getByRole("button", { name: "Retry the one not done" }));
+  expect(await screen.findByText("The instance could not be reached.")).toBeTruthy();
+  expect(dialog.textContent).toContain("It is locked.");
+});

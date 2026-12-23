@@ -33,6 +33,7 @@ const drawn = (read: WireData) =>
         state: { status: "ready" },
         data: {},
         stale: false,
+        ofAnother: false,
         more: undefined,
         retry: () => {},
         all: async () => undefined,

@@ -166,6 +166,8 @@ export async function pipelineAgain(
      * without them finds them while it asks.
      */
     models?: string[] | undefined;
+    /** It was a full refresh, and so is the run again. Asked for where the caller does not know. */
+    fullRefresh?: boolean | undefined;
     /** What the title names in place of the model: a slice of a backfill says its days. */
     name?: string | undefined;
   },
@@ -178,7 +180,18 @@ export async function pipelineAgain(
         ? `Retry ${run.name ?? choice.model} and what reads it?`
         : `Retry ${run.name ?? choice.model}?`
       : `Run ${run.target} again?`;
-  const after = "Each model reads its inputs again, on what is deployed now.";
+  // Not known when the run cannot be read: the question opens all the same, and says "if".
+  const full =
+    run.fullRefresh ??
+    (await api.get<PipelineRunDetail>(`${run.root}/pipeline-runs/${run.id}`).then(
+      (one) => one.pipelineRun.fullRefresh === true,
+      () => undefined,
+    ));
+  const deletes =
+    full === false
+      ? ""
+      : `${full ? " It was a full refresh, so this run" : " If it was a full refresh, this run"} replaces each table whole. In the table of a model that adds rows, the rows that its SELECT no longer gives are deleted, and you cannot get them back.`;
+  const after = `Each model reads its inputs again, on what is deployed now.${deletes}`;
   // A retry of what failed, asked from where the run's models are not loaded (the runs list's row
   // menu), finds them while it asks: every place names the same models.
   const find = () =>
@@ -198,6 +211,7 @@ export async function pipelineAgain(
         ? createElement(ModelsAgain, { load: find, after })
         : `${which}${after}`,
     action: choice.only || choice.model ? "Retry" : "Run again",
+    danger: full !== false,
   });
   if (!sure) return;
   await api

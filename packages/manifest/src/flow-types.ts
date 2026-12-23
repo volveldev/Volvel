@@ -5,6 +5,7 @@
  * unknown type is never an error.
  */
 
+import { fitsItsKind } from "./bundle-check.js";
 import { type FlowBody, type FlowNode, flowExpressions } from "./flow.js";
 import {
   type CheckOptions,
@@ -151,19 +152,20 @@ export function checkFlowBodyTypes(
 
 /**
  * The errors in every flow of a bundle's manifests, with contracts read from the same manifests.
- * `only` limits it to some flows (by manifest path).
+ * `only` limits it to some flows (by manifest path). A manifest without the shape of its kind is
+ * left out: `checkBundleManifests` says what is wrong with it.
  */
 export function checkFlowTypes(
   manifests: readonly ContractManifest[],
   options: { only?: ReadonlySet<string> } = {},
 ): FlowTypeProblem[] {
-  const context = contractsFromManifests(manifests);
+  const sound = manifests.filter((manifest) => manifest.kind !== "flow" || fitsItsKind(manifest));
+  const context = contractsFromManifests(sound);
   const problems: FlowTypeProblem[] = [];
-  for (const manifest of manifests) {
+  for (const manifest of sound) {
     if (manifest.kind !== "flow") continue;
     if (options.only && !options.only.has(manifest.path)) continue;
     const body = manifest.body as unknown as FlowBody;
-    if (!body || typeof body !== "object" || typeof body.nodes !== "object") continue;
     for (const problem of checkFlowBodyTypes(body, context)) {
       problems.push({ flow: manifest.path, ...problem });
     }

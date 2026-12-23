@@ -3,6 +3,7 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { HEARTBEAT_SECONDS, sql } from "@volvel/db";
 import { Type } from "typebox";
 import { type Principal, SYSTEM, writeAudit } from "../kernel/audit.js";
+import { callerAddress } from "../kernel/caller-address.js";
 import { dialectOf } from "../kernel/data/dialect.js";
 import {
   callerOf,
@@ -807,7 +808,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           db,
           {
             principal: { ...SYSTEM, name: "Worker" },
-            ipAddress: request.ip,
+            ipAddress: callerAddress(request.ip),
             requestId: request.id,
           },
           {

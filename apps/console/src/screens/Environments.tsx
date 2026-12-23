@@ -28,6 +28,7 @@ import { RowStrip } from "../kit/rowActions.tsx";
 import { SaveBar } from "../kit/SaveBar.tsx";
 import { Code, lookUp, Mono, OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
+import { useZoneOptions } from "../kit/zones.ts";
 import { CreateDialog, Page, RemoveButton, removeItem, when } from "../ListScreen.tsx";
 import { Link, navigate, TEXT_LINK } from "../router.tsx";
 import { GiveAccess } from "./GiveAccess.tsx";
@@ -55,7 +56,18 @@ interface Clone {
   workspaceId: string;
   status: "queued" | "running" | "succeeded" | "failed";
   error: string | null;
-  report: Record<string, number>;
+  report: {
+    resources: number;
+    connections: number;
+    dataSources: number;
+    connectionGroupMembers: number;
+    secrets: number;
+    tables: number;
+    rows: number;
+    files: number;
+    /** The models that wait in the copy. A clone from before does not say it. */
+    heldModels?: string[];
+  };
 }
 
 export function WorkspaceControls({
@@ -140,7 +152,8 @@ export function WorkspaceControls({
         >
           A new dev workspace with what is deployed here, and its rows and files if you choose. With
           Safety on it gets no connections, data sources, group members or secrets until you set
-          them up. With Safety off it gets this workspace's.
+          them up. With Safety off it gets this workspace's. It keeps the time zone, the run limits
+          and what is paused alone.
         </SettingsRow>
         <SettingsRow
           title={<span className="text-danger">Delete workspace</span>}
@@ -499,13 +512,7 @@ export function WorkspaceAccess({
 
 /** The time zone the workspace's new schedules start in. Saved with the page's other settings. */
 function TimeZoneSetting({ zone, onZone }: { zone: string; onZone: (zone: string) => void }) {
-  const zones = [
-    "UTC",
-    ...(typeof Intl.supportedValuesOf === "function"
-      ? Intl.supportedValuesOf("timeZone")
-      : []
-    ).filter((one) => one !== "UTC"),
-  ].map((one) => ({ value: one, label: one.replace(/_/g, " ") }));
+  const zones = useZoneOptions(zone);
   return (
     <section aria-labelledby="time-zone" className="flex flex-col gap-3">
       <h2 id="time-zone" className="m-0 text-title">
@@ -590,7 +597,7 @@ function CloneDialog({
       open={open}
       onClose={onClose}
       title={`Clone ${workspace.name}`}
-      description="The copy is a dev workspace linked to this one. Its triggers start paused."
+      description="The copy is a dev workspace linked to this one. Its triggers start paused. It keeps the time zone and the run limits. What is paused alone here is also paused in the copy."
     >
       {clone ? (
         <div className="flex flex-col gap-3">
@@ -641,6 +648,11 @@ function CloneDialog({
                 : "It has no connections, data sources, group members or secrets, so it cannot reach a real system until you set it up."}
             </p>
           )}
+          {clone.status === "succeeded" && clone.report.heldModels?.length ? (
+            <Notice tone="attention">
+              <HeldModels models={clone.report.heldModels} />
+            </Notice>
+          ) : null}
           <div className="flex justify-end gap-2">
             <Button onClick={onClose}>Close</Button>
             {clone.status !== "succeeded" ? null : (
@@ -1169,6 +1181,20 @@ export function DatabaseLocations() {
   );
 }
 
+/** Which models of a copy wait for a person, said where the copy ends: nothing else tells of them. */
+function HeldModels({ models }: { models: string[] }) {
+  return (
+    <>
+      {models.length === 1 ? "This model does" : "These models do"} not start by{" "}
+      {models.length === 1 ? "itself" : "themselves"} for the rows that came with the copy, because
+      Volvel does not know if {models.length === 1 ? "it" : "they"} had read them:{" "}
+      <span className="break-words font-mono">{models.join(", ")}</span>. Look at the rows of{" "}
+      {models.length === 1 ? "its table" : "their tables"}. If rows are missing, run a full refresh
+      of the model.
+    </>
+  );
+}
+
 interface ImportReport {
   tenant: { id: string; slug: string; name: string; dataLocation: string | null };
   counts: Record<string, number>;
@@ -1176,6 +1202,8 @@ interface ImportReport {
   objects: number;
   cancelled: { runs: number; flowRuns: number; pipelineRuns: number };
   pausedWorkspaces: number;
+  /** An older instance does not say it. */
+  heldModels?: { workspace: string; model: string }[];
   notCarried: string[];
   /** Links and pushed records of accounts already here, which the import left out. */
   leftOut?: { note: string } | null;
@@ -1501,6 +1529,13 @@ export function TenantImport() {
             ) : (
               <li>The tenant had no workspaces, so there are no triggers to resume.</li>
             )}
+            {report.heldModels?.length ? (
+              <li>
+                <HeldModels
+                  models={report.heldModels.map((one) => `${one.workspace}: ${one.model}`)}
+                />
+              </li>
+            ) : null}
             {unfinished.length > 0 ? (
               <li>
                 Not finished in the export, and recorded here as canceled:{" "}

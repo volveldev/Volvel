@@ -3098,6 +3098,49 @@ describe("layout, isolation and guards", () => {
     expect((await alice.put(`${ws()}/flow-layouts/nope`, { positions: {} })).status).toBe(404);
   });
 
+  test("the flow editor's two reads: a flow that is not deployed, one renamed, and a person who may read only the resource", async () => {
+    const answers = async (who: typeof alice, path: string) => ({
+      resource: (await who.get(`${ws()}/resources/${path}`)).status,
+      flow: (await who.get(`${ws()}/flows/${path}`)).status,
+    });
+    expect(await answers(alice, "nope")).toEqual({ resource: 404, flow: 404 });
+    expect(await answers(alice, "cutting")).toEqual({ resource: 200, flow: 200 });
+
+    const role = await alice.post(`/tenants/${tenant}/roles`, {
+      name: "resource_reader",
+      permissions: ["resource:read"],
+    });
+    const reader = await alice.post(`/tenants/${tenant}/members`, {
+      email: "reader@acme.example",
+      name: "Reader",
+      password: PASSWORD,
+    });
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      workspaceId: dev,
+      principalType: "member",
+      principalId: reader.body.id,
+      roleId: role.body.id,
+    });
+    const reader_ = await t.signIn("reader@acme.example", PASSWORD);
+    expect(await answers(reader_, "cutting")).toEqual({ resource: 200, flow: 403 });
+
+    // Renamed: the resource is found by the path it had, and says the one it has. The flow is not.
+    const moved = await deploy(
+      bundle("renamed-flow", (m) =>
+        m.map((one) =>
+          one.kind === "flow" && one.path === "cutting"
+            ? { ...one, path: "cutting-renamed", key: "cutting" }
+            : one,
+        ),
+      ),
+    );
+    expect(moved.status, JSON.stringify(moved.body)).toBe(201);
+    expect(await answers(alice, "cutting")).toEqual({ resource: 200, flow: 404 });
+    expect((await alice.get(`${ws()}/resources/cutting`)).body.path).toBe("cutting-renamed");
+    expect(await answers(alice, "cutting-renamed")).toEqual({ resource: 200, flow: 200 });
+    expect((await deploy(bundle())).status).toBe(201);
+  });
+
   test("the flow list shows each flow with its triggers and latest run", async () => {
     const flows = (await alice.get(`${ws()}/flows`)).body.items;
     const many = flows.find((f: Any) => f.path === "many-triggers");
