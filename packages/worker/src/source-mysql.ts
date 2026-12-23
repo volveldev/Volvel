@@ -15,10 +15,11 @@
  */
 import { checkedConnect } from "@volvel/manifest/addresses";
 import {
+  boundsSql,
   type MysqlType,
-  momentToWall,
   mysqlTextSql,
   mysqlName as name,
+  wallBound,
   wallToMoment,
 } from "@volvel/manifest/source-types";
 import { sourceChanged } from "@volvel/manifest/source-words";
@@ -397,22 +398,26 @@ export function openMysqlReader(
             const zone = past.zone ?? "UTC";
             // A moment's bound is turned into the column's own time, not the column into a
             // moment, so an index on the column still serves the read.
-            const bound = (value: string) =>
-              wall || by.type === "timestamp" ? momentToWall(value, wall ? zone : "UTC") : value;
+            where.push(
+              ...boundsSql(
+                past,
+                name(by.name),
+                (value) =>
+                  wall || by.type === "timestamp"
+                    ? wallBound(value, wall ? zone : "UTC")
+                    : { at: value, exact: true },
+                (value) => {
+                  values.push(value);
+                  return "?";
+                },
+              ),
+            );
             const [[high] = []] = await run<Value[][]>(
               db,
               `select ${mysqlTextSql(typeOf(by), `max(${name(by.name)})`)} from ${from(table)}`,
             );
             highMark =
               high == null ? null : wall ? trimmed(wallToMoment(high, zone)) : trimmed(high);
-            if (past.after != null) {
-              where.push(`${name(by.name)} ${past.included ? ">=" : ">"} ?`);
-              values.push(bound(past.after));
-            }
-            if (past.before != null) {
-              where.push(`${name(by.name)} < ?`);
-              values.push(bound(past.before));
-            }
           }
           const shaped = moments(found, columns);
           const query = db.query({
