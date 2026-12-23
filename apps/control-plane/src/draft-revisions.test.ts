@@ -59,6 +59,31 @@ async function refusedAt(path: string, revision: number) {
   expect([late.status, late.body.code, await at(path)]).toEqual([409, "draft_changed", there]);
 }
 
+/** Deploys one variable from files, as `volvel deploy` does. */
+async function fromFiles(
+  one: { path: string; key?: string; ownership: "code" | "ui"; value?: string },
+  settleDrafts?: { path: string; revision: number }[],
+) {
+  const { value = "0", ...named } = one;
+  const unsigned = {
+    formatVersion: 4 as const,
+    sdkVersion: "0.5.0",
+    core: { min: "0.0.0", below: "99.0.0" },
+    manifests: [{ ...variable(value), ...named }],
+    code: "",
+    assets: [],
+  };
+  const { id } = ok(
+    await me.post(`${ws()}/bundles`, { ...unsigned, digest: bundleDigest(unsigned) }),
+  );
+  return ok(
+    await me.post(`${ws()}/deployments`, {
+      bundleId: id,
+      ...(settleDrafts ? { settleDrafts } : {}),
+    }),
+  );
+}
+
 test("after a deploy, a new draft is not the one that was deployed", async () => {
   const mine = await save("one", "mine");
   await deploy();
@@ -119,20 +144,7 @@ test("a draft that moves to a path where another draft was", async () => {
 });
 
 test("a draft that a deploy from files carries to the resource's new path", async () => {
-  const bundle = async (path: string) => {
-    const unsigned = {
-      formatVersion: 4 as const,
-      sdkVersion: "0.5.0",
-      core: { min: "0.0.0", below: "99.0.0" },
-      manifests: [{ ...variable("0"), path, key: "one", ownership: "code" as const }],
-      code: "",
-      assets: [],
-    };
-    const { id } = ok(
-      await me.post(`${ws()}/bundles`, { ...unsigned, digest: bundleDigest(unsigned) }),
-    );
-    ok(await me.post(`${ws()}/deployments`, { bundleId: id }));
-  };
+  const bundle = (path: string) => fromFiles({ path, key: "one", ownership: "code" });
   const mine = await save("uno", "mine", { create: true });
   await discard("uno");
   await bundle("one");
@@ -154,6 +166,46 @@ test("a draft that a deploy from files carries to the resource's new path", asyn
   await bundle("uno");
   await refusedAt("uno", mine);
 });
+
+test("a new draft at the path of a resource that was renamed, and then deleted", async () => {
+  await save("one", "0");
+  await deploy();
+  const mine = await save("one", "mine");
+  await save("one", "mine", { revision: mine, path: "uno" });
+  await deploy();
+  // With the resource, what says that it was at the first path is gone too.
+  await save("uno", "", { body: {}, deleted: true });
+  await deploy();
+  await save("one", "theirs", { create: true });
+  await refusedAt("one", mine);
+});
+
+test("a new draft at a path that a draft left, when its history no longer has it there", async () => {
+  const mine = await save("one", "mine");
+  let now = await save("one", "mine", { revision: mine, path: "uno" });
+  // The history keeps the newest 30 of a resource.
+  for (let count = 0; count < 35; count += 1) {
+    now = await save("uno", `text ${count}`, { revision: now });
+  }
+  await save("one", "theirs", { create: true });
+  await refusedAt("one", mine);
+});
+
+test.each(["deleted", "deployed"])(
+  "a deploy of files that took a draft which was %s since leaves the new one",
+  async (how) => {
+    await fromFiles({ path: "one", ownership: "ui" });
+    const taken = { path: "one", revision: await save("one", "taken") };
+    if (how === "deleted") await discard("one");
+    else await deploy();
+    const revision = await save("one", "a colleague's");
+    await fromFiles({ path: "one", ownership: "ui", value: "taken" }, [taken]);
+    expect(await at("one")).toBe("a colleague's");
+    // The one that is there now is removed when it is the one that was taken.
+    await fromFiles({ path: "one", ownership: "ui", value: "taken" }, [{ path: "one", revision }]);
+    expect((await me.get(`${ws()}/drafts/one`)).status).toBe(404);
+  },
+);
 
 /** Waits until a deploy has written its deployment, and holds it there while `during` runs. */
 async function whileDeploying(during: () => Promise<void>) {
