@@ -76,7 +76,7 @@ A line under it gives its freshness: "Last refreshed <time>" (or "Refreshing" wh
 ### Widgets, filters and downloads
 
 - **Filters** set on the dashboard are in the address as `f`, a JSON object, so a link shows the same thing.
-- A widget's **Download <widget>** menu is in its heading, or in a corner when it has none. **Download as CSV** and **Download as a spreadsheet** save the rows the widget read, up to 10,000; with more it says "(the first 10,000 rows)". A table's file holds what the table shows: its columns in order, their headings, money in units, and no hidden column. A list and a chart are saved as read. A stat has none.
+- A widget's **Download <widget>** menu is in its heading, or in a corner when it has none. **Download as CSV** and **Download as a spreadsheet** save the rows the widget read, up to 10,000; with more it says "(the first 10,000 rows)". A table's file holds what the table shows: its columns in order, their headings, money in units, and no hidden column. A list and a chart are saved as read. A stat has none. A JSON value can have more long numbers than the page was given exactly. Its cell in the file then starts with "Numbers here can be rounded:", so a program cannot read that cell as JSON. The **CSV** of the table itself has each number exactly.
 - Numbers are written in the reader's locale, and days, and "today", are the reader's.
 - A widget that was given a click step can show a message, set one of the page's filters, or open the rows behind what was clicked. See [Building a dashboard](dashboard-builder).
 
