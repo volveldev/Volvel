@@ -1,6 +1,6 @@
 {
-  "clones": 393,
-  "lines": 3904,
+  "clones": 391,
+  "lines": 3890,
   "pairs": {
     "apps/console/src/assistant/chat.ts apps/control-plane/src/kernel/conversations.ts": 6,
     "apps/console/src/flowCanvas.ts apps/console/src/flowCanvas.ts": 8,
@@ -175,7 +175,7 @@
     "apps/control-plane/src/routes/mcp.ts apps/control-plane/src/routes/mcp.ts": 15,
     "apps/control-plane/src/routes/member-resets.ts apps/control-plane/src/routes/member-resets.ts": 10,
     "apps/control-plane/src/routes/models.ts apps/control-plane/src/routes/queries.ts": 14,
-    "apps/control-plane/src/routes/page-actions.ts apps/control-plane/src/routes/widget-choices.ts": 6,
+    "apps/control-plane/src/routes/page-actions.ts apps/control-plane/src/routes/shared.ts": 5,
     "apps/control-plane/src/routes/permissions.ts apps/control-plane/src/routes/permissions.ts": 8,
     "apps/control-plane/src/routes/permissions.ts apps/control-plane/src/routes/tenants.ts": 8,
     "apps/control-plane/src/routes/pipelines.ts apps/control-plane/src/routes/pipelines.ts": 9,
@@ -186,7 +186,6 @@
     "apps/control-plane/src/routes/scim.ts apps/control-plane/src/routes/sso.ts": 7,
     "apps/control-plane/src/routes/sso.ts apps/control-plane/src/routes/sso.ts": 9,
     "apps/control-plane/src/routes/tenants.ts apps/control-plane/src/routes/tenants.ts": 38,
-    "apps/control-plane/src/routes/widget-choices.ts apps/control-plane/src/routes/widget-data.ts": 13,
     "apps/control-plane/src/routes/widget-data.ts apps/control-plane/src/routes/widget-data.ts": 13,
     "apps/control-plane/src/routes/worker.ts apps/control-plane/src/routes/worker.ts": 42,
     "apps/control-plane/src/routes/workspaces.ts apps/control-plane/src/routes/workspaces.ts": 20,

@@ -228,6 +228,43 @@ test("a form left by choosing another row says what was not saved, and starts on
   expect(act).not.toHaveBeenCalled();
 });
 
+test.each([
+  ["number", 5],
+  ["date", "2026-01-02"],
+])("a form left with half a %s says that it was not saved", async (type, value) => {
+  const form = {
+    id: "detail",
+    type: "core/form",
+    at: at(6, 6),
+    data: { record: { source: FOLLOWS } },
+    config: { mode: "edit", fields: [{ column: "notes" }], submit: { steps: [] } },
+  } as unknown as PageWidget;
+  const all = held();
+  render(<Page client={all.client} widgets={[TABLE, form]} />);
+  await screen.findByText("INV-A");
+  choose("INV-A");
+  await waitFor(() => expect(all.waiting.length).toBe(2));
+  const wire = (id: string) =>
+    ({
+      shape: "record",
+      columns: columnsOf(type),
+      record: { id, number: `INV-${id.toUpperCase()}`, notes: value },
+    }) as WireData;
+  all.waiting[1]?.answer(wire("a"));
+  const box = (await screen.findByLabelText(/Notes/)) as HTMLInputElement;
+  settled(() => box.focus());
+  if (type === "number") {
+    Object.defineProperty(box, "validity", { configurable: true, value: { badInput: true } });
+    fireEvent.change(box, { target: { value: "" } });
+  } else fireEvent.change(box, { target: { value: "03/04/x" } });
+  leave();
+  choose("INV-B");
+  await waitFor(() => expect(all.waiting.length).toBe(3));
+  all.waiting[2]?.answer(wire("b"));
+  expect(await screen.findByText("What you typed for INV-A was not saved.")).toBeTruthy();
+  expect(all.act).not.toHaveBeenCalled();
+});
+
 /** A's Notes as a column of another type, open for editing. */
 async function typedAs(type: string, value: unknown) {
   const all = held();

@@ -24,6 +24,8 @@ import {
   TextField,
   ToggleRow,
 } from "@volvel/ui";
+import type { ValueFormat } from "@volvel/widgets";
+import { numberWords, ShownNumberField } from "@volvel/widgets-core/views";
 import { Calendar, Hash, List, Search, Type } from "lucide-react";
 import { useState } from "react";
 import { RANGE_WORDS } from "../filtersControl.tsx";
@@ -32,6 +34,7 @@ import {
   type CatalogColumn,
   filterColumn,
   filterTypeFor,
+  formatsFrom,
   heading,
   mainTable,
   newColumnFilter,
@@ -86,7 +89,11 @@ export function searchedColumns(widgets: readonly PageWidget[], name: string): s
 }
 
 /** What a filter does, in one line: "Looks in Number, Client code", "Date range · Last 30 days". */
-export function filterLine(widgets: readonly PageWidget[], filter: PageFilter): string {
+export function filterLine(
+  widgets: readonly PageWidget[],
+  filter: PageFilter,
+  format?: ValueFormat,
+): string {
   if (filter.type === "search") {
     const columns = searchedColumns(widgets, filter.name);
     return columns.length > 0
@@ -101,7 +108,9 @@ export function filterLine(widgets: readonly PageWidget[], filter: PageFilter): 
           ? "Custom range"
           : "All time"
       : filter.default !== undefined && filter.default !== ""
-        ? String(filter.default)
+        ? typeof filter.default === "number" && format
+          ? numberWords(filter.default, format)
+          : String(filter.default)
         : "Any";
   return `${KIND_WORDS[filter.type]} · ${start}`;
 }
@@ -256,11 +265,12 @@ export function FilterDisplaySection({ env }: { env: Env }) {
     );
   }
 
+  const formats = formatsFrom(env.catalog, env.widgets);
   const items: SortableItem[] = own.map((one) => ({
     id: one.name,
     label: one.label ?? heading(one.name),
     icon: FILTER_ICONS[one.type] ?? Type,
-    sub: filterLine(env.widgets, one),
+    sub: filterLine(env.widgets, one, formats[one.name]),
   }));
   return (
     <>
@@ -382,6 +392,7 @@ function FilterEditor({
   const id = `${env.widget.id}-${filter.name}`;
   const name = filter.label ?? heading(filter.name);
   const narrowed = narrowedBy(env, filter);
+  const format = formatsFrom(env.catalog, env.widgets)[filter.name];
   return (
     <div className="flex flex-col gap-4">
       <BackHead onBack={onBack} title={`Filter · ${name}`} kind={KIND_WORDS[filter.type]} />
@@ -454,6 +465,17 @@ function FilterEditor({
                       `filter:${filter.name}:choices`,
                     );
                   }}
+                />
+              ) : format ? (
+                <ShownNumberField
+                  name={`${id}-default`}
+                  label="Starts as"
+                  required={false}
+                  format={format}
+                  value={typeof filter.default === "number" ? filter.default : undefined}
+                  onChange={(value) =>
+                    change({ default: value }, [], `filter:${filter.name}:default`)
+                  }
                 />
               ) : (
                 <TextField

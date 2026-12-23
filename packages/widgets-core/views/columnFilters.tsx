@@ -1,4 +1,4 @@
-import { Button, CheckboxField, DateField, MoneyField, NumberField, TextField } from "@volvel/ui";
+import { Button, CheckboxField, DateField, TextField } from "@volvel/ui";
 import { X } from "@volvel/ui/icons";
 import type { ColumnFilter, ColumnInfo, RowsData } from "@volvel/widgets";
 import {
@@ -7,10 +7,13 @@ import {
   formatDay,
   formatNumber,
   formatOfColumn,
+  shownNumber,
+  typedFormat,
   type ValueFormat,
 } from "@volvel/widgets";
 import { useEffect, useRef, useState } from "react";
 import type { ColumnSpec } from "./cells.tsx";
+import { ShownNumberField } from "./shownNumber.tsx";
 
 /**
  * A table's filters by column, as its reader sets them (#731): which columns take one and how,
@@ -110,33 +113,39 @@ export function filteredRows(
   );
 }
 
-const wholeOf = ({ notation: _short, decimals: _decimals, ...format }: ValueFormat): ValueFormat =>
-  format;
+/** The whole number that was typed, never "$1.2K", and never a percentage cut to one digit. */
+export const numberWords = (
+  value: number,
+  { notation: _short, decimals: _decimals, ...format }: ValueFormat,
+): string => {
+  const digits = String(shownNumber(value, format)).split(".")[1]?.length ?? 0;
+  return formatNumber(
+    value,
+    format.style === "percent" ? { ...format, decimals: Math.min(digits, 6) } : format,
+  );
+};
 
 /**
- * How a column's money is written, when it is money or is kept in cents: its filter is typed and
- * said as its cells are ("$120.00"), and asked in what the column keeps (12000).
+ * How a column's numbers are written, when its cells show another number than it keeps, or money:
+ * its filter is typed and said as the cells are ("$120.00", "25%"), and asked in what the column
+ * keeps (12000, 0.25).
  */
-export function moneyFormat(
+export const shownFormat = (
   spec: ColumnSpec | undefined,
   info: ColumnInfo | undefined,
-): ValueFormat | undefined {
-  const format = formatOfColumn(spec?.format, info);
-  return format?.style === "currency" || format?.minorUnits ? format : undefined;
-}
+): ValueFormat | undefined => typedFormat(formatOfColumn(spec?.format, info));
 
 /** A filter in words, after its column's heading: "contains “eva”", "is Paid or Due", "from May 1 to May 3". */
 export function filterWords(
   filter: ColumnFilter,
   info: ColumnInfo | undefined,
-  money?: ValueFormat,
+  format?: ValueFormat,
 ): string {
   const end = (value: unknown) => {
     if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value))
       return formatDay(value) ?? value;
     if (typeof value !== "number") return String(value);
-    // Whole, never "$1.2K": it is the number typed.
-    return money ? formatNumber(value, wholeOf(money)) : value.toLocaleString();
+    return format ? numberWords(value, format) : value.toLocaleString();
   };
   switch (filter.op) {
     case "contains":
@@ -294,42 +303,21 @@ export function ColumnFilterField({
     );
   }
   if (kind === "number") {
-    const money = moneyFormat(spec, info);
+    const format = shownFormat(spec, info);
     const end = (
       side: "from" | "to",
       value: unknown,
       change: (next: number | undefined) => void,
-    ) => {
-      const shared = {
-        name: `${column}-${side}`,
-        label: `${heading} ${side}`,
-        value: typeof value === "number" ? value : undefined,
-        error: side === "to" ? problem : undefined,
-      };
-      if (money && money.style !== "currency") {
-        // Kept in hundredths and shown whole, with no currency.
-        return (
-          <NumberField
-            {...shared}
-            value={typeof value === "number" ? value / 100 : undefined}
-            onChange={(next) =>
-              change(next === undefined ? undefined : Number((next * 100).toFixed(6)))
-            }
-          />
-        );
-      }
-      return money ? (
-        <MoneyField
-          {...shared}
-          {...(money.currency ? { currency: money.currency } : {})}
-          minorUnits={money.minorUnits === true}
-          // Text that is not an amount yet is said at the field, and the table is left as it is.
-          onChange={(next, wrong) => wrong === undefined && change(next)}
-        />
-      ) : (
-        <NumberField {...shared} onChange={change} />
-      );
-    };
+    ) => (
+      <ShownNumberField
+        name={`${column}-${side}`}
+        label={`${heading} ${side}`}
+        error={side === "to" ? problem : undefined}
+        format={format}
+        value={typeof value === "number" ? value : undefined}
+        onChange={change}
+      />
+    );
     return (
       <div className="flex flex-col gap-2">
         {end("from", from, (next) => set(next, to))}
@@ -375,7 +363,7 @@ export function FilterChips({
   filters: readonly ColumnFilter[];
   headingOf: (column: string) => string;
   infoOf: (column: string) => ColumnInfo | undefined;
-  /** How a column of money is written. */
+  /** How a column is written, when it is money or shows another number than it keeps. */
   formatOf: (column: string) => ValueFormat | undefined;
   onRemove: (column: string) => void;
   onClear: () => void;

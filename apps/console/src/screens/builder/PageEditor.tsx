@@ -22,6 +22,7 @@ import {
   bindFilter,
   bindHolderFilters,
   defaultInputs,
+  formatsFrom,
   insertFilterWidget,
   mainTable,
   onThePagesRecord,
@@ -308,6 +309,7 @@ export function PageEditor({
   const { widgets } = value;
   const reads = useReads(widgets, refreshKey);
   const filters = filtersOf(widgets);
+  const formats = useMemo(() => formatsFrom(catalog, widgets), [catalog, widgets]);
   const context: PageContext = {
     widgets,
     filters,
@@ -842,6 +844,7 @@ export function PageEditor({
                     <PageView
                       widgets={widgets}
                       filters={filters}
+                      filterFormats={formats}
                       registry={views}
                       client={client}
                       filterValues={filterValues}

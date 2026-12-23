@@ -368,7 +368,12 @@ export function DateInput({
         {name ? <input type="hidden" name={name} value={formValue ?? wall} /> : null}
       </div>
       {onProblem === undefined && problem ? (
-        <p id={problemId} role="alert" className="m-0 text-body-sm text-danger">
+        <p
+          id={problemId}
+          role="alert"
+          // It repeats what was typed, which can be one long word.
+          className="m-0 text-body-sm text-danger [overflow-wrap:anywhere]"
+        >
           {problem}
         </p>
       ) : null}
