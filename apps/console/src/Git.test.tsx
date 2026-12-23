@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { navigate } from "./router.tsx";
 import { GitPanel, RepositorySettings } from "./screens/Git.tsx";
@@ -198,7 +198,7 @@ test("Git sync is where a push takes its message, and a followed branch brings n
   await screen.findByText("Committed what is deployed here to the branch.");
   expect(sent("POST")[0]?.body).toEqual({ message: "Send large orders for approval" });
   // The message is used now. Another one, typed and not used, is asked about before it is lost.
-  await navigate("/after-the-push");
+  act(() => navigate("/after-the-push"));
   expect(location.pathname).toBe("/after-the-push");
   fireEvent.change(message, { target: { value: "Something else" } });
   void navigate("/elsewhere");
