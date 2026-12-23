@@ -5,6 +5,7 @@
 ### For operators
 
 - **Some models run once more after this upgrade.** These are models that run when their inputs change. Volvel now counts changes in a more exact way, so it cannot tell if the last run before the upgrade read the newest rows. You do not need to do anything.
+- **The upgrade waits for a new index of the model runs.** While Volvel builds it, nothing can read or write model runs. This takes about 2 seconds for 2 million runs, and longer if the database server has just started.
 
 ### For tenant developers
 
