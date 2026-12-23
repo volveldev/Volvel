@@ -7,6 +7,7 @@
  * - A body is looked at once Postgres has refused the text (`oddBodyText`), and not before: what a
  *   worker reports is cleaned and kept, and a password or a secret's value may hold any character.
  */
+import { ODD_TEXT } from "@volvel/manifest";
 import type { FastifyRequest } from "fastify";
 import { badRequest, type HttpError } from "./errors.js";
 import { unstorable } from "./storable.js";
@@ -14,7 +15,7 @@ import { unstorable } from "./storable.js";
 const refusal = (path: string, what: string) =>
   badRequest(
     `${what} has a character that Volvel cannot use: a null character, or half of a character. Remove it and send again.`,
-    [{ path, message: "has a null character, or half of a character" }],
+    [{ path, message: ODD_TEXT }],
   );
 
 export function refuseOddParameters(request: FastifyRequest): void {

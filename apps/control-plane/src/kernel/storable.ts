@@ -9,33 +9,21 @@
  *   the order right.
  * - What a caller asks for is refused, with where the character is (`unstorable`).
  */
+import { isOddText as isBad, oddTextPlaces } from "@volvel/manifest";
 import { joinKnown, type Known, maskFor, redact, redactText } from "./execution/redact.js";
 
 const NUL = "\u0000";
 
 /** What stands where a character could not be kept. */
-const REPLACEMENT = "\ufffd";
-
-const isBad = (text: string) => text.includes(NUL) || !text.isWellFormed();
+export const REPLACEMENT = "\ufffd";
 
 /** Where a value has text that the database cannot hold: a NUL, or half of a character. */
-export function unstorable(value: unknown, path = ""): string | undefined {
-  if (typeof value === "string") return isBad(value) ? path || "the value" : undefined;
-  if (Array.isArray(value)) {
-    for (const [index, item] of value.entries()) {
-      const found = unstorable(item, `${path}[${index}]`);
-      if (found) return found;
-    }
-  } else if (typeof value === "object" && value !== null) {
-    for (const [key, item] of Object.entries(value)) {
-      const at = path ? `${path}.${key}` : key;
-      // The place is said back and kept, so the key's own odd character is not repeated in it.
-      if (isBad(key)) return storable(at, REPLACEMENT);
-      const found = unstorable(item, at);
-      if (found) return found;
-    }
-  }
-  return undefined;
+export function unstorable(value: unknown): string | undefined {
+  const [place] = oddTextPlaces(value, 1);
+  if (!place) return undefined;
+  const said = place.map((part) => (typeof part === "number" ? `[${part}]` : `.${part}`)).join("");
+  // The place is said back and kept, so a key's own odd character is not repeated in it.
+  return storable(said.replace(/^\./, ""), REPLACEMENT) || "the value";
 }
 
 /**
