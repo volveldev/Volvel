@@ -14,7 +14,7 @@ const FOLD_BATCH = 50_000;
 
 /** One table's mark. */
 export interface ChangeMark {
-  /** How many writing statements have been folded in. Only goes up, by one a statement. */
+  /** How many writing statements have committed. Only goes up, by one a statement. */
   sequence: number;
   /** When the last of them ran. Null for a table no statement has written since it was marked. */
   changedAt: Date | null;
@@ -64,8 +64,14 @@ export async function foldChanges(owner: Db, batch = FOLD_BATCH): Promise<number
 
 /**
  * The marks of some tables, by catalog ID, read in the data store that holds them. A table
- * no folded statement has written has sequence 0. A write not folded yet is not counted:
- * the fold runs every few seconds.
+ * no statement has written has sequence 0.
+ *
+ * The sequence counts the writes whose rows a statement run now can see, folded or not: a write's
+ * row in the log commits with its rows. So a reader that takes the marks, and then reads the tables
+ * in a later statement, has read every write they count, and a write that was open then is not
+ * counted, however long ago it wrote. Two marks of a table are the same only when nothing
+ * committed between them. The log and the marks are read in one statement, so that a fold in
+ * between counts nothing twice.
  */
 export async function changeMarks(
   db: Db,
@@ -74,15 +80,42 @@ export async function changeMarks(
   const marks = new Map<string, ChangeMark>();
   for (const id of tableIds) marks.set(id, { sequence: 0, changedAt: null });
   if (tableIds.length === 0) return marks;
-  const found = await db
-    .selectFrom("data_mark")
-    .select(["table_id", "sequence", "changed_at"])
-    .where("table_id", "in", [...tableIds])
-    .execute();
-  for (const row of found) {
+  const found = await sql<{ table_id: string; sequence: string; changed_at: Date }>`
+    select table_id, sum(n)::text as sequence, max(at) as changed_at
+    from (
+      select table_id, sequence as n, changed_at as at from data_mark
+      where table_id = any(${[...tableIds]}::uuid[])
+      union all
+      select table_id, 1, at from data_change where table_id = any(${[...tableIds]}::uuid[])
+    ) as counted
+    group by table_id
+  `.execute(db);
+  for (const row of found.rows) {
     marks.set(row.table_id, { sequence: Number(row.sequence), changedAt: row.changed_at });
   }
   return marks;
+}
+
+/** What a run records of its inputs: each one's count, by its name then and by its table's ID. */
+export interface RunMarks {
+  input_marks: string;
+  table_marks: string;
+}
+
+/** The marks of some tables as they are now, for a run that is about to read them. */
+export async function runMarks(
+  db: Db,
+  tables: readonly { id: string; name: string }[],
+): Promise<RunMarks> {
+  const marks = await changeMarks(
+    db,
+    tables.map((one) => one.id),
+  );
+  const count = (id: string) => marks.get(id)?.sequence ?? 0;
+  return {
+    input_marks: JSON.stringify(Object.fromEntries(tables.map((one) => [one.name, count(one.id)]))),
+    table_marks: JSON.stringify(Object.fromEntries(tables.map((one) => [one.id, count(one.id)]))),
+  };
 }
 
 /**

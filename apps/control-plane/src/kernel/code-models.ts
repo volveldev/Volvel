@@ -3,7 +3,7 @@ import type { ModelBody } from "@volvel/manifest";
 import { type Principal, type Trx, writeAudit } from "./audit.js";
 import { loadCatalog } from "./data/apply.js";
 import { afterLandingAttempt } from "./data/landing.js";
-import { changeMarks } from "./data/marks.js";
+import { type RunMarks, runMarks } from "./data/marks.js";
 import {
   announceCanceled,
   cancelRun,
@@ -16,6 +16,7 @@ import {
   takeCanceled,
 } from "./execution/runs.js";
 import { failureLocation } from "./execution/sourcemap.js";
+import { busyWords, noTaker, workerHeardSince } from "./execution/workers.js";
 import type { Kernel } from "./kernel.js";
 import { traceFor } from "./trace.js";
 
@@ -38,24 +39,56 @@ export const codeModelGroup = (workspaceId: string) => `models:${workspaceId}`;
 /** The trigger a code model's run is recorded with. */
 export const MODEL_TRIGGER = "model";
 
-/** Each input's change mark now, by its path: what "inputs changed" compares with (decision 0014 §5). */
+/**
+ * Marks a code model's run again as a worker takes it, before its code reads anything: what was
+ * written while it waited is read by it. When the marks cannot be read, those of when it was queued
+ * stay, which count less: at worst, one run more.
+ */
+export async function markTakenModelRun(
+  kernel: Kernel,
+  run: { tenant_id: string; workspace_id: string; model_run_id: string | null },
+): Promise<void> {
+  if (!run.model_run_id) return;
+  try {
+    const before = await kernel.db
+      .selectFrom("model_run")
+      .select(["input_marks", "table_marks"])
+      .where("id", "=", run.model_run_id)
+      .executeTakeFirst();
+    // By their tables: one may have been renamed while the run waited.
+    const ids = Object.keys(before?.table_marks ?? {});
+    const names = before?.table_marks ? [] : Object.keys(before?.input_marks ?? {});
+    if (ids.length === 0 && names.length === 0) return;
+    const marks = await inputMarks(
+      kernel,
+      run.tenant_id,
+      run.workspace_id,
+      (one) => ids.includes(one.id) || names.includes(one.name),
+    );
+    await kernel.db
+      .updateTable("model_run")
+      .set(marks)
+      .where("id", "=", run.model_run_id)
+      .where("status", "=", "running")
+      .execute();
+  } catch (error) {
+    kernel.log.warn({ err: error }, "a code model's inputs could not be marked as it started");
+  }
+}
+
+/** Each input's change mark now: what "inputs changed" compares with (decision 0014 §5). */
 async function inputMarks(
   kernel: Kernel,
   tenantId: string,
   workspaceId: string,
-  reads: string[],
-): Promise<Record<string, number>> {
-  if (reads.length === 0) return {};
+  reads: (table: { id: string; name: string }) => boolean,
+): Promise<RunMarks> {
   const store = await kernel.data.forTenant(tenantId);
-  const catalog = (await loadCatalog(store.owner, workspaceId)).filter(
-    (one) => one.status === "active",
-  );
-  const read = catalog.filter((one) => reads.includes(one.name));
-  const marks = await changeMarks(
+  const catalog = await loadCatalog(store.owner, workspaceId);
+  return runMarks(
     store.owner,
-    read.map((one) => one.id),
+    catalog.filter((one) => one.status === "active" && reads(one)),
   );
-  return Object.fromEntries(read.map((one) => [one.name, marks.get(one.id)?.sequence ?? 0]));
 }
 
 /**
@@ -77,6 +110,8 @@ export async function queueCodeModelRun(
     };
     modelRun: { id: string; model_path: string };
     resourceId: string;
+    /** The version of the model `body` is. */
+    version: number;
     body: ModelBody;
     limit: number;
   },
@@ -94,7 +129,7 @@ export async function queueCodeModelRun(
     kernel,
     pipelineRun.tenant_id,
     pipelineRun.workspace_id,
-    body.reads ?? [],
+    (one) => !!body.reads?.includes(one.name),
   );
   const id = newId();
   const jobId = await kernel.queue.enqueue(
@@ -147,7 +182,8 @@ export async function queueCodeModelRun(
       run_id: id,
       job_id: null,
       waiting_for: null,
-      input_marks: JSON.stringify(marks),
+      ...marks,
+      model_version: start.version,
     })
     .where("id", "=", modelRun.id)
     .where("status", "=", "waiting")
@@ -302,14 +338,16 @@ export const PREVIEW_SECONDS = 60;
 
 /**
  * The background step `waiting for workers`: a code model's run that no worker has taken in ten
- * minutes is canceled, and its model run fails, saying so (decision 0017 §4); its downstream
- * models are then Blocked, as for any failure. A preview no worker took in thirty seconds is
+ * minutes, with no worker that takes such work heard from in that time, is canceled, and its model
+ * run fails, saying so (decision 0017 §4); its downstream models are then Blocked, as for any
+ * failure. A preview no worker took in thirty seconds is
  * canceled, saying so (§8).
  */
 export async function failUntakenModelRuns(kernel: Kernel, now = new Date()): Promise<number> {
   const due = await kernel.db
     .selectFrom("run")
-    .select(["id", "workspace_id", "pool", "model_run_id", "trigger_type"])
+    .select(["id", "tenant_id", "workspace_id", "pool", "model_run_id", "trigger_type"])
+    .select(workerHeardSince("run", new Date(now.getTime() - PREVIEW_NO_WORKER_MS)).as("heard"))
     .where("status", "=", "queued")
     .where("started_at", "is", null)
     .where((eb) =>
@@ -317,6 +355,8 @@ export async function failUntakenModelRuns(kernel: Kernel, now = new Date()): Pr
         eb.and([
           eb("model_run_id", "is not", null),
           eb("created_at", "<", new Date(now.getTime() - NO_WORKER_MS)),
+          // With one there, it waits for its turn: behind the workspace's limit, or a busy worker.
+          eb.not(workerHeardSince("run", new Date(now.getTime() - NO_WORKER_MS))),
         ]),
         eb.and([
           eb("trigger_type", "=", PREVIEW_TRIGGER),
@@ -330,7 +370,12 @@ export async function failUntakenModelRuns(kernel: Kernel, now = new Date()): Pr
   let ended = 0;
   for (const one of due) {
     const preview = one.trigger_type === PREVIEW_TRIGGER;
-    const said = preview ? previewNoWorkerWords(one.pool) : noWorkerWords(one.pool);
+    const at = { tenantId: one.tenant_id, workspaceId: one.workspace_id, pool: one.pool };
+    const said = !preview
+      ? ((await noTaker(kernel.db, at, "run")) ?? noWorkerWords(one.pool))
+      : one.heard
+        ? previewBusyWords(one.pool)
+        : previewNoWorkerWords(one.pool);
     // `cancelRun` takes the job, then the run, as a claim does; one taken meanwhile is left be.
     const canceled = await kernel.db
       .transaction()
@@ -360,6 +405,42 @@ export async function failUntakenModelRuns(kernel: Kernel, now = new Date()): Pr
   return ended;
 }
 
+/** How long a model waits for a worker that is there before a person is told (#1206). */
+const WAIT_TOLD_MS = 30 * 60_000;
+
+/**
+ * Tells a person, once for each pipeline run, that a model of it still waits for a worker: workers
+ * of the pool are there, so the run does not fail, and its table gets old. A run that nobody will
+ * take fails instead, with its own alert.
+ */
+export async function tellOfWaits(kernel: Kernel, now = new Date()): Promise<number> {
+  const since = new Date(now.getTime() - WAIT_TOLD_MS);
+  const told = await sql<{ id: string; model_path: string; pool: string | null }>`
+    with waits as (
+      select distinct on (m.pipeline_run_id) m.pipeline_run_id, m.model_path, w.pool
+      from (
+        select model_run_id, pool from run
+        where status = 'queued' and started_at is null and model_run_id is not null
+          and created_at <= ${since}
+        union all
+        select subject::uuid, pool from task
+        where status = 'queued' and kind = 'extract' and subject is not null
+          and created_at <= ${since}
+      ) w join model_run m on m.id = w.model_run_id
+      order by m.pipeline_run_id, m.position
+    )
+    update pipeline_run p set wait_told = true from waits
+    where p.id = waits.pipeline_run_id and p.status = 'running' and not p.wait_told
+    returning p.id, waits.model_path, waits.pool
+  `.execute(kernel.db);
+  const { alertPipelineRunGoing } = await import("./execution/alerts.js");
+  for (const one of told.rows) {
+    const message = `"${one.model_path}" has waited ${WAIT_TOLD_MS / 60_000} minutes for a worker. ${busyWords(one.pool)} It starts when one of them can take it. If this happens often, start another worker.`;
+    await alertPipelineRunGoing(kernel, one.id, message, "waiting");
+  }
+  return told.rows.length;
+}
+
 /** What a code model's run says when no worker took it (decision 0017 §4). */
 export const noWorkerWords = (pool: string | null) =>
   `No worker of the ${pool ? `"${pool}"` : "default"} pool took this run in 10 minutes. Start a worker, or check the pool's name.`;
@@ -368,10 +449,14 @@ export const noWorkerWords = (pool: string | null) =>
 export const previewNoWorkerWords = (pool: string | null) =>
   `No worker of the ${pool ? `"${pool}"` : "default"} pool is running, so the preview cannot run.`;
 
+/** What a preview says when workers are there and none took it: they were busy, or it is over a limit. */
+const previewBusyWords = (pool: string | null) =>
+  `The workers of the ${pool ? `"${pool}"` : "default"} pool did not take the preview in ${PREVIEW_NO_WORKER_MS / 1000} seconds, because they are busy or a limit on runs is reached. Try again when other runs have ended.`;
+
 /** Why a preview ended without its rows, in the editor's words (decision 0017 §8; #526). */
 export interface PreviewEnding {
   /**
-   * `no_worker`, `replaced` (a newer preview of the model by the same person), `cancelled`,
+   * `no_worker`, `busy` (workers are there, and none took it), `replaced` (a newer preview of the model by the same person), `cancelled`,
    * `timed_out`, `out_of_memory`, `output` (a row that does not match), `code_failed` or `lost`.
    */
   code: string;
@@ -404,6 +489,8 @@ export async function previewEnding(
   if (run.status === "cancelled") {
     const noWorker = previewNoWorkerWords(run.pool);
     if (run.error?.message === noWorker) return { code: "no_worker", message: noWorker };
+    const busy = previewBusyWords(run.pool);
+    if (run.error?.message === busy) return { code: "busy", message: busy };
     const newer = await kernel.db
       .selectFrom("run")
       .select("id")

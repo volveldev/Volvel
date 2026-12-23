@@ -136,7 +136,7 @@ A widget cannot add a control, and a pack cannot add a custom inspector section.
 | `act`, `can`, `why` | Runs an action the widget holds, says whether one may be pressed, and why not. Absent while building. |
 | `decide`, `refresh` | Decides a waiting approval, and reads the data again. |
 | `listens`, `choices`, `close` | Whether the page does something when an event is raised, what a reference or choice column offers, and a way to close the sheet or modal the widget is shown in. |
-| `place`, `tab`, `filters` | A container's (`role: "container"`) drawing of the widgets placed in it, its open tab, and a filter widget's (`role: "filters"`) values and how to set them. |
+| `place`, `tab`, `filters` | A container's (`role: "container"`) drawing of the widgets placed in it, its open tab, and a filter widget's (`role: "filters"`) values, how to set them, and how its number filters are typed (`formats`). |
 
 There are no hooks to call. Actions are data: a step is `update`, `create`, `delete`, `flow`, `script`, `open`, `close`, `message`, `narrow` or `rows`, and the server runs the first five.
 

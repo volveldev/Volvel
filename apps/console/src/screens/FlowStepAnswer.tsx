@@ -46,6 +46,9 @@ export const STATUSES: [number, string][] = [
 /** Header names an answer usually sets; none a flow is refused. `location` only on a redirect. */
 export const COMMON_HEADERS = [...RESPONSE_HEADERS_ALLOWED, RESPONSE_HEADER_REDIRECT];
 
+/** Names are the same name whatever their case. */
+const sameHeader = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 /** Whether a status is a redirect, the only answer that may say where to go. */
 const redirect = (status: number) => status >= 300 && status <= 399;
 
@@ -64,10 +67,16 @@ export function headerProblem(
   rows: readonly NamedRow[],
   at: number,
   status = 200,
+  /** The name each row is stored under: the row that asks for another's is the one refused. */
+  stored?: readonly string[],
 ): string | undefined {
   const name = rows[at]?.name ?? "";
   if (!name.trim()) return "A name is needed.";
-  if (rows.some((row, other) => other < at && row.name.toLowerCase() === name.toLowerCase()))
+  if (
+    stored
+      ? stored[at] !== name
+      : rows.some((row, other) => other < at && sameHeader(row.name, name))
+  )
     return `The header "${name}" is set twice. Each needs its own.`;
   if (!/^[A-Za-z0-9-]+$/.test(name)) return "Letters, digits and hyphens only.";
   if (name.toLowerCase() === RESPONSE_HEADER_REDIRECT && !redirect(status))
@@ -278,13 +287,15 @@ export function AnswerInput({
   const headers = (node.headers as Record<string, string> | undefined) ?? {};
   const body = (node.body as string | undefined) ?? "";
   const status = node.status as number | undefined;
-  const [rows, setRows] = useMapRows(headers, (values) =>
-    onChange({ headers: Object.keys(values).length > 0 ? values : undefined }),
+  const [rows, setRows, stored] = useMapRows(
+    headers,
+    (values) => onChange({ headers: Object.keys(values).length > 0 ? values : undefined }),
+    sameHeader,
   );
   // A refused header stays in the list with its reason, and is not among what will be sent.
   const sent = Object.fromEntries(
     rows
-      .filter((_, at) => !headerProblem(rows, at, status ?? 200))
+      .filter((_, at) => !headerProblem(rows, at, status ?? 200, stored))
       .map((row) => [row.name, row.value]),
   );
   /** Whether another row than this name's has it: names are the same name whatever their case. */
@@ -304,7 +315,7 @@ export function AnswerInput({
           addLabel="Header"
           max={MAX_HEADERS}
           nameLabel="Header name"
-          nameProblem={(list, at) => headerProblem(list, at, status ?? 200)}
+          nameProblem={(list, at) => headerProblem(list, at, status ?? 200, stored)}
           nameInput={(props) => (
             <OpenCombobox
               label={props.label}

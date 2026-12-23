@@ -15,12 +15,15 @@ import { type Actor, mutate, type Trx } from "../audit.js";
 import type { PassphraseWrappedKey } from "../crypto.js";
 import { restoreRules, restoreStructure, type TableKey, workspaceSchema } from "../data/apply.js";
 import { modelIndexes, modelKey } from "../data/derived.js";
+import { ASKING, LOOK_FIRST, NOT_KNOWN } from "../data/model-run.js";
+import { querySchema } from "../data/query/view-name.js";
 import { cleanEmail } from "../endusers.js";
 import { badRequest, conflict, HttpError } from "../errors.js";
 import { upgradeBundle } from "../execution/bundles.js";
 import type { Kernel } from "../kernel.js";
 import { INSTANCE_ONLY_ROLE } from "../kinds.js";
 import { passwordSetBy } from "../members.js";
+import { markCopied } from "../pipelines.js";
 import { holdAccount, holdsAnyPlace, startOverIfUnproved } from "../sign-ins.js";
 import {
   EXPORT_FORMAT,
@@ -31,7 +34,7 @@ import {
 } from "./export.js";
 import { removeStored } from "./remove.js";
 import { CLOSED_ON_IMPORT, OF_A_MEMBER, OWNED_TABLES } from "./tables.js";
-import { type TarIndexEntry, tarIndex, tarRead } from "./tar.js";
+import { type TarIndexEntry, tarChunks, tarIndex, tarLines, tarRead } from "./tar.js";
 
 export interface ImportOptions {
   passphrase: string;
@@ -64,6 +67,8 @@ export interface ImportReport {
   cancelled: { runs: number; flowRuns: number; pipelineRuns: number };
   /** Every workspace arrives with its triggers paused. */
   pausedWorkspaces: number;
+  /** The models that a change of their inputs starts, and that wait: what they had read is not known. */
+  heldModels: { workspace: string; model: string }[];
   notCarried: string[];
   /**
    * What the import did not bring in for members who already had an account here: their links
@@ -130,7 +135,6 @@ export function leftOutNote(people: string[], tables: ReadonlyMap<string, number
 const UNFINISHED = "This was unfinished when the tenant was exported, and was not carried over.";
 
 const refuse = (detail: string) => new HttpError(400, "import_refused", detail);
-const sha256 = (content: Buffer) => createHash("sha256").update(content).digest("hex");
 
 interface ExportedMember {
   id: string;
@@ -154,8 +158,7 @@ interface ExportedMember {
 async function readMembers(checked: Checked): Promise<ExportedMember[]> {
   const members: ExportedMember[] = [];
   for (const entry of parts(checked, "members")) {
-    for (const line of (await tarRead(checked.file, entry)).toString("utf8").split("\n")) {
-      if (!line) continue;
+    for await (const line of tarLines(checked.file, entry)) {
       const member = JSON.parse(line) as ExportedMember;
       const row = members.length + 1;
       let email: string | null = null;
@@ -205,7 +208,28 @@ function wellFormed(
     notCarried.every((one) => typeof one === "string") &&
     typeof manifest.history === "boolean" &&
     typeof manifest.migrationLevel === "number" &&
-    typeof manifest.coreVersion === "string"
+    typeof manifest.coreVersion === "string" &&
+    (manifest.modelInputs === undefined || inputsWellFormed(manifest.modelInputs))
+  );
+}
+
+/** What the models had read: by workspace, then by the model's path. */
+function inputsWellFormed(read: unknown): boolean {
+  const names = (list: unknown) =>
+    Array.isArray(list) && list.every((one) => typeof one === "string");
+  return (
+    isRecord(read) &&
+    Object.values(read).every(
+      (models) =>
+        isRecord(models) &&
+        Object.values(models).every(
+          (one) =>
+            isRecord(one) &&
+            typeof one.built === "boolean" &&
+            names(one.read) &&
+            names(one.unknown),
+        ),
+    )
   );
 }
 
@@ -257,13 +281,22 @@ async function check(file: FileHandle): Promise<Checked> {
     if (!entry || entry.size !== listed.bytes) {
       throw refuse(`The export is damaged: ${listed.path} is missing or the wrong size.`);
     }
-    if (sha256(await tarRead(file, entry)) !== listed.sha256) {
+    const hash = createHash("sha256");
+    for await (const chunk of tarChunks(file, entry)) hash.update(chunk);
+    if (hash.digest("hex") !== listed.sha256) {
       throw refuse(`The export is damaged: ${listed.path} is not what was written.`);
     }
   }
   checkLayout(manifest, [...byPath.keys()]);
   return { file, manifest, byPath };
 }
+
+/**
+ * How much is inserted at once. Postgres refuses a JSON array of 256 MB or more, and a character
+ * takes up to 3 bytes.
+ */
+const BATCH_ROWS = 500;
+const BATCH_CHARACTERS = 16 * 1024 * 1024;
 
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const PART = /\.\d{4}\.jsonl$/;
@@ -512,6 +545,42 @@ export async function inspectImport(
   } finally {
     await file.close();
   }
+}
+
+/**
+ * A tenant deleted while its database did not answer leaves its schemas there, and its rows in the
+ * catalog of tables. Whoever runs that database drops the schemas. The catalog rows of a schema that
+ * is gone describe nothing, so they go here, and the tenant can come back to that database. A schema
+ * that is still there may be in use by another instance: it is named, and nothing is touched.
+ */
+async function clearLeftBehind(
+  data: Trx,
+  location: string,
+  tenantId: string,
+  workspaceIds: string[],
+) {
+  const listed = await data
+    .selectFrom("data_table")
+    .select("workspace_id")
+    .distinct()
+    .where("tenant_id", "=", tenantId)
+    .execute();
+  const ids = [...new Set([...listed.map((row) => row.workspace_id), ...workspaceIds])];
+  const wanted = ids.map(workspaceSchema);
+  const there = await sql<{ name: string }>`
+    select nspname as name from pg_namespace where nspname = any(${wanted}::text[]) order by 1
+  `.execute(data);
+  if (there.rows.length > 0) {
+    throw conflict(
+      `The database location "${location}" still holds tables of this tenant, from an earlier stay. Drop these schemas in that database, then import again: ${there.rows.map((row) => row.name).join(", ")}. If another instance uses them, import into another location.`,
+    );
+  }
+  // The query views went with the tables they read. Their schema stays, marked as up to date, so a
+  // query would look for views that are not there: it is made again when a query needs it.
+  for (const id of ids) {
+    await sql`drop schema if exists ${sql.id(querySchema(id))} cascade`.execute(data);
+  }
+  await data.deleteFrom("data_table").where("tenant_id", "=", tenantId).execute();
 }
 
 /**
@@ -825,28 +894,34 @@ export async function importTenant(
       /** Runs before each batch is inserted, with the batch's rows. */
       beforeBatch?: (rows: Record<string, unknown>[]) => Promise<void>,
     ) {
+      let batch: string[] = [];
+      let size = 0;
+      const insert = async () => {
+        if (batch.length === 0) return;
+        if (beforeBatch) await beforeBatch(batch.map((line) => JSON.parse(line)));
+        // Numbers the database would hand out itself are kept as they were.
+        await sql`
+          insert into ${target} overriding system value
+          select (jsonb_populate_record(null::${target}, e)).*
+          from jsonb_array_elements(${`[${batch.join(",")}]`}::jsonb) as e
+          ${skipExisting ? sql`on conflict do nothing` : sql``}
+        `.execute(db);
+        batch = [];
+        size = 0;
+      };
       for (const entry of parts(checked, prefix)) {
-        const lines = rewrite((await tarRead(file, entry)).toString("utf8"))
-          .split("\n")
-          .filter(Boolean);
-        for (let start = 0; start < lines.length; start += 500) {
-          let batch = lines.slice(start, start + 500);
+        for await (const read of tarLines(file, entry)) {
+          let line = rewrite(read);
           if (change) {
-            batch = batch.flatMap((line) => {
-              const row = JSON.parse(line);
-              return change(row) === false ? [] : [JSON.stringify(row)];
-            });
-            if (batch.length === 0) continue;
+            const row = JSON.parse(line);
+            if (change(row) === false) continue;
+            line = JSON.stringify(row);
           }
-          if (beforeBatch) await beforeBatch(batch.map((line) => JSON.parse(line)));
-          // Numbers the database would hand out itself are kept as they were.
-          await sql`
-            insert into ${target} overriding system value
-            select (jsonb_populate_record(null::${target}, e)).*
-            from jsonb_array_elements(${`[${batch.join(",")}]`}::jsonb) as e
-            ${skipExisting ? sql`on conflict do nothing` : sql``}
-          `.execute(db);
+          batch.push(line);
+          size += line.length;
+          if (batch.length >= BATCH_ROWS || size >= BATCH_CHARACTERS) await insert();
         }
+        await insert();
       }
     }
 
@@ -858,8 +933,8 @@ export async function importTenant(
     let heir: string | undefined;
     async function findHeir(trx: Trx) {
       for (const entry of parts(checked, "platform/dashboard_share")) {
-        for (const line of (await tarRead(file, entry)).toString("utf8").split("\n")) {
-          if (line) sharedWithGroup.add(String(JSON.parse(line).dashboard_id));
+        for await (const line of tarLines(file, entry)) {
+          sharedWithGroup.add(String(JSON.parse(line).dashboard_id));
         }
       }
       const first = await sql<{ id: string }>`
@@ -988,7 +1063,18 @@ export async function importTenant(
                   // The instance it came from may still be running. Two must not both act.
                   row.triggers_paused = true;
                 }
-              : (row) => validate(entry.table, row),
+              : (row) => {
+                  // Nothing waits here, and the run it waited for can be in a later batch.
+                  if (entry.table === "model_run") row.waiting_for = null;
+                  // A domain was proved to the instance it came from. It is proved again here, and
+                  // another tenant here may have proved it.
+                  if (entry.table === "identity_domain") {
+                    row.verified_at = null;
+                    row.checked_at = null;
+                    row.check_error = null;
+                  }
+                  return validate(entry.table, row);
+                },
           // An instance keeps a tenant's audit entries when the tenant is deleted. If the
           // tenant comes back, the entries it brings that are already here are the same ones.
           entry.keep === true,
@@ -1075,6 +1161,14 @@ export async function importTenant(
           .execute();
       }
 
+      // What a trigger source gave belongs to the instance it was given on, which may pass it on yet.
+      await trx
+        .updateTable("run")
+        .set({ relay_pending_since: null })
+        .where("tenant_id", "=", tenantId)
+        .where("relay_pending_since", "is not", null)
+        .execute();
+
       // Counters the database keeps for itself move past every number that just arrived.
       const counters = await sql<{ table: string; column: string }>`
         select table_name as "table", column_name as "column" from information_schema.columns
@@ -1094,6 +1188,19 @@ export async function importTenant(
       }
 
       // History is a record here, not work to resume: whatever was unfinished is closed.
+      // A model run whose database had not said if it kept the rows (decision 0014 §3) cannot be
+      // asked about here: the export holds no such answer. It is closed as not known.
+      await sql`
+        update model_run set status = 'cancelled', finished_at = now(), backend_pid = null,
+          error = ${JSON.stringify({
+            code: NOT_KNOWN.code,
+            message: `${UNFINISHED} Volvel does not know if its rows were saved. ${LOOK_FIRST}`,
+          })}::jsonb
+        where tenant_id = ${tenantId} and status in ('queued', 'running')
+          and error->>'code' = ${ASKING}
+      `.execute(trx);
+      await sql`update model_run set input_marks = null, table_marks = null
+        where tenant_id = ${tenantId} and input_marks is not null`.execute(trx);
       const closed = new Map<string, number>();
       for (const entry of OWNED_TABLES) {
         for (const rule of CLOSED_ON_IMPORT[entry.table] ?? []) {
@@ -1112,6 +1219,7 @@ export async function importTenant(
 
       // Custom tables: their catalog, then each table as the catalog describes it, then its rows.
       const { db: data, store } = await kernel.data.withinLocation(trx, location);
+      if (location !== null) await clearLeftBehind(data, location, tenantId, [...workspaceIds]);
       const tableKeys = new Set<string>();
       await load(data, "data/catalog/data_table", sql.table("data_table") as never, (row) => {
         validate("data_table", row);
@@ -1175,6 +1283,7 @@ export async function importTenant(
           keys.set(definition.workspace_id, keyed);
         }
       }
+      const heldModels: ImportReport["heldModels"] = [];
       for (const workspace of manifest.workspaces) {
         const catalog = await restoreStructure(data, store.role, workspace.id);
         for (const table of catalog) {
@@ -1203,6 +1312,14 @@ export async function importTenant(
             keys.get(workspace.id) ?? new Map(),
           );
         }
+        // Tables count their writes from the start again here, so what the models had read is
+        // written in this instance's counts, and no run's own count from there is compared (#1182).
+        const held = await markCopied(
+          { db: trx, data },
+          workspace.id,
+          manifest.modelInputs?.[workspace.id] ?? {},
+        );
+        heldModels.push(...held.map((model) => ({ workspace: workspace.slug, model })));
       }
 
       // Bundles, files and large payloads go to this instance's object store under the same keys.
@@ -1320,16 +1437,11 @@ export async function importTenant(
         .where("tenant_id", "=", tenantId)
         .execute();
 
-      // A provider was told the addresses of the instance the tenant came from, and a
-      // domain was proved to that instance. Both are confirmed again here.
+      // A provider was told the addresses of the instance the tenant came from. They are
+      // confirmed again here.
       await trx
         .updateTable("identity_provider")
         .set({ paused: true })
-        .where("tenant_id", "=", tenantId)
-        .execute();
-      await trx
-        .updateTable("identity_domain")
-        .set({ verified_at: null, checked_at: null, check_error: null })
         .where("tenant_id", "=", tenantId)
         .execute();
 
@@ -1349,6 +1461,7 @@ export async function importTenant(
           pipelineRuns: closed.get("pipeline_run") ?? 0,
         },
         pausedWorkspaces: links.length,
+        heldModels,
         notCarried: manifest.notCarried,
         leftOut: leftOutNote(
           [...leftOutPeople].map((id) => emailHere.get(id) ?? id).sort(),
@@ -1367,6 +1480,7 @@ export async function importTenant(
           fromCoreVersion: manifest.coreVersion,
           history: manifest.history,
           members: result.members,
+          ...(heldModels.length > 0 ? { heldModels } : {}),
           keepSignIns: options.keepSignIns === true,
           // Sign-in links and pushed records of accounts already here, which were not brought in.
           ...(result.leftOut ? { leftOut: result.leftOut } : {}),

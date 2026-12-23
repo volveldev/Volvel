@@ -9,8 +9,10 @@ import {
   setConnection,
   surviveLostConnections,
 } from "./lost-connection.js";
+import { closeOpenTransactions } from "./open-transaction.js";
 import { type PoolStats, statsOf } from "./pool-stats.js";
 import type { PlatformSchema } from "./schema.js";
+import { inUtc } from "./utc.js";
 
 /**
  * Where tenants' custom tables live: the platform database, or a dedicated
@@ -337,11 +339,14 @@ function pool(
     connectionTimeoutMillis: 5_000,
     application_name: name,
     ...KEEP_ALIVE,
-    onConnect,
+    onConnect: async (client) => {
+      await onConnect(client);
+      await inUtc.onConnect(client);
+    },
   });
   // An idle connection the server closes must not take the control plane down.
   made.on("error", (error) => onError?.(error));
-  return surviveLostConnections(made, onError);
+  return closeOpenTransactions(surviveLostConnections(made, onError), onError);
 }
 
 /**

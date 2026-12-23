@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { parseValue } from "@volvel/ui";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { invalidatePrefix } from "./api.ts";
 import {
   APPLIED_LABEL,
   applyInEditor,
@@ -2894,6 +2895,181 @@ test("TAB-P11 and TAB-31: an empty choice, list, reference or day opens its own 
   fireEvent.keyDown(paid, { key: "Enter" });
   await waitFor(() => expect(patched().at(-1)).toEqual({ paid: null }));
 });
+test("a choice cell is saved when it is confirmed, not at each arrow key, and Escape puts it back (#1087)", async () => {
+  openEmptyCells();
+  const open = async () => {
+    const cell = await firstRowCell("state");
+    fireEvent.focus(cell);
+    fireEvent.keyDown(cell, { key: "Enter" });
+    return (await screen.findByLabelText("state")) as HTMLSelectElement;
+  };
+  // An arrow key in a closed select changes its value at once, as a browser does.
+  const arrow = (select: HTMLSelectElement, to: string) => {
+    fireEvent.keyDown(select, { key: "ArrowDown" });
+    fireEvent.change(select, { target: { value: to } });
+  };
+  let select = await open();
+  arrow(select, "open");
+  arrow(select, "closed");
+  expect(patched()).toEqual([]);
+  fireEvent.keyDown(select, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByLabelText("state")).toBeNull());
+  expect(patched()).toEqual([]);
+
+  select = await open();
+  arrow(select, "open");
+  arrow(select, "closed");
+  fireEvent.keyDown(select, { key: "Enter" });
+  await waitFor(() => expect(patched()).toEqual([{ state: "closed" }]));
+  await waitFor(() => expect(screen.queryByLabelText("state")).toBeNull());
+
+  // Leaving the cell saves it too, as leaving a text does.
+  select = await open();
+  arrow(select, "open");
+  fireEvent.blur(select);
+  await waitFor(() => expect(patched()).toEqual([{ state: "closed" }, { state: "open" }]));
+});
+
+test("a choice cell that nobody changed does not undo another person's change (#1087)", async () => {
+  openEmptyCells();
+  let state = "open";
+  routes[`GET /api/v1${root}/rows/orders`] = () => [
+    200,
+    { items: [{ ...rows[0], state }], nextCursor: null },
+  ];
+  await act(async () => invalidatePrefix(""));
+  await screen.findByText("open");
+  fireEvent.doubleClick(await firstRowCell("state"));
+  const select = (await screen.findByLabelText("state")) as HTMLSelectElement;
+  expect(select.value).toBe("open");
+  // The second person's "closed" arrives with the next read, while the cell is open.
+  state = "closed";
+  const before = calls.length;
+  await act(async () => invalidatePrefix(""));
+  await waitFor(() => expect(calls.length).toBeGreaterThan(before));
+  await act(async () => {});
+  fireEvent.blur(select);
+  await screen.findByText("Closed");
+  expect(patched()).toEqual([]);
+});
+
+test("Enter and Escape in the open list of a choice cell are the list's, as Firefox sends them", async () => {
+  openEmptyCells();
+  fireEvent.doubleClick(await firstRowCell("state"));
+  const select = (await screen.findByLabelText("state")) as HTMLSelectElement;
+  let open = true;
+  const matches = select.matches.bind(select) as (selector: string) => boolean;
+  vi.spyOn(select, "matches").mockImplementation((selector) =>
+    selector === ":open" ? open : matches(selector),
+  );
+  fireEvent.keyDown(select, { key: "Escape" });
+  expect(screen.queryByLabelText("state")).toBe(select);
+  fireEvent.keyDown(select, { key: "Enter" });
+  expect(screen.queryByLabelText("state")).toBe(select);
+  // The list closes with the choice, and the next Enter saves it.
+  open = false;
+  fireEvent.change(select, { target: { value: "closed" } });
+  expect(patched()).toEqual([]);
+  fireEvent.keyDown(select, { key: "Enter" });
+  await waitFor(() => expect(patched()).toEqual([{ state: "closed" }]));
+});
+
+test("two rows saved at the same time both show what was saved", async () => {
+  const waiting: (() => void)[] = [];
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
+  let reads = 0;
+  const first = routes[`GET /api/v1${root}/rows/orders`] as NonNullable<(typeof routes)[string]>;
+  // Only the first read is answered: what the cells show then is what the saves gave.
+  routes[`GET /api/v1${root}/rows/orders`] = (body, url) =>
+    reads++ === 0 ? first(body, url) : new Promise(() => {});
+  for (const row of rows)
+    routes[`PATCH /api/v1${root}/row/${row.id}/orders`] = async (body) => {
+      await new Promise<void>((done) => waiting.push(done));
+      return [200, { ...row, ...(body as object) }];
+    };
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  for (const [was, now] of [
+    ["A-1", "B-1"],
+    ["A-2", "B-2"],
+  ] as const) {
+    fireEvent.doubleClick(await screen.findByText(was));
+    const box = await screen.findByLabelText("number", { selector: "td textarea" });
+    fireEvent.change(box, { target: { value: now } });
+    fireEvent.blur(box);
+  }
+  await waitFor(() => expect(waiting).toHaveLength(2));
+  await act(async () => {
+    for (const go of waiting) go();
+  });
+  expect(await screen.findByText("B-2")).toBeTruthy();
+  expect(await screen.findByText("B-1")).toBeTruthy();
+});
+
+test("the open row chosen again keeps what is typed in it, and still asks before it closes", async () => {
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
+  navigate("/t/t1/workspaces/w1/tables/orders");
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  const cell = await screen.findByText("A-1");
+  fireEvent.click(cell);
+  const field = await screen.findByLabelText("number", { selector: "input[name=number]" });
+  fireEvent.input(field, { target: { value: "A-1 changed" } });
+  fireEvent.click(cell);
+  const buttons = screen.getAllByRole("button", { name: "Close" });
+  fireEvent.click(buttons[buttons.length - 1] as HTMLElement);
+  expect(await answer("Leave")).toContain("Your changes to this row are not saved.");
+  navigate("/t/t1/workspaces/w1/tables/orders");
+});
+
+test("a text changed in the row's inspector keeps its kind of line break (#1088)", async () => {
+  const held = { ...rows[0], number: "Line one\r\nLine two" };
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
+  routes[`GET /api/v1${root}/rows/orders`] = () => [200, { items: [held], nextCursor: null }];
+  routes[`PATCH /api/v1${root}/row/r1/orders`] = (body) => [200, { ...held, ...(body as object) }];
+  navigate("/t/t1/workspaces/w1/tables/orders?row=r1");
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  const field = await screen.findByLabelText("number", { selector: "textarea" });
+  fireEvent.input(field, { target: { value: "Line one\nLine two!" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save row" }));
+  await waitFor(() => expect(patched()).toEqual([{ number: "Line one\r\nLine two!" }]));
+  navigate("/t/t1/workspaces/w1/tables/orders");
+});
+
+test("what is typed in a row while it is saved stays in its field, unsaved (#1095)", async () => {
+  let answer: (() => void) | undefined;
+  const before = globalThis.fetch;
+  routes[`PATCH /api/v1${root}/row/r1/orders`] = (body) => [
+    200,
+    { ...rows[0], customer: null, attachment: null, ...(body as object) },
+  ];
+  openOrderWithCustomerAndFile({});
+  const field = async (name: string) =>
+    (await screen.findByLabelText(name, {
+      selector: `input[name=${name}]`,
+    })) as HTMLInputElement;
+  const number = await field("number");
+  const total = await field("total");
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    if (init.method === "PATCH")
+      await new Promise<void>((done) => {
+        answer = done;
+      });
+    return before(address, init);
+  });
+  fireEvent.input(number, { target: { value: "A-2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save row" }));
+  await waitFor(() => expect(answer).toBeDefined());
+  fireEvent.input(total, { target: { value: "77" } });
+  await act(async () => answer?.());
+  expect(await screen.findByText("Row saved.")).toBeTruthy();
+  expect(patched()).toEqual([{ number: "A-2" }]);
+  expect((await field("total")).value).toBe("77");
+  await waitFor(() =>
+    expect((screen.getByRole("button", { name: "Save row" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  );
+});
+
 test("QSD-MP1: the list of data sources offers a new declaration and an edit of each declared one", async () => {
   routes[`GET /api/v1${root}/data-source-bindings`] = () => [
     200,
@@ -3996,4 +4172,145 @@ test("#856: the inspector of a row that left the page shown closes, and asks fir
   await waitFor(() => expect(value()).toBeUndefined());
   expect(new URLSearchParams(location.search).get("row")).toBeNull();
   navigate("/t/t1/workspaces/w1/tables/orders");
+});
+
+/** A table sorted by number, down, whose rows the test changes while a cell is open. */
+function openSorted() {
+  const table = {
+    items: [
+      { ...rows[0], number: "Z-9" },
+      { ...rows[1], number: "M-5" },
+    ] as object[],
+  };
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
+  routes[`GET /api/v1${root}/rows/orders`] = () => [200, { items: table.items, nextCursor: null }];
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  return table;
+}
+const inCell = { selector: "td textarea" };
+const typeInCell = async (was: string, now: string) => {
+  fireEvent.doubleClick(await screen.findByText(was));
+  const box = (await screen.findByLabelText("number", inCell)) as HTMLTextAreaElement;
+  fireEvent.change(box, { target: { value: now } });
+  return box;
+};
+const readAgain = async () => {
+  await act(async () => invalidatePrefix(""));
+  await act(() => new Promise((done) => setTimeout(done, 50)));
+};
+
+test("the open cell stays with its row when the rows change places", async () => {
+  const table = openSorted();
+  for (const id of ["r1", "r2"])
+    routes[`PATCH /api/v1${root}/row/${id}/orders`] = (body) => {
+      const held = table.items.find((one) => (one as { id: string }).id === id) as object;
+      return [200, Object.assign(held, body)];
+    };
+  const box = await typeInCell("M-5", "M-5 half");
+  // The other row is saved with a value that puts it last.
+  const [first, second] = table.items as [object, object];
+  table.items = [second, { ...first, number: "A-0" }];
+  await readAgain();
+  await screen.findByText("A-0");
+  expect(screen.getAllByLabelText("number", inCell)).toEqual([box]);
+  expect(box.closest("tr")?.getAttribute("aria-rowindex")).toBe("3");
+  fireEvent.change(box, { target: { value: "M-5 half, typed on" } });
+  fireEvent.blur(box);
+  await waitFor(() => expect(patched()).toEqual([{ number: "M-5 half, typed on" }]));
+  expect(calls.find((call) => call.method === "PATCH")?.url).toContain("/row/r2/");
+  // The focus goes to the cell where it is now.
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("M-5 half, typed on"));
+  expect(document.activeElement?.getAttribute("data-cell")).toMatch(/^1:/);
+});
+
+test("a cell whose row leaves the list says what was not saved, and the keys work on", async () => {
+  const table = openSorted();
+  await typeInCell("M-5", "typed and not saved");
+  table.items = table.items.slice(0, 1);
+  await readAgain();
+  expect(
+    await screen.findByText(
+      "Your change to number was not saved, because its row is not in this list any more. You entered: typed and not saved",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy what I entered" })).toBeTruthy();
+  expect(patched()).toEqual([]);
+  // The grid does not wait for the cell that is gone.
+  await waitFor(() => expect(document.activeElement?.getAttribute("data-cell")).toMatch(/^1:/));
+  fireEvent.keyDown(document.activeElement as Element, { key: "Enter" });
+  expect(((await screen.findByLabelText("number", inCell)) as HTMLTextAreaElement).value).toBe(
+    "Z-9",
+  );
+});
+
+test("a long text that was not saved comes back whole where the browser gives no clipboard", async () => {
+  const table = openSorted();
+  const long = `${"many words ".repeat(20)}and the end`;
+  await typeInCell("M-5", long);
+  table.items = table.items.slice(0, 1);
+  await readAgain();
+  expect(screen.queryByText(/and the end/)).toBeNull();
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("no"));
+  fireEvent.click(await screen.findByRole("button", { name: "Copy what I entered" }));
+  expect(await screen.findByText(/^Your change to number.*and the end$/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Copy what I entered" })).toBeNull();
+});
+
+test("a cell that was only opened says nothing when its row leaves the list", async () => {
+  const table = openSorted();
+  fireEvent.doubleClick(await screen.findByText("M-5"));
+  await screen.findByLabelText("number", inCell);
+  table.items = table.items.slice(0, 1);
+  await readAgain();
+  expect(screen.queryByText(/was not saved/)).toBeNull();
+});
+
+test.each([
+  [200, 0],
+  [404, 1],
+])(
+  "a row that leaves the list while its cell is saved: answered %i, it is said %i times",
+  async (status, times) => {
+    const table = openSorted();
+    let go: () => void = () => {};
+    routes[`PATCH /api/v1${root}/row/r2/orders`] = async (body) => {
+      await new Promise<void>((done) => {
+        go = done;
+      });
+      return status === 200
+        ? [200, { ...rows[1], ...(body as object) }]
+        : [404, { status: 404, detail: "The row was not found." }];
+    };
+    fireEvent.blur(await typeInCell("M-5", "on its way"));
+    await waitFor(() => expect(patched()).toHaveLength(1));
+    table.items = table.items.slice(0, 1);
+    await readAgain();
+    expect(screen.queryByText(/was not saved/)).toBeNull();
+    await act(async () => go());
+    await act(() => new Promise((done) => setTimeout(done, 50)));
+    expect(screen.queryAllByText(/You entered: on its way/)).toHaveLength(times);
+  },
+);
+
+test("a choice that was not saved is said by its name when its row leaves the list", async () => {
+  openEmptyCells();
+  fireEvent.doubleClick(await firstRowCell("state"));
+  const select = (await screen.findByLabelText("state")) as HTMLSelectElement;
+  fireEvent.keyDown(select, { key: "ArrowDown" });
+  fireEvent.change(select, { target: { value: "closed" } });
+  routes[`GET /api/v1${root}/rows/orders`] = () => [200, { items: [], nextCursor: null }];
+  await readAgain();
+  expect(await screen.findByText(/^Your change to state was not saved.*Closed$/)).toBeTruthy();
+});
+
+test("a later page whose rows are gone says so, not that the table has no rows", async () => {
+  routes[`GET /api/v1${root}/rows/orders`] = (_body, url) => [
+    200,
+    url?.searchParams.has("cursor") ? { items: [] } : { items: rows, nextCursor: "NTA" },
+  ];
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  await screen.findByText("A-1");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await screen.findByText("This page has no rows.");
+  expect(screen.queryByText("This table has no rows yet.")).toBeNull();
 });

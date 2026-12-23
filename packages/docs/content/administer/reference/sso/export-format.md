@@ -4,7 +4,7 @@ description: "What a tenant export file is: a tar archive, its parts, how secret
 subjects: [export, portability]
 ---
 
-A tenant export is everything one tenant has on an instance, in one file. This page is for reading it, and for knowing what an import does with it. The full contract, for people writing their own reader, is `docs/contracts/tenant-export.md` in the repository. The file is made on [Export](../screens/export) or with `volvel tenant export`. It is format version 2. An import still reads version 1.
+A tenant export is everything one tenant has on an instance, in one file. This page is for reading it, and for knowing what an import does with it. The full contract, for people writing their own reader, is `docs/contracts/tenant-export.md` in the repository. The file is made on [Export](../screens/export) or with `volvel tenant export`. It is format version 2, and an import reads only that version. No released version of Volvel reads version 1, which was used before version 0.6.0. If you have a file of version 1, upgrade the instance that the tenant is on, then export the tenant again.
 
 ## The file
 

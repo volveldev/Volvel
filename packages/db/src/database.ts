@@ -4,10 +4,12 @@ import { type DataStore, openDataStore } from "./datastore.js";
 import { type Listener, type ListenOptions, listen } from "./listener.js";
 import { KEEP_ALIVE, setConnection, surviveLostConnections } from "./lost-connection.js";
 import { type MigrationResult, runMigrations } from "./migrate.js";
+import { closeOpenTransactions } from "./open-transaction.js";
 import { type PoolStats, statsOf } from "./pool-stats.js";
 import { JobQueue, type QueueTuning } from "./queue.js";
 import { TenantRouter } from "./router.js";
 import type { PlatformSchema } from "./schema.js";
+import { inUtc } from "./utc.js";
 
 /** How long a request for a connection waits when all are in use. */
 const CONNECTION_WAIT_MS = 5_000;
@@ -64,10 +66,14 @@ export class Database {
       // a pool that is too small, or work that holds connections, into a silent stop.
       connectionTimeoutMillis: CONNECTION_WAIT_MS,
       ...KEEP_ALIVE,
-      onConnect: (client) => setConnection(client, options.onConnectionError),
+      onConnect: async (client) => {
+        await setConnection(client, options.onConnectionError);
+        await inUtc.onConnect(client);
+      },
     });
     this.#pool.on("error", (error) => options.onConnectionError?.(error));
     surviveLostConnections(this.#pool, options.onConnectionError);
+    closeOpenTransactions(this.#pool, options.onConnectionError);
     // The queue's own statements get connections of their own. Much of the platform
     // calls the queue from inside a transaction, which already holds a connection
     // from the pool above. If the queue then waited on that same pool, enough such
@@ -84,6 +90,7 @@ export class Database {
     });
     this.#queuePool.on("error", (error) => options.onConnectionError?.(error));
     surviveLostConnections(this.#queuePool, options.onConnectionError);
+    closeOpenTransactions(this.#queuePool, options.onConnectionError);
     this.#kysely = new Kysely<PlatformSchema>({
       dialect: new PostgresDialect({ pool: this.#pool }),
     });

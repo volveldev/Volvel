@@ -32,6 +32,7 @@ import {
 import { contextFromContracts } from "../kit/celScope.ts";
 import { ago } from "../kit/format.ts";
 import { useGroupKeys } from "../kit/inspector/groupChoices.tsx";
+import { useLater } from "../kit/later.ts";
 import { glide } from "../kit/motion.ts";
 import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import "@xyflow/react/dist/style.css";
@@ -58,6 +59,7 @@ import {
   readClipReport,
 } from "../flowClipboard.ts";
 import { freeStepName, renameFieldInNode, renameInNode, stepNameProblem } from "../flowRename.ts";
+import { isMissingInput } from "../InputDialog.tsx";
 import { BottomSheet, type SheetSize } from "../kit/BottomSheet.tsx";
 import { useCan, useMay } from "../kit/Can.tsx";
 import { useEditedObject } from "../kit/current.ts";
@@ -551,6 +553,8 @@ export function FlowEditor({
     const wanted = testing ? testRunId : undefined;
     if (wanted !== runParam) setRunParam(wanted);
   }, [testing, testRunId, runParam, setRunParam]);
+  // What a press leads to a moment later: it ends with the editor.
+  const { after, onFrame } = useLater();
   /** The steps added here from the palette: a schedule among them takes the workspace's zone. */
   const addedIds = useRef(new Set<string>());
   const shelves = useRef(new Map<string, Map<string, StartSettings>>());
@@ -559,6 +563,8 @@ export function FlowEditor({
   const [editedSinceTest, setEditedSinceTest] = useState(false);
   const live = useFlowRunLive(root, testRunId);
   const [problem, setProblem] = useState<string>();
+  /** The person may not read where the steps were arranged since the flow was deployed. */
+  const [layoutHidden, setLayoutHidden] = useState(false);
   // What the last refused deploy or test run named in this flow, until the next change to it.
   const [refusal, setRefusal] = useState<Problem[]>([]);
   const [testRefusal, setTestRefusal] = useState<{ count: string; goToFirst?: () => void }>();
@@ -820,13 +826,13 @@ export function FlowEditor({
           ...(id === chosenInAddress ? { selected: true } : {}),
         })),
       );
-      setTimeout(() => {
+      after(() => {
         restoring.current = false;
       });
       setEdges(body.edges.map((edge, at) => toCanvasEdge(edge, at, (id) => body.nodes[id]?.type)));
       setLoaded(true);
     },
-    [setNodes, setEdges, clearHistory],
+    [setNodes, setEdges, clearHistory, after],
   );
 
   useEffect(() => {
@@ -840,6 +846,7 @@ export function FlowEditor({
       return;
     }
     if (opened === savedAs.current && again === 0) return;
+    setLayoutHidden(false);
     (async () => {
       const found = await readDraft<FlowBody>(root, opened);
       if (!current) return;
@@ -858,17 +865,26 @@ export function FlowEditor({
         draft.reset(null, found.revision);
         setState("draft");
       } else {
-        const resource = await api.get<{ ownership: string; body: FlowBody }>(
+        const resource = await api.get<{ path: string; ownership: string; body: FlowBody }>(
           `${root}/resources/${opened}`,
         );
         if (!current) return;
         // Where the flow was arranged on its page since is newer than the positions in its body.
+        // It is asked for by the path the flow has now: only the resource is found by an old one.
         const arranged = await api
-          .get<{ layout?: FlowBody["layout"] }>(`${root}/flows/${opened}`)
+          .get<{ layout?: FlowBody["layout"] }>(`${root}/flows/${resource.path}`)
           .then((page) => page.layout)
-          .catch(() => undefined);
+          .catch((error) => {
+            // Someone who may read the resource and not the flow still opens it, and is told. Any
+            // other failure is shown: a save would put the old positions over the newer ones.
+            if ((error as ApiError).status !== 403) throw error;
+            if (current) setLayoutHidden(true);
+            return undefined;
+          });
         if (!current) return;
         open(arranged ? { ...resource.body, layout: arranged } : resource.body);
+        // There is no draft: what this editor held of one, or a clash over it, is over.
+        draft.reset(null);
         setState(resource.ownership === "ui" ? "deployed" : "repository");
       }
     })().catch((error) => current && setProblem(failureText(error)));
@@ -983,8 +999,8 @@ export function FlowEditor({
     setSelected(id);
     touch();
     // The focus goes to the new step's drawer, at the pencil of its name, not to the page.
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() =>
+    onFrame(() =>
+      onFrame(() =>
         document
           .querySelector<HTMLElement>(
             '[aria-label="The chosen step"] :is([data-step-drawer] header button[aria-label^="Rename "], input, select, textarea)',
@@ -993,7 +1009,7 @@ export function FlowEditor({
       ),
     );
     // Brought into view where it is, at the same zoom: the rest of the graph stays put.
-    setTimeout(() => {
+    after(() => {
       if (!canvas) return;
       canvas.setCenter(at.x + 90, at.y + 30, { zoom: canvas.getZoom(), duration: glide(200) });
     }, 50);
@@ -1017,12 +1033,12 @@ export function FlowEditor({
     setBetween(undefined);
     if (!focus) return;
     // Back to what opened it: the button, or the connection's +.
-    requestAnimationFrame(() => {
+    onFrame(() => {
       const back = opener.current;
       (back?.isConnected ? back : addStepButton())?.focus();
     });
   };
-  const canAdd = !frozen && mayWrite;
+  const canAdd = !readOnly;
   const openFromButton = (from: HTMLElement | null) => {
     if (!canAdd) return;
     opener.current = from ?? addStepButton();
@@ -1259,8 +1275,8 @@ export function FlowEditor({
   /** After steps are removed, the focus is never lost: it goes to the step before them. */
   const focusAfterRemoving = (gone: ReadonlySet<string>) => {
     const to = stepBefore(gone);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
+    onFrame(() =>
+      onFrame(() => {
         if (to) focusStep(to);
         else canvasBox.current?.querySelector<HTMLElement>(".react-flow")?.focus();
       }),
@@ -1293,6 +1309,7 @@ export function FlowEditor({
     );
   /** Adds steps from a clip, renamed where their names are taken, chosen, one step to undo. */
   const pasteClip = (clip: Clip, offset = { x: 40, y: 40 }) => {
+    if (readOnly) return;
     history.record(`Paste ${plural(clip.steps.length)}`);
     const pasted = pasteSteps(
       clip,
@@ -1329,11 +1346,11 @@ export function FlowEditor({
     );
   };
   const duplicate = (ids: string[]) => {
-    if (ids.length === 0) return false;
+    if (ids.length === 0 || readOnly) return false;
     pasteClip(clipOf(ids));
   };
   const removeMany = (ids: string[], say = true) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0 || readOnly) return;
     const gone = new Set(ids);
     history.record(`Remove ${plural(ids.length)}`);
     focusAfterRemoving(gone);
@@ -1346,15 +1363,16 @@ export function FlowEditor({
   // ⌘C, ⌘X and ⌘V copy, cut and paste steps, within a flow or between flows. They are the
   // browser's own copy and paste, so a field being typed in, or text chosen on the page,
   // keeps them; only chosen steps on the canvas are copied as steps.
-  const clipboard = useRef({ chosenIds, clipOf, pasteClip, removeMany });
-  clipboard.current = { chosenIds, clipOf, pasteClip, removeMany };
+  const clipboard = useRef({ chosenIds, clipOf, pasteClip, removeMany, readOnly });
+  clipboard.current = { chosenIds, clipOf, pasteClip, removeMany, readOnly };
   useEffect(() => {
     const forSteps = () =>
       !isTyping(document.activeElement) &&
       !document.querySelector('[role="dialog"], [role="menu"]') &&
       !(window.getSelection()?.toString() ?? "");
     const copy = (event: ClipboardEvent, cut: boolean) => {
-      if (!forSteps()) return;
+      // A flow that is only read can be copied from, not cut from or pasted into.
+      if (!forSteps() || (cut && clipboard.current.readOnly)) return;
       const ids = clipboard.current.chosenIds();
       if (ids.length === 0 || !event.clipboardData) return;
       event.clipboardData.setData("text/plain", JSON.stringify(clipboard.current.clipOf(ids)));
@@ -1367,6 +1385,7 @@ export function FlowEditor({
     const onCopy = (event: ClipboardEvent) => copy(event, false);
     const onCut = (event: ClipboardEvent) => copy(event, true);
     const onPaste = (event: ClipboardEvent) => {
+      if (clipboard.current.readOnly) return;
       if (isTyping(document.activeElement) || document.querySelector('[role="dialog"]')) return;
       const text = event.clipboardData?.getData("text/plain") ?? "";
       if (!text.trim()) return;
@@ -1383,6 +1402,8 @@ export function FlowEditor({
     };
   }, []);
   useShortcut("flow.duplicate", () => duplicate(chosenIds()));
+  /** Whether steps are being dragged: the drag's start records its one step to undo. */
+  const dragged = useRef(false);
   /** What a right-click on the canvas was on: a step, or the canvas itself. */
   const [menuOn, setMenuOn] = useState<string>();
   const menuItems = (): MenuItem[] => {
@@ -1390,21 +1411,24 @@ export function FlowEditor({
     if (step) {
       const ids = chosenIds().includes(step) ? chosenIds() : [step];
       const many = ids.length > 1;
+      const copy: MenuItem = {
+        label: many ? `Copy ${plural(ids.length)}` : "Copy",
+        keys: formatCombo("Mod+C"),
+        onSelect: () => {
+          void navigator.clipboard
+            ?.writeText(JSON.stringify(clipOf(ids)))
+            .then(() => notify.success(`${plural(ids.length)} copied.`), notify.error);
+        },
+      };
+      // A flow that is only read can be copied from.
+      if (readOnly) return [copy];
       return [
         {
           label: many ? `Duplicate ${plural(ids.length)}` : "Duplicate",
           keys: keysOf("flow.duplicate"),
           onSelect: () => duplicate(ids),
         },
-        {
-          label: many ? `Copy ${plural(ids.length)}` : "Copy",
-          keys: formatCombo("Mod+C"),
-          onSelect: () => {
-            void navigator.clipboard
-              ?.writeText(JSON.stringify(clipOf(ids)))
-              .then(() => notify.success(`${plural(ids.length)} copied.`), notify.error);
-          },
-        },
+        copy,
         ...(many
           ? []
           : [
@@ -1433,16 +1457,21 @@ export function FlowEditor({
       ];
     }
     return [
-      {
-        label: "Paste",
-        keys: formatCombo("Mod+V"),
-        onSelect: () => {
-          void navigator.clipboard?.readText().then((text) => {
-            if (!text.trim()) notify.info("The clipboard is empty. Copy steps from a flow first.");
-            else pasteText(text, pasteClip);
-          }, notify.error);
-        },
-      },
+      ...(readOnly
+        ? []
+        : [
+            {
+              label: "Paste",
+              keys: formatCombo("Mod+V"),
+              onSelect: () => {
+                void navigator.clipboard?.readText().then((text) => {
+                  if (!text.trim())
+                    notify.info("The clipboard is empty. Copy steps from a flow first.");
+                  else pasteText(text, pasteClip);
+                }, notify.error);
+              },
+            },
+          ]),
       {
         label: "Select every step",
         onSelect: () => setNodes((before) => before.map((node) => ({ ...node, selected: true }))),
@@ -1539,8 +1568,8 @@ export function FlowEditor({
   const goToProblem = (problem: Problem) => {
     if (!problem.node) return;
     choose(problem.node);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
+    onFrame(() =>
+      onFrame(() => {
         const panel = inspector.current;
         if (!panel) return;
         // The field itself first: `input` is the expression, not `input-mode` that begins the same.
@@ -1572,8 +1601,8 @@ export function FlowEditor({
     problemCursor.current = 0;
     setSelected(undefined);
     setNodes((before) => before.map((one) => (one.selected ? { ...one, selected: false } : one)));
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() =>
+    onFrame(() =>
+      onFrame(() =>
         inspector.current?.querySelector<HTMLElement>('[data-section="problems"] h3')?.focus(),
       ),
     );
@@ -1586,14 +1615,14 @@ export function FlowEditor({
     const positions = autoLayout(flowNodes, flowEdges, way);
     if (glide(TIDY_MS) > 0) {
       setGliding(true);
-      setTimeout(() => setGliding(false), TIDY_MS + 60);
+      after(() => setGliding(false), TIDY_MS + 60);
     }
     setNodes((before) =>
       before.map((one) => ({ ...one, position: positions[one.id] ?? one.position })),
     );
     touch();
     // Fitted as the next render draws it: in the direction just chosen, with the new places.
-    setTimeout(() => fitFlowRef.current(glide(200)), 30);
+    after(() => fitFlowRef.current(glide(200)), 30);
   };
   /**
    * Draws the flow the other way and tidies it for that way (#217), as one history entry: one Undo
@@ -1681,8 +1710,8 @@ export function FlowEditor({
   /** Enter on a step: it is chosen, and the focus goes to the first of its settings. */
   const openStep = (id: string) => {
     choose(id);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() =>
+    onFrame(() =>
+      onFrame(() =>
         inspector.current
           ?.querySelector<HTMLElement>(
             '[data-step-drawer] header button[aria-label^="Rename "], input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button[role=combobox]',
@@ -1696,12 +1725,12 @@ export function FlowEditor({
     const id = selected;
     setSelected(undefined);
     setNodes((before) => before.map((one) => (one.selected ? { ...one, selected: false } : one)));
-    if (id) requestAnimationFrame(() => requestAnimationFrame(() => focusStep(id)));
+    if (id) onFrame(() => onFrame(() => focusStep(id)));
   };
   /** Escape in the settings: back to the chosen step on the canvas. */
   const backToStep = () => {
     const id = selected;
-    if (id) requestAnimationFrame(() => focusStep(id));
+    if (id) onFrame(() => focusStep(id));
   };
   /** Where a way out comes among a step's ports: the arrows follow the cases in their order. */
   const portRank = (step: string, handle: string) => {
@@ -1778,7 +1807,7 @@ export function FlowEditor({
       return;
     }
     if (event.key === "Delete" || event.key === "Backspace") {
-      if (frozen) return;
+      if (readOnly) return;
       event.preventDefault();
       event.stopPropagation();
       // The step with the focus, or every chosen step when it is one of them.
@@ -1787,7 +1816,7 @@ export function FlowEditor({
       return;
     }
     if (event.key === "c" || event.key === "C") {
-      if (frozen || !mayWrite) return;
+      if (readOnly) return;
       event.preventDefault();
       event.stopPropagation();
       const node = nodes.find((one) => one.id === id)?.data.node;
@@ -1964,11 +1993,11 @@ export function FlowEditor({
         ? "Save the flow first."
         : undefined;
   // ⌘Z undoes, ⇧⌘Z and Ctrl+Y redo, except while typing in a field, which keeps its own.
-  useShortcut("undo", undo);
-  useShortcut("redo", redo);
+  useShortcut("undo", undo, { enabled: !readOnly });
+  useShortcut("redo", redo, { enabled: !readOnly });
   // ⌘S saves now, rather than a moment after the last change.
   useShortcut("save", () => {
-    if (state !== "repository") void save();
+    if (!readOnly) void save();
   });
   const shown = testing ? live.run : undefined;
   // What the run did at each node, and which connections it went down, as the run recorded it.
@@ -2042,7 +2071,7 @@ export function FlowEditor({
   // biome-ignore lint/correctness/useExhaustiveDependencies: openPickerAt only reads the canvas's box
   const edgeActions = useMemo(
     () => ({
-      canAdd: !testing && !frozen,
+      canAdd: !testing && !readOnly,
       add: (edge: string, from?: HTMLElement) => {
         opener.current = from ?? null;
         setBetween(edge);
@@ -2278,7 +2307,7 @@ export function FlowEditor({
           ) : null}
           <Appear
             open={testing && (testRunId !== undefined || startingTest || live.error !== undefined)}
-            className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-32 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
+            className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-36 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
           >
             <RunBanner
               root={root}
@@ -2292,8 +2321,14 @@ export function FlowEditor({
               sample={bannerSample}
               mayRun={mayTest}
               onClose={() => setTesting(false)}
-              onRunAgain={() =>
-                document.querySelector<HTMLFormElement>("[data-test-form] form")?.requestSubmit()
+              // It sends the test form. One without the run's input asks for a new one first.
+              onRunAgain={
+                isMissingInput(live.run?.input)
+                  ? undefined
+                  : () =>
+                      document
+                        .querySelector<HTMLFormElement>("[data-test-form] form")
+                        ?.requestSubmit()
               }
               onChanged={live.refresh}
             />
@@ -2321,6 +2356,17 @@ export function FlowEditor({
                                   new Set(gone.map((one) => (one as { id: string }).id)),
                                 );
                               }
+                              // Shift and an arrow move the chosen steps with no drag to say so:
+                              // presses close together are one step to undo.
+                              const moved = changes.filter((change) => change.type === "position");
+                              if (moved.length > 0 && !dragged.current)
+                                history.record(
+                                  moved.length === 1 ? "Move a step" : "Move steps",
+                                  `move ${moved.map((change) => change.id).join(" ")}`,
+                                );
+                              // A drag's last change says it is over, also when it was canceled.
+                              else if (moved.some((change) => !change.dragging))
+                                dragged.current = false;
                               onNodesChange(changeset);
                               if (gone.length > 0)
                                 saidRemoved(
@@ -2345,11 +2391,11 @@ export function FlowEditor({
                               if (removes) touch();
                             }}
                             onConnect={connect}
-                            // A flow drafted for removal is read, not changed.
-                            nodesDraggable={!frozen}
-                            nodesConnectable={!frozen}
-                            edgesReconnectable={!frozen}
-                            deleteKeyCode={frozen ? null : ["Backspace", "Delete"]}
+                            // A flow drafted for removal, or one the person may not write, is read, not changed.
+                            nodesDraggable={!readOnly}
+                            nodesConnectable={!readOnly}
+                            edgesReconnectable={!readOnly}
+                            deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}
                             // A tap on a step opens its settings again, after the sheet was closed.
                             onNodeClick={(_, node) => {
                               if (!docked) {
@@ -2358,8 +2404,20 @@ export function FlowEditor({
                               }
                             }}
                             // A drag is one step to undo, however far it went.
-                            onNodeDragStart={() => history.record("Move a step")}
-                            onSelectionDragStart={() => history.record("Move steps")}
+                            onNodeDragStart={() => {
+                              dragged.current = true;
+                              history.record("Move a step");
+                            }}
+                            onSelectionDragStart={() => {
+                              dragged.current = true;
+                              history.record("Move steps");
+                            }}
+                            onNodeDragStop={() => {
+                              dragged.current = false;
+                            }}
+                            onSelectionDragStop={() => {
+                              dragged.current = false;
+                            }}
                             onSelectionChange={({ nodes: picked }) => {
                               if (restoring.current && picked.length === 0) return;
                               setSelected(picked[0]?.id);
@@ -2430,7 +2488,7 @@ export function FlowEditor({
       <ExpressionPreview.Provider value={previewSource}>
         <FlowScopeContext.Provider value={flowScope}>
           <fieldset
-            disabled={frozen && !(chosen && node && chosenIds().length <= 1)}
+            disabled={readOnly && !(chosen && node && chosenIds().length <= 1)}
             className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
           >
             {chosenIds().length > 1 ? (
@@ -2950,7 +3008,7 @@ export function FlowEditor({
         onClose={() => {
           // Back to the step it was opened from, still chosen; or to the canvas.
           const id = selected;
-          requestAnimationFrame(() => {
+          onFrame(() => {
             if (id && stepElement(id)) focusStep(id);
             else canvasBox.current?.querySelector<HTMLElement>(".react-flow")?.focus();
           });
@@ -2976,7 +3034,7 @@ export function FlowEditor({
             size="small"
             variant={direction === one ? "secondary" : "quiet"}
             aria-pressed={direction === one}
-            disabled={state === "removed"}
+            disabled={readOnly}
             onClick={() => changeDirection(one)}
           >
             {words}
@@ -2985,7 +3043,7 @@ export function FlowEditor({
       </fieldset>
       <Button
         size="small"
-        disabled={state === "removed"}
+        disabled={readOnly}
         onClick={() => {
           history.record("Tidy up");
           tidy(direction);
@@ -3004,9 +3062,15 @@ export function FlowEditor({
             ownership: state === "repository" ? "code" : "ui",
           }}
           unsaved={dirty}
+          draft={draft}
           onDone={(next) => {
             if (next !== opened) navigate(`${link}/flows/edit/${next}`);
-            else setState("draft");
+            // Only the title changed: what is on the screen stays, with what was typed since and Undo.
+            else {
+              setState("draft");
+              setSavedAt(Date.now());
+              drafts.reload();
+            }
           }}
         />
       ) : null}
@@ -3097,9 +3161,7 @@ export function FlowEditor({
                           before.map((one) => (one.selected ? { ...one, selected: false } : one)),
                         );
                         setSheet("half");
-                        requestAnimationFrame(() =>
-                          requestAnimationFrame(() => sheetHeading.current?.focus()),
-                        );
+                        onFrame(() => onFrame(() => sheetHeading.current?.focus()));
                       }}
                     >
                       This flow
@@ -3179,9 +3241,10 @@ export function FlowEditor({
                   root={root}
                   link={link}
                   path={path}
-                  disabled={busy}
-                  onDeployed={() => setState("deployed")}
+                  draft={draft}
                   onRefused={takeRefusal}
+                  onDeployed={() => setState("deployed")}
+                  disabled={busy}
                 />
               ) : null}
             </>
@@ -3231,12 +3294,21 @@ export function FlowEditor({
           }
         />
       </div>
-      {heldByCode || state === "removed" || draft.clashed || problem ? (
+      {heldByCode || state === "removed" || draft.clashed || layoutHidden || problem ? (
         <div className="flex flex-col gap-2 px-4 pt-3 md:px-5">
           {state === "removed" ? (
             <Notice tone="attention">
               This flow is removed in your drafts. Nothing changes until that draft is deployed. The
               steps shown are what is deployed now. Keep this flow to take the removal back.
+            </Notice>
+          ) : null}
+          {layoutHidden ? (
+            <Notice tone="attention">
+              The steps can have newer positions on this flow&apos;s page than here.{" "}
+              {mayWrite
+                ? "If you add or move a step and deploy, the newer positions are replaced. "
+                : null}
+              To see them, ask a tenant admin for permission to read flows.
             </Notice>
           ) : null}
           {draft.clashed ? (

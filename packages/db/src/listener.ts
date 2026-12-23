@@ -31,6 +31,12 @@ export async function listen(options: ListenOptions): Promise<Listener> {
   let delay = FIRST_DELAY_MS;
   let timer: NodeJS.Timeout | undefined;
 
+  const close = async () => {
+    closed = true;
+    if (timer) clearTimeout(timer);
+    await client?.end().catch(() => {});
+  };
+
   const connect = async (again: boolean): Promise<void> => {
     const next = new pg.Client({
       connectionString: options.connectionString,
@@ -54,12 +60,19 @@ export async function listen(options: ListenOptions): Promise<Listener> {
     });
     next.on("error", (error) => onLost(error));
     next.on("end", () => onLost());
-    await next.connect();
-    await setConnection(next, options.onError);
-    for (const channel of options.channels) {
-      await next.query(`listen ${pg.escapeIdentifier(channel)}`);
+    try {
+      await next.connect();
+      await setConnection(next, options.onError);
+      for (const channel of options.channels) {
+        await next.query(`listen ${pg.escapeIdentifier(channel)}`);
+      }
+      pid = (await next.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]?.pid;
+    } catch (error) {
+      // Told to whoever called: they try again, and this connection is not left open.
+      lost = true;
+      next.end().catch(() => {});
+      throw error;
     }
-    pid = (await next.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]?.pid;
     client = next;
     delay = FIRST_DELAY_MS;
     if (again) options.onReconnect?.();
@@ -79,15 +92,17 @@ export async function listen(options: ListenOptions): Promise<Listener> {
     }, delay);
   };
 
-  await connect(false);
+  try {
+    await connect(false);
+  } catch (error) {
+    // Whoever asked is told, and may ask again: nothing goes on connecting behind them.
+    await close();
+    throw error;
+  }
   return {
     get pid() {
       return pid;
     },
-    async close() {
-      closed = true;
-      if (timer) clearTimeout(timer);
-      await client?.end().catch(() => {});
-    },
+    close,
   };
 }

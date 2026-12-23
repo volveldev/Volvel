@@ -42,6 +42,7 @@ import { loadMonaco } from "../editor/useMonaco.ts";
 import { BeautifyButton, beautifyRefusal } from "../kit/Beautify.tsx";
 import { type Chip, chipsOf } from "../kit/celChips.ts";
 import { chipNote, kindWords, sortsByKind } from "../kit/celPick.ts";
+import { useLater } from "../kit/later.ts";
 import { CelEditor, type CelEditorHandle } from "./CelEditor.tsx";
 import { CelOpenEditor } from "./CelOpenEditor.tsx";
 import { CelPicker } from "./CelPicker.tsx";
@@ -276,14 +277,18 @@ export function CelField({
     pickingInEditor.current = editing;
     setPicking(true);
   };
-  const closePicker = useCallback((escaped: boolean) => {
-    setPicking(false);
-    if (pickingInEditor.current) {
-      pickingInEditor.current = false;
-      setEditing(false);
-    }
-    if (escaped) requestAnimationFrame(() => pickButton.current?.focus());
-  }, []);
+  const { onFrame } = useLater();
+  const closePicker = useCallback(
+    (escaped: boolean) => {
+      setPicking(false);
+      if (pickingInEditor.current) {
+        pickingInEditor.current = false;
+        setEditing(false);
+      }
+      if (escaped) onFrame(() => pickButton.current?.focus());
+    },
+    [onFrame],
+  );
   const pick = (text: string) => {
     setPicking(false);
     if (pickingInEditor.current && editor.current) {
@@ -294,7 +299,7 @@ export function CelField({
     pickingInEditor.current = false;
     onChange(text);
     setEditing(false);
-    requestAnimationFrame(() => chip.current?.focus());
+    onFrame(() => chip.current?.focus());
   };
   const openLarge = () => {
     setClosing(false);

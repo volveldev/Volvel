@@ -21,6 +21,7 @@ import {
   standsIn,
   type Target,
 } from "./authorize.js";
+import { callerAddress } from "./caller-address.js";
 import { forbidden, forbiddenBecause, notFound, unauthenticated } from "./errors.js";
 import type { WorkerScope } from "./execution/runs.js";
 import { resolveWorker } from "./execution/workers.js";
@@ -165,7 +166,7 @@ export class RequestContext {
     this.#standing = request.method === "GET" || request.method === "HEAD" ? new Map() : undefined;
     this.actor = {
       principal,
-      ipAddress: request.ip,
+      ipAddress: callerAddress(request.ip),
       userAgent: request.headers["user-agent"],
       requestId: request.id,
       again: (trx, alone) => this.#again(trx, alone),

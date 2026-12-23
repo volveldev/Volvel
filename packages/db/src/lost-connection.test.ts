@@ -11,6 +11,7 @@ import {
   setConnection,
   surviveLostConnections,
 } from "./lost-connection.js";
+import { closeOpenTransactions } from "./open-transaction.js";
 import type { PlatformSchema } from "./schema.js";
 import { createTestDatabase, type TestDatabase } from "./testing.js";
 
@@ -137,10 +138,13 @@ test("every connection asks whether the other side is there, and has the server 
         await sql<Record<string, string>>`
           select current_setting('tcp_keepalives_idle') as idle,
             current_setting('client_connection_check_interval') as looks,
+            current_setting('TimeZone') as zone,
             current_setting('idle_in_transaction_session_timeout') as waits
         `.execute(db)
       ).rows[0];
-    const usual = { idle: "30", looks: "10s", waits: "0" };
+    // The zone is set as a connection is made, too (#1066): neither takes the place of the other.
+    const usual = { idle: "30", looks: "10s", zone: "UTC", waits: "0" };
+    expect(await settings(database.router.platform())).toEqual(usual);
     expect(await settings(store.owner)).toEqual(usual);
     expect(await settings(store.rows)).toEqual(usual);
     // A model run holds its table's locks: between two statements it does not wait for long.
@@ -168,6 +172,48 @@ test("every connection asks whether the other side is there, and has the server 
     await database.close();
   }
 }, 60_000);
+
+test("one given back with an open transaction is not said to be lost, nor the other way round", async () => {
+  const said: string[] = [];
+  const pool = closeOpenTransactions(
+    surviveLostConnections(
+      new pg.Pool({
+        connectionString: testDb.connectionString,
+        max: 1,
+        onConnect: async (client) => {
+          endWhenSilent(client, 5_000);
+          await setConnection(client);
+        },
+      }),
+      (error) => said.push(`lost: ${error.message}`),
+    ),
+    (error) => said.push(`open: ${error.message}`),
+  );
+  pool.on("error", (error) => said.push(`idle: ${error.message}`));
+  const other = new pg.Pool({ connectionString: testDb.connectionString, max: 1 });
+  try {
+    const left = await pool.connect();
+    await left.query("begin");
+    left.release();
+    expect((await pool.query("select 1 as one")).rows[0]?.one).toBe(1);
+    await sleep(300);
+    expect(said).toEqual([expect.stringMatching(/^open: .*still open/)]);
+
+    said.length = 0;
+    const cut = await pool.connect();
+    await cut.query("begin");
+    const { rows } = await cut.query<{ pid: number }>("select pg_backend_pid() as pid");
+    await other.query("select pg_terminate_backend($1)", [rows[0]?.pid]);
+    await sleep(300);
+    cut.release();
+    expect((await pool.query("select 1 as one")).rows[0]?.one).toBe(1);
+    expect(said.length).toBeGreaterThan(0);
+    expect(said.filter((one) => !one.startsWith("lost: "))).toEqual([]);
+  } finally {
+    await pool.end();
+    await other.end();
+  }
+});
 
 test("a server that does not know a setting is used without it, which is said once", async () => {
   const said: string[] = [];

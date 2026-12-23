@@ -7,7 +7,7 @@ import { daysChosen, expiryField } from "../kit/expiry.ts";
 import { ErrorState, Loading, Pending } from "../kit/LoadState.tsx";
 import { FilterChips, SectionLabel } from "../kit/layout.tsx";
 import { OneTimeSecret } from "../kit/OneTimeSecret.tsx";
-import { LoadMore } from "../kit/paged.tsx";
+import { LoadMore, useMore } from "../kit/paged.tsx";
 import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { SaveBar } from "../kit/SaveBar.tsx";
 import { Mono, StatePill } from "../kit/status.tsx";
@@ -313,28 +313,23 @@ function Pushed({ root }: { root: string }) {
   }>(`${root}/pushed?limit=200`);
   // The pages after the first, which a reload of the first drops.
   const [more, setMore] = useState<{ people: PushedPerson[]; nextCursor: string | null }>();
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState<Error>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new first page resets
   useEffect(() => setMore(undefined), [pushed.data]);
   const nextCursor = more ? more.nextCursor : (pushed.data?.nextCursor ?? null);
+  const asking = useMore(pushed.data);
   const loadMore = async () => {
     if (!nextCursor) return;
-    setLoadingMore(true);
-    setMoreError(undefined);
-    try {
-      const next = await api.get<{ people: PushedPerson[]; nextCursor: string | null }>(
-        `${root}/pushed?limit=200&cursor=${encodeURIComponent(nextCursor)}`,
-      );
-      setMore((current) => ({
-        people: [...(current?.people ?? []), ...next.people],
-        nextCursor: next.nextCursor,
-      }));
-    } catch (error) {
-      setMoreError(error instanceof Error ? error : new Error(String(error)));
-    } finally {
-      setLoadingMore(false);
-    }
+    await asking.load(
+      () =>
+        api.get<{ people: PushedPerson[]; nextCursor: string | null }>(
+          `${root}/pushed?limit=200&cursor=${encodeURIComponent(nextCursor)}`,
+        ),
+      (next) =>
+        setMore((current) => ({
+          people: [...(current?.people ?? []), ...next.people],
+          nextCursor: next.nextCursor,
+        })),
+    );
   };
   const [filter, setFilter] = useUrlParam<"all" | "active" | "off">("people", "all");
   // Until it is read, nothing is said about whom the provider pushed.
@@ -396,8 +391,8 @@ function Pushed({ root }: { root: string }) {
         <LoadMore
           shown={people.length}
           hasMore={nextCursor !== null}
-          loading={loadingMore}
-          error={moreError}
+          loading={asking.busy}
+          error={asking.error}
           noun="people"
           onMore={() => void loadMore()}
         />

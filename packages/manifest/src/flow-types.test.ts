@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vitest";
+import type { BundleManifest } from "./bundle.js";
+import { bundleExpressions, checkBundleManifests } from "./bundle-check.js";
 import { checkExpression } from "./flow-check.js";
 import { scopeAt } from "./flow-scope.js";
 import { checkFlowTypes, flowTypeProblemText } from "./flow-types.js";
@@ -307,5 +309,93 @@ describe("checkFlowTypes", () => {
     const began = performance.now();
     checkFlowTypes([flow(nodes, edges)]);
     expect(performance.now() - began).toBeLessThan(1000);
+  });
+});
+
+describe("a flow with a value of the wrong kind", () => {
+  const event = { type: "event", event: "sale" };
+  /** Each field that holds an expression, or a list or a map of them: the step, and where it is. */
+  const fields: [string, (value: unknown) => Record<string, unknown>][] = [
+    ["trigger/filter", (filter) => ({ type: "trigger", trigger: { ...event, filter } })],
+    ["trigger/tags", (tags) => ({ type: "trigger", trigger: { ...event, tags } })],
+    ["trigger/tags/0", (tag) => ({ type: "trigger", trigger: { ...event, tags: [tag] } })],
+    ["input", (input) => ({ type: "script", script: "work", input })],
+    ["inputs", (inputs) => ({ type: "script", script: "work", inputs })],
+    ["inputs/a", (a) => ({ type: "script", script: "work", inputs: { a } })],
+    ["flowFrom", (flowFrom) => ({ type: "subflow", flowFrom, allow: ["child"] })],
+    ["input", (input) => ({ type: "subflow", flow: "child", input })],
+    ["values", (values) => ({ type: "set", values })],
+    ["values/a", (a) => ({ type: "set", values: { a } })],
+    ["cases", (cases) => ({ type: "branch", cases })],
+    ["cases/0", (one) => ({ type: "branch", cases: [one] })],
+    ["cases/0/when", (when) => ({ type: "branch", cases: [{ name: "a", when }] })],
+    ["items", (items) => ({ type: "foreach", items, script: "work" })],
+    ["input", (input) => ({ type: "foreach", items: "[1]", script: "work", input })],
+    ["flowFrom", (flowFrom) => ({ type: "foreach", items: "[1]", flowFrom, allow: ["child"] })],
+    ["until", (until) => ({ type: "delay", until })],
+    ["detail", (detail) => ({ type: "approval", title: "Ask", detail })],
+    ["body", (body) => ({ type: "respond", body })],
+    ["headers", (headers) => ({ type: "respond", headers })],
+    ["headers/a", (a) => ({ type: "respond", headers: { a } })],
+    ["message", (message) => ({ type: "fail", message })],
+    ["trigger", (trigger) => ({ type: "trigger", trigger })],
+  ];
+  const whole = (kind: string, path: string, body: Record<string, unknown>) =>
+    ({ kind, schemaVersion: 1, path, ownership: "code", body }) as BundleManifest;
+  const start = { type: "trigger", trigger: { type: "manual" } };
+  const edges = [{ from: "start", to: "step" }];
+  /** The bundle with the step, and a flow that runs that flow and reads what it gives. */
+  const bundle = (nodes: unknown, drawn: unknown = edges) => [
+    whole("flow", "child", { nodes, edges: drawn } as Record<string, unknown>),
+    whole("flow", "parent", {
+      nodes: {
+        start,
+        run: { type: "subflow", flow: "child", input: "trigger" },
+        step: { type: "set", values: { a: "steps.run.output" } },
+      },
+      edges: [
+        { from: "start", to: "run" },
+        { from: "run", to: "step" },
+      ],
+    }),
+  ];
+  const said = (manifests: BundleManifest[]) => {
+    // What `volvel build` and an upload run, one after the other.
+    const problems = checkBundleManifests(manifests);
+    bundleExpressions(manifests);
+    checkFlowTypes(manifests);
+    return problems;
+  };
+
+  test.each(fields)(
+    "is named by its flow, step and field, and breaks no check: %s",
+    (field, step) => {
+      for (const value of [5, true, null, [], [5], {}, { a: 5 }, "text"]) {
+        const node = step(value);
+        const problems = said(bundle({ start, step: node }));
+        const last = field.split("/").pop() as string;
+        const isMap = ["inputs", "values", "headers"].includes(last);
+        const isList = ["tags", "cases"].includes(last);
+        const taken = isMap
+          ? JSON.stringify(value) === "{}"
+          : isList
+            ? JSON.stringify(value) === "[]"
+            : typeof value === "string" && !["cases/0", "trigger"].includes(field);
+        if (taken) continue;
+        expect(problems.join("\n"), JSON.stringify(node)).toContain(
+          `child (flow): /body/nodes/step/${field}`,
+        );
+      }
+    },
+  );
+
+  test("breaks no check when it is the steps or the edges themselves", () => {
+    for (const value of [5, null, [5], { a: 5 }, "text"]) {
+      expect(said(bundle(value)).join("\n")).toContain("child (flow): /body/nodes");
+      expect(said(bundle({ start }, value)).join("\n")).toContain("child (flow): /body/edges");
+      expect(said(bundle({ start, step: value })).join("\n")).toContain(
+        "child (flow): /body/nodes/step",
+      );
+    }
   });
 });

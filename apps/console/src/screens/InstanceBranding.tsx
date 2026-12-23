@@ -193,7 +193,6 @@ function Editor({ stored, reload }: { stored: Branding; reload: () => void }) {
               onChange={(token, value) => setDark((current) => ({ ...current, [token]: value }))}
             />
           </div>
-          {error ? <Notice tone="danger">{error.message}</Notice> : null}
           <Button
             className="w-fit"
             onClick={async () => {
@@ -221,6 +220,7 @@ function Editor({ stored, reload }: { stored: Branding; reload: () => void }) {
         onSave={() => void save()}
         onDiscard={discard}
         what="the console's branding"
+        problem={error?.message}
       />
     </div>
   );
