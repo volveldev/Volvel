@@ -1,4 +1,5 @@
 export { buildContext, READ_CONNECTORS } from "./context.js";
+export { type ExtractRequest, type ExtractSummary, runExtract } from "./extract.js";
 export { WorkerHost, type WorkerHostOptions } from "./host.js";
 export {
   answerLanding,
