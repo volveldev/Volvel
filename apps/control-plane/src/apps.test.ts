@@ -3,9 +3,10 @@ import { readFile } from "node:fs/promises";
 import { sql } from "@volvel/db";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { sweepAppFiles, sweepDueAppFiles } from "./kernel/apps/assets.js";
+import { readAsset, storeAsset, sweepAppFiles, sweepDueAppFiles } from "./kernel/apps/assets.js";
 import { DEFAULT_THEME } from "./kernel/apps/theme.js";
 import type { Message } from "./kernel/mail.js";
+import type { MemoryObjectStore } from "./storage.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
@@ -2633,6 +2634,136 @@ describe("files no app names any more (APP-17)", () => {
     expect(await held(third.sha)).toBe(true);
     // The files of other workspaces, which are also old, are named by theirs and stay.
     expect(await held(sha(files.script?.content as Buffer))).toBe(true);
+  });
+});
+
+describe("an app's file and the object store (#1261)", () => {
+  const upload = (content: Buffer) => alice.put(`${ws()}/bundle-assets/${sha(content)}`, content);
+  const rowOf = (content: Buffer) =>
+    t.db
+      .selectFrom("bundle_asset")
+      .select("storage_key")
+      .where("tenant_id", "=", tenant)
+      .where("sha256", "=", sha(content))
+      .executeTakeFirst();
+  /** The objects of one file, whatever row names them. */
+  const objectsOf = (content: Buffer) =>
+    [...(t.kernel.storage as MemoryObjectStore).objects.keys()].filter((key) =>
+      key.includes(sha(content)),
+    );
+  /** Holds each call until `go`. */
+  const held = (method: "put" | "remove") => {
+    let go = () => {};
+    const gate = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    const real = t.kernel.storage[method].bind(t.kernel.storage) as (
+      ...args: unknown[]
+    ) => Promise<void>;
+    const spy = vi
+      .spyOn(t.kernel.storage, method)
+      .mockImplementation(async (...args: unknown[]) => {
+        await gate;
+        return real(...args);
+      });
+    return {
+      reached: () => vi.waitFor(() => expect(spy).toHaveBeenCalled()),
+      go: () => {
+        spy.mockRestore();
+        go();
+      },
+    };
+  };
+
+  test("uploads to a slow store hold no database connection while they wait", async () => {
+    const slow = held("put");
+    // More than the test instance's pool holds (`startTestApp`).
+    const uploads = Array.from({ length: 8 }, (_, n) => upload(Buffer.from(`slow ${n}`)));
+    try {
+      await slow.reached();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const first = await Promise.race([
+        alice.get(`${ws()}/bundle-assets/${sha(Buffer.from("other"))}`).then((one) => one.status),
+        new Promise((resolve) => setTimeout(resolve, 3000, "waited for the store")),
+      ]);
+      expect(first).toBe(404);
+    } finally {
+      slow.go();
+    }
+    expect((await Promise.all(uploads)).map((one) => one.status)).toEqual(Array(8).fill(201));
+  });
+
+  test("a file uploaded again while the sweep removes the old one is kept", async () => {
+    const content = Buffer.from("swept and uploaded again");
+    expect((await upload(content)).status).toBe(201);
+    await t.db
+      .updateTable("bundle_asset")
+      .set({ created_at: new Date(Date.now() - 9 * 86_400_000) })
+      .where("tenant_id", "=", tenant)
+      .where("sha256", "=", sha(content))
+      .execute();
+    // The sweep has deleted the row, and has not removed the object yet.
+    const slow = held("remove");
+    const swept = sweepAppFiles(t.kernel, tenant);
+    await slow.reached();
+    expect(await rowOf(content)).toBeUndefined();
+    expect((await upload(content)).status).toBe(201);
+    slow.go();
+    await swept;
+    expect((await readAsset(t.kernel, tenant, sha(content))).equals(content)).toBe(true);
+    expect(objectsOf(content)).toEqual([(await rowOf(content))?.storage_key]);
+  });
+
+  test("a file swept after an upload found it is stored again", async () => {
+    const content = Buffer.from("found and then swept");
+    expect((await upload(content)).status).toBe(201);
+    let saves = 0;
+    const isNew = await storeAsset(t.kernel, tenant, sha(content), content, async (keep) => {
+      saves += 1;
+      if (saves === 1) {
+        await t.db.deleteFrom("bundle_asset").where("sha256", "=", sha(content)).execute();
+      }
+      return t.db.transaction().execute(keep);
+    });
+    expect([isNew, saves]).toEqual([true, 2]);
+    expect((await readAsset(t.kernel, tenant, sha(content))).equals(content)).toBe(true);
+  });
+
+  test("the same file uploaded twice at the same moment is kept once", async () => {
+    const content = Buffer.from("twice");
+    const slow = held("put");
+    const both = [upload(content), upload(content)];
+    await slow.reached();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    slow.go();
+    expect((await Promise.all(both)).map((one) => one.status).sort()).toEqual([200, 201]);
+    expect(objectsOf(content)).toEqual([(await rowOf(content))?.storage_key]);
+    expect((await readAsset(t.kernel, tenant, sha(content))).equals(content)).toBe(true);
+  });
+
+  test("a store that fails leaves no row, and a save that fails leaves no object", async () => {
+    const content = Buffer.from("not stored");
+    const spy = vi.spyOn(t.kernel.storage, "put").mockRejectedValueOnce(new Error("store down"));
+    expect((await upload(content)).status).toBeGreaterThanOrEqual(500);
+    spy.mockRestore();
+    expect(await rowOf(content)).toBeUndefined();
+    await expect(
+      storeAsset(t.kernel, tenant, sha(content), content, (keep) =>
+        t.db.transaction().execute(async (trx) => {
+          await keep(trx);
+          throw new Error("not saved");
+        }),
+      ),
+    ).rejects.toThrow("not saved");
+    expect([await rowOf(content), objectsOf(content)]).toEqual([undefined, []]);
+    // Its answer was lost, but it was saved: the object stays.
+    await expect(
+      storeAsset(t.kernel, tenant, sha(content), content, async (keep) => {
+        await t.db.transaction().execute(keep);
+        throw new Error("the answer was lost");
+      }),
+    ).rejects.toThrow("the answer was lost");
+    expect((await readAsset(t.kernel, tenant, sha(content))).equals(content)).toBe(true);
   });
 });
 
