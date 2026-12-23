@@ -494,7 +494,7 @@ function EditableCell<Row extends Record<string, unknown>>({
           onChange={(event) => save(event.currentTarget.checked)}
         />
         {error ? (
-          <span role="alert" className="text-meta text-danger">
+          <span role="alert" className="whitespace-normal text-meta text-danger">
             {error}
           </span>
         ) : null}
@@ -520,7 +520,7 @@ function EditableCell<Row extends Record<string, unknown>>({
       <span ref={cell} className="flex min-w-0 flex-col gap-0.5" aria-busy={busy || undefined}>
         {control}
         {error ? (
-          <span role="alert" className="text-meta text-danger">
+          <span role="alert" className="whitespace-normal text-meta text-danger">
             {error}
           </span>
         ) : null}
@@ -533,7 +533,7 @@ function EditableCell<Row extends Record<string, unknown>>({
         {/* Cut short with its cell, which ends a long value in an ellipsis. */}
         <span className="block truncate">{shown}</span>
         {error ? (
-          <span role="alert" className="text-meta text-danger">
+          <span role="alert" className="whitespace-normal text-meta text-danger">
             {error}
           </span>
         ) : null}
@@ -632,7 +632,7 @@ function EditableCell<Row extends Record<string, unknown>>({
         </span>
       ) : null}
       {error ? (
-        <span role="alert" className="text-meta text-danger">
+        <span role="alert" className="whitespace-normal text-meta text-danger">
           {error}
         </span>
       ) : null}
