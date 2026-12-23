@@ -70,6 +70,7 @@ import {
   NoContent,
   NullableTime,
   pageArgs,
+  ROW_CHANGE_BYTES,
   RowChange,
   Time,
   toPage,
@@ -798,6 +799,7 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     app.post(
       `${base}/source-row-changes/:table/:key/*`,
       {
+        bodyLimit: ROW_CHANGE_BYTES,
         config: { access: access.workspace("data_source:write") },
         schema: {
           summary: "Change a row in a data source, unless someone else changed the same values",

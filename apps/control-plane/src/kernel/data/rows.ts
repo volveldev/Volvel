@@ -1336,12 +1336,16 @@ export async function updateRow(
   return shape(target, row);
 }
 
+/** A value as JSON carries it: `-0` is 0 there, and a number too large for it is null. */
+const asSent = (value: unknown): unknown =>
+  value === undefined ? null : JSON.parse(JSON.stringify(value) ?? "null");
+
 /** Whether two values of a column, as the API gives them, are the same one. */
 function sameValue(meta: ColumnMeta, a: unknown, b: unknown): boolean {
   if (meta.type === "timestamp" && typeof a === "string" && typeof b === "string") {
     return a === b || Date.parse(a) === Date.parse(b);
   }
-  return isDeepStrictEqual(a ?? null, b ?? null);
+  return isDeepStrictEqual(asSent(a), asSent(b));
 }
 
 /**
@@ -1359,6 +1363,8 @@ export async function refuseChangedSince(
   from: Record<string, unknown>,
 ): Promise<void> {
   refuseDerived(target);
+  // Asked before the row is held, which a database that Volvel only reads would refuse in its own words.
+  writerOf(target);
   const missing = Object.keys(values).filter((name) => !Object.hasOwn(from, name));
   if (missing.length > 0) {
     throw badRequest(

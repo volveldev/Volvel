@@ -23,6 +23,12 @@ export const RowChange = Type.Object({
   }),
 });
 
+/**
+ * What a change of a row may send. It holds each value two times, as it was and as it is to be, so
+ * it takes twice what the change of a row alone takes (1 MB), and a little for the names.
+ */
+export const ROW_CHANGE_BYTES = 2 * 1024 * 1024 + 64 * 1024;
+
 export const AnyObject = Type.Unsafe<Record<string, unknown>>({
   type: "object",
   additionalProperties: true,

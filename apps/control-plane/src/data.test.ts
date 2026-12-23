@@ -369,6 +369,15 @@ describe("the data API", () => {
       expect(await now()).toEqual(saved.body);
     });
 
+    test("takes a text as long as the change of a row does, with its old value beside it", async () => {
+      const long = "a".repeat(900 * 1024);
+      await other({ label: long });
+      const next = `${long.slice(1)}b`;
+      const saved = await change({ label: next }, { label: long });
+      expect(saved.status).toBe(200);
+      expect((await now()).label === next).toBe(true);
+    });
+
     test("is refused when someone else changed the value, and writes nothing", async () => {
       await other({ label: "closed" });
       const refused = await change({ label: "waiting", count: 5 }, { label: "open", count: 1 });

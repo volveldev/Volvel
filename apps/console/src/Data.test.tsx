@@ -4303,6 +4303,22 @@ describe("two people who change the same value of a row (#1189)", () => {
     expect(row.number).toBe("a third");
   });
 
+  test("keeping theirs shows what a third person saved while the question was open", async () => {
+    const row = twoPeople();
+    const box = await typeNumber("mine");
+    row.number = "theirs";
+    fireEvent.blur(box);
+    await question("Someone else changed number too");
+    row.number = "a third";
+    // The list of rows is read again meanwhile, and has it already.
+    await readAgain();
+    press("Keep theirs");
+    await waitFor(() => expect(screen.queryByText("Your value")).toBeNull());
+    expect(await screen.findByText("a third")).toBeTruthy();
+    expect(screen.queryByText("theirs")).toBeNull();
+    expect(row.number).toBe("a third");
+  });
+
   test("a choice and a reference are asked about by their names", async () => {
     const row = twoPeople();
     fireEvent.doubleClick(await firstRowCell("state"));
@@ -4556,4 +4572,23 @@ test("a field of the row put back as it was is not saved, and shows what the row
   await waitFor(() => expect(field.value).toBe("THEIRS"));
   expect(written()).toEqual([]);
   navigate("/t/t1/workspaces/w1/tables/orders");
+});
+
+test.each([
+  ["a 500", () => [500, { status: 500, detail: "The server failed." }]],
+  [
+    "no network",
+    () => {
+      throw new TypeError("Failed to fetch");
+    },
+  ],
+])("a choice whose save fails says so in the cell: %s", async (_name, answered) => {
+  openEmptyCells();
+  routes[`POST /api/v1${root}/row-changes/r1/orders`] = answered as never;
+  fireEvent.doubleClick(await firstRowCell("state"));
+  const select = (await screen.findByLabelText("state")) as HTMLSelectElement;
+  fireEvent.change(select, { target: { value: "closed" } });
+  const alert = await within(select.closest("td") as HTMLElement).findByRole("alert");
+  expect(alert.textContent).toMatch(/The server failed|Failed to fetch|could not be reached/i);
+  expect(patched()).toHaveLength(1);
 });

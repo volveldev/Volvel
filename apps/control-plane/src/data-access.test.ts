@@ -748,6 +748,23 @@ describe("an external Postgres database as a data source", () => {
     const late = await change({ name: "Meg" }, { name: "Margaret" });
     expect([late.status, late.body.code]).toEqual([409, "row_changed"]);
     expect((await alice.get(row)).body.name).toBe("Maggie");
+    // A long text, with its old value beside it.
+    const long = "a".repeat(900 * 1024);
+    expect((await change({ name: long }, { name: "Maggie" })).status).toBe(200);
+    expect((await change({ name: "Maggie" }, { name: long })).status).toBe(200);
+    // Numbers that JSON cannot carry are compared as the API gives them, not refused each time.
+    const database = external.router.platform();
+    await sql`create table odd_numbers (id int primary key, held json)`.execute(database);
+    await sql`insert into odd_numbers values (1, '{"z":-0,"a":1e400,"k":1}')`.execute(database);
+    const held = (await alice.get(`${ws()}/source-row/odd_numbers/1/erp`)).body.held;
+    const odd = (from: unknown) =>
+      alice.post(`${ws()}/source-row-changes/odd_numbers/1/erp`, {
+        values: { held: { k: 2 } },
+        from: { held: from },
+      });
+    expect((await odd({ ...held, k: 5 })).status).toBe(409);
+    expect((await odd(held)).status).toBe(200);
+    await sql`drop table odd_numbers`.execute(database);
     const both = await Promise.all(
       ["Peg", "Greta"].map((name) => change({ name }, { name: "Maggie" })),
     );

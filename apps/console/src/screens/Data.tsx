@@ -611,8 +611,10 @@ function RowsBrowser(
         if (kept === "theirs") {
           send = Object.fromEntries(Object.entries(send).filter(([name]) => !names.includes(name)));
           if (Object.keys(send).length === 0) {
-            keep(now);
-            return { row: now, wrote: false };
+            // Someone can have saved the row again while the question was open: it is shown as it is.
+            const latest = await api.get<DataRow>(at).catch(() => now);
+            keep(latest);
+            return { row: latest, wrote: false };
           }
           began = Object.fromEntries(Object.keys(send).map((name) => [name, began[name]]));
         }

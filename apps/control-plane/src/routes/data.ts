@@ -40,6 +40,7 @@ import {
   Id,
   NoContent,
   NullableString,
+  ROW_CHANGE_BYTES,
   RowChange,
   WorkspaceParams,
   WriteMode,
@@ -1086,6 +1087,7 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     app.post(
       `${base}/row-changes/:id/*`,
       {
+        bodyLimit: ROW_CHANGE_BYTES,
         config: {
           access: access.custom(
             "Needs `data:write` at the workspace or at the table, and the table's row policy decides which rows the caller may change. An app may call it for someone who is not signed in only where the table is open to anyone.",
