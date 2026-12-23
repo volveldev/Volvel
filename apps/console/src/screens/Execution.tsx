@@ -832,9 +832,9 @@ export function DeployVersion({
 }
 
 /**
- * Asks whether a version may replace what was changed in the console, and remove what was made
- * there, since the repository last had it. Said in the console's terms; the CLI's "pull first"
- * does not apply to a version chosen here.
+ * Asks whether a version may replace what was changed in the console, remove what was made there,
+ * and make again what was deleted there, since the repository last had it. Said in the console's
+ * terms; the CLI's "pull first" does not apply to a version chosen here.
  */
 const askToOverwrite = (
   fields: { path: string; message: string }[],
@@ -844,7 +844,8 @@ const askToOverwrite = (
 ) => {
   const changed = fields.filter((one) => one.message.startsWith("changed")).map((one) => one.path);
   const unknown = fields.filter((one) => one.message.startsWith("Volvel does not know"));
-  const made = fields.filter((one) => !one.message.startsWith("changed") && !unknown.includes(one));
+  const deleted = fields.filter((one) => one.message.startsWith("deleted")).map((one) => one.path);
+  const made = fields.filter((one) => one.message.startsWith("made"));
   const madeAndReplaced = made
     .filter((one) => one.message.includes("would replace it"))
     .map((one) => one.path);
@@ -860,6 +861,9 @@ const askToOverwrite = (
       : "",
     madeAndRemoved.length > 0
       ? `Made here since the repository last had it, and removed by version ${version}: ${madeAndRemoved.join(", ")}.`
+      : "",
+    deleted.length > 0
+      ? `Deleted here since the repository last had it, and made again by version ${version}: ${deleted.join(", ")}.`
       : "",
     unknown.length > 0
       ? `Volvel does not know whether these were last changed here or in the repository, and version ${version} replaces or removes them: ${unknown.map((one) => one.path).join(", ")}.`

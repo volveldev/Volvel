@@ -773,8 +773,8 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             force: Type.Optional(
               Type.Boolean({
                 description:
-                  "Deploy although the console changed, or made, resources that this would " +
-                  "overwrite or remove. Without it that is refused with `console_changed`. " +
+                  "Deploy although the console changed, made or deleted resources that this would " +
+                  "overwrite, remove or make again. Without it that is refused with `console_changed`. " +
                   "A forced deploy is written to the audit log.",
               }),
             ),

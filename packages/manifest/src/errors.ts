@@ -151,8 +151,8 @@ export const ERROR_CODES = {
   ),
   console_changed: code(
     409,
-    "The console changed what this deploy would overwrite",
-    "A resource owned as files was changed in the console since the repository last had it, or was made there, and this deploy would replace or remove it. The response lists each path. Run `volvel pull`, review, commit, and deploy again, or deploy with `--force` to overwrite it on purpose, which is audited.",
+    "The console changed or deleted what this deploy would overwrite or make again",
+    "A resource owned as files was changed in the console since the repository last had it, or was made or deleted there, and this deploy would replace it, remove it or make it again. The response lists each path. Run `volvel pull`, review, commit, and deploy again. If the pull leaves the file of a deleted resource, delete the file. Or deploy with `--force` to overwrite it on purpose, which is audited.",
   ),
   moved_back: code(
     409,

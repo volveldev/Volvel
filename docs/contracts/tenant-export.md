@@ -115,6 +115,8 @@ A bundle in format 3 carries console-managed resources beside the repository's. 
 
 A resource, each of its versions, a draft and each kept version of a draft carry `key`: the resource's identity, which a rename does not change. For everything made before keys it is the path. `resource` and `resource_version` also carry `title` and `meta` (what a bundle says about the resource beside its body).
 
+`platform/resource_deletion.NNNN.jsonl` carries what the console deleted and the repository still had: `workspace_id`, `key`, `kind`, `basis_hash` and `created_at`. A deploy of the repository to the imported workspace asks before it makes one again. An export from before this file has none, and nothing is asked.
+
 `platform/resource_alias.NNNN.jsonl` carries the paths that renamed resources had and that still answer: `workspace_id`, `path`, `resource_id`, `kind`, `created_at`, `expires_at` and `last_used_at`. An alias that has expired by the time of the import answers nothing there either.
 
 ## The list of contents
