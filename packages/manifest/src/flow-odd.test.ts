@@ -11,6 +11,8 @@ import {
 import { flowProblems, type ProblemNode } from "./flow-problems.js";
 
 type Step = Record<string, unknown>;
+// biome-ignore lint/suspicious/noExplicitAny: a step's inside is read freely
+type Any = any;
 /** A step with a wrong value, what stands in the step instead, and where the value was. */
 const odd: [string, unknown, unknown, string[]][] = [
   [
@@ -119,6 +121,54 @@ describe("a flow's step with a value of the wrong kind", () => {
         b: "2",
       });
     }
+  });
+
+  test("an item of a list keeps its wrong value when it is moved, renamed or gets a new one beside it", () => {
+    const field = (name: string, more = {}) => ({ name, label: name, type: "text", ...more });
+    const step = setStepAside<Step>({
+      type: "trigger",
+      trigger: { type: "form", title: "T", fields: [field("a", { help: 5 }), field("b")] },
+    });
+    // As the form's editor gives them: each field is made anew.
+    const saved = (fields: unknown[]) => {
+      const trigger = { ...(step.trigger as object), fields };
+      return (putStepBack(changeStep(step, { trigger })) as Any).trigger.fields;
+    };
+    const odd = (name: string) => field(name, { help: 5 });
+    expect(saved([field("b"), field("a")])).toEqual([field("b"), odd("a")]);
+    expect(saved([field("a"), field("b"), field("c")])).toEqual([odd("a"), field("b"), field("c")]);
+    expect(saved([field("new"), field("b")])).toEqual([odd("new"), field("b")]);
+    expect(saved([field("a"), field("a")])).toEqual([odd("a"), field("a")]);
+    expect(saved([field("b")])).toEqual([field("b")]);
+    expect(saved([field("a", { help: "Now text" }), field("b")])[0].help).toBe("Now text");
+  });
+
+  test("a named value that gets a new name takes its wrong value with it, letter by letter", () => {
+    let step = setStepAside<Step>({ type: "set", values: { a: 5, b: "1" } });
+    for (const name of ["t", "to", "tot"]) {
+      step = changeStep(step, { values: { [name]: "", b: "1" } });
+      expect(putStepBack(step)).toEqual({ type: "set", values: { [name]: 5, b: "1" } });
+    }
+    // Another row's name changes nothing of it, and a removed row is gone.
+    const other = changeStep(step, { values: { tot: "", c: "1" } });
+    expect(putStepBack(other)).toEqual({ type: "set", values: { tot: 5, c: "1" } });
+    const gone = changeStep(step, { values: { b: "1" } });
+    expect(putStepBack(gone)).toEqual({ type: "set", values: { b: "1" } });
+  });
+
+  test("two cases with one name do not take each other's wrong value when they change places", () => {
+    const step = setStepAside<Step>({
+      type: "branch",
+      cases: [
+        { name: "same", when: {} },
+        { name: "same", when: "" },
+      ],
+    });
+    const [first, second] = step.cases as object[];
+    const moved = changeStep(step, { cases: [second, first] });
+    expect((putStepBack(moved) as Any).cases.map((one: Any) => one.when)).toEqual(["", {}]);
+    // The step before the change, which an undo goes back to, is as it was.
+    expect((putStepBack(step) as Any).cases.map((one: Any) => one.when)).toEqual([{}, ""]);
   });
 
   test("a value that is replaced is forgotten, also when the new one is cleared", () => {

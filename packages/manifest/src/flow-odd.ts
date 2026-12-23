@@ -235,9 +235,7 @@ export function changeStep<N extends object>(step: N, change: Partial<N>): N {
 function carry(before: unknown, after: unknown): unknown {
   if (after === before) return after;
   if (Array.isArray(after)) {
-    // An item that was moved, added or removed brings its own memory with it.
-    const was = Array.isArray(before) && before.length === after.length ? before : [];
-    const out = after.map((one, at) => carry(isSameItem(was[at], one) ? was[at] : undefined, one));
+    const out = after.map((one, at) => carry(itemBefore(before, after, at), one));
     return out.every((one, at) => one === after[at]) ? after : out;
   }
   if (!isObject(after)) return after;
@@ -247,7 +245,7 @@ function carry(before: unknown, after: unknown): unknown {
   const value: Json = same ? after : { ...after, ...Object.fromEntries(entries) };
   const own = keptOf(after);
   const kept = Object.fromEntries(
-    Object.entries({ ...keptOf(from), ...own }).filter(([name, one]) =>
+    Object.entries({ ...renamed(from, value), ...own }).filter(([name, one]) =>
       untouched(value, name, one),
     ),
   );
@@ -259,8 +257,36 @@ function carry(before: unknown, after: unknown): unknown {
   return withKept(value, kept);
 }
 
+/** What an object remembered, under the names of now: a row that got a new name keeps its value. */
+function renamed(before: Json, after: Json): Record<string, Kept> {
+  const names = Object.keys(before);
+  const now = Object.keys(after);
+  return Object.fromEntries(
+    Object.entries(keptOf(before)).map(([name, one]) => {
+      const next = names.length === now.length ? now[names.indexOf(name)] : undefined;
+      const moved = one.row && !(name in after) && next !== undefined && !(next in before);
+      return [moved ? next : name, one];
+    }),
+  );
+}
+
 const isSameItem = (one: unknown, other: unknown) =>
   isObject(one) && isObject(other) && one.name === other.name;
+
+/**
+ * What an item of a list was before the change: itself, or the one with its name, wherever it was.
+ * A new name, and one that two items have, is looked for in the same place of the list.
+ */
+function itemBefore(before: unknown, after: readonly unknown[], at: number): unknown {
+  const one = after[at];
+  if (!Array.isArray(before) || before.includes(one)) return one;
+  const named = before.filter((other) => isSameItem(other, one));
+  if (named.length === 1 && after.filter((other) => isSameItem(other, one)).length === 1)
+    return named[0];
+  const there = before.length === after.length ? before[at] : undefined;
+  const elsewhere = after.some((other, place) => place !== at && isSameItem(there, other));
+  return isSameItem(there, one) || !elsewhere ? there : undefined;
+}
 
 /** A value of a step that is not of its kind. */
 export interface OddValue {
