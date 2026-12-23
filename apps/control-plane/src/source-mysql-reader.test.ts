@@ -6,7 +6,7 @@ import {
 } from "@volvel/db/testing-sources";
 import { describedCopyFacts } from "@volvel/manifest";
 import { openSourceReader, type SourceReader, type SourceRow } from "@volvel/worker";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { findRows, getRow } from "./kernel/data/rows.js";
 import { describedTable } from "./kernel/data/source-descriptions.js";
 import { describedRowTarget, rowsOfAnswer } from "./kernel/data/source-script-reads.js";
@@ -103,6 +103,21 @@ beforeAll(async () => {
     ) engine = InnoDB;
     create table legacy (id int primary key, note varchar(20)) engine = MyISAM;
     insert into legacy values (1, 'old');
+    create table \`paraules_ñ\` (
+      id int primary key,
+      doc json,
+      made json as (json_object('clé ñ', west)) virtual,
+      kept json as (json_object('clé ñ', west)) stored,
+      told varchar(40) as (json_unquote(json_extract(doc, '$.name'))),
+      \`naïve\` varchar(20) character set utf8mb3,
+      west varchar(20) character set latin1,
+      wide varchar(20) character set utf16,
+      kind enum('ñ', 'b') character set latin1,
+      tags set('ñ', 'é')
+    ) engine = InnoDB;
+    insert into \`paraules_ñ\` (id, doc, \`naïve\`, west, wide, kind, tags) values
+      (1, json_object('name', convert(x'C3B120F09F90B6' using utf8mb4)), convert(x'C3B1' using utf8mb4),
+        convert(x'C3B1' using utf8mb4), convert(x'C3B1' using utf8mb4), 1, 3);
   `);
   // 2,000 orders, a minute apart, from 1 March 2026 in UTC.
   const values = Array.from(
@@ -120,7 +135,7 @@ afterAll(async () => {
 describe.skipIf(missing)("a MySQL source, read on a worker", () => {
   test("its tables are described from the catalog, each column tagged with its engine", async () => {
     const tables = await withReader((reader) => reader.describe());
-    expect(tables.map((one) => one.name)).toEqual(["legacy", "orders", "products"]);
+    expect(tables.map((one) => one.name)).toEqual(["legacy", "orders", "paraules_ñ", "products"]);
     const products = tables.find((one) => one.name === "products");
     expect(products?.key).toBe("sku");
     expect(products?.engine).toBeUndefined();
@@ -166,7 +181,7 @@ describe.skipIf(missing)("a MySQL source, read on a worker", () => {
       const first = await reader.list({ most: 2 });
       expect(first.map((one) => one.name)).toEqual(["legacy", "orders"]);
       expect(first.every((one) => one.size > 100)).toBe(true);
-      const rest = await reader.list({ after: "orders", most: 2 });
+      const rest = await reader.list({ after: "paraules_ñ", most: 2 });
       expect(rest.map((one) => one.name)).toEqual(["products"]);
       // The estimate is at least what the description takes as JSON.
       const [products] = await reader.describe(["products"]);
@@ -246,6 +261,57 @@ describe.skipIf(missing)("a MySQL source, read on a worker", () => {
     expect(summary).toMatchObject({ rows: 2, highMark: null });
     expect(summary.at).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{1,6})?\+00$/);
     expect(summary.isolation).toBeUndefined();
+  });
+
+  test("text past ASCII is read as the source holds it, whichever type or character set holds it (#1017)", async () => {
+    if (!db) throw new Error("no MySQL");
+    // The server made the values from their code points, so no client character set is involved.
+    const warned = vi.spyOn(console, "warn");
+    const table = "paraules_ñ";
+    const columns = ["doc", "made", "kept", "told", "naïve", "west", "wide", "kind", "tags"];
+    const text = [
+      '{"name": "ñ 🐶"}',
+      '{"clé ñ": "ñ"}',
+      '{"clé ñ": "ñ"}',
+      "ñ 🐶",
+      "ñ",
+      "ñ",
+      "ñ",
+      "ñ",
+      "ñ,é",
+    ];
+    const values = [{ name: "ñ 🐶" }, { "clé ñ": "ñ" }, { "clé ñ": "ñ" }, ...text.slice(3)];
+    const asked = columns.map((name) => ({ name }));
+    const direct = openExternalMysql(served());
+    try {
+      await withReader(async (reader) => {
+        // An extract's read, and its preview's.
+        expect((await all(reader, table, asked)).rows).toEqual([text]);
+        expect(await reader.sample(table, asked, 5)).toEqual([text]);
+        // The source's page, a widget and the assistant: read by the instance, and through a worker.
+        const [described] = await reader.describe([table]);
+        if (!described) throw new Error("not described");
+        const target = describedRowTarget(described, "mysql", served().database);
+        const through = relayedDb("mysql", async (statement) =>
+          rowsOfAnswer(
+            await reader.select(
+              { ...statement, parameters: [...statement.parameters], table },
+              { rows: 201, bytes: 240 * 1024 },
+            ),
+            target,
+          ),
+        );
+        for (const by of [direct, through]) {
+          const { items } = await findRows(by, target, { limit: 5 });
+          expect(columns.map((name) => items[0]?.[name])).toEqual(values);
+        }
+      });
+      // `mysql2` warns, once a value, of a JSON column read in no named character set.
+      expect(warned).not.toHaveBeenCalled();
+    } finally {
+      warned.mockRestore();
+      await direct.destroy();
+    }
   });
 
   test("a time without a zone is read in the zone the extract names, by Postgres's rule", async () => {

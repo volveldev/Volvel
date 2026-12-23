@@ -41,10 +41,10 @@ volvel tenant plan --tenant higher-ed       # what the release would make
 volvel tenant release --tenant higher-ed
 volvel deploy --tenant higher-ed --workspace devices-dev
 volvel promote --tenant higher-ed --workspace devices-dev
-VOLVEL_EMAIL=… VOLVEL_PASSWORD=… node setup/setup.mjs --tenant higher-ed --workspace devices
+VOLVEL_URL=… VOLVEL_EMAIL=… VOLVEL_PASSWORD=… MAIL_CAPTURE_DIR=… node setup/setup.mjs --tenant higher-ed --workspace devices
 ```
 
-`setup.mjs` fills an empty workspace: 40 students (two with holds), 58 devices, a term's loans with every hotspot out, three students who can sign in (password `lakeshore-demo-2026`), and a key for the agent. Addresses and the key are written to `.platform/<workspace>.json`, which is ignored by git.
+`setup.mjs` fills an empty workspace: 40 students (two with holds), 58 devices, a term's loans with every hotspot out, three students who can sign in (password `lakeshore-demo-2026`), and a key for the agent. Addresses and the key are written to `.platform/<workspace>.json`, which is ignored by git. `MAIL_CAPTURE_DIR` is the folder where the instance keeps its mail: the setup reads the students' invitations there. If the instance sends no mail, leave it out.
 
 ## Talk to it as the agent
 

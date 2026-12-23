@@ -15,6 +15,8 @@ import { type Client, putSeen, startTestApp, type TestApp } from "./testing.js";
 type Any = any;
 
 const PASSWORD = "a-good-long-password";
+/** The whole file runs twice: `*-dedicated.test.ts` runs it with the tables in a database of their own. */
+const OWN_DATABASE = process.env.VX_DATA_MODE === "dedicated";
 const MAIN = "localhost:8080";
 
 let t: TestApp;
@@ -425,7 +427,7 @@ beforeAll(async () => {
   runtime = mkdtempSync(join(tmpdir(), "vx-screens-"));
   mkdirSync(join(runtime, "assets"));
   writeFileSync(join(runtime, "index.html"), "<!doctype html><html><body></body></html>");
-  t = await startTestApp({ config: { screensDir: runtime } });
+  t = await startTestApp({ config: { screensDir: runtime }, tablesInOwnDatabase: OWN_DATABASE });
   roles = Object.fromEntries(
     (
       await t.db.selectFrom("role").select(["id", "name"]).where("builtin", "=", true).execute()

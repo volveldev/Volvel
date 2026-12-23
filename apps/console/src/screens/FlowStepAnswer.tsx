@@ -91,6 +91,7 @@ function OpenCombobox({
   options,
   usable,
   typedLabel,
+  typedDisabled,
   onChange,
   hint,
   error,
@@ -103,6 +104,8 @@ function OpenCombobox({
   options: Option[];
   usable: (typed: string) => boolean;
   typedLabel: (typed: string) => string;
+  /** A typed value that cannot be chosen: it is shown grayed out, and its label says why. */
+  typedDisabled?: (typed: string) => boolean;
   onChange: (value: string | undefined) => void;
   hint?: string;
   error?: string | undefined;
@@ -116,7 +119,7 @@ function OpenCombobox({
       : []),
     ...narrowed,
     ...(own && usable(own) && !options.some((one) => one.value === own) && own !== value
-      ? [{ value: own, label: typedLabel(own) }]
+      ? [{ value: own, label: typedLabel(own), disabled: typedDisabled?.(own) ?? false }]
       : []),
   ];
   return (
@@ -275,11 +278,19 @@ export function AnswerInput({
   const headers = (node.headers as Record<string, string> | undefined) ?? {};
   const body = (node.body as string | undefined) ?? "";
   const status = node.status as number | undefined;
-  const [rows, setRows] = useMapRows(
-    headers,
-    (values) => onChange({ headers: Object.keys(values).length > 0 ? values : undefined }),
-    (list, at) => !headerProblem(list, at, status ?? 200),
+  const [rows, setRows] = useMapRows(headers, (values) =>
+    onChange({ headers: Object.keys(values).length > 0 ? values : undefined }),
   );
+  // A refused header stays in the list with its reason, and is not among what will be sent.
+  const sent = Object.fromEntries(
+    rows
+      .filter((_, at) => !headerProblem(rows, at, status ?? 200))
+      .map((row) => [row.name, row.value]),
+  );
+  /** Whether another row than this name's has it: names are the same name whatever their case. */
+  const taken = (name: string, own: string) =>
+    name.toLowerCase() !== own.toLowerCase() &&
+    rows.some((row) => row.name.toLowerCase() === name.toLowerCase());
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <StatusField status={status} onChange={(next) => onChange({ status: next })} />
@@ -302,18 +313,24 @@ export function AnswerInput({
               value={props.value || undefined}
               options={COMMON_HEADERS.map((name) => ({
                 value: name,
-                label: responseHeaderAllowed(name, status ?? 200)
-                  ? name
-                  : `${name} (on a redirect only)`,
+                label: taken(name, props.value)
+                  ? `${name} (already in the list)`
+                  : responseHeaderAllowed(name, status ?? 200)
+                    ? name
+                    : `${name} (on a redirect only)`,
+                disabled: taken(name, props.value),
               }))}
               usable={(typed) => /^[A-Za-z0-9-]+$/.test(typed)}
               typedLabel={(typed) =>
-                responseHeaderAllowed(typed, status ?? 200)
-                  ? typed
-                  : typed.toLowerCase() === RESPONSE_HEADER_REDIRECT
-                    ? `${typed} (on a redirect only)`
-                    : `${typed} (a flow may not set it)`
+                taken(typed, props.value)
+                  ? `${typed} (already in the list)`
+                  : responseHeaderAllowed(typed, status ?? 200)
+                    ? typed
+                    : typed.toLowerCase() === RESPONSE_HEADER_REDIRECT
+                      ? `${typed} (on a redirect only)`
+                      : `${typed} (a flow may not set it)`
               }
+              typedDisabled={(typed) => taken(typed, props.value)}
               error={props.error}
               // A box left with nothing chosen keeps the name it had: a header is renamed, not emptied.
               onChange={(value) => {
@@ -322,13 +339,13 @@ export function AnswerInput({
             />
           )}
           fresh={(list) => {
-            const free =
-              COMMON_HEADERS.find(
-                (name) =>
-                  responseHeaderAllowed(name, status ?? 200) &&
-                  !list.some((row) => row.name.toLowerCase() === name),
-              ) ?? "x-header";
-            return { name: free, value: "" };
+            const names = new Set(list.map((row) => row.name.toLowerCase()));
+            const usual = COMMON_HEADERS.find(
+              (name) => responseHeaderAllowed(name, status ?? 200) && !names.has(name),
+            );
+            let own = "x-header";
+            for (let n = 2; names.has(own); n++) own = `x-header-${n}`;
+            return { name: usual ?? own, value: "" };
           }}
           expressionOf={(row) => ({
             field: `headers/${row.name}`,
@@ -360,7 +377,7 @@ export function AnswerInput({
         />
         <BodyNote body={body} />
       </div>
-      <AnswerPreview status={status ?? 200} headers={headers} body={body} />
+      <AnswerPreview status={status ?? 200} headers={sent} body={body} />
     </div>
   );
 }

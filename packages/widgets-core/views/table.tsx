@@ -30,6 +30,7 @@ import {
   type FilterKind,
   filteredRows,
   filterKind,
+  moneyFormat,
 } from "./columnFilters.tsx";
 import { GroupHeading, type GroupRows, groupsOf, type RowGroup, underItsDay } from "./groups.tsx";
 import {
@@ -609,11 +610,14 @@ export function TableView(props: WithSelected<TableConfig>) {
       filters={filters}
       headingOf={headingFor}
       infoOf={infoFor}
+      formatOf={(column) =>
+        moneyFormat(authored.find(({ spec }) => spec.column === column)?.spec, infoFor(column))
+      }
       onRemove={(column) => setFilter(column, undefined)}
       onClear={() => setFilters([])}
       filtering={rows.filtering === true}
       count={
-        rows.filtering
+        rows.filtering || rows.filterProblem !== undefined
           ? undefined
           : narrowed !== rows.rows
             ? { shown: narrowed.length, of: rows.rows.length }
@@ -628,7 +632,11 @@ export function TableView(props: WithSelected<TableConfig>) {
   const noMatch = filters.length > 0 && ordered.length === 0 && !rows.filtering;
   const noMatchWords = (
     <span className="inline-flex flex-wrap items-center gap-2">
-      <span>No rows match these filters</span>
+      <span>
+        {rows.filterProblem === undefined
+          ? "No rows match these filters"
+          : "The rows cannot be read with these filters"}
+      </span>
       <Button size="small" onClick={() => setFilters([])}>
         Clear
       </Button>

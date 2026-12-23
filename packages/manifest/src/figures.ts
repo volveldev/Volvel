@@ -248,7 +248,14 @@ export const figureColumn = (name: FigureName) => name.replaceAll(".", "_");
  * is the second. A single figure over the whole span also carries its trend, for a stat.
  */
 export function figuresSummary(
-  answer: { from: string; to: string; every: FigurePeriod; items: FigureRow[] },
+  answer: {
+    from: string;
+    to: string;
+    every: FigurePeriod;
+    items: FigureRow[];
+    /** For periods of a day in a reader's zone, the moment each begins: a day may have 23 or 25 hours. */
+    days?: readonly string[];
+  },
   names: readonly FigureName[],
   by?: "tenant" | "workspace",
 ): FiguresSummary {
@@ -284,7 +291,9 @@ export function figuresSummary(
     const step = PERIOD_MS[answer.every as Exclude<FigurePeriod, "all">];
     const have = new Set(rows.map((row) => Date.parse(row.at as string)));
     const start = Math.floor(Date.parse(answer.from) / step) * step;
-    for (let at = start; at < Date.parse(answer.to); at += step) {
+    const periods = answer.days?.map((day) => Date.parse(day)) ?? [];
+    if (!answer.days) for (let at = start; at < Date.parse(answer.to); at += step) periods.push(at);
+    for (const at of periods) {
       if (!have.has(at)) {
         rows.push({
           at: new Date(at).toISOString(),

@@ -9,6 +9,7 @@ import {
   type VisualQuery,
 } from "@volvel/manifest";
 import { dayAfter, lastRange } from "./filters.js";
+import { cutToPeriod, dayValue } from "./reader-days.js";
 import { viewName } from "./view-name.js";
 
 /**
@@ -121,7 +122,7 @@ export function rowsGroupKey(
   bind: (value: unknown) => string,
 ): string {
   if (type === "timestamp") {
-    return `date_trunc('${group.by ?? "day"}', timezone(${bind(group.zone)}::text, ${sql}))::date`;
+    return cutToPeriod({ type, sql }, group.by ?? "day", group.zone, bind);
   }
   if (type === "date" && group.by && group.by !== "day") {
     return `date_trunc('${group.by}', ${sql}::timestamp)::date`;
@@ -271,10 +272,11 @@ export function compileVisual(
   /**
    * The start of a day, for a column to be compared to: a date column takes the day itself; a column of
    * times takes the moment the day begins in the reader's zone (D21), not at midnight UTC.
+   * A moment and not SQL that works it out, so that an index on the column serves it.
    */
   const dayStart = (at: { type: string }, day: string | number): string =>
     at.type === "timestamp"
-      ? `timezone(${bind(zone)}::text, ${bind(day)}::date::timestamp)`
+      ? `${bind(dayValue(at.type, day, zone))}::timestamptz`
       : `${bind(day)}::date`;
 
   const condition = (one: VisualCondition, path: string): string => {
@@ -396,8 +398,8 @@ export function compileVisual(
           `only a date or a time is gathered into periods, and "${group.column}" is a ${at.type}`,
         );
       }
-      // A day at the least, as a date: a period has no time of day.
-      expression = `date_trunc('${group.bucket}', ${at.sql})::date`;
+      // A day at the least, as a date: a period has no time of day. A time is on its reader's day.
+      expression = cutToPeriod(at, group.bucket, zone, bind);
     }
     groups.push(expression);
     selected.push({ sql: expression, name: groupName(group) });

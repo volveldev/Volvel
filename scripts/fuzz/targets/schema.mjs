@@ -144,6 +144,17 @@ const seeds = [
     { type: "object", properties: { [MARKER]: { const: MARKER } }, required: [MARKER] },
     { [MARKER]: MARKER },
   ],
+  // A schema that is only `true` or `false`, wherever a schema stands.
+  [{ anyOf: [false], minItems: 2 }, true],
+  [{ type: "object", properties: { a: true, b: false }, allOf: [true] }, { a: 1 }],
+  // A schema that refers to itself, through a property.
+  [
+    {
+      $defs: { node: { type: "object", properties: { next: { $ref: "#/$defs/node" } } } },
+      $ref: "#/$defs/node",
+    },
+    { next: { next: {} } },
+  ],
   // Each text that would run, were it code, in each place of a schema that Ajv writes into its code.
   ...INJECTIONS.flatMap((text) => [
     [

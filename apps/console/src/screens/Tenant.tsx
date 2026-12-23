@@ -1111,7 +1111,12 @@ function WorkspaceScreens({
                 placeholder: "STRIPE_API_KEY",
                 hint: "Letters, digits and underscores.",
               },
-              { name: "value", label: "Value", type: "password" },
+              {
+                name: "value",
+                label: "Value",
+                type: "secret",
+                hint: "Stored encrypted, and never shown again. If you paste several lines, such as a private key, the line breaks are kept.",
+              },
             ],
             submit: (values) =>
               api.post(`${root}/secrets`, { name: values.name, value: values.value }),

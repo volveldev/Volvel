@@ -89,7 +89,7 @@ Sign-ins that were in flight, and the record of SAML assertions already accepted
 
 ## Dashboards
 
-`platform/member_dashboard.NNNN.jsonl` carries each member's dashboards: `id`, `workspace_id`, `member_id`, `title`, `body` (a `DashboardBody`: `title`, `description`, `refresh`, `filters` and `widgets`, each widget `{ id, type, title, subtitle, at, data, config }` as on a page of an interface; a body made before phase 25 is not carried, and the migration that came with it cleared them), `shared` and `revision`. The member it names is rewritten with the member, as everywhere.
+`platform/member_dashboard.NNNN.jsonl` carries each member's dashboards: `id`, `workspace_id`, `member_id`, `title`, `body` (a `DashboardBody`: `title`, `description`, `refresh`, `filters` and `widgets`, each widget `{ id, type, title, subtitle, at, data, config }` as on a page of an interface; a body made before phase 25 is not carried, and the migration that came with it cleared them), `shared` and `revision`. The member it names is rewritten with the member, as everywhere. A removed member's dashboards are in the file although `members` does not list them. An import gives one that is shared (`shared`, or named in `platform/dashboard_share`) to a tenant admin, and leaves the others out.
 
 ## App files
 
@@ -149,7 +149,7 @@ Never:
 
 - API keys and worker credentials. They are made again where the tenant goes.
 - Operator access grants. They belong to the instance the tenant is leaving.
-- The queue. A run that was waiting is not carried. With history it arrives recorded as canceled.
+- The queue. A run that was waiting is not carried. With history, each run, step, flow run, model run and pipeline run that was not finished arrives recorded as canceled, and a change the assistant was making as failed.
 - End users' sign-ins, and invitation and reset links that were not used. People sign in again with the password they had, and staff make new links.
 - Passwords of members who also belong to another tenant or hold access at the instance.
 - Hostnames registered for apps. A name points at one instance, so it is registered again where the tenant arrives.

@@ -10,6 +10,7 @@ import { type Audit, SYSTEM, type Trx, writeAudit } from "../kernel/audit.js";
 import { notFound } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import { oddBodyText } from "../kernel/request-text.js";
 import { findProvider, type Provider, scimSettings } from "../kernel/sso/providers.js";
 import {
   applyPushedGroups,
@@ -399,8 +400,12 @@ export function scimRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       });
       // Every refusal here is said the way SCIM says one, so a provider can read it.
       scim.setErrorHandler(async (error, request, reply) => {
-        const known = asScimError(error);
-        const failure = error as { statusCode?: number; message: string; validation?: unknown };
+        const known = asScimError(oddBodyText(error, request) ?? error);
+        const failure = (known ?? error) as {
+          statusCode?: number;
+          message: string;
+          validation?: unknown;
+        };
         const status = known?.status ?? (failure.validation ? 400 : (failure.statusCode ?? 500));
         if (status >= 500) request.log.error({ err: error }, "a SCIM request failed");
         // A push from a provider that was turned away is kept, with its reason and nothing it

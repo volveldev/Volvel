@@ -472,7 +472,8 @@ export async function tenantImport(
     objects: number;
     members: { created: number; linked: number; withPassword?: number; withoutPassword?: number };
     pausedWorkspaces: number;
-    cancelled: { runs: number; flowRuns: number };
+    /** An older instance does not count pipeline runs. */
+    cancelled: { runs: number; flowRuns: number; pipelineRuns?: number };
     notCarried: string[];
     leftOut?: { note: string } | null;
   };
@@ -495,9 +496,10 @@ export async function tenantImport(
   io.out(
     `All ${report.pausedWorkspaces} workspaces arrived with their triggers paused. Resume each one when the instance it came from has stopped.`,
   );
-  if (report.cancelled.runs + report.cancelled.flowRuns > 0) {
+  const { runs, flowRuns, pipelineRuns = 0 } = report.cancelled;
+  if (runs + flowRuns + pipelineRuns > 0) {
     io.out(
-      `${report.cancelled.runs} runs and ${report.cancelled.flowRuns} flow runs were unfinished in the export and are recorded as canceled.`,
+      `Not finished in the export, and recorded here as canceled: runs ${runs}, flow runs ${flowRuns}, pipeline runs ${pipelineRuns}.`,
     );
   }
   for (const line of report.notCarried) io.out(`Not carried: ${line}`);

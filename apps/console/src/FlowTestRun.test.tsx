@@ -219,6 +219,21 @@ test("the banner says what the run is doing, with the sample it started from, an
   });
 });
 
+test("the banner says what a test run does, and what it does not do (#934)", () => {
+  show(
+    <RunBanner
+      root={root}
+      link={link}
+      run={run("running", [step("low"), step("quote", { status: "running", state: "running" })])}
+      onClose={() => {}}
+    />,
+  );
+  const banner = screen.getByRole("region", { name: "Test run status" });
+  expect(banner.textContent).toContain(
+    "A test runs the steps for real: they can change data and send messages. It does not deploy the flow.",
+  );
+});
+
 test("a refusal by the server is shown in the banner as a notice that stays", async () => {
   refuse = "Only the person who started this test run may decide it.";
   show(

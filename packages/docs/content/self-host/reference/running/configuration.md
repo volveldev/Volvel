@@ -68,7 +68,7 @@ The pages of the console and of the documentation also have `Cross-Origin-Opener
 
 ## What the Compose file passes
 
-`deploy/compose/compose.yaml` passes every variable of the table to the control plane except `HOST`, `PORT`, `MAIL_CAPTURE_DIR`, `ASSISTANT_SCRIPTS_DIR`, `CONSOLE_DIR` and `SCREENS_DIR`. A variable you leave out of `.env` is passed as an empty string, which the control plane reads as not set. The worker host reads an empty value as not set too, and Compose gives `MANAGED_WORKER_UID`, `MANAGED_WORKER_GID` and `MANAGED_WORKER_USERS` their defaults, `10001`, `10001` and `256`.
+`deploy/compose/compose.yaml` passes every variable of the table to the control plane except `HOST`, `PORT`, `MAIL_CAPTURE_DIR`, `ASSISTANT_SCRIPTS_DIR`, `CONSOLE_DIR` and `SCREENS_DIR`. `deploy/compose/compose.captured-mail.yaml`, a second file for a trial, sets `MAIL_CAPTURE_DIR` (see [Set up mail](../../how-to/running/set-up-mail)). A variable you leave out of `.env` is passed as an empty string, which the control plane reads as not set. The worker host reads an empty value as not set too, and Compose gives `MANAGED_WORKER_UID`, `MANAGED_WORKER_GID` and `MANAGED_WORKER_USERS` their defaults, `10001`, `10001` and `256`.
 
 `deploy/fly/fly.toml` sets `HOST = "::"`.
 
