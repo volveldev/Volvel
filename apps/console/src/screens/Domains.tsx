@@ -267,7 +267,7 @@ function DetailsDialog({
   domain: Domain | undefined;
   onClose: () => void;
   onChanged: (domain: Domain) => void;
-  onRemoved: () => void;
+  onRemoved: (id: string) => void;
 }) {
   const [failure, setFailure] = useState<{ of: string | undefined; text: string }>();
   // Of this hostname: Back can close one and open another.
@@ -353,7 +353,7 @@ function DetailsDialog({
                 if (!sure) return;
                 return run(async () => {
                   await api.delete(`${base}/domains/${domain.id}`);
-                  onRemoved();
+                  onRemoved(domain.id);
                 });
               }}
             >
@@ -579,12 +579,13 @@ export function Domains({ base }: { base: string }) {
         base={base}
         domain={shown}
         onClose={() => setShown(undefined)}
+        // The answer can come when another hostname is open: that one stays open.
         onChanged={(domain) => {
-          setShown(domain);
+          setFresh(domain);
           list.reload();
         }}
-        onRemoved={() => {
-          setShown(undefined);
+        onRemoved={(id) => {
+          if (new URLSearchParams(location.search).get("hostname") === id) setShown(undefined);
           list.reload();
         }}
       />

@@ -44,7 +44,7 @@ import {
   useState,
 } from "react";
 import { type ApiError, api, useLoad } from "../api.ts";
-import { failureText, notify } from "../ask.tsx";
+import { failureText, notify, WorkspaceLine } from "../ask.tsx";
 import { useMay } from "../kit/Can.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { readDraft } from "../kit/draftApi.ts";
@@ -2338,6 +2338,7 @@ function RemovePipeline({
     >
       <div className="flex flex-col gap-4">
         {failed ? <Notice tone="danger">{failed}</Notice> : null}
+        <WorkspaceLine />
         <ImpactPreview action="remove" tables={impact} link={link} />
       </div>
     </Dialog>

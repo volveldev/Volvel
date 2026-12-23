@@ -13,7 +13,7 @@ import {
   useDialogs,
   useToast,
 } from "@volvel/ui";
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import {
   ApiError,
   codeOfWords,
@@ -78,32 +78,61 @@ function need<T>(value: T | undefined): T {
   return value;
 }
 
+interface NamedWorkspace {
+  name: string;
+  type: string;
+}
+
+/** The workspace on the screen, when the address is in one and it was read. */
+function workspaceHere(): NamedWorkspace[] {
+  const at = match("/t/:t/workspaces/:w/*", location.pathname);
+  const read = at && lastRead<NamedWorkspace>(`/tenants/${at.t}/workspaces/${at.w}`);
+  return read ? [read] : [];
+}
+
+/** Names the workspace that something is deleted or stopped in: the one on the screen, or `of`. */
+export function WorkspaceLine({
+  of = workspaceHere(),
+  className = "",
+}: {
+  of?: readonly NamedWorkspace[];
+  className?: string;
+}) {
+  if (of.length === 0) return null;
+  return (
+    <span className={`block [overflow-wrap:anywhere] ${className}`}>
+      {of.length === 1 ? "Workspace: " : "Workspaces: "}
+      {of.map((one, at) => (
+        <Fragment key={`${one.name} ${one.type}`}>
+          {at > 0 ? ", " : ""}
+          <strong>{one.name}</strong> {one.type === "production" ? "(production)" : "(dev)"}
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
 /**
- * Set on a question that is not about the workspace on the screen: one that names another
- * workspace, or is about something of the person's own, such as a chat.
+ * `elsewhere` is set on a question that is not about the workspace on the screen: one that names
+ * another workspace, or is about something of the person's own, such as a chat. `workspaces` are
+ * the ones it is about, on a screen that shows those of several.
  */
-type Asked<T> = T & { elsewhere?: true };
+type Asked<T> = T & { elsewhere?: true; workspaces?: readonly NamedWorkspace[] };
 
 /**
  * A question that deletes, replaces or stops something in a workspace says which workspace, and
  * whether it is production: the same names are in dev and in production.
  */
-function inWorkspace<T extends ConfirmOptions>({ elsewhere, ...asked }: Asked<T>): T {
+function inWorkspace<T extends ConfirmOptions>({ elsewhere, workspaces, ...asked }: Asked<T>): T {
   const options = asked as unknown as T;
-  const at = match("/t/:t/workspaces/:w/*", location.pathname);
-  const workspace = at
-    ? lastRead<{ name: string; type: string }>(`/tenants/${at.t}/workspaces/${at.w}`)
-    : undefined;
-  if (!options.danger || elsewhere || !workspace) return options;
+  const of = workspaces ?? (options.danger && !elsewhere ? workspaceHere() : []);
+  if (of.length === 0) return options;
   return {
     ...options,
     text: (
       <>
         {options.text}
-        <span className={options.text ? "mt-2 block" : "block"}>
-          Workspace: <strong>{workspace.name}</strong>{" "}
-          {workspace.type === "production" ? "(production)" : "(dev)"}
-        </span>
+        <WorkspaceLine of={of} className={options.text ? "mt-2" : ""} />
       </>
     ),
   };

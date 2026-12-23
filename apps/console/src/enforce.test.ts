@@ -1190,7 +1190,12 @@ test("no button says a word the verb list replaced (#753)", () => {
  * A page whose record is in the address starts afresh for another record: it has a `key`. Without
  * one, what was typed for a record stays in the form of the next one, and a slow read shows the
  * last one, whose Delete then deletes the next (#1195). A page that keeps something on purpose
- * says why on the line before it with `key-allowed:`.
+ * says why on the line before it with `key-allowed:`. A key that is the same for each record, a
+ * constant or the workspace's, is none.
+ *
+ * It sees only what these files pass on as the rest of the address, or the part of it that is
+ * selected. It does not see a record that a page reads from the address itself, one that is passed
+ * under another name or through a function, or a page drawn by another file: those need a test.
  */
 test("a page of one record, opened by the address, has a key", () => {
   const found: string[] = [];
@@ -1220,7 +1225,8 @@ test("a page of one record, opened by the address, has a key", () => {
         .split("\n")
         .slice(Math.max(0, line - 4), line - 1)
         .join("\n");
-      if (!/\skey=/.test(tag) && !before.includes("key-allowed:"))
+      const key = /\skey=(?!"|\{\s*(?:"[^"]*"|workspaceId)\s*\})/;
+      if (!key.test(tag) && !before.includes("key-allowed:"))
         found.push(`${name}:${line} ${start[0]} has no key`);
     }
   }

@@ -41,7 +41,12 @@ function useFlowChoices(root: string, on: boolean) {
  * script cannot be dragged across; this is the way a script is put on a flow from where scripts
  * are listed, and the picker's own list is the other.
  */
-export function AddToFlow({
+export const AddToFlow = (props: Parameters<typeof AddTo>[0]) => (
+  // Open for one script, it does not stay open for the next.
+  <AddTo key={props.script} {...props} />
+);
+
+function AddTo({
   root,
   link,
   script,

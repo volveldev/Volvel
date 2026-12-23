@@ -2,7 +2,7 @@ import { Button, Dialog, type MenuItem, Notice, TextField } from "@volvel/ui";
 import { Move, Pencil, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { api, useLoad } from "../api.ts";
-import { failureText, notify } from "../ask.tsx";
+import { failureText, notify, WorkspaceLine } from "../ask.tsx";
 import { navigate } from "../router.tsx";
 import { putOnDraftNow, readDraft } from "./draftApi.ts";
 import { EditFolder } from "./EditFolder.tsx";
@@ -298,6 +298,7 @@ function DeleteFolder({
       }
     >
       <div className="flex min-w-0 flex-col gap-4 text-body-sm" data-testid="delete-folder">
+        <WorkspaceLine />
         {error ? (
           <ErrorState
             error={error}

@@ -422,11 +422,11 @@ export function RunsWorkbench({
     notListed ? `${root}/runs/${selected}` : null,
   );
   // A child flow's run, and one older than the list's window, are no row here but are runs.
-  const flowRun = useLoad<{ flow?: string }>(
+  const flowRun = useLoadOf<{ flow?: string }>(
     notListed && stepRun.error ? `${root}/flow-runs/${selected}` : null,
   );
   // A pipeline run (a model's) older than the list's window, or opened from its own address.
-  const pipelineRun = useLoad<{ pipelineRun: PipelineRun }>(
+  const pipelineRun = useLoadOf<{ pipelineRun: PipelineRun }>(
     notListed && stepRun.error && flowRun.error ? `${root}/pipeline-runs/${selected}` : null,
   );
   const missing =

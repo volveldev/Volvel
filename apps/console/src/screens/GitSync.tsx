@@ -93,10 +93,12 @@ export function GitSync({
   const [choices, setChoices] = useState<Record<string, "mine" | "theirs">>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(DEFAULT_MESSAGE);
-  /** The message that the last push used: it is not lost any more. */
+  /** The message that the last push wrote to the branch: it is not lost any more. */
   const [used, setUsed] = useState(DEFAULT_MESSAGE);
   useNavigationGuard(
-    Object.keys(choices).length > 0 || (message !== used && message !== DEFAULT_MESSAGE),
+    // An empty field pushes with the usual message: nothing of the person's is lost with it.
+    Object.keys(choices).length > 0 ||
+      (message.trim() !== "" && message !== used && message !== DEFAULT_MESSAGE),
     "Your commit message and your choices for the conflicts are not used yet.",
   );
   const [said, setSaid] = useState<{ tone: "success" | "danger" | "attention"; text: string }>();
@@ -113,6 +115,8 @@ export function GitSync({
   const act = async (
     work: () => Promise<{ status: string; problem?: string; suspected?: string[] }>,
     done: string,
+    /** A push: what it writes has the message. */
+    pushes = false,
   ) => {
     setBusy(true);
     setSaid(undefined);
@@ -132,7 +136,7 @@ export function GitSync({
             },
       );
       setChoices({});
-      setUsed(message);
+      if (pushes && !["failed", "refused", "nothing"].includes(result.status)) setUsed(message);
       compare.reload();
       status.reload();
       operations.reload();
@@ -253,6 +257,7 @@ export function GitSync({
                 act(
                   () => api.post(`${root}/git/push`, { message: commitMessage }),
                   "Committed what is deployed here to the branch.",
+                  true,
                 )
               }
             >
@@ -294,6 +299,7 @@ export function GitSync({
                           : commitMessage,
                     }),
                   "Committed what is deployed and what is drafted, for a developer to pick up. A plain push leaves these files on the branch while their drafts are saved.",
+                  true,
                 )
               }
             >

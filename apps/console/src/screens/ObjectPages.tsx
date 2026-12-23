@@ -737,6 +737,7 @@ export function ScriptPage({
               <>
                 <fieldset disabled={!mayRun.can} className="contents" title={mayRun.reason}>
                   <RunButton
+                    key={script.path}
                     root={root}
                     script={script.path}
                     schema={script.inputSchema ?? {}}
