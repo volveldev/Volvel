@@ -360,11 +360,20 @@ describe("what a deploy says changed (#1200)", () => {
       const deployed = await alice.post(`${at}/deployments`, { bundleId: uploaded.body.id });
       expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
       const preview = await alice.get(`${at}/promotion-preview`);
+      // The comparison under the preview names the same resources (#1229).
+      const drift = (await alice.get(`${at}/drift`)).body;
+      const differs = drift.items.filter((one: Any) => one.state !== "in_sync");
+      expect(differs.map((one: Any) => one.path).sort()).toEqual(
+        preview.body.summary.changes.map((one: Any) => one.path).sort(),
+      );
+      expect(drift.sameBundle).toBe(false);
       const promoted = await alice.post(`${at}/promotions`);
       expect(promoted.status, JSON.stringify(promoted.body)).toBe(201);
       expect(preview.body.summary).toEqual(promoted.body.summary);
       expect(promoted.body.summary.changes).toEqual(deployed.body.summary.changes);
-      return deployed.body.summary;
+      const after = (await alice.get(`${at}/drift`)).body;
+      expect([after.counts.in_sync, after.sameBundle]).toEqual([3, true]);
+      return { ...deployed.body.summary, said: differs.flatMap((one: Any) => one.about) };
     };
 
     expect(await changes("Hello", "<p>One</p>")).toMatchObject({ created: 3 });
@@ -372,11 +381,13 @@ describe("what a deploy says changed (#1200)", () => {
       updated: 1,
       unchanged: 2,
       changes: [{ change: "updated", kind: "script", path: "greet" }],
+      said: ["Changes its code."],
     });
     expect(await changes("Hi", "<p>Two</p>")).toMatchObject({
       updated: 1,
       unchanged: 2,
       changes: [{ change: "updated", kind: "app", path: "site" }],
+      said: ["Changes its files."],
     });
   });
 });
