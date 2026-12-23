@@ -1,10 +1,11 @@
 import type { PlatformSchema, Selectable } from "@volvel/db";
 import type { Audit, Db, Principal, Trx } from "./audit.js";
-import { devWorkspace, holdWorkspace, pathTaken, saveDraft } from "./authoring.js";
+import { devWorkspace, pathTaken, saveDraft } from "./authoring.js";
 import { saveRepositoryDraft } from "./folder-move.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
 import { keepsRepository } from "./repository-draft.js";
+import { holdWorkspace } from "./workspace-lock.js";
 
 /**
  * Where what a draft's history kept is now, found by its key as every draft is (decision 0002):

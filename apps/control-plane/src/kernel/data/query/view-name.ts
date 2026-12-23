@@ -28,3 +28,6 @@ export const lockKey = (text: string) =>
 
 /** Serializes the making of a workspace's query schema, and the noting of its views as all made. */
 export const queryViewsLock = (workspaceId: string) => lockKey(`q:${workspaceId}`);
+
+/** Serializes the making of the schema that holds a workspace's tables. */
+export const workspaceSchemaLock = (workspaceId: string) => lockKey(`ws:${workspaceId}`);

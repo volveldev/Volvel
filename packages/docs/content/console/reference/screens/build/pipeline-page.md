@@ -66,7 +66,7 @@ The panel opens beside the graph from 1280 px wide, and as a sheet on a narrower
 | --- | --- |
 | Description | The model's description. |
 | Notices | For an extract whose source is not set up here, what that means and the link to set it up. A change found in a source that this model copies or that breaks it, as its editor says it. |
-| Status | Its status, when it was built and what its last run wrote ("Built at 03:13. Rewrote 106 rows."), and the error of a failed run. |
+| Status | Its status, when it was built and what its last run wrote ("Built at 03:13. 6 new and 100 changed."), and the error of a failed run. |
 | **How it works** | **Updates** (what it does), **Stored** (as one table, or by day, month or year, in UTC), **Runs** (what starts it) and **Tests**. |
 | **Lineage** | **Reads** and **Read by**: a model of this pipeline is a button that chooses it, anything else a link to its page. |
 | **Columns** | Its table's columns and their types. |

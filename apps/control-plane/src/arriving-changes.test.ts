@@ -81,10 +81,22 @@ async function drain(t: TestApp) {
 }
 
 /** Deploys the orders and the models. `adds` is the append model's SELECT, or null for no such model. */
-async function deploy(who: Client, ws: string, adds: string | null = "select ref from orders") {
+async function deploy(
+  who: Client,
+  ws: string,
+  adds: string | null = "select ref from orders",
+  /** The name the orders have: their key stays, so another one is a rename. */
+  orders = "orders",
+) {
+  const renamed = (one: BundleManifest) => ({
+    ...one,
+    path: one.path === "orders" ? orders : one.path,
+    key: one.path,
+    body: one.body.sql ? { ...one.body, sql: `select ref from ${orders}` } : one.body,
+  });
   const unsigned = {
-    formatVersion: 1 as const,
-    sdkVersion: "0.5.0",
+    formatVersion: 4 as const,
+    sdkVersion: "0.13.0",
     core: { min: "0.0.0", below: "99.0.0" },
     manifests: [
       // A clone copies the tables by name: these three are where a test makes it wait (`holdAt`).
@@ -94,7 +106,7 @@ async function deploy(who: Client, ws: string, adds: string | null = "select ref
       ...(adds === null ? [] : [model("adds", { sql: adds, writeMode: "append" })]),
       model("merges", { writeMode: "merge", mergeKey: ["ref"] }),
       model("replaces", {}),
-    ],
+    ].map((one) => (orders === "orders" ? one : renamed(one))),
     code: "",
   };
   const stored = fine(
@@ -474,11 +486,16 @@ describe("a clone with its data", () => {
   test("a model whose last run failed is tried once in the clone", async () => {
     const s = await setUp("failed");
     await order(s.alice, s.ws, "four");
-    await a.db
-      .updateTable("model_run")
-      .set({ status: "failed", error: JSON.stringify({ code: "sql", message: "No." }) })
-      .where("workspace_id", "=", s.w)
-      .execute();
+    // A run after the good one, which had the fourth order to read and failed.
+    await sql`insert into model_run select (jsonb_populate_record(m, jsonb_build_object(
+        'id', gen_random_uuid(), 'status', 'failed', 'finished_at', now(),
+        'error', jsonb_build_object('code', 'sql', 'message', 'No.'),
+        'input_marks', (select jsonb_object_agg(key, value::int + 1) from jsonb_each_text(m.input_marks)),
+        'table_marks', (select jsonb_object_agg(key, value::int + 1) from jsonb_each_text(m.table_marks))
+      ))).* from model_run m where m.workspace_id = ${s.w}`.execute(a.db);
+    await resume(a, s.w);
+    expect(await step(a)).toBe(0);
+    await pause(a, s.w);
     const copy = await clone(s);
     await resume(a, copy);
     expect(await step(a)).toBe(3);
@@ -680,6 +697,50 @@ test("a model whose runs are older than the tenant keeps does not run again", as
   expect(await step(a)).toBe(0);
   expect(await held(a, s.id, s.w)).toEqual(each(THREE));
   await pause(a, s.w);
+});
+
+test("an input renamed before a copy is made, and again in the copy, starts nothing (#1335)", async () => {
+  const s = await setUp("renamed");
+  await deploy(s.alice, s.ws, undefined, "sales");
+  const copy = await clone(s);
+  await arrive(b, await exported(s));
+  const alice = await aliceOn(b, s);
+  for (const [t, who, w] of [
+    [a, s.alice, s.w],
+    [a, s.alice, copy],
+    [b, alice, s.w],
+  ] as const) {
+    const ws = `/tenants/${s.id}/workspaces/${w}`;
+    await resume(t, w);
+    expect(await step(t)).toBe(0);
+    await deploy(who, ws, undefined, "deals");
+    expect(await step(t)).toBe(0);
+    expect(await held(t, s.id, w)).toEqual(each(THREE));
+    fine(await who.post(`${ws}/rows/deals`, { rows: [{ ref: "four" }] }));
+    expect(await step(t)).toBe(3);
+    await pause(t, w);
+  }
+});
+
+test("a model deleted and made again waits in a copy too, also after a new change (#1340)", async () => {
+  const s = await setUp("again");
+  await deploy(s.alice, s.ws, null);
+  await deploy(s.alice, s.ws);
+  const copy = await clone(s);
+  await arrive(b, await exported(s));
+  const alice = await aliceOn(b, s);
+  for (const [t, who, w] of [
+    [a, s.alice, copy],
+    [b, alice, s.w],
+  ] as const) {
+    await resume(t, w);
+    expect(await step(t)).toBe(0);
+    expect((await statuses(who, s, w)).adds.heldForRows).toBe(true);
+    await order(who, `/tenants/${s.id}/workspaces/${w}`, "four");
+    expect(await step(t)).toBe(2);
+    expect((await held(t, s.id, w)).adds).toEqual(THREE);
+    await pause(t, w);
+  }
 });
 
 /** An order written past the API, for a tenant whose people cannot sign in here. */

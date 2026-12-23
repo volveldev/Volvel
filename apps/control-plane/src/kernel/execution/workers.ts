@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { newId, sql } from "@volvel/db";
-import { READ_BY_EVERY_WORKER } from "@volvel/manifest";
+import { noSourceReaderWords, READ_BY_EVERY_WORKER } from "@volvel/manifest";
 import {
   type MachineProbe,
   machineName,
@@ -125,7 +125,8 @@ export async function mustHold(db: Db | Trx, scope: WorkerScope, workerId: strin
 
 /**
  * Records that a worker is alive, and the connectors it said it reads (decision 0023 §9): kept as
- * its claim last said them, null when it never said.
+ * its claim last said them, null when it never said. The kinds of job it takes are kept too: each
+ * of its places asks for its own, so they are what its claims said together.
  */
 export async function seeWorker(
   kernel: Kernel,
@@ -134,6 +135,7 @@ export async function seeWorker(
   version?: string,
   machine?: MachineClaim,
   connectors?: readonly string[],
+  kinds?: readonly string[],
 ) {
   const now = new Date();
   const reads = connectors ? [...new Set(connectors)].sort() : null;
@@ -146,6 +148,7 @@ export async function seeWorker(
       version: version ?? null,
       machine: machine?.name ?? null,
       connectors: reads,
+      kinds: kinds ? [...new Set(kinds)].sort() : null,
       last_seen_at: now,
     })
     .onConflict((oc) =>
@@ -153,6 +156,12 @@ export async function seeWorker(
         last_seen_at: now,
         // A heartbeat says nothing of them: what the worker's claim said stands.
         ...(reads ? { connectors: reads } : {}),
+        ...(kinds
+          ? {
+              kinds: sql<string[]>`array(
+                select distinct unnest(coalesce(worker.kinds, '{}') || excluded.kinds) order by 1)`,
+            }
+          : {}),
         ...(machine ? { machine: machine.name } : {}),
       }),
     )
@@ -189,6 +198,62 @@ export async function readersOf(
   return { online: Number(row?.online ?? 0), reading: Number(row?.reading ?? 0) };
 }
 
+/** What a model waits for a worker to do: the read of a data source, or its code. */
+export type ModelWork = "extract" | "run";
+
+/** What a run says when workers of its pool are connected, and none of them takes its work. */
+export const noTakerWords = (pool: string | null, work: ModelWork) =>
+  `The connected workers of the ${pool ? `pool "${pool}"` : "default pool"} do not ${work === "extract" ? "copy tables from data sources" : "run code"}. Upgrade them, or start another worker.`;
+
+/** Whether workers of a pool are connected, and whether one of them takes a kind of work. */
+async function takersOf(
+  db: Db | Trx,
+  at: { tenantId: string; workspaceId: string; pool: string | null },
+  work: ModelWork,
+): Promise<{ online: boolean; taking: boolean }> {
+  const found = await sql<{ online: boolean; taking: boolean }>`
+    select count(*) > 0 as online,
+      coalesce(bool_or(w.kinds is null or ${work} = any(w.kinds)), false) as taking
+    from worker w join worker_credential c on c.id = w.credential_id
+    where w.tenant_id = ${at.tenantId}
+      and w.last_seen_at > now() - make_interval(secs => ${WORKER_STALE_SECONDS})
+      and c.revoked_at is null
+      and (c.workspace_id is null or c.workspace_id = ${at.workspaceId})
+      and c.pool is not distinct from ${at.pool}
+  `.execute(db);
+  return found.rows[0] ?? { online: false, taking: false };
+}
+
+/** `noTakerWords`, when that is why nobody takes the work. */
+export async function noTaker(
+  db: Db | Trx,
+  at: { tenantId: string; workspaceId: string; pool: string | null },
+  work: ModelWork,
+): Promise<string | undefined> {
+  const { online, taking } = await takersOf(db, at, work);
+  return online && !taking ? noTakerWords(at.pool, work) : undefined;
+}
+
+/** Why work that waits for a worker of a pool has not started, for the page of its run (#1206). */
+export async function waitsForWorker(
+  db: Db | Trx,
+  at: { tenantId: string; workspaceId: string; pool: string | null; connector: string | null },
+  work: ModelWork,
+): Promise<string> {
+  const pool = at.pool ? `pool "${at.pool}"` : "default pool";
+  const fails = "If no such worker comes in 10 minutes, the run fails.";
+  const { online, taking } = await takersOf(db, at, work);
+  if (!online) return `No worker of the ${pool} is connected now. ${fails}`;
+  if (!taking) return `${noTakerWords(at.pool, work)} ${fails}`;
+  if (at.connector && (await readersOf(db, at, at.connector)).reading === 0)
+    return `${noSourceReaderWords(at.pool, at.connector)} ${fails}`;
+  return `${busyWords(at.pool)} It starts when one of them can take it.`;
+}
+
+/** What is known of workers that are there, take such work and have not taken this. */
+export const busyWords = (pool: string | null) =>
+  `The workers of the ${pool ? `pool "${pool}"` : "default pool"} are busy, their machine has little free memory, or a limit on runs is reached.`;
+
 /**
  * In SQL, whether a worker that takes the work of a row's pool was heard from since a time, for a
  * row of `run` or `task`. A worker that is busy, or that a limit keeps from the row, is heard from:
@@ -201,6 +266,7 @@ export function workerHeardSince(table: "run" | "task", since: Date) {
     where w.tenant_id = ${row}.tenant_id and w.last_seen_at > ${since} and c.revoked_at is null
       and (c.workspace_id is null or c.workspace_id = ${row}.workspace_id)
       and c.pool is not distinct from ${row}.pool
+      and (w.kinds is null or ${table === "task" ? sql`task.kind` : sql`'run'`} = any(w.kinds))
       ${
         table === "task"
           ? sql`and (task.connector is null or coalesce(w.connectors,

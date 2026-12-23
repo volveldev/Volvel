@@ -366,6 +366,29 @@ beforeAll(async () => {
     [{ type: "text", text: "It cannot be backfilled." }],
   );
   say(
+    "run the empty pipeline",
+    call("call_empty", "run", { path: "nothing/here", pipeline: true }),
+    [{ type: "text", text: "Said." }],
+  );
+  say(
+    "run the daily model to the plain one",
+    call("call_to", "run", { path: "reports/daily", to: ["reports/plain"] }),
+    [{ type: "text", text: "Said." }],
+  );
+  say(
+    "run a model that is not there",
+    call("call_none", "run", { path: "reports/gone", downstream: true }),
+    [{ type: "text", text: "Said." }],
+  );
+  say(
+    "run the orders of the supplier",
+    call("call_unbound", "run", { path: "supplies/orders", downstream: true }),
+    [{ type: "text", text: "Said." }],
+  );
+  say("run the daily model for me", call("call_bob", "run", { path: "reports/daily" }), [
+    { type: "text", text: "Said." },
+  ]);
+  say(
     "backfill ten years by day",
     call("call_long", "run", {
       path: "reports/daily",
@@ -562,6 +585,64 @@ describe("run backfills a range as an operate action (#531)", () => {
     const again = await conversation();
     expect(actionOf((await ask(again, "backfill ten years by day")).events)).toBeUndefined();
     expect(lastPrompt()).toContain("more than the 366 one backfill may have");
+  }, 60_000);
+
+  test("a plain run that a start would refuse is refused before a card, in words (#1340)", async () => {
+    for (const [text, said] of [
+      ["run the empty pipeline", 'The pipeline \\"nothing/here\\" has no deployed models'],
+      ["run the daily model to the plain one", "so no run from it reaches it"],
+      ["run a model that is not there", "no script, flow or model `reports/gone`"],
+    ] as const) {
+      const { status, events } = await ask(await conversation(), text);
+      expect(status).toBe(200);
+      expect(events.map((one) => one.event)).not.toContain("error");
+      expect(actionOf(events)).toBeUndefined();
+      expect(lastPrompt()).toContain(said);
+    }
+  }, 60_000);
+
+  test("a model whose connection is not set up still gets its card", async () => {
+    const { events } = await ask(await conversation(), "run the orders of the supplier");
+    expect(actionOf(events).summary).toBe(
+      "Run the model `supplies/orders`, then the model that reads it: `supplies/totals`. Each writes its table again.",
+    );
+  }, 60_000);
+
+  test("someone who may not run models gets no card, and the assistant is told why", async () => {
+    const roles = await t.db
+      .selectFrom("role")
+      .select(["id", "name"])
+      .where("name", "in", ["viewer", "assistant_user"])
+      .where("builtin", "=", true)
+      .execute();
+    expect(roles).toHaveLength(2);
+    const email = "bob@fernhill.example";
+    const made = await alice.post(`/tenants/${tenant}/members`, {
+      email,
+      name: "bob",
+      password: PASSWORD,
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    for (const role of roles) {
+      const bound = await alice.post(`/tenants/${tenant}/bindings`, {
+        principalType: "member",
+        principalId: made.body.id,
+        roleId: role.id,
+      });
+      expect(bound.status, JSON.stringify(bound.body)).toBe(201);
+    }
+    const bob = await t.signIn(email, PASSWORD);
+    const own = await bob.post(`/tenants/${tenant}/assistant/conversations`, { workspaceId: dev });
+    expect(own.status, JSON.stringify(own.body)).toBe(201);
+    const { status, events } = await post(
+      bob,
+      `/tenants/${tenant}/assistant/conversations/${own.body.id}/messages`,
+      { text: "run the daily model for me", context: { area: "build", workspaceId: dev } },
+    );
+    expect(status).toBe(200);
+    expect(events.map((one) => one.event)).not.toContain("error");
+    expect(actionOf(events)).toBeUndefined();
+    expect(lastPrompt()).toContain("There is no tool run, or the person may not use it.");
   }, 60_000);
 
   test("in Auto it asks unless each model it runs is listed, as a run does, and runs by itself once they are", async () => {

@@ -139,13 +139,24 @@ describe("the panel's words", () => {
         lastRows: { inserted: 4, updated: 40, deleted: 0 },
       },
     });
-    expect(built).toMatch(/^Built at \d\d:\d\d\. Rewrote 44 rows\.$/);
+    expect(built).toMatch(/^Built at \d\d:\d\d\. 4 new and 40 changed\.$/);
     expect(
       builtWords({
         ...daily,
         facts: { last: { status: "failed" }, lastFinishedAt: "2026-12-09T03:00:00Z" },
       }),
     ).toMatch(/^Its last run ended at/);
+    // A table of two rows whose one row was replaced: never "3 rows".
+    expect(
+      builtWords({
+        ...daily,
+        facts: {
+          last: { status: "succeeded" },
+          lastFinishedAt: "2026-12-09T03:00:00Z",
+          lastRows: { inserted: 1, updated: 1, deleted: 1 },
+        },
+      }),
+    ).toMatch(/^Built at \d\d:\d\d\. 1 new, 1 changed, and 1 removed\.$/);
   });
 });
 
@@ -181,30 +192,41 @@ describe("what each Run choice will do", () => {
       rewritesWords(model("a", { window: { by: "day", from: "2025-01-02", to: null } }), now),
     ).toBe("Rewrites Jan 2, 2025 to now");
     expect(rewritesWords(model("a", { paused: true }), now)).toBe("Paused, so a run skips it");
+    expect(rewritesWords(model("a", { skips: "Its table had rows." }), now)).toBe(
+      "Not run. Its table had rows",
+    );
   });
 
   test("a pipeline's run, what a model reads, and what reads it", () => {
-    const plan = { models: [model("vetbase/visits"), model("vetbase/daily_visits")] };
+    const plan = { modelRuns: 1, models: [model("vetbase/visits"), model("vetbase/daily_visits")] };
     expect(pipelineRunWords(plan)).toBe("2 models, vetbase/visits first");
-    expect(pipelineRunWords({ models: [model("a", { paused: true }), model("b")] })).toBe(
-      "2 models, b first · 1 paused and skipped",
-    );
+    expect(
+      pipelineRunWords({ modelRuns: 1, models: [model("a", { paused: true }), model("b")] }),
+    ).toBe("2 models, b first · 1 paused and skipped");
     expect(upstreamWords(plan, "vetbase/daily_visits")).toBe("vetbase/visits first, then this one");
-    expect(upstreamWords({ models: [model("a")] }, "a")).toBe(
+    expect(upstreamWords({ modelRuns: 1, models: [model("a")] }, "a")).toBe(
       "It reads no other model, so it runs alone",
     );
     expect(downstreamWords(plan, "vetbase/visits")).toBe("This one, then vetbase/daily_visits");
+    const leaves = {
+      modelRuns: 2,
+      models: [model("a"), model("b"), model("c", { skips: "Its table had rows." })],
+    };
+    expect(downstreamWords(leaves, "a")).toBe("This one, then b · 1 skipped");
+    const only = { modelRuns: 1, models: [model("a", { paused: true }), model("b")] };
+    expect(upstreamWords(only, "b")).toBe("Only this one · 1 skipped");
   });
 
   test("a run going now is said, so the choice opens it", () => {
     const since = "2026-12-10T02:00:00Z";
     const plan = {
+      modelRuns: 1,
       models: [model("a", { running: { pipelineRunId: "pr1", since } })],
       runningRun: { id: "pr1", since },
     };
     expect(runningWords(plan)).toMatch(/^Running since \d\d:\d\d$/);
     expect(runningWords(plan, "a")).toMatch(/^Running since/);
-    expect(runningWords({ models: [model("a")] }, "a")).toBeUndefined();
+    expect(runningWords({ modelRuns: 1, models: [model("a")] }, "a")).toBeUndefined();
   });
 });
 
