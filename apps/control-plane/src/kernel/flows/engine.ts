@@ -406,13 +406,26 @@ async function seedRetry(
     .execute();
   const kept = keptNodes(body, steps, triggerNode);
   if (rerunFrom) for (const node of downstreamOf(body, rerunFrom)) kept.delete(node);
-  const copyStored = async (ref: string, name: string) => {
-    const key = `flow-runs/${to}/${name}.json`;
-    await kernel.storage.put(key, await kernel.storage.get(ref), "application/json");
+  /** What was copied for this retry: removed again when it does not start. */
+  const copied: string[] = [];
+  const copyStored = async (
+    ref: string,
+    step: (typeof steps)[number],
+    what: "input" | "output",
+  ) => {
+    const content = await kernel.storage.find(ref);
+    if (!content) {
+      throw conflict(
+        `The retry cannot keep the step ${step.node_id}: its ${what} is not in the file storage any more. Retry from the start.`,
+      );
+    }
+    const key = `flow-runs/${to}/${stepPayload(step, what)}.json`;
+    copied.push(key);
+    await kernel.storage.put(key, content, "application/json");
     return key;
   };
-  for (const step of steps) {
-    if (step.node_id === triggerNode || !kept.has(step.node_id)) continue;
+  const seed = async (step: (typeof steps)[number]) => {
+    if (step.node_id === triggerNode || !kept.has(step.node_id)) return;
     let output: unknown = step.output;
     let outputRef = step.output_ref;
     if (step.run_id) {
@@ -443,11 +456,9 @@ async function seedRetry(
         status: step.status,
         output_name: step.output_name,
         output: output === null || output === undefined ? null : JSON.stringify(output),
-        output_ref: outputRef ? await copyStored(outputRef, stepPayload(step, "output")) : null,
+        output_ref: outputRef ? await copyStored(outputRef, step, "output") : null,
         input: step.input === null || step.input === undefined ? null : JSON.stringify(step.input),
-        input_ref: step.input_ref
-          ? await copyStored(step.input_ref, stepPayload(step, "input"))
-          : null,
+        input_ref: step.input_ref ? await copyStored(step.input_ref, step, "input") : null,
         error: step.error ? JSON.stringify(step.error) : null,
         handled: step.handled,
         detail: JSON.stringify({
@@ -466,6 +477,12 @@ async function seedRetry(
         finished_at: step.finished_at,
       } as never)
       .execute();
+  };
+  try {
+    for (const step of steps) await seed(step);
+  } catch (error) {
+    for (const key of copied) await kernel.storage.remove(key).catch(() => {});
+    throw error;
   }
 }
 

@@ -121,6 +121,27 @@ test("an input too large to be shown can only be run again as it was (FLW-24)", 
   expect(sent).not.toHaveBeenCalled();
 });
 
+test("an input whose file is gone is not offered again: the form asks for a new one (#1308)", async () => {
+  const sent = vi.fn(async () => {});
+  show(
+    <InputDialog
+      open
+      onClose={() => {}}
+      title="Run again"
+      action="Run again"
+      schema={{ type: "object", properties: { sku: { type: "string" } }, required: ["sku"] }}
+      initial={{ stored: "flow-runs/abc/input.json", missing: true }}
+      onSame={async () => {}}
+      onSubmit={sent}
+    />,
+  );
+  expect(screen.getByText(/is not in the file storage any more. Give a new input/)).toBeTruthy();
+  expect(screen.queryByText("Run again with the same input")).toBeNull();
+  fireEvent.input(screen.getByLabelText(/sku/i), { target: { value: "A-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+  await waitFor(() => expect(sent).toHaveBeenCalledWith({ sku: "A-1" }));
+});
+
 test("a run can start later and with a priority, and says what is wrong with them (OPS-MP8)", async () => {
   const sent = vi.fn(async (_input: unknown, _timing?: unknown) => {});
   show(

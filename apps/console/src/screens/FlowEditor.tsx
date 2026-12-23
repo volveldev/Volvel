@@ -59,6 +59,7 @@ import {
   readClipReport,
 } from "../flowClipboard.ts";
 import { freeStepName, renameFieldInNode, renameInNode, stepNameProblem } from "../flowRename.ts";
+import { isMissingInput } from "../InputDialog.tsx";
 import { BottomSheet, type SheetSize } from "../kit/BottomSheet.tsx";
 import { useCan, useMay } from "../kit/Can.tsx";
 import { useEditedObject } from "../kit/current.ts";
@@ -2320,8 +2321,14 @@ export function FlowEditor({
               sample={bannerSample}
               mayRun={mayTest}
               onClose={() => setTesting(false)}
-              onRunAgain={() =>
-                document.querySelector<HTMLFormElement>("[data-test-form] form")?.requestSubmit()
+              // It sends the test form. One without the run's input asks for a new one first.
+              onRunAgain={
+                isMissingInput(live.run?.input)
+                  ? undefined
+                  : () =>
+                      document
+                        .querySelector<HTMLFormElement>("[data-test-form] form")
+                        ?.requestSubmit()
               }
               onChanged={live.refresh}
             />
