@@ -155,3 +155,26 @@ describe("the filter bar's compact controls", () => {
     expect(within(filtersBar).getByLabelText("Issued").tagName).toBe("SELECT");
   });
 });
+
+test("a widget with no card leaves room around its buttons for the focus ring, and does not move them", () => {
+  const button = {
+    id: "pay",
+    type: "core/button",
+    at: { x: 0, y: 0, w: 3, h: 1 },
+    config: { label: "Mark paid" },
+  } as PageWidget;
+  render(
+    <PageView
+      widgets={[button]}
+      filters={[]}
+      registry={registry}
+      client={client}
+      filterValues={{}}
+      onFilterValues={() => {}}
+    />,
+  );
+  // The box scrolls, so it cuts what stands outside it: the ring is 4 px outside its button.
+  const box = screen.getByRole("button", { name: "Mark paid" }).closest(".overflow-auto");
+  expect(box?.className).toMatch(/(^| )p-1( |$)/);
+  expect(box?.className).toMatch(/(^| )-m-1( |$)/);
+});
