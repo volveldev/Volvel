@@ -7,7 +7,7 @@ import { failUntakenModelRuns, startModelPreview } from "./kernel/code-models.js
 import { sweepLanding } from "./kernel/data/landing.js";
 import { startBackground } from "./kernel/execution/background.js";
 import { queueName, reapDeadRuns, requeueLostRuns } from "./kernel/execution/runs.js";
-import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
+import { modelInputsChanged, runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -412,20 +412,39 @@ describe("before any worker runs", () => {
     expect(sessions.map((one) => one.status)).toEqual(["dropped"]);
   });
 
+  const claim = async () =>
+    (
+      await asWorker("POST", "/claim", {
+        workerId: "0190a0b0-0000-7000-8000-000000000001",
+        waitSeconds: 0,
+        kinds: ["run"],
+      })
+    ).body.job as Any;
+  const land = (job: Any, rows: () => Iterable<Record<string, unknown>>) =>
+    landRows(
+      httpLanding({ url, token, holder: `/runs/${job.runId}`, attempt: job.attempt }),
+      rows(),
+    );
+  /** The worker of the first attempt says nothing more, and its run goes to the next one. */
+  const diesAndNext = async (job: Any) => {
+    const run = await t.db
+      .selectFrom("run")
+      .select(["queue_job_id", "workspace_id"])
+      .where("id", "=", job.runId)
+      .executeTakeFirstOrThrow();
+    await t.kernel.queue.fail(queueName(run.workspace_id), run.queue_job_id as string, {});
+    await t.db
+      .updateTable("run")
+      .set({ last_heartbeat_at: new Date(Date.now() - 60 * 60_000) })
+      .where("id", "=", job.runId)
+      .execute();
+    await requeueLostRuns(t.kernel);
+    const next = await claim();
+    expect(next).toMatchObject({ runId: job.runId, attempt: 2 });
+    return next;
+  };
+
   test("a worker that dies after its commit has landed the rows: the next attempt lands none, before the write and after it", async () => {
-    const claim = async () =>
-      (
-        await asWorker("POST", "/claim", {
-          workerId: "0190a0b0-0000-7000-8000-000000000001",
-          waitSeconds: 0,
-          kinds: ["run"],
-        })
-      ).body.job as Any;
-    const land = (job: Any, rows: () => Iterable<Record<string, unknown>>) =>
-      landRows(
-        httpLanding({ url, token, holder: `/runs/${job.runId}`, attempt: job.attempt }),
-        rows(),
-      );
     for (const written of [false, true]) {
       const before = await tableRows("shop/again");
       const asked = await start({ model: "shop/again" });
@@ -444,37 +463,7 @@ describe("before any worker runs", () => {
         await runModelJobs(t.kernel);
         await settleModelJobs(t.kernel);
       }
-      // It says nothing more, and its run goes to the next attempt.
-      const run = await t.db
-        .selectFrom("run")
-        .select(["queue_job_id", "workspace_id"])
-        .where("id", "=", job.runId)
-        .executeTakeFirstOrThrow();
-      await t.kernel.queue.fail(queueName(run.workspace_id), run.queue_job_id as string, {});
-      await t.db
-        .updateTable("run")
-        .set({ last_heartbeat_at: new Date(Date.now() - 60 * 60_000) })
-        .where("id", "=", job.runId)
-        .execute();
-      await requeueLostRuns(t.kernel);
-      // Written after the code read its inputs: the rows that were landed do not have it.
-      const marks = async () =>
-        (
-          await t.db
-            .selectFrom("model_run")
-            .select("input_marks")
-            .where("run_id", "=", job.runId)
-            .executeTakeFirstOrThrow()
-        ).input_marks;
-      const marked = await marks();
-      expect(marked).toEqual({ orders: expect.any(Number) });
-      const late = await alice.post(`${ws()}/rows/orders`, { region: "late", amount: 1 });
-      expect(late.status, JSON.stringify(late.body)).toBe(201);
-      const next = await claim();
-      expect(next).toMatchObject({ runId: job.runId, attempt: 2 });
-      // So the run does not say that it read it: "inputs changed" starts the model again.
-      expect(await marks()).toEqual(marked);
-      await alice.delete(`${ws()}/row/${late.body.items[0].id}/orders`);
+      const next = await diesAndNext(job);
       let read = 0;
       const said = await land(next, function* () {
         read += 1;
@@ -497,6 +486,69 @@ describe("before any worker runs", () => {
       });
       expect(await tableRows("shop/again")).toEqual([...before, { region: "first", amount: 1 }]);
     }
+  });
+
+  test("only the first attempt marks the inputs: what is written after it is a change, if the second one runs the code or not", async () => {
+    const model = await t.db
+      .selectFrom("resource")
+      .select("id")
+      .where("workspace_id", "=", dev)
+      .where("path", "=", "shop/again")
+      .executeTakeFirstOrThrow();
+    const changed = async () =>
+      (await modelInputsChanged(t.kernel, dev, tenant, [{ id: model.id, inputs: ["orders"] }])).get(
+        model.id,
+      )?.changed;
+    const marksOf = async (runId: string) =>
+      (
+        await t.db
+          .selectFrom("model_run")
+          .select("input_marks")
+          .where("run_id", "=", runId)
+          .executeTakeFirstOrThrow()
+      ).input_marks;
+    const taken = async () => {
+      const asked = await start({ model: "shop/again" });
+      await runModelJobs(t.kernel);
+      await settleModelJobs(t.kernel);
+      return { id: asked.id as string, job: await claim() };
+    };
+    const ends = async (id: string, job: Any, output: unknown) => {
+      const said = await asWorker("POST", `/runs/${job.runId}/complete`, {
+        attempt: job.attempt,
+        output,
+      });
+      expect(said.status, JSON.stringify(said.body)).toBeLessThan(300);
+      expect((await finished(id)).pipelineRun.status).toBe("succeeded");
+    };
+    const late: string[] = [];
+    // The first attempt landed what it read; or it stopped before it read anything.
+    for (const landed of [true, false]) {
+      const { id, job } = await taken();
+      const marked = await marksOf(job.runId);
+      expect(marked).toEqual({ orders: expect.any(Number) });
+      if (landed) await land(job, () => [{ region: "first", amount: 1 }]);
+      const row = await alice.post(`${ws()}/rows/orders`, { region: "late", amount: 1 });
+      expect(row.status, JSON.stringify(row.body)).toBe(201);
+      late.push(row.body.items[0].id);
+      const next = await diesAndNext(job);
+      expect(await marksOf(job.runId)).toEqual(marked);
+      let read = 0;
+      const said = await land(next, function* () {
+        read += 1;
+        yield { region: "second", amount: 2 };
+      });
+      expect(read).toBe(landed ? 0 : 1);
+      await ends(id, next, said);
+      // Never one run too few. When the second attempt read the row after all, it is one too many,
+      expect(await changed()).toEqual(["orders"]);
+      // and only one: the run it starts reads all there is.
+      const again = await taken();
+      await ends(again.id, again.job, await land(again.job, () => []));
+      expect(await changed()).toEqual([]);
+    }
+    for (const id of late)
+      expect((await alice.delete(`${ws()}/row/${id}/orders`)).status).toBe(204);
   });
 
   // As a control plane that stops leaves them: the run's end is stored, and nothing after it.
