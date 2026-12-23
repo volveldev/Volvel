@@ -1,6 +1,7 @@
 import { sql } from "@volvel/db";
 import { FOLDER_KIND, folderOfFilePath } from "@volvel/manifest";
 import type { Trx } from "./audit.js";
+import { nextRevision } from "./draft-revision.js";
 import { conflict } from "./errors.js";
 
 /**
@@ -317,7 +318,7 @@ export async function renamePathState(
   }
   await trx
     .updateTable("resource_draft")
-    .set({ path: to })
+    .set({ path: to, revision: nextRevision(workspaceId) })
     .where("workspace_id", "=", workspaceId)
     .where("key", "=", resource.key)
     .where("path", "=", from)
