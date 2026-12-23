@@ -467,37 +467,102 @@ describe("an event that was renamed", () => {
 });
 
 describe("an app moved to another path", () => {
-  test("its old address sends the browser to the new one, with the rest of the address kept", async () => {
+  const app = (path: string, key?: string) =>
+    manifest("app", path, { title: "Desk", interface: "screens/desk" }, key);
+  const withApp = (one: BundleManifest) => {
     const screen = manifest("interface", "screens/desk", {
       title: "Desk",
       pages: [{ id: "home", title: "Home", widgets: [] }],
     });
-    const app = (path: string, key?: string) =>
-      manifest("app", path, { title: "Desk", interface: "screens/desk" }, key);
-    const withApp = (one: BundleManifest) => {
-      const unsigned = {
-        formatVersion: formatFor(2, [one]),
-        sdkVersion: "0.5.0",
-        core: { min: "0.0.0", below: "99.0.0" },
-        manifests: [...before.manifests, screen, one],
-        code: "export const main = { execute: async () => ({}) };",
-        assets: [],
-      };
-      return { ...unsigned, digest: bundleDigest(unsigned) } as Bundle;
+    const unsigned = {
+      formatVersion: formatFor(2, [one]),
+      sdkVersion: "0.5.0",
+      core: { min: "0.0.0", below: "99.0.0" },
+      manifests: [...before.manifests, screen, one],
+      code: "export const main = { execute: async () => ({}) };",
+      assets: [],
     };
+    return { ...unsigned, digest: bundleDigest(unsigned) } as Bundle;
+  };
+  const get = (path: string) => t.app.inject({ method: "GET", url: `/apps/acme/dev/${path}` });
+
+  test("its old address sends the browser to the new one, with the rest of the address kept", async () => {
     expect((await deploy(dev, withApp(app("desk")))).status).toBe(201);
     const moved = await deploy(dev, withApp(app("staff/desk", "desk")));
     expect(moved.status, JSON.stringify(moved.body)).toBe(201);
     expect(moved.body.summary).toMatchObject({ renamed: 1, created: 0, deleted: 0 });
 
-    const old = await t.app.inject({ method: "GET", url: "/apps/acme/dev/desk/home?tab=2" });
+    const old = await get("desk/home?tab=2");
     expect(old.statusCode).toBe(308);
     expect(old.headers.location).toBe("/apps/acme/dev/staff/desk/home?tab=2");
     // An address that was never an app's is simply not found.
-    expect((await t.app.inject({ method: "GET", url: "/apps/acme/dev/nothing/" })).statusCode).toBe(
-      404,
-    );
-    expect((await deploy(dev, before, { allowDelete: ["staff/desk"] })).status).toBe(201);
+    expect((await get("nothing/")).statusCode).toBe(404);
+  });
+
+  test("so does an old address with an encoded character in it", async () => {
+    // As the app itself writes the address of a record: with `@`, a space or an accent.
+    for (const inside of ["client/ada%40example.com", "client/Zo%C3%AB%20B", "client/a%2520b"]) {
+      const old = await get(`desk/${inside}`);
+      expect(old.statusCode, inside).toBe(308);
+      expect(old.headers.location).toBe(`/apps/acme/dev/staff/desk/${inside}`);
+    }
+  });
+
+  test("put back where it was, it opens for a browser that kept the first redirect for good", async () => {
+    expect((await get("desk/")).headers["cache-control"]).toBe("no-store");
+    expect((await deploy(dev, withApp(app("desk", "desk")))).status).toBe(201);
+    // Before, the redirect did not say "no-store", so a browser kept it: each of these addresses
+    // goes to `staff/desk` without a request. What `staff/desk` sends to must be none of them.
+    const kept = (address: string) =>
+      new Map([
+        ["/apps/acme/dev/desk/", "/apps/acme/dev/staff/desk/"],
+        ["/apps/acme/dev/desk/home?tab=2", "/apps/acme/dev/staff/desk/home?tab=2"],
+      ]).get(address);
+    for (const start of ["/apps/acme/dev/desk/", "/apps/acme/dev/desk/home?tab=2"]) {
+      let address: string | undefined = start;
+      let answer: Awaited<ReturnType<typeof get>> | undefined;
+      for (let hops = 0; hops < 6 && address; hops++) {
+        const known = kept(address);
+        if (known) {
+          address = known;
+          continue;
+        }
+        answer = await t.app.inject({ method: "GET", url: address });
+        address = answer.statusCode === 308 ? answer.headers.location : undefined;
+      }
+      expect(address, start).toBeUndefined();
+      // The app asks for a sign-in: it was reached, at the address it has now.
+      const back = new URL(answer?.headers.location ?? "", "http://app").searchParams.get("return");
+      expect(back).toMatch(/^\/apps\/acme\/dev\/desk\//);
+    }
+  });
+
+  test("once it is deleted, the page its hostname shows has no link that opens the same page", async () => {
+    expect((await deploy(dev, withApp(app("desk", "desk")))).status).toBe(201);
+    const made = await alice.post(`/tenants/${tenant}/domains`, {
+      workspaceId: dev,
+      app: "desk",
+      hostname: "desk.acme.test",
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    await t.db
+      .updateTable("app_domain")
+      .set({ enabled: true, verified_at: new Date() })
+      .where("id", "=", made.body.id)
+      .execute();
+    const at = (url: string) =>
+      t.app.inject({ method: "GET", url, headers: { host: "desk.acme.test" } });
+    // While the app is there, an address that is no page of it has the way to its start.
+    const wrong = await at("/_/nothing");
+    expect(wrong.statusCode).toBe(404);
+    expect(wrong.body).toContain('href="/">Go to the start');
+    expect((await deploy(dev, before, { allowDelete: ["desk"] })).status).toBe(201);
+    for (const address of ["/", "/home"]) {
+      const gone = await at(address);
+      expect(gone.statusCode).toBe(404);
+      expect(gone.body).toContain("Nothing here");
+      expect(gone.body).not.toContain("Go to the start");
+    }
   });
 });
 
@@ -545,7 +610,8 @@ describe("an app that takes the place of another", () => {
       expect(made.status, JSON.stringify(made.body)).toBe(201);
     });
     const listed = (await alice.get(`/tenants/${tenant}/domains`)).body.items as Any[];
-    expect(listed.map((one) => `${one.hostname} -> ${one.app}`).sort()).toEqual([
+    const made = listed.filter((one) => one.hostname.startsWith("portal"));
+    expect(made.map((one) => `${one.hostname} -> ${one.app}`).sort()).toEqual([
       "portal-next.acme.test -> portal",
       "portal.acme.test -> portal",
     ]);
