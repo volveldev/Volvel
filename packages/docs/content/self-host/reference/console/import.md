@@ -48,13 +48,12 @@ Under **Can it come in** each line passes, warns or fails:
 | --- | --- |
 | "Made by an instance at this version" / "Made by an instance at another version: upgrade one of them first" | The migration level must be the same. |
 | "The passphrase opens it" / "The passphrase does not open it" / "Passphrase not checked yet" | Needs the passphrase typed below. |
-| "Its list of contents is signed with its key, and the signature is right" | Format 2. |
-| "Format 1 has no signature: nobody vouches that the file is as its author wrote it. It is held to the tenant's own rows and files, but import it only from a source you trust" | A warning, not a failure. An older export. |
+| "Its list of contents is signed with its key, and the signature is right" | A file with a wrong signature, or none, is refused. |
 | "Signature not checked yet: enter the passphrase" | |
 | "The tenant is not here yet" / "This tenant is on this instance already" | Importing is refused while the tenant is here. Delete it first, or [move it](../../how-to/instance/moving-a-tenant) deliberately. |
 | "Its slug is free here" / "Its slug is taken here: choose another below" | Not shown when the tenant itself is here. |
 
-A file that is not a tenant export, is damaged, was changed, or is in a format this instance does not read is refused with its reason (`import_refused`, 400): for example "This file is not a tenant export." or "The export is damaged: PATH is not what was written."
+A file that is not a tenant export, is damaged, was changed, or is in a format this instance does not read is refused with its reason (`import_refused`, 400): for example "This file is not a tenant export." or "The export is damaged: PATH is not what was written." A file of format version 1 is refused too. Volvel made such files only before version 0.6.0. Upgrade the instance that the tenant is on, then export the tenant again.
 
 **Not carried** lists what an export never holds, so you know what to make again where the tenant arrives: API keys, worker credentials, operator access grants, runs that were queued or running, end users' sign-ins and unused links, hostnames registered for apps, provisioning tokens and refused pushes, refused webhook requests, how sources answered their last check, single sign-ins in progress, connection authorizations in progress, approval links sent by mail, promotion requests waiting, a copy of a workspace being made, members' saved views, passwords of members who also belong to another tenant or run the instance, recovery codes, and audit entries older than the tenant's retention. Each is said on the screen in its own sentence.
 

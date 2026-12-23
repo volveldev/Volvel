@@ -41,7 +41,10 @@ const root = "/tenants/t1/workspaces/w1";
 let calls: { method: string; url: string; body: unknown }[];
 let routes: Record<
   string,
-  (body: unknown, url: URL) => [number, unknown] | Promise<[number, unknown]>
+  (
+    body: unknown,
+    url: URL,
+  ) => [number, unknown, HeadersInit?] | Promise<[number, unknown, HeadersInit?]>
 >;
 
 const orders = (managedIn: string) => ({
@@ -128,10 +131,10 @@ beforeEach(() => {
     const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ method, url: `${url.pathname}${url.search}`, body });
     const handler = routes[`${method} ${url.pathname}`];
-    const [status, answer] = handler
+    const [status, answer, headers = {}] = handler
       ? await handler(body, url)
       : [404, { status: 404, detail: `No mock for ${method} ${url.pathname}` }];
-    return new Response(answer === null ? "" : JSON.stringify(answer), { status });
+    return new Response(answer === null ? "" : JSON.stringify(answer), { status, headers });
   });
 });
 afterEach(() => {
@@ -2367,6 +2370,37 @@ test("TAB-P1 and TAB-P2: a column's required, no-two-alike and default are chang
   ).toBe("yes");
 });
 
+test("a default nobody changed stays as it is when another rule of its column is saved", async () => {
+  // A moment with parts of a second, a number of more digits than the browser holds, and text the
+  // definition writes with a list's own spaces: none of them is in its field as it is stored.
+  const held = {
+    seen_at: { type: "timestamp", default: "2026-06-01T12:00:15.250Z" },
+    meter: { type: "number", default: "1234567890.12345678901" },
+  };
+  const saved = editable(held, [
+    column("seen_at", "timestamp", { default: held.seen_at.default }),
+    column("meter", "number", { default: held.meter.default }),
+  ]);
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Definition" }));
+  for (const [name, body] of Object.entries(held)) {
+    const row = (await screen.findAllByRole("row")).find((one) =>
+      one.textContent?.startsWith(name),
+    ) as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Rules" }));
+    const dialog = await screen.findByRole("dialog", { name: `Rules for ${name}` });
+    const field = within(dialog).getByLabelText("Value when none is given");
+    fireEvent.focus(field);
+    fireEvent.blur(field);
+    fireEvent.change(within(dialog).getByLabelText("Must every row have one?"), {
+      target: { value: "yes" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saved()?.body.columns[name]).toEqual({ ...body, required: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+});
+
 test("TAB-P2: a default is given in the column's own control, and one that does not read is said at the field", async () => {
   const saved = editable(
     {
@@ -2840,6 +2874,41 @@ async function firstRowCell(name: string) {
 }
 const patched = () => calls.filter((call) => call.method === "PATCH").map((call) => call.body);
 
+test("a moment nobody changed is not saved, from its cell or from the row's form", async () => {
+  const table = orders("ui");
+  (table.columns as unknown[]).push(column("seen_at", "timestamp"));
+  const at = "2026-06-01T12:00:15.250Z";
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, table];
+  routes[`GET /api/v1${root}/rows/orders`] = () => [
+    200,
+    { items: [{ ...rows[0], seen_at: at }], nextCursor: null },
+  ];
+  routes[`PATCH /api/v1${root}/row/r1/orders`] = (body) => [
+    200,
+    { ...rows[0], seen_at: at, ...(body as object) },
+  ];
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  // The cell's dialog, saved as it opened.
+  fireEvent.doubleClick(await firstRowCell("seen_at"));
+  const dialog = await screen.findByRole("dialog", { name: "Change seen_at" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(patched()).toEqual([]);
+
+  // The row's form: another time is typed and typed back, and another field is changed.
+  fireEvent.click(await screen.findByText("A-1"));
+  const field = (await screen.findByLabelText("seen_at")) as HTMLInputElement;
+  const shown = field.value;
+  fireEvent.change(field, { target: { value: "2026-06-02T08:00" } });
+  fireEvent.blur(field);
+  fireEvent.change(field, { target: { value: shown } });
+  fireEvent.blur(field);
+  fireEvent.input(screen.getByLabelText("number", { selector: "input[name=number]" }), {
+    target: { value: "A-9" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save row" }));
+  await waitFor(() => expect(patched()).toEqual([{ number: "A-9" }]));
+});
 test("TAB-P11 and TAB-31: an empty choice, list, reference or day opens its own control, and a yes/no goes round to empty", async () => {
   openEmptyCells();
   // A choice: a select of what it offers, and picking one saves it.
@@ -3256,6 +3325,30 @@ test("TAB-36: the names of referenced rows are asked for the columns shown, and 
     }),
   );
   navigate("/t/t1/workspaces/w1/tables/orders");
+});
+
+test("a row read by its ID shows a long number in JSON, and saves another field without it", async () => {
+  const table = orders("console");
+  (table.columns as unknown[]).push({ ...table.columns[0], name: "details", type: "json" });
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, table];
+  routes[`GET /api/v1${root}/row/r9/orders`] = () => [
+    200,
+    { ...rows[0], id: "r9", number: "Z-9", details: { id: Number("1234567890123456789") } },
+    { "volvel-rounded": "/details/id=1234567890123456789" },
+  ];
+  navigate("/t/t1/workspaces/w1/tables/orders?row=r9");
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  const json = (await screen.findByLabelText("details")) as HTMLTextAreaElement;
+  expect(json.value).toContain("1234567890123456789");
+  const before = json.value;
+  fireEvent.change(json, { target: { value: "{}" } });
+  fireEvent.change(json, { target: { value: before } });
+  fireEvent.change(screen.getByLabelText("number"), { target: { value: "Z-10" } });
+  routes[`PATCH /api/v1${root}/row/r9/orders`] = () => [200, { ...rows[0], id: "r9" }];
+  fireEvent.click(screen.getByRole("button", { name: "Save row" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.method === "PATCH")?.body).toEqual({ number: "Z-10" }),
+  );
 });
 
 test("TAB-34: Previous survives a reload, and a link to a row opens it when its page is not shown", async () => {

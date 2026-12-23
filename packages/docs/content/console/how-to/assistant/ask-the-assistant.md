@@ -114,6 +114,8 @@ In Ask first every change waits on a card. For a task of many steps, such as dra
 3. When the task ends, read the lines, and press **Undo** on a draft you do not want.
 :::
 
+You can turn the switch off while the assistant works. It finishes the change that has begun. Each change after it waits on a card.
+
 The switch holds for that chat, and stays on after a reload. Every new chat starts in Ask first. If a tenant admin turned Auto off for the tenant, there is no switch.
 
 ### What the assistant does by itself
@@ -157,6 +159,8 @@ In either mode, when it is not sure what you meant, the assistant shows a card, 
 ## Stop a reply
 
 While a reply is being written, the **Send** button is **Stop**. Press it. What was written so far stays, and the line under it says "Stopped. What was written so far is kept, and nothing more was asked of the provider."
+
+In Auto, the assistant finishes a change that has begun, and makes no other. The line then also says what Auto did and which changes were not made. To take back a draft that it saved, press **Undo** on it.
 
 ## Leave a reply running
 

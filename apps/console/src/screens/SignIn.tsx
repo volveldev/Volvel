@@ -16,7 +16,7 @@ interface Ways {
 const SSO_ERRORS: Record<string, string | undefined> = SSO_REFUSAL_WORDS;
 
 /** Takes the reason single sign-on failed out of the address, so a reload does not show it again. */
-function takeSsoError(): string | undefined {
+export function takeSsoError(): string | undefined {
   const url = new URL(window.location.href);
   const reason = url.searchParams.get("sso_error");
   if (reason === null) return undefined;

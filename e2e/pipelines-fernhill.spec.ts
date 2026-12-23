@@ -279,6 +279,11 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
     .getByRole("button", { name: /^Preview/ })
     .first()
     .click();
+  // The preview's answer makes its tab wider and moves the others: a click on its way to Columns
+  // would land on Preview.
+  await expect(page.getByRole("tab", { name: /^Preview.* rows · / })).toBeVisible({
+    timeout: 30_000,
+  });
   const columns = await modelTab(page, "Columns");
   await expect(columns.getByRole("rowheader", { name: "paid_cents" })).toBeVisible({
     timeout: 30_000,

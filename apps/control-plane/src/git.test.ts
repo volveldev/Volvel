@@ -2211,6 +2211,53 @@ describe("safety", () => {
     expect((await alice.get(`${ws()}/git/compare`)).body.files).toEqual([]);
   });
 
+  test("a pull keeps what the console deploys while the branch is read (#1076)", async () => {
+    const limit = (value: string) => ({
+      kind: "variable",
+      schemaVersion: 1,
+      body: { default: value },
+    });
+    expect(["done", "nothing"]).toContain((await alice.post(`${ws()}/git/pull`, {})).body.status);
+    commitOnBranch(
+      { "platform/meanwhile/theirs.variable.yaml": 'schemaVersion: 1\nbody:\n  default: "2"\n' },
+      "One from the branch",
+    );
+    expect((await alice.put(`${ws()}/drafts/meanwhile/mine`, limit("1"))).status).toBe(200);
+    const waits = (n: number) =>
+      expect
+        .poll(
+          async () =>
+            Number(
+              (
+                await sql<{ n: string }>`select count(*) as n from pg_stat_activity
+                  where datname = current_database() and wait_event_type = 'Lock'`.execute(t.db)
+              ).rows[0]?.n,
+            ),
+          { timeout: 20_000, interval: 25 },
+        )
+        .toBeGreaterThanOrEqual(n);
+    let both: ReturnType<typeof alice.post>[] = [];
+    // The workspace is held until the deploy, and then the pull behind it, wait for it.
+    await t.db.transaction().execute(async (trx) => {
+      await trx.selectFrom("workspace").select("id").where("id", "=", dev).forUpdate().execute();
+      both = [alice.post(`${ws()}/changes/deploy`, { paths: ["meanwhile/mine"] })];
+      await waits(1);
+      both.push(alice.post(`${ws()}/git/pull`, {}));
+      await waits(2);
+    });
+    const [deployed, pulled] = await Promise.all(both);
+    expect(deployed?.status, JSON.stringify(deployed?.body)).toBe(201);
+    expect(pulled?.body.status, JSON.stringify(pulled?.body)).toBe("done");
+    const there = await t.db
+      .selectFrom("resource")
+      .select("path")
+      .where("workspace_id", "=", dev)
+      .where("path", "like", "meanwhile/%")
+      .orderBy("path")
+      .execute();
+    expect(there.map((row) => row.path)).toEqual(["meanwhile/mine", "meanwhile/theirs"]);
+  });
+
   test("disconnecting leaves the repository as it is", async () => {
     const before = sh(["rev-parse", "vx/dev"], bare());
     expect((await alice.delete(`/tenants/${tenant}/git-repository`)).status).toBe(204);
