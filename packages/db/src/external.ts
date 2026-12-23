@@ -2,7 +2,7 @@ import type { Socket } from "node:net";
 import { Kysely, PostgresDialect } from "kysely";
 import pg from "pg";
 import { type JsonReader, typesWith } from "./json-types.js";
-import { surviveLostConnections } from "./lost-connection.js";
+import { KEEP_ALIVE, surviveLostConnections } from "./lost-connection.js";
 
 export interface ExternalPostgres {
   host: string;
@@ -57,6 +57,7 @@ export function openExternalPostgres(config: ExternalPostgres): Kysely<any> {
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
     application_name: "volvel",
+    ...KEEP_ALIVE,
     // Set once connected, not as startup options, which a pooler such as PgBouncer refuses. A
     // connection whose session the server refuses is closed, never read from.
     onConnect: async (client) => {

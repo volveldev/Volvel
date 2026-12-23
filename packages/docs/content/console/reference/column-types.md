@@ -39,6 +39,8 @@ Every table also has three columns it fills in: `id` (**ID**), `created_at` and 
 | **One of a list** | One of the column's values. | It is not one of them. A row may keep a value the list no longer offers. |
 | **Several of a list** | Any number of the column's values, each once, in the order given. | One is not among them. |
 
+The default of a **Date and time** column in a file can also be a day (`2026-03-04`) or a time with no zone (`2026-03-04 03:00:00`). Volvel reads it as UTC, whatever time zone the database server is set to. The day alone is 00:00 UTC.
+
 A whole number or a number that a database outside the product holds and the console cannot show exactly is shown as the text the database wrote.
 
 ## How each type is filtered

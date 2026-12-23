@@ -11,6 +11,9 @@ export function closeOpenTransactions(pool: pg.Pool, onError?: (error: Error) =>
   pool.on("release", (failed, client) => {
     // One that failed is closed by the pool.
     if (failed) return;
+    // Nor is one that was lost left open by anyone: that it was lost is said already. The pool
+    // reads this too, and does not keep it.
+    if (!(client as unknown as { _queryable: boolean })._queryable) return;
     const status = client.getTransactionStatus();
     if (status !== "T" && status !== "E") return;
     // The pool looks at this next, and does not keep a connection that is ending.

@@ -18,14 +18,6 @@ import type { Kernel } from "../kernel.js";
  */
 const nameOf = (cloneId: string) => `workspace-clone:${cloneId}`;
 
-/**
- * A machine that is cut off closes no connection. The server then asks for a sign of life and
- * gives up after about a minute, where Linux by itself waits two hours.
- */
-const KEEPALIVE = `set_config('tcp_keepalives_idle', '30', false),
-  set_config('tcp_keepalives_interval', '10', false),
-  set_config('tcp_keepalives_count', '3', false)`;
-
 /** How long this waits to try again when a lost session could not be made. */
 const AGAIN_AFTER_MS = 1000;
 
@@ -82,7 +74,6 @@ class CloneHolds {
         const made = await this.#kernel.openSession(() => this.#lost(made));
         session = made;
         this.#session = made;
-        await made.query(`select ${KEEPALIVE}`);
       }
       for (const id of this.#held) {
         if (this.#locked.has(id)) continue;
@@ -132,8 +123,9 @@ export function cloneHolds(kernel: Kernel): CloneHolds {
 
 /** Called first by the transaction that copies. */
 export async function holdWhileCopying(trx: Trx, cloneId: string): Promise<void> {
-  await sql`select pg_advisory_xact_lock_shared(hashtextextended(${nameOf(cloneId)}, 0)),
-    ${sql.raw(KEEPALIVE)}`.execute(trx);
+  await sql`select pg_advisory_xact_lock_shared(hashtextextended(${nameOf(cloneId)}, 0))`.execute(
+    trx,
+  );
 }
 
 /** Whether nobody makes this clone any more. If so, nobody can begin to until `trx` ends. */

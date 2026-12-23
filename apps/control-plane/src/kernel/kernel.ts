@@ -102,6 +102,7 @@ export function createKernel(
       config.limits.modelPoolSize,
       config.limits.modelTempFileLimitMb,
       config.limits.landingPoolSize,
+      config.limits.modelStatementTimeoutMs,
     ),
     kinds,
     hooks,

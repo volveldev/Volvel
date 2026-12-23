@@ -2,7 +2,7 @@ import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { type DataStore, type DataStoreOptions, openDataStore } from "./datastore.js";
 import { type Listener, type ListenOptions, listen } from "./listener.js";
-import { surviveLostConnections } from "./lost-connection.js";
+import { KEEP_ALIVE, setConnection, surviveLostConnections } from "./lost-connection.js";
 import { type MigrationResult, runMigrations } from "./migrate.js";
 import { closeOpenTransactions } from "./open-transaction.js";
 import { type PoolStats, statsOf } from "./pool-stats.js";
@@ -32,6 +32,8 @@ export interface DatabaseOptions {
   modelConnections?: number;
   /** The most a model's statement may spill to temporary files, in megabytes (#401). */
   modelTempFileLimitMb?: number;
+  /** The most a statement of a model run may take. */
+  modelStatementTimeoutMs?: number;
   /** Owner connections for copying landed chunks on this database (decision 0016 §6). Default 2. */
   landingConnections?: number;
   /** Overrides the built-in migrations. For tests. */
@@ -64,7 +66,11 @@ export class Database {
       // When every connection is busy, fail and say so. Waiting without limit turns
       // a pool that is too small, or work that holds connections, into a silent stop.
       connectionTimeoutMillis: CONNECTION_WAIT_MS,
-      ...inUtc,
+      ...KEEP_ALIVE,
+      onConnect: async (client) => {
+        await setConnection(client, options.onConnectionError);
+        await inUtc.onConnect(client);
+      },
     });
     this.#pool.on("error", (error) => options.onConnectionError?.(error));
     surviveLostConnections(this.#pool, options.onConnectionError);
@@ -79,6 +85,8 @@ export class Database {
       max: QUEUE_CONNECTIONS,
       maxLifetimeSeconds: CONNECTION_LIFETIME_SECONDS,
       connectionTimeoutMillis: CONNECTION_WAIT_MS,
+      ...KEEP_ALIVE,
+      onConnect: (client) => setConnection(client, options.onConnectionError),
       application_name: "volvel-queue",
     });
     this.#queuePool.on("error", (error) => options.onConnectionError?.(error));
@@ -104,7 +112,7 @@ export class Database {
 
   /** Opens a connection outside the pool, for locks that are held for long. */
   openSession(onLost: () => void): Promise<Session> {
-    return openSession(this.#options.connectionString, onLost);
+    return openSession(this.#options.connectionString, onLost, this.#options.onConnectionError);
   }
 
   /** Applies pending migrations. Call once at start, before serving. */
@@ -134,6 +142,9 @@ export class Database {
         : {}),
       ...(this.#options.modelTempFileLimitMb
         ? { modelTempFileLimitMb: this.#options.modelTempFileLimitMb }
+        : {}),
+      ...(this.#options.modelStatementTimeoutMs
+        ? { modelStatementTimeoutMs: this.#options.modelStatementTimeoutMs }
         : {}),
       ...(this.#options.landingConnections
         ? { landingConnections: this.#options.landingConnections }

@@ -4,7 +4,12 @@ import { CompiledQuery, Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import copyStreams from "pg-copy-streams";
 import { type JsonReader, typesWith } from "./json-types.js";
-import { surviveLostConnections } from "./lost-connection.js";
+import {
+  endWhenSilent,
+  KEEP_ALIVE,
+  setConnection,
+  surviveLostConnections,
+} from "./lost-connection.js";
 import { closeOpenTransactions } from "./open-transaction.js";
 import { type PoolStats, statsOf } from "./pool-stats.js";
 import type { PlatformSchema } from "./schema.js";
@@ -306,16 +311,27 @@ export interface DataStoreOptions {
    * Postgres's own. Set on each model connection when Postgres lets the data role have it.
    */
   modelTempFileLimitMb?: number;
+  /** The most a statement of a model run may take, which the run sets as its `statement_timeout`. */
+  modelStatementTimeoutMs?: number;
   /** Reads the JSON in rows. Default: `JSON.parse`. */
   readJson?: JsonReader | undefined;
   onConnectionError?: (error: Error) => void;
 }
+
+/** After a statement's own limit, how long its answer may take to arrive. */
+const ANSWER_MS = 30_000;
+/**
+ * The most a model run's transaction waits between two statements. Volvel writes a row of its own
+ * there at most. After it the server lets the table go, whatever became of its client.
+ */
+const MODEL_IDLE = "5min";
 
 function pool(
   connectionString: string,
   max: number,
   { onConnectionError: onError, readJson }: DataStoreOptions,
   name = "volvel-data",
+  onConnect: (client: pg.ClientBase) => Promise<void> = (client) => setConnection(client, onError),
 ) {
   const made = new pg.Pool({
     connectionString,
@@ -326,7 +342,11 @@ function pool(
     connectionTimeoutMillis: 5_000,
     application_name: name,
     types: typesWith(readJson),
-    ...inUtc,
+    ...KEEP_ALIVE,
+    onConnect: async (client) => {
+      await onConnect(client);
+      await inUtc.onConnect(client);
+    },
   });
   // An idle connection the server closes must not take the control plane down.
   made.on("error", (error) => onError?.(error));
@@ -373,7 +393,22 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
     let tempLimitRefused = false;
     const models = new Kysely<PlatformSchema>({
       dialect: new PostgresDialect({
-        pool: pool(address.toString(), options.modelConnections ?? 2, options, "volvel-models"),
+        pool: pool(
+          address.toString(),
+          options.modelConnections ?? 2,
+          options,
+          "volvel-models",
+          async (client) => {
+            if (options.modelStatementTimeoutMs) {
+              endWhenSilent(client, options.modelStatementTimeoutMs + ANSWER_MS);
+            }
+            await setConnection(client, options.onConnectionError, {
+              idle_in_transaction_session_timeout: MODEL_IDLE,
+              // Its answers are small, so one not taken in a minute has no reader.
+              tcp_user_timeout: "60s",
+            });
+          },
+        ),
         // A model that spills to disk stops at the limit, not when the disk is full (#401). The
         // setting is Postgres's to allow: `temp_file_limit` is a superuser's unless it was granted
         // (`grant set on parameter`, Postgres 15), which `setUp` tries. Without it, a run goes on

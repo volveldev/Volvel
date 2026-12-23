@@ -2,6 +2,7 @@ import type { Socket } from "node:net";
 import { Kysely, MysqlDialect, type MysqlPool } from "kysely";
 import type { Pool, PoolConnection, PoolOptions, TypeCastField } from "mysql2";
 import type { JsonReader } from "./json-types.js";
+import { KEEP_ALIVE_MS } from "./lost-connection.js";
 
 export interface ExternalMysql {
   host: string;
@@ -132,6 +133,7 @@ export function openExternalMysql(config: ExternalMysql): Kysely<any> {
           maxIdle: 4,
           idleTimeout: 30_000,
           connectTimeout: 5_000,
+          keepAliveInitialDelay: KEEP_ALIVE_MS,
           charset: "utf8mb4",
           connectAttributes: { program_name: "volvel" },
           typeCast: (field: TypeCastField) => castWith(field, config.readJson ?? JSON.parse),
