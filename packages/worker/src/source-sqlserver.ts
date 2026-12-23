@@ -16,6 +16,7 @@ import { checkedConnector } from "@volvel/manifest/addresses";
 import {
   boundsSql,
   type SourceTypeAnswer,
+  SQLSERVER_TYPE_SQL,
   type SqlServerType,
   sqlserverColumnType,
   sqlserverName,
@@ -227,10 +228,6 @@ export function openSqlServerReader(
     }
   };
 
-  /** The base type's name: an alias type's is its base's; `rowversion` is `timestamp`. */
-  const TYPE_NAME =
-    "case when t.is_user_defined = 1 then type_name(t.system_type_id) else t.name end";
-
   const describeIn = async (db: Connection, tables?: string[]): Promise<SourceTable[]> => {
     const named = (tables ?? []).slice(0, 2000);
     const values: Record<string, string> = { schema };
@@ -245,13 +242,14 @@ export function openSqlServerReader(
           : `and o.name in (${named.map((_, index) => `@t${index}`).join(", ")})`;
     const columns = await run(
       db,
-      `select o.name, c.name, ${TYPE_NAME}, case when c.max_length > 0 and type_name(c.system_type_id) in ('nchar', 'nvarchar')
+      `select o.name, c.name, ${SQLSERVER_TYPE_SQL}, case when c.max_length > 0 and type_name(c.system_type_id) in ('nchar', 'nvarchar')
            then c.max_length / 2 else cast(c.max_length as int) end, cast(c.precision as int),
-         cast(c.scale as int), cast(c.is_nullable as int)
+         cast(c.scale as int), cast(c.is_nullable as int),
+         case when type_name(c.system_type_id) in ('char', 'varchar', 'text') then c.collation_name end
        from sys.objects o
        join sys.schemas s on s.schema_id = o.schema_id
        join sys.columns c on c.object_id = o.object_id
-       join sys.types t on t.user_type_id = c.user_type_id
+       left join sys.types t on t.user_type_id = c.user_type_id
        where s.name = @schema and o.type in ('U', 'V') and o.is_ms_shipped = 0 ${only}
        order by o.name, c.column_id`,
       values,
@@ -295,7 +293,7 @@ export function openSqlServerReader(
     );
     const keyOf = new Map(keys.map(([table, column]) => [table as string, column as string]));
     const found = new Map<string, SourceTable>();
-    for (const [table, name, type, maxLength, precision, scale, nullable] of columns) {
+    for (const [table, name, type, maxLength, precision, scale, nullable, collation] of columns) {
       const at = table as string;
       let one = found.get(at);
       if (!one) {
@@ -315,6 +313,7 @@ export function openSqlServerReader(
         precision: Number(precision),
         scale: Number(scale),
         nullable: nullable === "1",
+        ...(collation ? { collation } : {}),
       });
     }
     return [...found.values()];
@@ -372,13 +371,14 @@ export function openSqlServerReader(
     list: ({ after, most }) =>
       hold(async (db) => {
         // Names compare by their code points, so the next part starts where this one ends. A
-        // column's JSON is about 112 bytes, its names apart; a table's, 70 and its name twice.
+        // column's JSON is about 128 bytes, its names apart; a table's, 70 and its name twice.
         const found = await run(
           db,
           `select top (@most) o.name,
              cast(70 + 3 * datalength(o.name) + coalesce((
-               select sum(112 + 3 * datalength(c.name) / 2 + datalength(t.name))
-               from sys.columns c join sys.types t on t.user_type_id = c.user_type_id
+               select sum(128 + 3 * datalength(c.name) / 2 + coalesce(datalength(t.name), 34)
+                 + coalesce(datalength(c.collation_name), 0) / 2)
+               from sys.columns c left join sys.types t on t.user_type_id = c.user_type_id
                where c.object_id = o.object_id), 0) as int)
            from sys.objects o
            join sys.schemas s on s.schema_id = o.schema_id

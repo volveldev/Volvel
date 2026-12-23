@@ -62,7 +62,7 @@ const CONNECTORS = new Set(["postgres", "mysql", "sqlserver"]);
 /**
  * One table a worker described, checked, with its connector's own fields (decision 0023 §7):
  * Postgres's `shown` (decision 0026 §4), MySQL's `columnType`, `unsigned` and `charset`, SQL
- * Server's `maxLength`, `precision` and `scale`.
+ * Server's `maxLength`, `precision`, `scale` and `collation`.
  */
 export function describedTable(table: unknown): AnyDescribedTable | undefined {
   // A name is at most 63 bytes in Postgres, 64 characters in MySQL, 128 in SQL Server.
@@ -100,6 +100,7 @@ export function describedTable(table: unknown): AnyDescribedTable | undefined {
         ...(whole(one.maxLength) ? { maxLength: one.maxLength } : {}),
         ...(whole(one.precision) ? { precision: one.precision } : {}),
         ...(whole(one.scale) ? { scale: one.scale } : {}),
+        ...(text(one.collation) ? { collation: one.collation } : {}),
         nullable: one.nullable !== false,
         ...(one.onUpdate === true ? { onUpdate: true } : {}),
       },
@@ -572,31 +573,26 @@ async function lastRunSourceChanged(
   models: readonly { id: string; path: string }[],
 ): Promise<Set<string>> {
   if (models.length === 0) return new Set();
-  // By the model's index (workspace, path, newest first), the model by its resource.
   const rows = await db
     .selectFrom("model_run")
-    .select(["model_path", "status", sql<string | null>`error->>'code'`.as("code")])
-    .distinctOn("model_path")
+    .select(["resource_id", "status", sql<string | null>`error->>'code'`.as("code")])
+    .distinctOn("resource_id")
     .where("workspace_id", "=", workspaceId)
-    .where(
-      "model_path",
-      "in",
-      models.map((one) => one.path),
-    )
     .where(
       "resource_id",
       "in",
       models.map((one) => one.id),
     )
     .where("finished_at", "is not", null)
-    .orderBy("model_path")
+    .orderBy("resource_id")
     .orderBy("id", "desc")
     .execute();
-  return new Set(
+  const changed = new Set(
     rows
       .filter((row) => row.status === "failed" && row.code === "source_changed")
-      .map((row) => row.model_path),
+      .map((row) => row.resource_id),
   );
+  return new Set(models.filter((one) => changed.has(one.id)).map((one) => one.path));
 }
 
 /**

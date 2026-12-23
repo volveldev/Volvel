@@ -132,6 +132,7 @@ A resource, each of its versions, a draft and each kept version of a draft carry
 | `workspaces` | `id`, `slug`, `name`, `type` of each |
 | `history` | Whether run, flow and event history is included |
 | `counts` | Rows per table. A custom table is named `<workspace id>/<table>` |
+| `modelInputs` | What the models had read, by workspace ID and then by the model's path: `built` (a good run has written its table), `read` (the inputs of which its last good run had read every write) and `unknown` (for an append model, the other inputs of which it is not known if a run read them: it was running, its last run ended as `not_known`, or it saved rows between the snapshots of a tenant with a database of its own). The importing instance counts the writes of its tables from the start again, and takes these lists in place of the counts in `model_run.input_marks`, which it sets to null. An append model does not start by itself for an input in `unknown`, until that input changes again. When the field, or a model in it, is absent, no input was read, and every input of an append model is unknown |
 | `pendingRuns` | Runs that were queued or in progress when the export was made |
 | `notCarried` | What the export leaves out, in words: one line for every table of the tenant that is not carried (provisioning tokens and refused pushes, webhook refusals, approval links, saved views, and the rest), and the audit log's cut at its period. A test fails when a table is left out and not named. |
 | `entries` | Every other file: `path`, `bytes`, `sha256` |

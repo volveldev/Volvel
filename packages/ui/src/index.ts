@@ -82,6 +82,7 @@ export {
   parseValue,
   showValue,
   utcOf,
+  withItsBreaks,
 } from "./Grid.tsx";
 export { HeadingSlot, hasHeadingControls, OnHeading } from "./HeadingSlot.tsx";
 export { halfTypedIn, stopAtHalfTyped } from "./halfTyped.ts";

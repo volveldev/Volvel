@@ -1,6 +1,7 @@
-import { Button } from "@volvel/ui";
-import { useEffect, useRef } from "react";
+import { Button, Notice } from "@volvel/ui";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useNavigationGuard } from "../router.tsx";
+import { focusFirstInvalid } from "./focus.ts";
 import { useShortcut } from "./keys.ts";
 import { READ_ONLY_WORDS, useReadOnly } from "./ReadOnly.tsx";
 
@@ -19,6 +20,7 @@ export function SaveBar({
   onDiscard,
   what = "these settings",
   guard = true,
+  problem,
 }: {
   dirty: boolean;
   saving?: boolean;
@@ -28,12 +30,14 @@ export function SaveBar({
   what?: string;
   /** Asks before leaving, and saves with ⌘S. Off only where the bar is shown as an example. */
   guard?: boolean;
+  /** Why the save was refused. It is said in the bar, which is in view; the page's end may not be. */
+  problem?: ReactNode;
 }) {
   useNavigationGuard(dirty && guard, `Your changes to ${what} are not saved.`);
   useShortcut(
     "save",
     () => {
-      if (!saving) onSave();
+      if (!saving) save();
     },
     { enabled: dirty && guard },
   );
@@ -58,6 +62,24 @@ export function SaveBar({
     leaving.current = null;
     if (back.isConnected) back.focus();
   }, [dirty]);
+  // A save that was refused is answered where the person can see it: at the first field that holds
+  // the refusal, or else here. The bar cannot stick above the top of its own form, so on a phone
+  // it can be cut off at the foot of the screen: the page then goes to it.
+  const said = useRef<HTMLDivElement>(null);
+  const working = useRef(saving);
+  useEffect(() => {
+    const ended = working.current && !saving;
+    working.current = saving;
+    if (problem) (bar.current ?? said.current)?.scrollIntoView?.({ block: "nearest" });
+    if (ended && dirty) focusFirstInvalid(bar.current?.parentElement);
+  }, [saving, dirty, problem]);
+  // A page does not start to save while a field is wrong: then the person is taken to that field.
+  const save = () => {
+    onSave();
+    setTimeout(() => {
+      if (!working.current) focusFirstInvalid(bar.current?.parentElement);
+    }, 0);
+  };
   const use = (action: () => void) => () => {
     const home = before.current?.isConnected
       ? before.current
@@ -84,17 +106,23 @@ export function SaveBar({
       const form = field.form;
       if (form && !form.contains(bar.current) && form.querySelector('[type="submit"]'))
         return false;
-      use(onSave)();
+      use(save)();
     },
     { enabled: dirty && guard },
   );
-  if (!dirty) return null;
+  const refusal = problem ? (
+    <div ref={said} className="w-full">
+      <Notice tone="danger">{problem}</Notice>
+    </div>
+  ) : null;
+  if (!dirty) return refusal;
   return (
     <section
       ref={bar}
       aria-label="Unsaved changes"
       className="sticky bottom-0 layer-sticky -mx-4 mb-[calc(var(--page-pad-b,0px)*-1)] mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-line border-t bg-raised px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:py-3 shadow-overlay md:-mx-6 md:px-6"
     >
+      {refusal}
       <span className="text-body-sm">
         <span className="font-medium">Unsaved changes</span>
         <span className="text-ink-muted"> to {what}.</span>
@@ -113,7 +141,7 @@ export function SaveBar({
           loading={saving}
           disabled={readOnly}
           {...(readOnly ? { tooltip: READ_ONLY_WORDS } : {})}
-          onClick={use(onSave)}
+          onClick={use(save)}
         >
           Save
         </Button>

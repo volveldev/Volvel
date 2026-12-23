@@ -32,6 +32,8 @@ const ALLOWED: Record<string, number> = {
   "kernel/data/sources.ts": 2,
   // The table's definition by the name already followed through renames (moved from routes/data.ts).
   "kernel/data/enter.ts": 1,
+  // The model of a derived table, at the table's own path, already followed through renames (#1182).
+  "kernel/data/derived-facts.ts": 1,
   // The extract a finding names, as deployed now (#597): a rename carries the finding's path with
   // it (`PATH_STATE`), so a model no longer at the path has been removed, never renamed away.
   "kernel/data/source-versions.ts": 1,
