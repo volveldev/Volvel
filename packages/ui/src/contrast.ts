@@ -26,6 +26,20 @@ export function luminance(color: string): number | undefined {
   return parsed ? relative(over(parsed, { r: 255, g: 255, b: 255, a: 1 })) : undefined;
 }
 
+/**
+ * How different two solid colors look: the distance in OKLab, times 100. Under about 10 a person
+ * takes two small dots for the same color; from 15 two colors side by side are easy to tell apart.
+ * Anything that is not a color gives nothing.
+ */
+export function colorDistance(a: string, b: string): number | undefined {
+  const one = parseColor(a);
+  const two = parseColor(b);
+  if (!one || !two) return undefined;
+  const from = oklab(one);
+  const to = oklab(two);
+  return 100 * Math.hypot(...from.map((value, at) => value - (to[at] as number)));
+}
+
 export interface Rgba {
   r: number;
   g: number;
@@ -33,12 +47,29 @@ export interface Rgba {
   a: number;
 }
 
-const relative = (color: Rgba): number => {
-  const [r, g, b] = [color.r, color.g, color.b].map((value) => {
+/** Red, green and blue as amounts of light, each from 0 to 1. */
+const linear = (color: Rgba) =>
+  [color.r, color.g, color.b].map((value) => {
     const c = value / 255;
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   }) as [number, number, number];
+
+const relative = (color: Rgba): number => {
+  const [r, g, b] = linear(color);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+/** Björn Ottosson's OKLab: lightness, green to red, blue to yellow. */
+const oklab = (color: Rgba): [number, number, number] => {
+  const [r, g, b] = linear(color);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
 };
 
 /** `top` laid over a solid `ground`. */
