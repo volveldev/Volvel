@@ -1,9 +1,9 @@
 import { Database, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
-import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { isTimeZone } from "./kernel/zones.js";
-import { type Client, startTestApp, type TestApp } from "./testing.js";
+import type { Client, TestApp } from "./testing.js";
+import { type Boards, manifest, startBoards } from "./testing-board.js";
 
 /**
  * The day a time falls on is the reader's, whatever asks: a chart by day, the rows behind a bar, a
@@ -11,102 +11,32 @@ import { type Client, startTestApp, type TestApp } from "./testing.js";
  * rows and a figure's trend all say the same of one time. A date has no zone and never moves.
  */
 
-const PASSWORD = "a-good-long-password";
-
 let t: TestApp;
-let tenant: string;
-let dev: string;
 let alice: Client;
+let ws: string;
+let board: Boards["board"];
 let externalDb: TestDatabase;
 let external: Database;
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are inspected freely
 type Any = any;
-const ws = () => `/tenants/${tenant}/workspaces/${dev}`;
-const manifest = (kind: string, path: string, body: Record<string, unknown>): BundleManifest => ({
-  kind,
-  schemaVersion: 1,
-  path,
-  ownership: "code",
-  body,
-});
-function bundle(): Bundle {
-  const unsigned = {
-    formatVersion: 1 as const,
-    sdkVersion: "0.2.0",
-    core: { min: "0.0.0", below: "99.0.0" },
-    manifests: [
-      manifest("table", "visits", {
-        columns: {
-          at: { type: "timestamp", required: true },
-          day: { type: "date", required: true },
-          kind: { type: "enum", values: ["a", "b"] },
-        },
-      }),
-      manifest("query", "reports/visits", {
-        sql: "select at, day, at at time zone 'UTC' as wall from visits order by at",
-      }),
-      manifest("data_source", "erp", { connector: "postgres" }),
-    ],
-    code: "",
-  };
-  return { ...unsigned, digest: bundleDigest(unsigned) };
-}
+const MANIFESTS = [
+  manifest("table", "visits", {
+    columns: {
+      at: { type: "timestamp", required: true },
+      day: { type: "date", required: true },
+      kind: { type: "enum", values: ["a", "b"] },
+    },
+  }),
+  manifest("query", "reports/visits", {
+    sql: "select at, day, at at time zone 'UTC' as wall from visits order by at",
+  }),
+  manifest("data_source", "erp", { connector: "postgres" }),
+];
 
 const RANGE = [{ name: "when", type: "date_range" }];
 const q = (value: unknown) => JSON.stringify(value);
 const chart = { type: "core/chart", config: { mark: "bar" } };
-
-/** Each board the tests read, by what is on it: a member keeps only so many. */
-const boards = new Map<string, ReturnType<typeof makeBoard>>();
-type Board = Parameters<typeof makeBoard>;
-/** A dashboard of one widget over a source, and a way to read it as a zone's reader. */
-function board(...on: Board) {
-  const key = JSON.stringify(on);
-  const made = boards.get(key) ?? makeBoard(...on);
-  boards.set(key, made);
-  return made;
-}
-async function makeBoard(
-  source: object,
-  more: object = {},
-  over: object = {},
-  filters: object[] = [],
-) {
-  const made = await alice.post(`${ws()}/dashboards`, { title: `Board ${boards.size}` });
-  expect(made.status, JSON.stringify(made.body)).toBe(201);
-  const saved = await alice.put(`${ws()}/dashboards/${made.body.id}`, {
-    body: {
-      widgets: [
-        ...(filters.length > 0
-          ? [
-              {
-                id: "f",
-                type: "core/filter",
-                at: { x: 0, y: 9, w: 12, h: 2 },
-                config: { filters },
-              },
-            ]
-          : []),
-        {
-          id: "w",
-          type: "core/table",
-          at: { x: 0, y: 0, w: 12, h: 6 },
-          data: { rows: { source, ...more } },
-          ...over,
-        },
-      ],
-    },
-  });
-  expect(saved.status, JSON.stringify(saved.body)).toBe(200);
-  return async (query: Record<string, string> = {}): Promise<Any> => {
-    const read = (await alice.get(
-      `${ws()}/widget-data?${new URLSearchParams({ of: "dashboard", path: made.body.id, widget: "w", ...query })}`,
-    )) as Any;
-    expect(read.status, JSON.stringify(read.body)).toBe(200);
-    return Object.values(read.body.inputs)[0];
-  };
-}
 
 /** The times of the test, every 20 minutes over the days around a change of the clocks. */
 const around = (from: string, days: number) =>
@@ -135,32 +65,7 @@ const byDay = (zone: string) => {
 };
 
 beforeAll(async () => {
-  t = await startTestApp();
-  const roles = Object.fromEntries(
-    (
-      await t.db.selectFrom("role").select(["id", "name"]).where("builtin", "=", true).execute()
-    ).map((role) => [role.name, role.id]),
-  );
-  tenant = (await t.admin.post("/tenants", { slug: "acme", name: "acme" })).body.id as string;
-  await t.admin.post(`/tenants/${tenant}/access-grants`, {
-    reason: "Setup",
-    roleId: roles.tenant_admin,
-  });
-  const member = await t.admin.post(`/tenants/${tenant}/members`, {
-    email: "alice@acme.example",
-    name: "alice",
-    password: PASSWORD,
-  });
-  await t.admin.post(`/tenants/${tenant}/bindings`, {
-    principalType: "member",
-    principalId: member.body.id,
-    roleId: roles.tenant_admin,
-  });
-  alice = await t.signIn("alice@acme.example", PASSWORD);
-  dev = (
-    await alice.post(`/tenants/${tenant}/workspaces`, { slug: "dev", name: "Dev", type: "dev" })
-  ).body.id;
-
+  ({ t, alice, ws, board } = await startBoards(MANIFESTS));
   externalDb = await createTestDatabase();
   external = new Database({ connectionString: externalDb.connectionString });
   const there = external.router.platform();
@@ -171,11 +76,7 @@ beforeAll(async () => {
     there,
   );
   const parsed = new URL(externalDb.connectionString);
-  const uploaded = await alice.post(`${ws()}/bundles`, bundle());
-  expect(uploaded.status, JSON.stringify(uploaded.body)).toBeLessThan(300);
-  const deployed = await alice.post(`${ws()}/deployments`, { bundleId: uploaded.body.id });
-  expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
-  const bound = await alice.put(`${ws()}/data-source-bindings/erp`, {
+  const bound = await alice.put(`${ws}/data-source-bindings/erp`, {
     config: {
       host: parsed.hostname,
       port: Number(parsed.port),
@@ -185,7 +86,7 @@ beforeAll(async () => {
     password: decodeURIComponent(parsed.password),
   });
   expect(bound.status).toBe(204);
-  const added = await alice.post(`${ws()}/rows/visits`, {
+  const added = await alice.post(`${ws}/rows/visits`, {
     rows: times.map((at) => ({ at, day: at.slice(0, 10), kind: "a" })),
   });
   expect(added.status, JSON.stringify(added.body)).toBeLessThan(300);
@@ -379,8 +280,8 @@ test("`last` on a data source's times is the reader's days", async () => {
 });
 
 test("a choice's counts are of the rows the page's days leave", async () => {
-  const made = await alice.post(`${ws()}/dashboards`, { title: "Choices" });
-  const saved = await alice.put(`${ws()}/dashboards/${made.body.id}`, {
+  const made = await alice.post(`${ws}/dashboards`, { title: "Choices" });
+  const saved = await alice.put(`${ws}/dashboards/${made.body.id}`, {
     body: {
       widgets: [
         {
@@ -413,7 +314,7 @@ test("a choice's counts are of the rows the page's days leave", async () => {
   });
   expect(saved.status, JSON.stringify(saved.body)).toBe(200);
   const options = await alice.get(
-    `${ws()}/filter-options?${new URLSearchParams({ of: "dashboard", path: made.body.id, filter: "kind", zone: "America/Boise", filters: q({ when: { from: "2026-10-01", to: "2026-10-31" } }) })}`,
+    `${ws}/filter-options?${new URLSearchParams({ of: "dashboard", path: made.body.id, filter: "kind", zone: "America/Boise", filters: q({ when: { from: "2026-10-01", to: "2026-10-31" } }) })}`,
   );
   const expected = times.filter((at) => {
     const day = dayIn("America/Boise", at);

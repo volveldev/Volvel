@@ -47,7 +47,7 @@ import { parametersIn } from "../kit/sqlParameters.ts";
 import { DraftMark } from "../kit/status.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { SaveAsModelDialog } from "../pipelines/NewModel.tsx";
-import { navigate, useUrlParam } from "../router.tsx";
+import { navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
 
 const CodeEditor = lazy(() =>
@@ -255,6 +255,16 @@ export function Queries({
   }>();
   const [started, setStarted] = useState<string>();
   const busy = started !== undefined;
+  /** Counts the runs, and the queries opened: an answer to an earlier one is not shown. */
+  const turn = useRef(0);
+  /** Another query is on the screen: what ran for the one before is not its answer. */
+  const forgetRun = () => {
+    turn.current += 1;
+    setStarted(undefined);
+    setResult(undefined);
+    setRefusal(undefined);
+    setTook(undefined);
+  };
   /** Run was pressed with a value that does not fit: the fields then say so, as they are typed. */
   const [attempted, setAttempted] = useState(false);
   const [took, setTook] = useState<number>();
@@ -347,16 +357,19 @@ export function Queries({
       ),
     });
   // Typed and not kept: a saved query's changes not yet saved, or a new query's text.
-  const unkept = current ? keep.dirty : text.trim() !== "";
+  const unkept = keep.dirty && (current !== undefined || text.trim() !== "");
+  const unkeptWords = current
+    ? `Your changes to ${current.path} are not saved.`
+    : "This query is not saved.";
+  // Leaving the screen asks as well: nothing here saves itself. `go` asks for a change of query.
+  useNavigationGuard(unkept, unkeptWords);
   /** Opens a saved query, or an empty one, asking first when what is typed would be lost. */
   const go = async (path: string | undefined) => {
     if (path === open) return;
     if (unkept) {
       const leave = await ask.confirm({
         title: "Leave without saving?",
-        text: current
-          ? `Your changes to ${current.path} are not saved.`
-          : "This query is not saved.",
+        text: unkeptWords,
         action: "Leave",
         cancel: "Stay",
         danger: true,
@@ -375,10 +388,10 @@ export function Queries({
     setTyped({});
   };
   const clearEditor = () => {
+    // Nothing saved is on the screen any more: the query that was can be opened again.
+    shown.current = undefined;
     show({ sql: "", description: "", declared: [] });
-    setResult(undefined);
-    setRefusal(undefined);
-    setTook(undefined);
+    forgetRun();
   };
   // Opening a saved query puts its text in the editor, once its draft is read when it has one.
   // What is typed after is the editor's: a save, or a reload of the list, does not replace it.
@@ -399,8 +412,7 @@ export function Queries({
       { sql: current.sql, description: current.description, declared: current.parameters },
       drafted.data?.revision,
     );
-    setResult(undefined);
-    setRefusal(undefined);
+    forgetRun();
   }, [current?.path, ready, removing]);
   /** What is saved at the open query now, put on the screen in place of what is there. */
   const takeTheirs = async () => {
@@ -488,6 +500,8 @@ export function Queries({
       setAttempted(true);
       return;
     }
+    turn.current += 1;
+    const mine = turn.current;
     setStarted(new Date().toISOString());
     setRefusal(undefined);
     // What a run gives is shown where it lands, whichever tab was open.
@@ -520,9 +534,11 @@ export function Queries({
                   : {}),
               })}`,
             );
+      if (mine !== turn.current) return;
       setResult(answer);
       setTook(Math.round(performance.now() - begun));
     } catch (error) {
+      if (mine !== turn.current) return;
       const caught = error as ApiError;
       const place = placeOf(caught);
       setResult(undefined);
@@ -533,7 +549,7 @@ export function Queries({
       });
       if (place) setReveal({ ...place, at: Date.now() });
     } finally {
-      setStarted(undefined);
+      if (mine === turn.current) setStarted(undefined);
     }
   };
 
