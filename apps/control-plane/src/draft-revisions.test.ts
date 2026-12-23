@@ -155,6 +155,67 @@ test("a draft that a deploy from files carries to the resource's new path", asyn
   await refusedAt("uno", mine);
 });
 
+/** Waits until a deploy has written its deployment, and holds it there while `during` runs. */
+async function whileDeploying(during: () => Promise<void>) {
+  await sql`
+    create function hold_deploy() returns trigger language plpgsql as
+    $$ begin perform pg_advisory_xact_lock(1474); return new; end $$`.execute(t.db);
+  await sql`
+    create trigger hold_deploy after insert on deployment
+    for each row execute function hold_deploy()`.execute(t.db);
+  let deployed: ReturnType<typeof deploy> | undefined;
+  try {
+    await t.db.transaction().execute(async (held) => {
+      await sql`select pg_advisory_xact_lock(1474)`.execute(held);
+      deployed = deploy();
+      await expect
+        .poll(
+          async () =>
+            (
+              await sql`select 1 from pg_stat_activity
+                where wait_event_type = 'Lock' and wait_event = 'advisory'
+                and datname = current_database()`.execute(t.db)
+            ).rows.length,
+          { timeout: 20_000 },
+        )
+        .toBe(1);
+      await during();
+    });
+    await deployed;
+  } finally {
+    await deployed?.catch(() => undefined);
+    await sql`drop trigger hold_deploy on deployment`.execute(t.db);
+    await sql`drop function hold_deploy()`.execute(t.db);
+  }
+}
+
+test("a draft that was saved while its text was deployed, and was removed with it", async () => {
+  const mine = await save("one", "same");
+  let meanwhile = 0;
+  // The text stays what is deployed, so the deploy removes this draft too, after it kept a number.
+  await whileDeploying(async () => {
+    meanwhile = await save("one", "same", { title: "Theirs", revision: mine });
+  });
+  expect(meanwhile).toBe(mine + 1);
+  expect((await me.get(`${ws()}/drafts/one`)).status).toBe(404);
+  expect(await save("one", "another text")).toBeGreaterThan(meanwhile);
+  await refusedAt("one", meanwhile);
+}, 60_000);
+
+test("a draft that got another text while it was deployed stays, at its own number", async () => {
+  const mine = await save("one", "deployed");
+  let meanwhile = 0;
+  await whileDeploying(async () => {
+    meanwhile = await save("one", "newer", { revision: mine });
+  });
+  expect(await at("one")).toBe("newer");
+  await refusedAt("one", mine);
+  expect(await save("one", "newest", { revision: meanwhile })).toBe(meanwhile + 1);
+  await discard("one");
+  await save("one", "after");
+  await refusedAt("one", meanwhile + 1);
+}, 60_000);
+
 test("a first draft is at 1, a save adds 1, and a list of deploys says nothing of the number", async () => {
   expect(await save("one", "1")).toBe(1);
   expect(await save("one", "2", { revision: 1 })).toBe(2);

@@ -19,7 +19,7 @@ const NEWEST = 20;
  *
  * It is asked of the whole workspace and not of the path, because nothing remembers a path that a
  * rename left. What a deploy removes is in no history, so the deploy keeps the number
- * (`keepingRevision`).
+ * (`keepingRevision`, and `keepAbove` for what it then removes).
  *
  * Part of the statement that writes the draft: it then sees what a deploy it waited for has kept.
  */
@@ -41,6 +41,23 @@ export async function keepingRevision(trx: Trx, workspaceId: string, summary: ob
     .selectNoFrom(nextRevision(workspaceId).as("next"))
     .executeTakeFirstOrThrow();
   return { ...summary, [KEPT_AS]: next };
+}
+
+/**
+ * Raises the number that the newest deployment keeps above the drafts that its deploy removed. One
+ * of them can have been saved after `keepingRevision` read the numbers, because a save of a draft
+ * does not wait for a deploy: its number is in no draft and in no history.
+ */
+export async function keepAbove(trx: Trx, workspaceId: string, removed: readonly number[]) {
+  if (removed.length === 0) return;
+  const next = Math.max(...removed) + 1;
+  await sql`
+    update deployment
+    set summary = jsonb_set(summary, array[${KEPT_AS}::text], to_jsonb(${next}::int))
+    where id = (
+      select id from deployment where workspace_id = ${workspaceId} order by id desc limit 1
+    ) and coalesce((summary->>${KEPT_AS}::text)::int, 0) < ${next}
+  `.execute(trx);
 }
 
 /** A stored summary as the deploy said it. */
