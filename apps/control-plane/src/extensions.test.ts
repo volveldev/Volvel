@@ -687,6 +687,14 @@ export const onLetter = { execute: async (input) => ({ read: input.letter }) };
       expect((await alice.get(`${ws()}/runs/${again.id}`)).body.input.cursor).toBe("flood");
     });
 
+    /** Marks a source's answer as not passed on yet, as its run's end does. */
+    const answerWaits = (id: string) =>
+      t.db
+        .updateTable("run")
+        .set({ relay_pending_since: new Date() })
+        .where("id", "=", id)
+        .execute();
+
     test("items that are no list fail the tick and keep the cursor", async () => {
       const source = await tick("scalar");
       expect((await alice.get(`${ws()}/runs/${source.id}`)).body.status).toBe("failed");
@@ -723,10 +731,16 @@ export const onLetter = { execute: async (input) => ({ read: input.letter }) };
         .selectAll()
         .where("id", "=", source.id)
         .executeTakeFirstOrThrow();
-      await relaySource(t.kernel, row as never, {
-        items: [{ letter: 1 }, "x", { letter: 3 }],
-        cursor: "after-mixed",
-      });
+      const again = () =>
+        relaySource(t.kernel, row as never, {
+          items: [{ letter: 1 }, "x", { letter: 3 }],
+          cursor: "after-mixed",
+        });
+      expect(await again()).toBe(false);
+      expect(await letters()).toBe(before + 2);
+      // Were it marked as waiting still, its keys keep it from starting anything twice.
+      await answerWaits(source.id);
+      expect(await again()).toBe(true);
       expect(await letters()).toBe(before + 2);
     });
 
@@ -811,6 +825,7 @@ export const onLetter = { execute: async (input) => ({ read: input.letter }) };
         .executeTakeFirstOrThrow()) as Any;
       expect((await alice.put(`${ws()}/trigger-pauses/every-minute`, {})).status).toBe(204);
       const before = await letters();
+      await answerWaits(source.id);
       await relaySource(t.kernel, source, { items: [{ letter: 9 }], cursor: 9 });
       expect(await refusal()).toMatchObject({ reason: "paused" });
       expect(await letters()).toBe(before);

@@ -27,6 +27,10 @@
       "suspicious": {
         "noAlert": "error"
       },
+      "nursery": {
+        "useAwaitThenable": "error",
+        "useExhaustiveSwitchCases": "error"
+      },
       "style": {
         "noRestrictedImports": {
           "level": "error",

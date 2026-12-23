@@ -1,7 +1,7 @@
 import { newId } from "@volvel/db";
 import type { Db, Trx } from "../audit.js";
 import type { Kernel } from "../kernel.js";
-import { tenantKey } from "../tenant-keys.js";
+import { sealingKey, tenantKey } from "../tenant-keys.js";
 import { checkConfigShape } from "./json-walk.js";
 import { authorizationChanged, sameJson } from "./oauth.js";
 import { openRow, sealRow } from "./sealed.js";
@@ -20,7 +20,7 @@ export async function encryptFor(
   name: string,
   value: string,
 ) {
-  const key = await tenantKey(db, kernel.vault, tenantId);
+  const key = await sealingKey(db, kernel.vault, tenantId);
   return kernel.vault.encrypt(key, { tenantId, workspaceId, name }, value);
 }
 

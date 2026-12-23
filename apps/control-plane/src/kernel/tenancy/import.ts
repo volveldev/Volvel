@@ -15,6 +15,9 @@ import { type Actor, mutate, type Trx } from "../audit.js";
 import type { PassphraseWrappedKey } from "../crypto.js";
 import { restoreRules, restoreStructure, type TableKey, workspaceSchema } from "../data/apply.js";
 import { modelIndexes, modelKey } from "../data/derived.js";
+import { changeMarks } from "../data/marks.js";
+import { ASKING, LOOK_FIRST, NOT_KNOWN } from "../data/model-run.js";
+import { querySchema } from "../data/query/view-name.js";
 import { cleanEmail } from "../endusers.js";
 import { badRequest, conflict, HttpError } from "../errors.js";
 import { upgradeBundle } from "../execution/bundles.js";
@@ -512,6 +515,42 @@ export async function inspectImport(
   } finally {
     await file.close();
   }
+}
+
+/**
+ * A tenant deleted while its database did not answer leaves its schemas there, and its rows in the
+ * catalog of tables. Whoever runs that database drops the schemas. The catalog rows of a schema that
+ * is gone describe nothing, so they go here, and the tenant can come back to that database. A schema
+ * that is still there may be in use by another instance: it is named, and nothing is touched.
+ */
+async function clearLeftBehind(
+  data: Trx,
+  location: string,
+  tenantId: string,
+  workspaceIds: string[],
+) {
+  const listed = await data
+    .selectFrom("data_table")
+    .select("workspace_id")
+    .distinct()
+    .where("tenant_id", "=", tenantId)
+    .execute();
+  const ids = [...new Set([...listed.map((row) => row.workspace_id), ...workspaceIds])];
+  const wanted = ids.map(workspaceSchema);
+  const there = await sql<{ name: string }>`
+    select nspname as name from pg_namespace where nspname = any(${wanted}::text[]) order by 1
+  `.execute(data);
+  if (there.rows.length > 0) {
+    throw conflict(
+      `The database location "${location}" still holds tables of this tenant, from an earlier stay. Drop these schemas in that database, then import again: ${there.rows.map((row) => row.name).join(", ")}. If another instance uses them, import into another location.`,
+    );
+  }
+  // The query views went with the tables they read. Their schema stays, marked as up to date, so a
+  // query would look for views that are not there: it is made again when a query needs it.
+  for (const id of ids) {
+    await sql`drop schema if exists ${sql.id(querySchema(id))} cascade`.execute(data);
+  }
+  await data.deleteFrom("data_table").where("tenant_id", "=", tenantId).execute();
 }
 
 /**
@@ -1079,6 +1118,14 @@ export async function importTenant(
           .execute();
       }
 
+      // What a trigger source gave belongs to the instance it was given on, which may pass it on yet.
+      await trx
+        .updateTable("run")
+        .set({ relay_pending_since: null })
+        .where("tenant_id", "=", tenantId)
+        .where("relay_pending_since", "is not", null)
+        .execute();
+
       // Counters the database keeps for itself move past every number that just arrived.
       const counters = await sql<{ table: string; column: string }>`
         select table_name as "table", column_name as "column" from information_schema.columns
@@ -1098,6 +1145,22 @@ export async function importTenant(
       }
 
       // History is a record here, not work to resume: whatever was unfinished is closed.
+      // A model run whose database had not said if it kept the rows (decision 0014 §3) cannot be
+      // asked about here: the export holds no such answer. It is closed as not known.
+      const unanswered = await sql<{
+        id: string;
+        workspace_id: string;
+        input_marks: Record<string, number> | null;
+      }>`
+        update model_run set status = 'cancelled', finished_at = now(), backend_pid = null,
+          error = ${JSON.stringify({
+            code: NOT_KNOWN.code,
+            message: `${UNFINISHED} Volvel does not know if its rows were saved. ${LOOK_FIRST}`,
+          })}::jsonb
+        where tenant_id = ${tenantId} and status in ('queued', 'running')
+          and error->>'code' = ${ASKING}
+        returning id, workspace_id, input_marks
+      `.execute(trx);
       const closed = new Map<string, number>();
       for (const entry of OWNED_TABLES) {
         for (const rule of CLOSED_ON_IMPORT[entry.table] ?? []) {
@@ -1116,6 +1179,7 @@ export async function importTenant(
 
       // Custom tables: their catalog, then each table as the catalog describes it, then its rows.
       const { db: data, store } = await kernel.data.withinLocation(trx, location);
+      if (location !== null) await clearLeftBehind(data, location, tenantId, [...workspaceIds]);
       const tableKeys = new Set<string>();
       await load(data, "data/catalog/data_table", sql.table("data_table") as never, (row) => {
         validate("data_table", row);
@@ -1206,6 +1270,22 @@ export async function importTenant(
             indexes.get(workspace.id) ?? new Map(),
             keys.get(workspace.id) ?? new Map(),
           );
+        }
+        // Tables count their changes from the start again here. A run closed as not known counts as
+        // one that tried what its inputs hold now, so that they do not start it a second time.
+        for (const run of unanswered.rows) {
+          if (run.workspace_id !== workspace.id || !run.input_marks) continue;
+          const read = catalog.filter((one) => run.input_marks && one.name in run.input_marks);
+          const marks = await changeMarks(
+            data,
+            read.map((one) => one.id),
+          );
+          const here = read.map((one) => [one.name, marks.get(one.id)?.sequence ?? 0]);
+          await trx
+            .updateTable("model_run")
+            .set({ input_marks: JSON.stringify(Object.fromEntries(here)) })
+            .where("id", "=", run.id)
+            .execute();
         }
       }
 
