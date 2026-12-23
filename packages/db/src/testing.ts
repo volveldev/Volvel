@@ -45,6 +45,17 @@ async function dropDataRole(client: pg.Client, database: string): Promise<void> 
   await client.query(`drop role "${role}"`);
 }
 
+/** Drops the platform's sign-in for row requests in a database that stays, as a restore leaves it. */
+export async function dropDataRoleOf(connectionString: string): Promise<void> {
+  const client = new pg.Client({ connectionString });
+  try {
+    await client.connect();
+    await dropDataRole(client, new URL(connectionString).pathname.slice(1));
+  } finally {
+    await client.end();
+  }
+}
+
 /**
  * Creates an empty throwaway database on the server named by
  * TEST_DATABASE_URL, falling back to the local dev stack. Its name starts with
