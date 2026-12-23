@@ -23,6 +23,7 @@ import {
 import { hasBreaks, withItsBreaks } from "./breaks.ts";
 import { DateInput } from "./DateInput.tsx";
 import { HALF_TYPED } from "./halfTyped.ts";
+import { useStill } from "./still.ts";
 import { TermText } from "./Term.tsx";
 
 /** A control's own box. An invalid one has a danger edge, beside the words that say why. */
@@ -127,7 +128,7 @@ export function FieldHelp({ help, children }: { help: ReactNode; children: React
 export function FieldFrame({
   label,
   hint,
-  error,
+  error: problem,
   required,
   labelHidden = false,
   ids,
@@ -143,6 +144,7 @@ export function FieldFrame({
 }) {
   const beside = useContext(Beside);
   const marks = useContext(Marks);
+  const error = useStill(problem);
   // A label that says "(optional)" in its words is not marked again: the console showed both.
   const says = typeof label === "string" && /\(optional\)/i.test(label);
   return (
