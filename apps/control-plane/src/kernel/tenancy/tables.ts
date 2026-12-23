@@ -250,12 +250,13 @@ export const OWNED_TABLES: OwnedTable[] = [
     export: "always",
     stored: ["storage_key"],
   },
+  // Always, as the files themselves: retention finds a file that was replaced only by its note.
   {
     table: "row_file_history",
     ofTenant: own,
     ofWorkspace: inWorkspace,
     key: ["id"],
-    export: "history",
+    export: "always",
   },
   {
     table: "flow_run",
@@ -527,12 +528,15 @@ export const OWNED_TABLES: OwnedTable[] = [
     export: "never",
   },
   // The tokens each person used each month. Deleting a conversation never lowers them, and they
-  // outlive a person's membership: they are what the tenant spent.
+  // outlive a person's membership: they are what the tenant spent. They travel always, so that a
+  // move does not start the month's cap again. So a true export can hold a row of someone it does
+  // not list as a member, and the import takes it: it only counts tokens, names no account by a
+  // foreign key and gives no access. That is why the table is not in `OF_A_MEMBER`.
   {
     table: "assistant_usage",
     ofTenant: own,
     key: ["month", "member_id"],
-    export: "history",
+    export: "always",
   },
   // Where members were last; this instance's to remember, not the tenant's to carry.
   { table: "member_recent_scope", ofTenant: own, key: ["member_id", "tenant_id"], export: "never" },
