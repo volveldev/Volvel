@@ -1302,6 +1302,67 @@ export interface RetryChoice {
   slice?: number | undefined;
 }
 
+/** A model run that a retry looks at. */
+interface RanModel {
+  model_path: string;
+  resource_id: string | null;
+}
+
+/**
+ * Where the models of an ended run are now. A run keeps the paths its models had, and a rename
+ * leaves them as history, so a retry finds each model by its resource (#1174): another model can be
+ * at the old path today, and it is not the one that ran.
+ */
+async function whereNow(db: Db, ran: readonly RanModel[]) {
+  const ids = [...new Set(ran.flatMap((one) => (one.resource_id ? [one.resource_id] : [])))];
+  const found =
+    ids.length === 0
+      ? []
+      : await db.selectFrom("resource").select(["id", "path"]).where("id", "in", ids).execute();
+  const now = new Map(found.map((one) => [one.id, one.path]));
+  /** The path of a model of the run today, from the path it ran under. */
+  const pathOf = (path: string): string => {
+    const one = ran.find((run) => run.model_path === path);
+    if (!one?.resource_id) return path;
+    const is = now.get(one.resource_id);
+    if (is === undefined) {
+      throw conflict(
+        `The model "${path}" of this pipeline run was deleted, so the run cannot be retried with it. Start a new run of the models that you need.`,
+      );
+    }
+    return is;
+  };
+  /** The path a model ran under, from that path or, when no model ran under it, from today's. */
+  const ranAs = (path: string): string | undefined =>
+    (
+      ran.find((one) => one.model_path === path) ??
+      ran.find((one) => one.resource_id !== null && now.get(one.resource_id) === path)
+    )?.model_path;
+  /** A pipeline's folder today: where all of its models that ran and still exist moved together. */
+  const folderOf = (folder: string): string => {
+    const moved = new Set(
+      ran.flatMap((one) => {
+        const is = one.resource_id ? now.get(one.resource_id) : undefined;
+        if (is === undefined || !one.model_path.startsWith(`${folder}/`)) return [];
+        const rest = one.model_path.slice(folder.length);
+        return [is.endsWith(rest) ? is.slice(0, -rest.length) : folder];
+      }),
+    );
+    const [only] = moved;
+    return moved.size === 1 && only ? only : folder;
+  };
+  /** The models that ran in the pipeline and are outside `folder` today: a run of it leaves them out. */
+  const outside = (folder: string): string[] => [
+    ...new Set(
+      ran.flatMap((one) => {
+        const is = one.resource_id ? now.get(one.resource_id) : undefined;
+        return is === undefined || is.startsWith(`${folder}/`) ? [] : [is];
+      }),
+    ),
+  ];
+  return { pathOf, ranAs, folderOf, outside };
+}
+
 /** The model runs' statuses a retry of what failed runs again. */
 const RETRIED: readonly ModelRunStatus[] = ["failed", "tests_failed", "blocked", "cancelled"];
 
@@ -1324,17 +1385,29 @@ export async function retryPipelineRun(
   if (choice.slice !== undefined && !choice.model) {
     throw badRequest("A retry of one slice names its model too.");
   }
+  const models = await kernel.db
+    .selectFrom("model_run")
+    .select(["id", "model_path", "resource_id", "slice", "status", "after"])
+    .where("pipeline_run_id", "=", id)
+    .orderBy("position")
+    .execute();
+  const { pathOf, ranAs, folderOf, outside } = await whereNow(kernel.db, models);
   const range = rangeOf(run);
   if (!choice.only && !choice.model) {
+    const folder = run.pipeline === null ? undefined : folderOf(run.pipeline);
+    const movedOut = folder === undefined || run.downstream ? [] : outside(folder);
     return runModels(kernel, {
       workspaceId: run.workspace_id,
       // A pipeline's run, again, runs the models in its folder now (#673).
-      models: run.pipeline !== null ? [] : run.models,
+      models: run.pipeline !== null ? [] : run.models.map(pathOf),
       downstream: run.downstream,
-      to: run.to_models,
+      to: run.to_models.map(pathOf),
       upstream: run.upstream,
-      ...(run.pipeline !== null ? { pipeline: run.pipeline } : {}),
-      trigger: { type: "retry", detail: { retryOf: run.id } },
+      ...(folder === undefined ? {} : { pipeline: folder }),
+      trigger: {
+        type: "retry",
+        detail: { retryOf: run.id, ...(movedOut.length > 0 ? { movedOut } : {}) },
+      },
       retryOf: run.id,
       tags: run.tags,
       fullRefresh: run.full_refresh,
@@ -1342,13 +1415,8 @@ export async function retryPipelineRun(
       ...by,
     });
   }
-  const models = await kernel.db
-    .selectFrom("model_run")
-    .select(["id", "model_path", "slice", "status", "after"])
-    .where("pipeline_run_id", "=", id)
-    .orderBy("position")
-    .execute();
   let picked: typeof models;
+  const asked = choice.model === undefined ? undefined : ranAs(choice.model);
   if (choice.only === "failed") {
     picked = models.filter((one) => RETRIED.includes(one.status));
     if (picked.length === 0) {
@@ -1357,8 +1425,7 @@ export async function retryPipelineRun(
   } else {
     const roots = models.filter(
       (one) =>
-        one.model_path === choice.model &&
-        (choice.slice === undefined || one.slice === choice.slice),
+        one.model_path === asked && (choice.slice === undefined || one.slice === choice.slice),
     );
     if (roots.length === 0) {
       throw notFound(
@@ -1372,7 +1439,7 @@ export async function retryPipelineRun(
       // In the order of the run, each after what it waits for: one pass finds every reader. For
       // one slice, the same slice of the models that read it, not the slices after it; and a model
       // run whole, which waits for the last slice of what it reads, runs again for any of them.
-      const pathOf = new Map(models.map((one) => [one.id, one.model_path]));
+      const ranUnder = new Map(models.map((one) => [one.id, one.model_path]));
       const paths = new Set(roots.map((one) => one.model_path));
       for (const one of models) {
         if (choice.slice !== undefined && one.slice !== null && one.slice !== choice.slice) {
@@ -1380,7 +1447,7 @@ export async function retryPipelineRun(
         }
         const reads =
           one.slice === null
-            ? one.after.some((read) => paths.has(pathOf.get(read) as string))
+            ? one.after.some((read) => paths.has(ranUnder.get(read) as string))
             : one.after.some((read) => ids.has(read));
         if (reads && !ids.has(one.id)) {
           ids.add(one.id);
@@ -1390,11 +1457,13 @@ export async function retryPipelineRun(
     }
     picked = models.filter((one) => ids.has(one.id));
   }
-  const chosen = [...new Set(picked.map((one) => one.model_path))];
+  const chosen = [...new Set(picked.map((one) => pathOf(one.model_path)))];
   // The slices of each model to run again; a model that ran whole is not named, and runs whole.
   const slices: Record<string, number[]> = {};
   for (const one of picked) {
-    if (one.slice !== null) slices[one.model_path] = [...(slices[one.model_path] ?? []), one.slice];
+    if (one.slice === null) continue;
+    const path = pathOf(one.model_path);
+    slices[path] = [...(slices[path] ?? []), one.slice];
   }
   return runModels(kernel, {
     workspaceId: run.workspace_id,
@@ -1404,7 +1473,7 @@ export async function retryPipelineRun(
       detail: {
         retryOf: run.id,
         ...(choice.only ? { only: choice.only } : {}),
-        ...(choice.model ? { model: choice.model, downstream: Boolean(choice.downstream) } : {}),
+        ...(asked ? { model: pathOf(asked), downstream: Boolean(choice.downstream) } : {}),
         ...(choice.slice !== undefined ? { slice: choice.slice } : {}),
       },
     },

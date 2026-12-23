@@ -66,6 +66,7 @@ import {
   type ModelRun,
   modelRunName,
   modelRunsNamed,
+  movedOut,
   type PipelineRun,
   type PipelineRunDetail,
   poolWords,
@@ -427,6 +428,12 @@ function PipelineRunHeader({
             </span>
             {run.retryOf ? (
               <Link to={`${link}/pipeline-runs/${run.retryOf}`}>Retry of a run</Link>
+            ) : null}
+            {movedOut(run).length > 0 ? (
+              <span className="min-w-0 break-words text-ink-muted">
+                Not run, because {movedOut(run).length === 1 ? "it is" : "they are"} not in this
+                pipeline now: {movedOut(run).join(", ")}
+              </span>
             ) : null}
           </>
         }
