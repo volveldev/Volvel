@@ -311,6 +311,37 @@ describe("before any worker runs", () => {
     expect(gone.status, JSON.stringify(gone.body)).toBe(204);
   });
 
+  test("one that the connected workers do not take fails, and says so (#1206)", async () => {
+    const asked = await start({ model: "shop/feed" });
+    const later = new Date(Date.now() + 11 * 60_000);
+    await t.db
+      .updateTable("worker")
+      .set({ last_seen_at: new Date(0) })
+      .execute();
+    const workerId = "0190a0b0-0000-7000-8000-000000000009";
+    const claim = await asWorker("POST", "/claim", {
+      workerId,
+      waitSeconds: 0,
+      kinds: ["test-connection"],
+    });
+    expect(claim.status).toBe(200);
+    await t.db
+      .updateTable("worker")
+      .set({ last_seen_at: later })
+      .where("id", "=", workerId)
+      .execute();
+    expect(await failUntakenModelRuns(t.kernel, later)).toBe(1);
+    await t.db
+      .updateTable("worker")
+      .set({ last_seen_at: new Date(0) })
+      .execute();
+    expect((await pipelineRun(asked.id)).modelRuns[0].error).toMatchObject({
+      code: "no_worker",
+      message:
+        "The connected workers of the default pool do not run code. Upgrade them, or start another worker.",
+    });
+  });
+
   test("one that waits for its turn waits on while a worker is there, and fails once none is", async () => {
     const limit = (modelRunsAtOnce: number | null) =>
       alice.patch(`/tenants/${tenant}/workspaces/${dev}`, { modelRunsAtOnce });

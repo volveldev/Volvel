@@ -3851,7 +3851,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         `.execute(db);
         const tasks = await sql<{
           workspace_id: string;
-          kind: string;
+          kind: TaskRow["kind"];
           pool: string | null;
           connector: string | null;
           n: string;
@@ -3869,6 +3869,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 workspace_id: row.workspace_id,
                 pool: row.pool,
                 connector: row.connector,
+                kind: row.kind,
               })) ?? null,
           ),
         );

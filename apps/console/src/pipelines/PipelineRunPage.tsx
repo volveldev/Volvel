@@ -939,15 +939,14 @@ function StandingNotice({ one, pathOf }: { one: ModelRun; pathOf: Map<string, st
             <Code wrap>
               {one.snapshot.source}.{one.snapshot.table}
             </Code>
-            . A busy worker takes it when it is free. After 10 minutes with no worker connected, the
-            run fails, and its table keeps the rows it had.
+            . {one.waitsForWorker}
           </Notice>
         );
       if (one.work?.status === "queued")
         return (
           <Notice tone="info">
-            Waiting for a worker of {poolWords(one.work.pool)} to take its code. A busy worker takes
-            it when it is free. After 10 minutes with no worker connected, the run fails.
+            Waiting for a worker of {poolWords(one.work.pool)} to take its code.{" "}
+            {one.waitsForWorker}
           </Notice>
         );
       return (
