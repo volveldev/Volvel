@@ -650,12 +650,12 @@ export async function plannedChanges(
  * change, nothing else. Over a draft of the same kind from an earlier move, it is replaced, and
  * what it held is kept in the draft's history.
  */
-async function saveRepositoryDraft(
+export async function saveRepositoryDraft(
   trx: Trx,
   audit: Audit,
   workspace: WorkspaceRef,
   principal: Principal,
-  draft: PlannedDraft,
+  draft: Omit<PlannedDraft, "mode">,
 ) {
   const existing = await trx
     .selectFrom("resource_draft")
@@ -675,16 +675,18 @@ async function saveRepositoryDraft(
     updated_by_id: principal.id,
     updated_at: new Date(),
   };
+  let saved: typeof existing;
   if (existing) {
     await keepInHistory(trx, existing, "replaced");
-    await trx
+    saved = await trx
       .updateTable("resource_draft")
       .set({ ...values, revision: existing.revision + 1 })
       .where("workspace_id", "=", workspace.id)
       .where("key", "=", draft.key)
-      .execute();
+      .returningAll()
+      .executeTakeFirstOrThrow();
   } else {
-    await trx
+    saved = await trx
       .insertInto("resource_draft")
       .values({
         tenant_id: workspace.tenantId,
@@ -692,7 +694,8 @@ async function saveRepositoryDraft(
         key: draft.key,
         ...values,
       })
-      .execute();
+      .returningAll()
+      .executeTakeFirstOrThrow();
   }
   await audit({
     action: "resource.draft_saved",
@@ -706,6 +709,7 @@ async function saveRepositoryDraft(
       ...(draft.to !== draft.path ? { renamedFrom: draft.path } : {}),
     },
   });
+  return saved;
 }
 
 /**
