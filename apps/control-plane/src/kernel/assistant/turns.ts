@@ -16,6 +16,7 @@ import { newId } from "@volvel/db";
 import type { FastifyBaseLogger } from "fastify";
 import type { Db } from "../audit.js";
 import { appendMessage } from "../conversations.js";
+import { storableJson } from "../storable.js";
 import type { Ended, ReplyEvent } from "./loop.js";
 import { CUT_OFF_WORDS, type ReplyStop, stopWords } from "./words.js";
 
@@ -187,7 +188,7 @@ export class AssistantTurns {
               turn_id: turnId,
               seq: event.seq,
               type: event.type,
-              data: JSON.stringify(event.data),
+              data: storableJson(event.data),
             })),
           )
           .execute()

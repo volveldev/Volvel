@@ -6,7 +6,15 @@ import type {
   TestError,
   TestResult,
 } from "@playwright/test/reporter";
-import { fromRoot, loadQuarantine, quarantined } from "../scripts/quarantine.mjs";
+import {
+  fromRoot,
+  loadQuarantine,
+  quarantined,
+  quarantineSummary,
+} from "../scripts/quarantine.mjs";
+
+/** An entry of the quarantine, as far as this reads it. */
+type Entry = { runner: string; file: string; test: string; issue: number; category: string };
 
 /**
  * CI retries a failed test once, so one flaky run does not turn a branch red. A test that
@@ -19,14 +27,19 @@ import { fromRoot, loadQuarantine, quarantined } from "../scripts/quarantine.mjs
  */
 export default class RetryReport implements Reporter {
   private readonly late = new Map<string, number>();
-  private readonly entries = loadQuarantine();
+  private readonly entries: Entry[];
   /** The quarantined tests that ran, by title, and how they ended. */
   private readonly held = new Map<
     string,
-    { file: string; test: string; issue: number; ok: boolean }
+    { file: string; test: string; state: "passed" | "failed"; entry: Entry }
   >();
   private readonly failed = new Set<TestCase>();
   private errors = 0;
+
+  /** Playwright passes the reporter's options, which name no entries: the list is read. */
+  constructor(options: { entries?: Entry[] } = {}) {
+    this.entries = options.entries ?? loadQuarantine();
+  }
 
   onTestEnd(test: TestCase, result: TestResult) {
     if (result.status === "passed" && result.retry > 0) {
@@ -41,8 +54,8 @@ export default class RetryReport implements Reporter {
       this.held.set(`${file} > ${title}`, {
         file,
         test: title,
-        issue: entry.issue,
-        ok: outcome === "expected" || outcome === "flaky",
+        state: outcome === "expected" || outcome === "flaky" ? "passed" : "failed",
+        entry,
       });
     }
     if (outcome === "unexpected") this.failed.add(test);
@@ -67,24 +80,17 @@ export default class RetryReport implements Reporter {
       }
     }
     if (this.held.size > 0) {
-      const lines = [...this.held.values()].map(
-        (one) =>
-          `${one.ok ? "passed" : "**failed**"}: \`${one.file}\` > ${one.test} (#${one.issue})`,
-      );
-      console.log(`\nQuarantined tests: ${lines.length}\n  ${lines.join("\n  ")}`);
-      for (const one of this.held.values()) {
-        if (!one.ok) {
+      const held = [...this.held.values()];
+      const text = quarantineSummary(held);
+      console.log(`\n${text}`);
+      for (const { file, test, state, entry } of held) {
+        if (state === "failed") {
           console.log(
-            `::warning title=Quarantined test failed::${one.file} > ${one.test} (#${one.issue})`,
+            `::warning title=Quarantined test failed::${file} > ${test} (#${entry.issue}, ${entry.category})`,
           );
         }
       }
-      if (summary) {
-        appendFileSync(
-          summary,
-          `### Quarantined tests\n\nThey ran; a failure among them does not fail CI.\n\n${lines.map((l) => `- ${l}`).join("\n")}\n`,
-        );
-      }
+      if (summary) appendFileSync(summary, `${text}\n`);
     }
     // Failed only for tests on the list: the run passes.
     const counted = [...this.failed].filter(

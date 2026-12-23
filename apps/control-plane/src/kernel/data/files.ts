@@ -95,9 +95,13 @@ export async function readFile(kernel: Kernel, db: Db | Trx, workspaceId: string
   };
 }
 
-/** Every file column of a tenant's tables, or of one workspace's, active or retired. */
-async function fileColumns(kernel: Kernel, tenantId: string, workspaceId?: string) {
-  let query = kernel.db
+/**
+ * Every file column of a tenant's tables, or of one workspace's, active or retired. The catalog
+ * is in the database that holds the tables: asked of the platform's, a tenant with a database of
+ * its own has no file columns, and every file looks unused (#1060).
+ */
+async function fileColumns(owner: Db, tenantId: string, workspaceId?: string) {
+  let query = owner
     .selectFrom("data_column")
     .innerJoin("data_table", "data_table.id", "data_column.table_id")
     .select([
@@ -137,7 +141,7 @@ export async function namingOf(
   if (ids.length === 0) return naming;
   const add = (id: string, one: FileNaming) => naming.set(id, [...(naming.get(id) ?? []), one]);
   const store = await kernel.data.forTenant(tenantId);
-  for (const column of await fileColumns(kernel, tenantId, workspaceId)) {
+  for (const column of await fileColumns(store.owner, tenantId, workspaceId)) {
     try {
       const found = await sql<{ id: string; rows: string }>`
         select ${sql.ref(column.column)}::text as id, count(*) as rows
@@ -201,12 +205,12 @@ export async function mayReadFile(
   }
   const at = { tenantId: workspace.tenantId, workspaceId: workspace.id };
   if (await ctx.allowed("data_all:read", at)) return true;
-  for (const column of await fileColumns(kernel, workspace.tenantId, workspace.id)) {
+  const store = await kernel.data.forTenant(workspace.tenantId);
+  for (const column of await fileColumns(store.owner, workspace.tenantId, workspace.id)) {
     const here = { ...at, ...(column.resourceId ? { resourceId: column.resourceId } : {}) };
     if (!(await ctx.allowed("data:read", here))) continue;
     const everything = await ctx.allowed("data_all:read", here);
     const scope = await scopeFor(kernel, workspace.tenantId, principal, everything);
-    const store = await kernel.data.forTenant(workspace.tenantId);
     const target = await describeTable(store.owner, workspace.id, column.tableName);
     const found = await withData(
       kernel,
@@ -339,7 +343,8 @@ async function cascadedRows(
   tableName: string,
   ids: string[],
 ): Promise<Cascaded[]> {
-  const edges = await kernel.db
+  const owner = (await kernel.data.forTenant(workspace.tenantId)).owner;
+  const edges = await owner
     .selectFrom("data_column")
     .innerJoin("data_table", "data_table.id", "data_column.table_id")
     .select([
@@ -355,8 +360,7 @@ async function cascadedRows(
     .where("data_column.reference_table", "is not", null)
     .execute();
   if (edges.length === 0) return [];
-  const files = await fileColumns(kernel, workspace.tenantId, workspace.id);
-  const owner = (await kernel.data.forTenant(workspace.tenantId)).owner;
+  const files = await fileColumns(owner, workspace.tenantId, workspace.id);
   const schema = workspaceSchema(workspace.id);
   const found: Cascaded[] = [];
   const seen = new Set<string>([tableName]);
@@ -575,7 +579,8 @@ export async function filesOfPurge(
     tableId?: string | undefined;
   },
 ): Promise<{ table: string; rowId: string; column: string; file: string }[]> {
-  let query = kernel.db
+  const owner = (await kernel.data.forTenant(workspace.tenantId)).owner;
+  let query = owner
     .selectFrom("data_column")
     .innerJoin("data_table", "data_table.id", "data_column.table_id")
     .select([
@@ -596,7 +601,6 @@ export async function filesOfPurge(
     query = query.where("data_table.status", "=", "retired");
     if (request.tableId !== undefined) query = query.where("data_table.id", "=", request.tableId);
   }
-  const owner = (await kernel.data.forTenant(workspace.tenantId)).owner;
   const named: { table: string; rowId: string; column: string; file: string }[] = [];
   for (const column of await query.execute()) {
     const result = await sql<{ id: string; file: string }>`

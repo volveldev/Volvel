@@ -1070,6 +1070,34 @@ describe("the inspector of a flow's steps", () => {
     expect(document.querySelector('[data-gives="status"]')).not.toBeNull();
   });
 
+  test("a refused header stays with its reason: it is in the draft, it is a problem, and a reload shows it again (#934)", async () => {
+    const flow = (headers: Record<string, string>): FlowBody => ({
+      nodes: {
+        start: { type: "trigger", trigger: { type: "webhook", respond: "flow" } },
+        reply: { type: "respond", headers },
+      },
+      edges: [{ from: "start", to: "reply" }],
+    });
+    await openAt(flow({ "x-id": "'1'" }), "reply", /What will be sent/);
+    // The name is typed in the list of names, and chosen as typed.
+    const name = screen.getByLabelText("Header name");
+    fireEvent.click(name);
+    fireEvent.keyDown(name, { key: "ArrowDown" });
+    fireEvent.change(name, { target: { value: "Set-Cookie" } });
+    fireEvent.click(await screen.findByRole("option", { name: /Set-Cookie/ }));
+    expect(await screen.findByText('A flow cannot set the header "Set-Cookie".')).toBeTruthy();
+    // It is not among what will be sent.
+    const preview = screen.getByRole("region", { name: "What will be sent" });
+    expect(within(preview).queryByText(/Set-Cookie/)).toBeNull();
+    const saved = await lastSaved();
+    expect(saved.nodes.reply?.headers).toEqual({ "Set-Cookie": "'1'" });
+    // A reload reads the draft that was saved.
+    cleanup();
+    await openAt(saved, "reply", /What will be sent/);
+    expect(screen.getByText('A flow cannot set the header "Set-Cookie".')).toBeTruthy();
+    expect(screen.getAllByText(/reply.*Set-Cookie/).length).toBeGreaterThan(0);
+  });
+
   test("Answer the request says it does nothing when no webhook start waits for it (#156)", async () => {
     await openAt(
       {

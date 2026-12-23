@@ -15,9 +15,10 @@ import { badRequest, conflict, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { observe } from "../metrics.js";
 import { formerPaths, resolveResource } from "../resolve.js";
+import { storable, storedText, unstorable } from "../storable.js";
 import { traceFor, traceRun } from "../trace.js";
 import { bundleManifest, payloadSchemas } from "./bundles.js";
-import { redactError, summarize } from "./redact.js";
+import { summarize } from "./redact.js";
 import { servedValues } from "./served.js";
 import {
   type MachineClaim,
@@ -265,42 +266,6 @@ export interface StartRun {
    * `idempotencyKey`. Such a run was kept before the keys of callers had a space of their own.
    */
   keyIfTaken?: string | undefined;
-}
-
-/** Where a value has text that the database cannot hold: a NUL, or half of a character. */
-export function unstorable(value: unknown, path = ""): string | undefined {
-  const bad = (text: string) => text.includes("\u0000") || !text.isWellFormed();
-  if (typeof value === "string") return bad(value) ? path || "the value" : undefined;
-  if (Array.isArray(value)) {
-    for (const [index, item] of value.entries()) {
-      const found = unstorable(item, `${path}[${index}]`);
-      if (found) return found;
-    }
-  } else if (typeof value === "object" && value !== null) {
-    for (const [key, item] of Object.entries(value)) {
-      if (bad(key)) return path ? `${path}.${key}` : key;
-      const found = unstorable(item, path ? `${path}.${key}` : key);
-      if (found) return found;
-    }
-  }
-  return undefined;
-}
-
-/**
- * The value as the database can hold it: half a character becomes U+FFFD, and a NUL is
- * left out. A step whose expression cuts text in the middle of a character gives such text.
- */
-export function storable<T>(value: T): T {
-  const clean = (text: string) => text.toWellFormed().replaceAll("\u0000", "");
-  const walk = (one: unknown): unknown => {
-    if (typeof one === "string") return clean(one);
-    if (Array.isArray(one)) return one.map(walk);
-    if (typeof one === "object" && one !== null) {
-      return Object.fromEntries(Object.entries(one).map(([key, item]) => [clean(key), walk(item)]));
-    }
-    return one;
-  };
-  return walk(value) as T;
 }
 
 /** Refuses an input that cannot be stored, naming where, so that a start answers 400 and not 500. */
@@ -1107,11 +1072,10 @@ export async function failRun(
   await keepPeak(kernel, run, peakMb);
   // What the script was given never reaches the record, the alerts or the handler: an error
   // that quotes a URL with its key, or a header, is stored without it.
-  // Masked first and cut after: a value written across the place where it is cut is masked whole.
-  const masked = redactError(reported, await servedValues(kernel, kernel.db, run));
+  const known = await servedValues(kernel, kernel.db, run);
   const error: RunFailure = {
-    message: masked.message.slice(0, KEPT_FAILURE_MESSAGE),
-    ...(masked.stack ? { stack: masked.stack.slice(0, KEPT_FAILURE_STACK) } : {}),
+    message: storedText(reported.message, known, KEPT_FAILURE_MESSAGE),
+    ...(reported.stack ? { stack: storedText(reported.stack, known, KEPT_FAILURE_STACK) } : {}),
   };
   const queue = queueName(run.workspace_id, run.pool);
   // A failure that must not be retried ends the job as done, and the run as failed.

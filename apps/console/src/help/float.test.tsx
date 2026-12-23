@@ -512,6 +512,37 @@ describe("the floating window (#387)", () => {
     expect(screen.getByRole("dialog", { name: "Help" }).style.left).toBe("900px");
   });
 
+  test("a browser window made narrower than 1280 px, and wider again, keeps the same window and the focus in it (#958)", () => {
+    // The browser tells each width's listeners by itself: the first is heard, and drawn, before the next.
+    const lists = new Map<string, Set<() => void>>();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("prefers-reduced-motion")
+        ? true
+        : window.innerWidth >= Number(/min-width: (\d+)px/.exec(query)?.[1] ?? 0),
+      addEventListener: (_: string, listener: () => void) => {
+        lists.set(query, (lists.get(query) ?? new Set()).add(listener));
+      },
+      removeEventListener: (_: string, listener: () => void) => lists.get(query)?.delete(listener),
+    }));
+    const resizeTo = (width: number) => {
+      act(() => windowOf(width));
+      for (const listeners of lists.values())
+        act(() => {
+          for (const listener of [...listeners]) listener();
+        });
+    };
+    show(<Screen tenantId="t1" />);
+    act(() => openHelp("data-tables"));
+    act(() => setSlotMode("floating"));
+    const first = floating();
+    grip().focus();
+    for (const width of [1200, 1440]) {
+      resizeTo(width);
+      expect(floating(), `at ${width} px`).toBe(first);
+      expect(document.activeElement, `at ${width} px`).toBe(grip());
+    }
+  });
+
   test("the window is not drawn on a phone, where the slot takes the screen whatever its mode", () => {
     act(() => windowOf(390, 844));
     show(<Screen tenantId="t1" />);

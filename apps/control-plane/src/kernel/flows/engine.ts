@@ -29,7 +29,6 @@ import {
   refuseUnstorable,
   sameStart,
   startRun,
-  storable,
   storePayload,
   takeCanceled,
 } from "../execution/runs.js";
@@ -38,6 +37,7 @@ import { inputWords } from "../input-words.js";
 import type { Kernel } from "../kernel.js";
 import { observe } from "../metrics.js";
 import { type AliasUse, formerPaths, resolveResource } from "../resolve.js";
+import { storable } from "../storable.js";
 import { traceFlowRun, traceFor } from "../trace.js";
 import { expireLinks, mailApprovers } from "./approval-links.js";
 import { approvalOutcomeOf, isUnroutedOutcome } from "./approval-outcome.js";

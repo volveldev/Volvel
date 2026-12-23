@@ -17,6 +17,7 @@ import type { Kernel } from "../kernel.js";
 import type { AppliedResource, KindHook } from "../kinds.js";
 import { observe } from "../metrics.js";
 import { revealSecret } from "../secrets.js";
+import { storable } from "../storable.js";
 import { decryptFor, encryptFor } from "./bindings.js";
 import { instanceTriggersPaused } from "./control.js";
 import { isTimeZone, nextCronTime, zoneOffset } from "./cron-times.js";
@@ -147,7 +148,7 @@ export async function recordRefusal(
       path: state.path,
       node_id: state.node_id,
       reason,
-      problem: problem.slice(0, 500),
+      problem: storable(problem.slice(0, 500)),
     })
     .execute();
   await sql`
@@ -959,7 +960,7 @@ export const MAX_RELAYED = 100;
 async function failSourceRun(kernel: Kernel, runId: string, message: string) {
   const failed = await kernel.db
     .updateTable("run")
-    .set({ status: "failed", error: JSON.stringify({ message }) })
+    .set({ status: "failed", error: JSON.stringify(storable({ message })) })
     .where("id", "=", runId)
     .where("status", "=", "succeeded")
     .returningAll()
@@ -1111,7 +1112,7 @@ export async function relaySource(
     // The run's own output names each one, by its place in the list the source gave.
     await kernel.db
       .updateTable("run")
-      .set({ output: sql`output || ${JSON.stringify({ refused })}::jsonb` })
+      .set({ output: sql`output || ${JSON.stringify(storable({ refused }))}::jsonb` })
       .where("id", "=", run.id)
       .where("output_ref", "is", null)
       .where(sql<boolean>`jsonb_typeof(output) = 'object'`)

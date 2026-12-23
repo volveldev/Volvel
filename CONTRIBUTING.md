@@ -26,6 +26,21 @@ pnpm check:migrations
 pnpm check:licenses
 ```
 
+**A fix comes with a test that failed before it.** Write the test first, and see it fail for the reason in the issue. Then fix the bug, and see the test pass. A test that also passes without the fix does not show that the bug is gone.
+
+The check **Fix has a failing test** (`.github/workflows/fix-test.yml`, `scripts/fix-test.mjs`) looks at each pull request whose title starts with `fix`. It takes the unit test files that the pull request adds or changes. It runs them on the pull request, where they must pass. Then it runs them on the commit before it, with only those files added, where at least one test must fail. The job's summary names the tests that failed first, and the new or changed tests that did not.
+
+If a unit test cannot show the bug, say why under `## Why no failing test` in the description. Start the line with one of these reasons:
+
+- `CI or build configuration`, when the fix changes nothing else.
+- `Documentation or copy only`, with the text that changed.
+- `Browser spec`, with the path of the spec that failed before the fix.
+- `Service CI does not run`, with the service and what you ran instead.
+
+For any other reason, the owner adds the label `no-failing-test`. The check reports only: a pull request can merge without it.
+
+To run the check yourself, commit the fix and use a worktree of its own, because the script checks out other commits. The tests run in a process namespace of their own, so that they can signal only the processes that they started. This needs Linux, and either unprivileged user namespaces or `sudo` without a password. Without them, the script runs no test and says so. The commands are `node scripts/fix-test.mjs run origin/main HEAD /tmp/fix-test.json`, then `node scripts/fix-test.mjs answer origin/main HEAD /tmp/fix-test.json`.
+
 ## How CI runs
 
 CI has two speeds, so that a small change is checked in minutes. One check, **CI passed**, sums up the rest, and it is the one a pull request needs, with **Conventional title**, both on the pull request and again in the merge queue.
@@ -69,6 +84,7 @@ A test that fails now and then costs a whole rerun, and teaches everyone to reru
     "runner": "playwright",
     "file": "e2e/phase-28.suite.ts",
     "test": "POLISH-010: the publish check blocks what cannot work, …",
+    "category": "async-wait",
     "issue": 275,
     "since": "2026-12-01",
     "flaked": "https://github.com/volveldev/volvel/actions/runs/46701203442"
@@ -76,9 +92,21 @@ A test that fails now and then costs a whole rerun, and teaches everyone to reru
   ```
 
   `runner` is `vitest` or `playwright`. `file` is from the repository's root, and is the file the test is written in (for a part of a split spec, its `*.suite.ts`). `test` is the test's name with the names of the `describe` blocks around it, joined by ` > ` (`running a flow > a For each's options …`), as the run's summary and the flake report print it.
-- **A test on the list still runs.** Its result, passed or failed, is in the job's summary under "Quarantined tests", and a failure is a warning in the log. When the only tests that failed are on the list, the job passes. A failure of any other test, an error outside a test, or a run with no results is never set aside.
+- **`category` says what kind of flake it is.** Each kind has its own fix:
+
+  | Category | What it means | What a fix looks like |
+  | --- | --- | --- |
+  | `async-wait` | The test acts or asserts before what it waits for has happened | Wait for the condition (`expect.poll`, a locator's state, the end of the run), not for a time |
+  | `time` | The result depends on the clock, the date, a time zone or a timer | Pass the time in, or freeze it |
+  | `order` | The test passes alone and fails after another test, or the reverse | Make the test set up what it needs |
+  | `shared-state` | Tests share a database, a tenant, a file or a port, and change it under each other | Give the test its own: a throwaway database, a copy of Fernhill |
+  | `environment` | The test depends on the machine: CPU, memory, a service that starts, the network | Make the dependency explicit, or wait for it to be ready |
+  | `unknown` | The kind is not known yet | Allowed for 3 days, then one of the kinds above |
+
+- **A test on the list still runs.** Its result, passed or failed, and its category are in the job's summary under "Quarantined tests", and a failure is a warning in the log. When the only tests that failed are on the list, the job passes. A failure of any other test, an error outside a test, or a run with no results is never set aside.
 - **A test goes on the list only when it has flaked:** it failed and then passed on a rerun of the same commit. `flaked` links that run. A test that fails every time is broken, not flaky, and is fixed.
-- **The list cannot grow quietly.** The check `node scripts/quarantine.mjs check` runs in "Lint, types, build and checks": an entry whose issue is closed, or that has been on the list more than 14 days (`since`), fails CI. Fixing the test closes its issue and takes it off the list in the same pull request.
+- **The list cannot grow quietly.** The check `node scripts/quarantine.mjs check` runs in "Lint, types, build and checks": an entry whose issue is closed, or that has been on the list more than 14 days (`since`), fails CI. An entry with no `category`, or with `unknown` for more than 3 days, fails too. Fixing the test closes its issue and takes it off the list in the same pull request.
+- **A retry is not a fix.** The same check compares the list with the pull request's base. If a pull request takes a test off and changes only retries, timeouts or skips, the check fails. It also fails if the pull request changes no test and no code. It does not judge whether another change fixes the test: the review does. One case is allowed: when the issue is already closed, a pull request that changes only the list can take its test off.
 
 ### Fuzzing
 
@@ -89,6 +117,23 @@ A fuzzer gives a parser many inputs that nobody wrote, and reports an input that
 - **`pnpm fuzz` runs the harnesses for longer.** It uses Jazzer.js, which measures the code that each input reaches and changes the inputs that reach new code. Each harness runs for 60 seconds, one at a time, in a process that stays under 2 GB. `pnpm fuzz markup --seconds 600` runs one harness for longer. The inputs that reached new code stay in `reports/fuzz/corpus/`. An input that broke a promise goes to `reports/fuzz/<harness>/`, and `pnpm fuzz <harness> --replay <file>` runs it again. Git ignores `reports/`.
 - **The Fuzz workflow runs each harness for 10 minutes every Sunday** (`.github/workflows/fuzz.yml`). It keeps the corpus of each harness in the Actions cache for the next week. Anyone can read its log. Thus, the log names only the harness that failed. The workflow uploads the input that failed only after it seals it with the public key in the repository variable `FUZZ_FINDINGS_PUBLIC_KEY` (`scripts/fuzz/seal.mjs`).
 - **Report a failure that can matter to security privately**, as `SECURITY.md` says, not in an issue. Fix any other failure in a usual pull request, and add the input as a test case of the parser.
+
+### Property tests
+
+A property test checks a rule against many inputs that fast-check makes, such as "a resource that is written to a file and read again is the same". When an input breaks the rule, fast-check looks for the smallest input that still breaks it, and prints that one.
+
+- **A new format that Volvel writes and reads gets a property test.** The test writes a value, reads it, and writes it again. The value and the text must be the same. This applies to a file format, a message, and any text that Volvel parses and then prints.
+- **A property test is a file beside the module's tests, and its name ends in `.property.test.ts`.** Import `fc`, `runs` and `PROPERTY_TIMEOUT` from `@volvel/manifest/testing`, not from `fast-check`. That module sets the seed and prints a failure. It also makes resources, paths, schemas and text with difficult characters. Use what it makes before you write your own. `packages/sql/src/testing/queries.ts` makes SQL queries.
+- **CI tries the same inputs on each run.** The seed is fixed, and `runs(100)` tries 100 inputs. Keep each file under 5 seconds.
+- **Every night, CI tries 50 times as many inputs from a random seed** (the job **Property tests with a random seed** in `.github/workflows/ci.yml`).
+- **To repeat a failure, run the command that the failure prints.** It has the same seed and the same number of inputs:
+
+  ```sh
+  VOLVEL_PROPERTY_SEED=657 VOLVEL_PROPERTY_TIMES=50 pnpm vitest run packages/manifest/src/files.property.test.ts
+  ```
+
+  Before you commit a new property, run it with a large `VOLVEL_PROPERTY_TIMES` and a few seeds.
+- **Do not weaken a property to make it pass.** If it found a bug that you do not fix now, open an issue with the smallest input. Then add a skipped test for that input, with the issue's number in its name, and leave only that input out of the property. `packages/manifest/src/testing/known.ts` lists these for resource files. The pull request that fixes the bug removes both. If the bug can matter to security, report it privately, as `SECURITY.md` says, and write nothing about it in the test.
 
 ### Mutation testing
 
