@@ -931,6 +931,26 @@ describe("resource registry", () => {
     ).toEqual([]);
   });
 
+  test("a rename drops or leaves a row only where the table holds one for each path", async () => {
+    const indexes = (
+      await sql<{ table: string; columns: string[] }>`
+        select c.relname as table,
+          array(select a.attname::text from unnest(i.indkey) k join pg_attribute a
+            on a.attrelid = c.oid and a.attnum = k) as columns
+        from pg_index i join pg_class c on c.oid = i.indrelid where i.indisunique
+      `.execute(t.db)
+    ).rows;
+    const wrong = PATH_STATE.filter((state) => {
+      const key = ["workspace_id", state.column, ...state.also].sort().join();
+      const holdsOne = indexes.some(
+        (one) => one.table === state.table && [...one.columns].sort().join() === key,
+      );
+      return holdsOne !== (state.clash !== "none");
+    }).map((state) => state.table);
+    // An authorization that waits for its answer, for minutes: the person presses Connect again.
+    expect(wrong).toEqual(["connection_oauth_state"]);
+  });
+
   test("refuses what the manifest rules forbid", async () => {
     const put = (path: string, body: object) => alice.client.put(`${base()}/${path}`, body);
     const invalid = await put("access/broken", {

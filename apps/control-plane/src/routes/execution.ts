@@ -62,13 +62,7 @@ import {
   shownPayloads,
   toRun,
 } from "../kernel/execution/run-view.js";
-import {
-  callerKey,
-  readPayload,
-  type ScriptBody,
-  shownKey,
-  startRun,
-} from "../kernel/execution/runs.js";
+import { callerKey, type ScriptBody, shownKey, startRun } from "../kernel/execution/runs.js";
 import {
   flowStateSql,
   type RunState,
@@ -100,12 +94,14 @@ import type { Kernel } from "../kernel/kernel.js";
 import { METRICS, metricHeader } from "../kernel/metric-list.js";
 import { labelText } from "../kernel/metrics.js";
 import { ownPath } from "../kernel/return-path.js";
+import { valueToStartFrom } from "../kernel/stored-values.js";
 import { listOf, PageQuery, pageOf } from "../pagination.js";
 import { PREVIEW_LIMIT } from "./preview-limit.js";
 import { describeRequests, PromotionRequest, visibleRequests } from "./promotion-requests.js";
 import {
   AnyObject,
   countPreview,
+  DeployWarnings,
   Id,
   iso,
   isoOrNull,
@@ -213,7 +209,7 @@ const Summary = Type.Object({
   unchanged: Type.Integer(),
   deleted: Type.Integer(),
   warnings: Type.Optional(
-    Type.Array(Type.Object({ path: Type.String(), message: Type.String() }), {
+    Type.Array(DeployWarnings.items, {
       description:
         "What the deploy went ahead with and whoever deployed should know: in a dev workspace, what the bundle needs that is not bound here yet; after a rename, something the new path already had of its own.",
     }),
@@ -1705,7 +1701,12 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const input =
           body.input !== undefined
             ? body.input
-            : await readPayload(kernel, original.input, original.input_ref);
+            : await valueToStartFrom(
+                kernel,
+                original.input,
+                original.input_ref,
+                "The input of this run is not in the file storage any more. Run it again with a new input.",
+              );
         if (body.bundleId) {
           const named = await db
             .selectFrom("bundle")
@@ -3852,7 +3853,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         `.execute(db);
         const tasks = await sql<{
           workspace_id: string;
-          kind: string;
+          kind: TaskRow["kind"];
           pool: string | null;
           connector: string | null;
           n: string;
@@ -3870,6 +3871,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 workspace_id: row.workspace_id,
                 pool: row.pool,
                 connector: row.connector,
+                kind: row.kind,
               })) ?? null,
           ),
         );

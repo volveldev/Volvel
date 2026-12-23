@@ -13,14 +13,20 @@ export interface PlanModel {
   paused: boolean;
   /** The pause that holds it: its own path, or a paused folder above it (#763). */
   heldBy?: string | null | undefined;
+  /** Why the run leaves it out, for a reason other than a pause (#1340). */
+  skips?: string | null | undefined;
   window: { by: string; from: string; to: string | null } | null;
   whole: boolean;
   running: { pipelineRunId: string; since: string } | null;
   last?: { written: number; given: number } | null | undefined;
+  /** A full refresh of a model that adds rows: about how many rows its table has now. */
+  rowsReplaced?: number | null | undefined;
 }
 
 /** `POST …/models/run` with `check: true`: `plan`. */
 export interface RunPlan {
+  /** The model runs it makes, without the models that it skips. */
+  modelRuns: number;
   models: PlanModel[];
   /** The pipelines its models are in and those above them, with their titles (#763). */
   pipelines?: { path: string; title: string | null; parent: string | null }[] | undefined;
@@ -43,6 +49,7 @@ export function rewritesWords(model: PlanModel, now = new Date()): string {
       ? `Paused with ${model.heldBy}, so a run skips it`
       : "Paused, so a run skips it";
   }
+  if (model.skips) return `Not run. ${model.skips.replace(/\.$/, "")}`;
   if (model.whole || !model.window) return `Rewrites its whole table${aboutRows(model)}`;
   const day = utcDayWords(model.window.from, now);
   return day
@@ -77,18 +84,26 @@ export function pipelineRunWords(plan: RunPlan, path?: string): string {
     .join(" · ");
 }
 
+/** The other models of a plan that run, and " · 1 skipped" for those that a run leaves out. */
+function othersOf(plan: RunPlan, self: string): { running: string[]; skipped: string } {
+  const others = plan.models.filter((one) => one.path !== self);
+  const running = others.filter((one) => !one.paused && !one.skips).map((one) => one.path);
+  const n = others.length - running.length;
+  return { running, skipped: n > 0 ? ` · ${n} skipped` : "" };
+}
+
 /** "vetbase/visits first, then this one" for a run of what a model reads, then it. */
 export function upstreamWords(plan: RunPlan, self: string): string {
-  const before = plan.models.filter((one) => one.path !== self);
-  if (before.length === 0) return "It reads no other model, so it runs alone";
-  return `${listOf(before.map((one) => one.path))} first, then ${nameOf(self, self)}`;
+  const { running, skipped } = othersOf(plan, self);
+  if (running.length > 0) return `${listOf(running)} first, then ${nameOf(self, self)}${skipped}`;
+  return skipped ? `Only this one${skipped}` : "It reads no other model, so it runs alone";
 }
 
 /** "This one, then revenue/daily_by_clinic" for a run of a model and what reads it. */
 export function downstreamWords(plan: RunPlan, self: string): string {
-  const after = plan.models.filter((one) => one.path !== self);
-  if (after.length === 0) return "No model reads it, so it runs alone";
-  return `This one, then ${listOf(after.map((one) => one.path))}`;
+  const { running, skipped } = othersOf(plan, self);
+  if (running.length > 0) return `This one, then ${listOf(running)}${skipped}`;
+  return skipped ? `Only this one${skipped}` : "No model reads it, so it runs alone";
 }
 
 /** "Running since 02:00": a run going now, which a new start would wait for (decision 9). */

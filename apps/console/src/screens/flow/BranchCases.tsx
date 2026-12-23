@@ -10,6 +10,7 @@ import {
 import { GripVertical, Plus, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { OTHERWISE } from "../../flowCanvas.ts";
+import { useLater } from "../../kit/later.ts";
 import { useWide, WIDE } from "../../kit/layout.tsx";
 import { caseParts, ordinal } from "../CaseSentence.ts";
 import { CaseSentenceEditor } from "../CaseSentenceEditor.tsx";
@@ -127,6 +128,10 @@ export function CasesEditor({
   /** A case just added: its editor opens once its row is drawn, so it is seen to open. */
   const [opening, setOpening] = useState<number | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
+  const { onFrame } = useLater();
+  /** Takes out a case whose editor is still seen to close. The list can go first: it is taken out then. */
+  const removing = useRef<() => void>(undefined);
+  useEffect(() => () => removing.current?.(), []);
   const shared = useContext(FlowScopeContext);
   const kindOf = (step: string) => shared?.steps.find((one) => one.id === step)?.kind;
   const sort = useSortable({
@@ -246,12 +251,16 @@ export function CasesEditor({
                       onClick={() => {
                         // The editor is seen to close, and then its case goes.
                         setOpen(null);
-                        setTimeout(() => {
+                        const take = () => {
+                          clearTimeout(timer);
+                          removing.current = undefined;
                           keys.remove(index);
                           onChange(cases.filter((_, at) => at !== index));
                           // The row is gone: the focus goes to "+ Case", beside where it was.
-                          requestAnimationFrame(() => addButton.current?.focus());
-                        }, LEAVE_MS);
+                          onFrame(() => addButton.current?.focus());
+                        };
+                        const timer = setTimeout(take, LEAVE_MS);
+                        removing.current = take;
                       }}
                     >
                       Remove case

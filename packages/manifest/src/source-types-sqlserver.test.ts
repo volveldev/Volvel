@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { sourceColumnType, sourceTypeLine } from "./source-types.js";
-import { sqlserverColumnType, sqlserverTextSql } from "./source-types-sqlserver.js";
+import {
+  SQLSERVER_TYPE_UNSAID,
+  sqlserverColumnType,
+  sqlserverTextSql,
+} from "./source-types-sqlserver.js";
 import { sourceProblem } from "./source-words.js";
 
 /** SQL Server's half of the one type map (decision 0023 §7): one test for each type. */
@@ -95,6 +99,17 @@ describe("the SQL Server type map", () => {
     expect(sourceTypeLine("c", { type }, answer)).toBe(
       `\`c\` is ${type}, which a table's column cannot hold: it is left out.`,
     );
+  });
+
+  test("a type made in .NET, which the catalog does not name, is left out and said so (#1303)", () => {
+    const column = { type: SQLSERVER_TYPE_UNSAID };
+    const answer = sqlserverColumnType(column);
+    expect(answer).toEqual({ type: null, note: "left-out" });
+    expect(sourceTypeLine("shape", column, answer)).toBe(
+      "`shape` is user-defined type, which a table's column cannot hold: it is left out.",
+    );
+    // Its value is not read: the login may have no right to run the type's code.
+    expect(sqlserverTextSql("shape", column)).toBe("N'(user-defined type)'");
   });
 
   test("the one map answers by the source's connector", () => {

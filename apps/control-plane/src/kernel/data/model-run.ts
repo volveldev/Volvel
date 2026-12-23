@@ -48,7 +48,7 @@ import { resolveResource } from "../resolve.js";
 import { currentColumnOf, loadCatalog, workspaceSchema } from "./apply.js";
 import { rebuiltSelect, rebuiltTest } from "./derived.js";
 import { clearLanding, type LandedRows, stagingName } from "./landing.js";
-import { changeMarks } from "./marks.js";
+import { type RunMarks, runMarks } from "./marks.js";
 import type { CatalogTable } from "./plan.js";
 
 /**
@@ -236,21 +236,30 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
       .set({
         statement: prepared.statement,
         // Landed rows' inputs were marked when their code was queued (decision 0017 §3).
-        ...(session
-          ? {}
-          : { input_marks: JSON.stringify(prepared.marks), model_version: prepared.version }),
+        ...(session ? {} : { ...prepared.marks, model_version: prepared.version }),
         write_mode: prepared.mode,
         reads: JSON.stringify(prepared.reads),
       })
       .where("id", "=", runId)
       .execute();
-    const written = await write(kernel, store, prepared, async (pid) => {
+    // A cancel reads the connection to stop. One that came before the connection was known, or
+    // between two statements, stopped nothing: the pipeline run is asked, once the connection is
+    // recorded and again last of all. After that the commit decides, and the record says what it did.
+    const holds = async (pid: number | null) => {
       await kernel.db
         .updateTable("model_run")
         .set({ backend_pid: pid })
         .where("id", "=", runId)
         .execute();
-    });
+      if (!started.pipeline_run_id) return;
+      const pipeline = await kernel.db
+        .selectFrom("pipeline_run")
+        .select("status")
+        .where("id", "=", started.pipeline_run_id)
+        .executeTakeFirst();
+      if (pipeline?.status === "cancelled") throw canceledRun();
+    };
+    const written = await write(kernel, store, prepared, holds, () => holds(null));
     outcome = { status: "succeeded", written, tests: written.tests };
   } catch (error) {
     if (prepared?.committing && commitUnknown(error)) {
@@ -390,6 +399,9 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
   return finished;
 }
 
+const canceledRun = () =>
+  new RunStopped("cancelled", "cancelled", "The run was canceled. Nothing was written.");
+
 /** A column the run writes: its name in the SELECT and the table, and its type as Postgres writes it. */
 interface WrittenColumn {
   name: string;
@@ -507,7 +519,7 @@ interface Prepared {
   /** The statement the platform built, without the plan that counts what it did. */
   statement: string;
   insert: string;
-  marks: Record<string, number>;
+  marks: RunMarks;
   /** The version of the model it was prepared from. */
   version: number;
   /** For an incremental model, unless the run is a full refresh. */
@@ -856,13 +868,9 @@ async function prepare(
 
   // Each input's change mark as the run starts, before it reads any of them, for "inputs changed"
   // (decision 0014 §5): a write that commits after this starts a run, if this one read it or not.
-  const read = catalog.filter((one) => inputs.includes(one.name));
-  const marked = await changeMarks(
+  const marks = await runMarks(
     store.owner,
-    read.map((one) => one.id),
-  );
-  const marks = Object.fromEntries(
-    read.map((one) => [one.name, marked.get(one.id)?.sequence ?? 0]),
+    catalog.filter((one) => inputs.includes(one.name)),
   );
   return {
     runId: run.id,
@@ -1621,6 +1629,8 @@ async function write(
   store: DataStore,
   plan: Prepared,
   onBackend: (pid: number) => Promise<void>,
+  /** Called last in the transaction: what it throws rolls the write back. */
+  beforeCommit: () => Promise<void>,
 ): Promise<Written> {
   const timeoutMs = kernel.config.limits.modelStatementTimeoutMs;
   const most = kernel.config.limits.modelRowsMost;
@@ -1802,7 +1812,10 @@ async function write(
       const inserted = history ? history.opened : (root["Tuples Inserted"] ?? given);
       const updated = history
         ? history.touched
-        : Math.max(conflicting - (root["Rows Removed by Conflict Filter"] ?? 0), 0);
+        : // With every column in the key there is nothing to update: `do nothing` met its rows.
+          plan.columns.length === plan.key.length
+          ? 0
+          : Math.max(conflicting - (root["Rows Removed by Conflict Filter"] ?? 0), 0);
       const byPhysical = new Map<string, number>();
       scanned(root, byPhysical);
       const read: Record<string, number> = {};
@@ -1865,6 +1878,7 @@ async function write(
         }
         ran.whole = !windowed && plan.mode === "replace";
       }
+      await beforeCommit();
       plan.committing = true;
       return {
         given,
@@ -1962,7 +1976,7 @@ export function stopped(error: unknown, timeoutMs: number, tempFileLimitMb: numb
           "timeout",
           `The run took longer than ${duration(timeoutMs)}, the most one statement may take (MODEL_STATEMENT_TIMEOUT_MS), and was stopped. Nothing was written. Narrow the SELECT, or add an index on what it joins and filters by.`,
         )
-      : new RunStopped("cancelled", "cancelled", "The run was canceled. Nothing was written.");
+      : canceledRun();
   }
   // `configuration_limit_exceeded`: more temporary files than one statement may spill to.
   if (code === "53400" && message.includes("temp_file_limit")) {

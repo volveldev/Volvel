@@ -22,15 +22,24 @@ onTaskEnded("deliver", async (kernel, task, outcome, db) => {
   observe.alert(kernel.metrics, "result" in outcome ? "delivered" : "failed");
   await sql`
     update ${sql.table(table)} set alert = coalesce(alert, '{}'::jsonb) || ${JSON.stringify(result)}::jsonb
-    where id = ${id} and tenant_id = ${task.tenant_id} and ${stillItsAlert(about === NO_ANSWER)}
+    where id = ${id} and tenant_id = ${task.tenant_id} and ${stillItsAlert(about as Going | undefined)}
   `.execute(db);
 });
 
-/** Marks the message about a run with no answer: the one about its failure, if it comes, is another. */
-const NO_ANSWER = "no-answer";
+/** Why a run that goes on is told of. It marks the message: the one about a failure is another. */
+export type Going = "no-answer" | "waiting";
 
-/** What became of an alert for no answer is not kept on a run that has failed: its failure's is. */
-const stillItsAlert = (noAnswer: boolean) => (noAnswer ? sql`status <> 'failed'` : sql`true`);
+const GOING_TITLE: Record<Going, string> = {
+  "no-answer": "No answer from the database",
+  waiting: "Still waiting for a worker",
+};
+
+/**
+ * Whether a run's `alert` is still the one that is written to. A run that goes on can be told of for
+ * both reasons, and then fail: its `alert` is that of the last message.
+ */
+const stillItsAlert = (going: Going | undefined) =>
+  going ? sql`status <> 'failed' and alert->>'going' = ${going}` : sql`true`;
 
 /** The records an alert is kept on: each says, in its `alert`, what was sent. */
 const ALERTED = [
@@ -99,8 +108,8 @@ interface Failure {
   title?: string | undefined;
   attempt: number;
   error: string;
-  /** It has not ended: its database gives no answer. Its failure, if it comes, is another alert. */
-  noAnswer?: boolean;
+  /** It has not ended, and this is why a person is told. Its failure, if it comes, is another alert. */
+  going?: Going | undefined;
   /** What the failed thing asks for itself. Wins over the workspace's default. */
   own?: FailureAlert | undefined;
   /** The pool of the run that failed. A flow has none of its own. */
@@ -156,8 +165,8 @@ export async function alertFlowFailure(
 
 /**
  * The same for a pipeline run that failed (#401): the workspace's alert, as for a flow. With
- * `noAnswer`, for one that goes on, but whose database has not said for minutes if it kept a
- * model's rows (decision 0014 §3).
+ * `going`, for one that goes on: its database has not said for minutes if it kept a model's rows
+ * (decision 0014 §3), or a model of it still waits for a worker (#1206).
  */
 export async function alertPipelineFailure(
   kernel: Kernel,
@@ -170,7 +179,7 @@ export async function alertPipelineFailure(
     trigger_detail: Record<string, unknown> | null;
     error: { message: string } | null;
   },
-  noAnswer = false,
+  going?: Going,
 ): Promise<void> {
   // A run of a whole pipeline is called by the pipeline, as every place calls it (#812).
   const title = pipelineRunTitleText(run);
@@ -186,9 +195,9 @@ export async function alertPipelineFailure(
       ...(title !== run.model_path ? { title } : {}),
       attempt: 1,
       error: run.error?.message ?? "The pipeline run failed.",
-      noAnswer,
+      going,
     }),
-    noAnswer,
+    going,
   );
 }
 
@@ -252,17 +261,17 @@ async function keep(
   table: Alerted,
   id: string,
   outcome: Record<string, unknown> | undefined,
-  noAnswer = false,
+  going?: Going,
 ) {
   if (!outcome) {
     if (table === "model_freshness" || table === "data_source_finding") return;
-    await sql`update ${sql.table(table)} set alert = ${JSON.stringify(NOT_ASKED)}::jsonb where id = ${id} and alert is null and ${stillItsAlert(noAnswer)}`.execute(
+    await sql`update ${sql.table(table)} set alert = ${JSON.stringify(NOT_ASKED)}::jsonb where id = ${id} and alert is null${going ? sql` and status <> 'failed'` : sql``}`.execute(
       kernel.db,
     );
     return;
   }
   // A worker may have delivered already; what it said stands.
-  await sql`update ${sql.table(table)} set alert = ${JSON.stringify(outcome)}::jsonb || coalesce(alert, '{}'::jsonb) where id = ${id} and ${stillItsAlert(noAnswer)}`.execute(
+  await sql`update ${sql.table(table)} set alert = ${JSON.stringify(outcome)}::jsonb || coalesce(alert, '{}'::jsonb) where id = ${id} and ${stillItsAlert(going)}`.execute(
     kernel.db,
   );
 }
@@ -286,9 +295,9 @@ async function alert(
   if (!wanted.script && !wanted.notify) return undefined;
 
   // One alert per script or flow per window: the rest are counted on it, not sent.
-  // A run with no answer is told of once by itself, and a person has to act: it is always sent.
-  const gated = failure.noAnswer
-    ? { suppressed: false as const, missed: 0 }
+  // A run that goes on is told of once by itself, and a person has to act: it is always sent.
+  const gated = failure.going
+    ? await beginGoing(kernel, failure.id, failure.going)
     : await gate(kernel, table, failure);
   if (gated.suppressed) {
     observe.alert(kernel.metrics, "suppressed");
@@ -318,7 +327,7 @@ async function alert(
           input: { run: summary },
           trigger: { type: "alert", detail: { failedRunId: failure.id } },
           startedBy: { type: "system", id: null },
-          idempotencyKey: `alert:${failure.noAnswer ? `${NO_ANSWER}:` : ""}${failure.id}`,
+          idempotencyKey: `alert:${failure.going ? `${failure.going}:` : ""}${failure.id}`,
         });
         if (!started.created) throw new AlreadyStarted(started.run.id);
         await audit({
@@ -347,7 +356,7 @@ async function alert(
       });
       if (!connection)
         throw new Error(`The connection "${wanted.notify}" is not set up in this workspace.`);
-      const subject = `${table}:${failure.id}${failure.noAnswer ? `:${NO_ANSWER}` : ""}`;
+      const subject = `${table}:${failure.id}${failure.going ? `:${failure.going}` : ""}`;
       const task: Parameters<typeof queueTask>[1] = {
         tenantId: failure.tenantId,
         workspaceId: failure.workspaceId,
@@ -359,7 +368,7 @@ async function alert(
         request: {
           connection: wanted.notify,
           payload: {
-            text: `${failure.noAnswer ? "No answer from the database" : ALERT_TITLE[table]}: ${failure.title ?? summary.script} in ${workspace.slug}. ${summary.error}`,
+            text: `${failure.going ? GOING_TITLE[failure.going] : ALERT_TITLE[table]}: ${failure.title ?? summary.script} in ${workspace.slug}. ${summary.error}`,
             run: { ...summary, workspace: workspace.slug },
           },
         },
@@ -406,7 +415,7 @@ async function gate(
     await sql`select pg_advisory_xact_lock(hashtext(${`alert:${failure.workspaceId}:${table}:${failure.name}`}))`.execute(
       trx,
     );
-    // A pipeline run that has not failed was told of for no answer: no failure is counted on that.
+    // A pipeline run that has not failed was told of as it goes on: no failure is counted on that.
     const last = await sql<{ id: string; alert: Record<string, unknown>; recent: boolean }>`
       select id, alert,
         (alert->>'alertedAt')::timestamptz > now() - make_interval(secs => ${ALERT_WINDOW_MS / 1000}) as recent
@@ -445,4 +454,38 @@ async function gate(
     `.execute(trx);
     return { suppressed: false as const, missed: Number(previous?.alert.repeats ?? 0) };
   });
+}
+
+/** Its `alert` is this message's now, so that what became of an earlier one is not taken for it. */
+async function beginGoing(kernel: Kernel, id: string, going: Going) {
+  await sql`
+    update pipeline_run set alert = ${JSON.stringify({ alertedAt: new Date().toISOString(), going })}::jsonb
+    where id = ${id} and status <> 'failed' and alert->>'going' is distinct from ${going}
+  `.execute(kernel.db);
+  return { suppressed: false as const, missed: 0 };
+}
+
+/**
+ * The alert of a pipeline run that goes on, by its ID. Safe to call twice: it is sent once. Says
+ * whether it was sent. One that cannot be is logged, and is still owed.
+ */
+export async function alertPipelineRunGoing(
+  kernel: Kernel,
+  pipelineRunId: string,
+  message: string,
+  going: Going,
+): Promise<boolean> {
+  const run = await kernel.db
+    .selectFrom("pipeline_run")
+    .selectAll()
+    .where("id", "=", pipelineRunId)
+    .executeTakeFirst();
+  if (!run) return false;
+  try {
+    await alertPipelineFailure(kernel, { ...run, error: { message } }, going);
+    return true;
+  } catch (error) {
+    kernel.log.error({ err: error, pipelineRun: pipelineRunId }, "an alert could not be sent");
+    return false;
+  }
 }

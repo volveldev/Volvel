@@ -31,6 +31,7 @@ import {
   decide,
   dismissFailure,
   type Failure,
+  isMaking,
   type Message,
   refuse,
   type StopReason,
@@ -50,6 +51,10 @@ import { toolWords } from "./toolWords.ts";
 
 /** The composer's hint while a change waits: sending declines what waits (#269, #460). */
 const WROTE_AGAIN_HINT = "assistant-wrote-again";
+/** Why Send waits while a new chat is made (#1166). */
+const MAKING_HINT = "assistant-making";
+const MAKING_WORDS =
+  "Your first message is starting this chat. When it has started, you can send this one.";
 
 /** The composer's words for this conversation, kept in the tab's storage as they are typed. */
 function useDraft(key: string): [string, (text: string) => void] {
@@ -279,7 +284,12 @@ export function AssistantPanel({
   const chat = useChat(tenantId, conversation);
   const turn = chat.turn;
   const busy = turn !== undefined;
-  const [draft, setDraft] = useDraft(draftKey(tenantId, conversation));
+  const making = chat.making === true;
+  const shownDraft = draftKey(tenantId, conversation);
+  const [draft, setDraft] = useDraft(shownDraft);
+  // The chat on screen when an answer comes: by then it can be another one than when it was asked.
+  const onScreenNow = useRef(shownDraft);
+  onScreenNow.current = shownDraft;
   const composer = useRef<HTMLTextAreaElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [deciding, setDeciding] = useState<string>();
@@ -455,11 +465,12 @@ export function AssistantPanel({
   };
   const submit = async (text: string) => {
     const words = text.trim();
-    if (!words || busy || blocked) return;
+    if (!words || busy || blocked || (!conversation && isMaking(tenantId))) return;
     dismissFailure(tenantId, conversation);
     setDraft("");
     // What the person sends is read at the end, and the reply followed from there.
     scroll.toEnd();
+    let sentIn = conversation;
     const answer = await send({
       tenantId,
       conversation,
@@ -471,12 +482,19 @@ export function AssistantPanel({
       workspaceId,
       before: messages.length,
       mode: conversation ? undefined : newMode,
+      onMade: (id) => {
+        sentIn = id;
+      },
     });
     if (answer === "accepted" && !conversation) setNewMode("ask_first");
-    // Not taken: the words go back where they were written, unless something new was typed.
+    // Not taken: the words go back to their own chat, before what was typed since.
     if (answer !== "accepted") {
-      const now = composer.current?.value ?? "";
-      if (now.trim() === "") setDraft(text);
+      const place = draftKey(tenantId, sentIn);
+      const shows = onScreenNow.current === place;
+      const since = (shows ? composer.current?.value : undefined) ?? readDraft(place);
+      const both = since.trim() === "" ? text : `${text}\n\n${since}`;
+      if (!shows) return writeDraft(place, both);
+      setDraft(both);
       composer.current?.focus();
     }
   };
@@ -944,12 +962,23 @@ export function AssistantPanel({
                 }}
               />
             ) : null}
+            {making && draft.trim() !== "" ? (
+              <p id={MAKING_HINT} role="status" className="m-0 text-meta text-ink-muted">
+                {MAKING_WORDS}
+              </p>
+            ) : null}
             <div className="flex items-end gap-2">
               <textarea
                 ref={composer}
                 data-slot-focus=""
                 aria-label="Message the assistant"
-                aria-describedby={waiting && !busy ? WROTE_AGAIN_HINT : undefined}
+                aria-describedby={
+                  making && draft.trim() !== ""
+                    ? MAKING_HINT
+                    : waiting && !busy
+                      ? WROTE_AGAIN_HINT
+                      : undefined
+                }
                 placeholder="Ask about this screen…"
                 rows={1}
                 value={draft}
@@ -963,7 +992,11 @@ export function AssistantPanel({
                 }}
                 className="max-h-40 min-h-control min-w-0 flex-1 resize-none rounded-control border border-line bg-canvas px-3 py-2 text-body-sm text-ink [field-sizing:content] placeholder:text-ink-subtle focus:border-line-strong"
               />
-              {busy ? (
+              {making ? (
+                <Button type="submit" variant="primary" disabled tooltip={MAKING_WORDS}>
+                  Send
+                </Button>
+              ) : busy ? (
                 <Button
                   type="button"
                   onClick={() => {
@@ -983,7 +1016,12 @@ export function AssistantPanel({
         )}
         {autoAllowed && !blocked ? (
           <div className="mt-2 flex flex-col gap-1">
-            <AutoSwitch on={mode === "auto"} onChange={(on) => void changeMode(on)} />
+            <AutoSwitch
+              on={mode === "auto"}
+              // The chat that is being made has the choice of its first message.
+              disabled={making}
+              onChange={(on) => void changeMode(on)}
+            />
             {modeRefused ? (
               <p role="alert" className="m-0 text-meta text-danger">
                 {modeRefused}

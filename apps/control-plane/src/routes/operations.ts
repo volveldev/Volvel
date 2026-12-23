@@ -164,6 +164,8 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         from?: Date | undefined;
         to?: Date | undefined;
         target?: string | undefined;
+        /** The resources at `target` now, by their kind: a rename keeps their runs (#1074). */
+        targets?: Map<string, string> | undefined;
         q?: string | undefined;
         tags?: string[] | undefined;
         /** A pipeline: a folder of models. Only model runs, any of whose models is in it. */
@@ -203,6 +205,15 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         }
         return conditions.length > 0 ? sql`and ${sql.join(conditions, sql` and `)}` : sql``;
       };
+      /** The runs of what is at the target's path now, or, when nothing is, those that ran under it. */
+      const ofTarget = (kind: string, resource: string, path: string) => {
+        if (!filters.target) return sql``;
+        const id = filters.targets?.get(kind);
+        const ranThere = sql`${sql.ref(path)} = ${filters.target}`;
+        return id
+          ? sql`and (${sql.ref(resource)} = ${id} or (${sql.ref(resource)} is null and ${ranThere}))`
+          : sql`and ${ranThere}`;
+      };
       const window = (column: string) =>
         sql.join(
           [
@@ -227,7 +238,7 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           from run r join bundle b on b.id = r.bundle_id
           where r.workspace_id = ${w} and r.flow_run_id is null and r.model_run_id is null
             and r.trigger_type <> 'preview' and ${window("r.created_at")}
-            ${filters.target ? sql`and r.script_path = ${filters.target}` : sql``}
+            ${ofTarget("script", "r.resource_id", "r.script_path")}
             ${matching("r", "script_path")}
         `);
       if (may.flows && !modelsOnly)
@@ -245,7 +256,7 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             f.created_at as started_at, f.finished_at, null::text as range_from, null::text as range_to, null::text as range_slice
           from flow_run f join bundle b on b.id = f.bundle_id
           where f.workspace_id = ${w} and f.parent_flow_run_id is null and ${window("f.created_at")}
-            ${filters.target ? sql`and f.flow_path = ${filters.target}` : sql``}
+            ${ofTarget("flow", "f.resource_id", "f.flow_path")}
             ${matching("f", "flow_path")}
         `);
       if (may.models)
@@ -259,7 +270,12 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             p.range_from::text as range_from, p.range_to::text as range_to, p.slice as range_slice
           from pipeline_run p left join bundle b on b.id = p.bundle_id
           where p.workspace_id = ${w} and ${window("p.created_at")}
-            ${filters.target ? sql`and p.model_path = ${filters.target}` : sql``}
+            ${
+              filters.targets?.has("model")
+                ? sql`and exists (select 1 from model_run m where m.pipeline_run_id = p.id
+                    and m.model_path = p.model_path ${ofTarget("model", "m.resource_id", "p.model_path")})`
+                : ofTarget("model", "", "p.model_path")
+            }
             ${
               filters.folder
                 ? sql`and exists (select 1 from model_run m where m.pipeline_run_id = p.id and starts_with(m.model_path, ${`${filters.folder}/`}))`
@@ -379,6 +395,19 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           from: query.from ? new Date(query.from) : undefined,
           to: query.to ? new Date(query.to) : undefined,
           target: query.target,
+          // What has exactly this path now. A former path lists the runs that recorded it (#1246).
+          targets: query.target
+            ? new Map(
+                (
+                  await db
+                    .selectFrom("resource")
+                    .select(["kind", "id"])
+                    .where("workspace_id", "=", params.w)
+                    .where("path", "=", query.target)
+                    .execute()
+                ).map((one) => [one.kind, one.id]),
+              )
+            : undefined,
           q: query.q?.trim() || undefined,
           tags: query.tag === undefined ? undefined : ([] as string[]).concat(query.tag),
           folder: query.folder,

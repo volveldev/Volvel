@@ -193,6 +193,14 @@ const registry = {
   },
 };
 
+/**
+ * Whether a manifest has the shape of its kind. `checkBundleManifests` says what is wrong with one
+ * that does not. Each check that reads further into the bodies leaves it out, because it can hold
+ * anything: a list where a text belongs, or nothing.
+ */
+export const fitsItsKind = (manifest: { kind: string; path: string; body: unknown }): boolean =>
+  registry.validateManifest({ schemaVersion: 1, ownership: "code", ...manifest }).ok;
+
 interface ScriptUses {
   connections?: string[];
   connectionGroups?: string[];
@@ -362,7 +370,7 @@ export function checkBundleManifests(
   };
 
   for (const manifest of manifests) {
-    if (!registry.validateManifest(manifest).ok) continue;
+    if (!fitsItsKind(manifest)) continue;
     const body = manifest.body as {
       type?: string;
       script?: string;
@@ -854,7 +862,7 @@ export function bundleExpressions(
 ): { where: string; expression: string; roots: string[] }[] {
   const found: { where: string; expression: string; roots: string[] }[] = [];
   for (const manifest of manifests) {
-    if (!registry.validateManifest(manifest).ok) continue;
+    if (!fitsItsKind(manifest)) continue;
     if (manifest.kind === "trigger" && typeof manifest.body.filter === "string") {
       found.push({
         where: `${manifest.path} (trigger): /body/filter`,

@@ -1,10 +1,12 @@
 import { newId, sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { alertPipelineFailure, sendAlerts } from "./kernel/execution/alerts.js";
+import { tellOfWaits } from "./kernel/code-models.js";
+import { asking } from "./kernel/data/model-run.js";
+import { alertPipelineFailure, type Going, sendAlerts } from "./kernel/execution/alerts.js";
 import { tellOwedFailures } from "./kernel/execution/owed-alerts.js";
 import { endTask } from "./kernel/execution/tasks.js";
-import { advancePipelineRun } from "./kernel/pipelines.js";
+import { advancePipelineRun, askUnansweredModelRuns } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 // A replica that stopped just after it recorded a failure told nobody of it (#1162).
@@ -232,7 +234,7 @@ async function going(model: string) {
     alertPipelineFailure(
       t.kernel,
       { ...(await read()), error: { message: "Its database does not answer." } },
-      true,
+      "no-answer",
     );
   const fail = async () => {
     await sql`insert into model_run (id, tenant_id, workspace_id, pipeline_run_id, model_path, model_key, table_path, write_mode, status, error, finished_at)
@@ -282,4 +284,96 @@ test("a failure is not counted on the message that another run of its model has 
   const second = await going("sales/two");
   await second.fail();
   expect((await second.read()).alert).toEqual({ suppressed: true, sameAs: first.id });
+});
+
+/** A replica that stops as it begins to send the alert of a pipeline run. */
+function stopping() {
+  const db = new Proxy(t.db, {
+    get(on, name) {
+      if (name === "selectFrom")
+        return (table: Any) => {
+          if (table === "pipeline_run") throw new Error("The replica stopped.");
+          return on.selectFrom(table);
+        };
+      const value = Reflect.get(on, name, on);
+      return typeof value === "function" ? value.bind(on) : value;
+    },
+  });
+  return { ...t.kernel, db };
+}
+
+/** A model run of a pipeline run for each reason that people are told of one that goes on. */
+const GOES_ON: [Going, (id: string, path: string) => Promise<unknown>, (kernel: Any) => Any][] = [
+  [
+    "waiting",
+    async (id, path) => {
+      const model = newId();
+      await sql`insert into model_run (id, tenant_id, workspace_id, pipeline_run_id, model_path, model_key, table_path, write_mode, status)
+        values (${model}, ${tenant}, ${workspace}, ${id}, ${path}, ${path}, ${path}, 'append', 'queued')`.execute(
+        t.db,
+      );
+      await sql`insert into run (id, tenant_id, workspace_id, script_path, bundle_id, status, trigger_type, started_by_type, max_attempts, idempotency_key, model_run_id, created_at)
+        select ${newId()}, tenant_id, workspace_id, ${path}, bundle_id, 'queued', 'model', 'system', 1, ${model}, ${model}, now() - interval '31 minutes'
+        from run where workspace_id = ${workspace} and bundle_id is not null limit 1`.execute(t.db);
+    },
+    tellOfWaits,
+  ],
+  [
+    "no-answer",
+    (id, path) => {
+      const long = new Date(Date.now() - 6 * 60_000);
+      const error = { ...asking("connection", long), next: "2099-01-01T00:00:00.000Z" };
+      return sql`insert into model_run (id, tenant_id, workspace_id, pipeline_run_id, model_path, model_key, table_path, write_mode, status, error)
+        values (${newId()}, ${tenant}, ${workspace}, ${id}, ${path}, ${path}, ${path}, 'append', 'running', ${JSON.stringify(error)})`.execute(
+        t.db,
+      );
+    },
+    askUnansweredModelRuns,
+  ],
+];
+test.each(GOES_ON)(
+  "a run told of as it goes on (%s) is told of once, also when a replica stops before it sends",
+  async (why, make, tell) => {
+    await failed(0, { none: true });
+    const { id, read, fail } = await going(`goes/${why}`);
+    await make(id, `goes/${why}`);
+    await tell(stopping()).catch(() => undefined);
+    expect(await sent(id)).toMatchObject({ handlers: 0, posts: 0 });
+    await Promise.all([tell(t.kernel), tell(t.kernel)]);
+    await tell(t.kernel);
+    expect(await sent(id)).toMatchObject({ handlers: 1, posts: 1 });
+    expect((await read()).alert).toMatchObject({ going: why, notified: null });
+
+    // Its failure is another alert, and what became of the first is not said of it.
+    await sql`update model_run set status = 'failed', finished_at = now() where pipeline_run_id = ${id}`.execute(
+      t.db,
+    );
+    await fail();
+    expect(await sent(id)).toMatchObject({ handlers: 2, posts: 2 });
+    expect((await read()).alert).not.toHaveProperty("going");
+    await endTask(t.kernel, undefined, (await postOf(id, why)) as string, { result: null });
+    expect((await read()).alert).toMatchObject({ notified: null });
+  },
+);
+
+const postOf = async (id: string, why: Going) =>
+  (
+    await t.db
+      .selectFrom("task")
+      .select("id")
+      .where("subject", "=", `pipeline_run:${id}:${why}`)
+      .executeTakeFirst()
+  )?.id;
+
+test("a run that is told of for both reasons keeps what became of the last message", async () => {
+  const { id, read } = await going("goes/both");
+  const about = async (why: Going) =>
+    alertPipelineFailure(t.kernel, { ...(await read()), error: { message: why } }, why);
+  await about("waiting");
+  await about("no-answer");
+  expect(await sent(id)).toMatchObject({ handlers: 2, posts: 2 });
+  await endTask(t.kernel, undefined, (await postOf(id, "waiting")) as string, { result: null });
+  expect((await read()).alert).toMatchObject({ going: "no-answer", notified: null });
+  await endTask(t.kernel, undefined, (await postOf(id, "no-answer")) as string, { result: null });
+  expect((await read()).alert).toMatchObject({ going: "no-answer", notified: true });
 });
