@@ -857,9 +857,12 @@ function RowsBrowser(
                   : props.worker && isNoWorker(page.error)
                     ? `The rows are shown once a worker of ${poolPhrase(props.worker.pool)} answers.`
                     : ""
-                : filter
-                  ? "No rows match the filters."
-                  : "This table has no rows yet."
+                : url.page
+                  ? // The rows it held were deleted since, or the filter no longer reaches here.
+                    "This page has no rows."
+                  : filter
+                    ? "No rows match the filters."
+                    : "This table has no rows yet."
             }
           />
         </div>

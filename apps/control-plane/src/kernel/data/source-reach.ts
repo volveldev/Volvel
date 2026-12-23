@@ -154,6 +154,11 @@ export async function poolEverSeen(db: Db | Trx, tenantId: string, pool: string)
   return found !== undefined;
 }
 
+/** Whether a read was ended because its asker went away, before any worker took it. */
+export const askerLeft = (task: TaskRow) =>
+  task.status === "failed" && task.started_at === null && task.error?.message === ASKER_LEFT;
+const ASKER_LEFT = "Whoever asked went away.";
+
 /** The refusal a read gets when no worker of the pool can answer it. */
 const noWorker = (words: string) => new HttpError(503, "no_worker", words);
 
@@ -161,7 +166,7 @@ const noWorker = (words: string) => new HttpError(503, "no_worker", words);
  * Waits for a task a person is waiting on (decision 0024 §3): woken by the task's notification,
  * else it looks every 250 ms. A task no worker took in `waitMs` is ended, saying so, and answered
  * `503 no_worker` in the same words. A request whose caller went away ends its task if no worker
- * has taken it.
+ * has taken it; one who shared that read gets the task as it ended (`askerLeft`), to ask again.
  */
 export async function awaitTask(
   kernel: Kernel,
@@ -177,6 +182,10 @@ export async function awaitTask(
       .selectAll()
       .where("id", "=", task.id)
       .executeTakeFirstOrThrow()) as TaskRow;
+    if (askerLeft(now)) {
+      armed.cancel();
+      return now;
+    }
     // Ended by the sweep before any worker took it: no worker answered, said as one (#595).
     if (now.status === "failed" && now.started_at === null) {
       armed.cancel();
@@ -193,7 +202,7 @@ export async function awaitTask(
       const words =
         (await noReaderFor(kernel.db, now)) ?? noWorkerForSource(options.source, now.pool);
       await endTask(kernel, undefined, now.id, {
-        error: { message: options.gone?.() ? "Whoever asked went away." : words },
+        error: { message: options.gone?.() ? ASKER_LEFT : words },
       });
       throw noWorker(words);
     }
