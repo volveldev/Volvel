@@ -1243,6 +1243,10 @@ export async function importTenant(
       // Every file is this tenant's own, by the checks above. A tenant that was deleted here may
       // come back under the keys it had, and another import of it may have failed just now: files
       // of it that are still to be removed are taken back before the store is asked.
+      // One that lost its connection can be writing its entries down at this moment: they are
+      // waited for, because only then they can be taken back.
+      const turn = sql`select pg_advisory_xact_lock(hashtext(${`import-files:${tenantId}`}))`;
+      await kernel.db.transaction().execute((own) => turn.execute(own));
       const taken = await takeBackObjects(trx, [...offered]);
       if (!taken) {
         throw conflict(
@@ -1276,6 +1280,7 @@ export async function importTenant(
       const expected = written.filter((key) => !taken.has(key));
       if (expected.length > 0) {
         await kernel.db.transaction().execute(async (own) => {
+          await turn.execute(own);
           await expectObjects(own, expected);
           // Fails when the import lost its connection. Then another import of this tenant can have
           // brought these files in already, and nothing may be written down about them.
