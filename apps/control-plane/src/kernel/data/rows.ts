@@ -518,6 +518,19 @@ function toDatabase(column: ColumnMeta, value: unknown, kept?: unknown): unknown
   }
 }
 
+/**
+ * A decimal number's digits and where its point is, so that two ways to write a number are one:
+ * `1.5e17`, `1.5e+17` and `150000000000000000` are `15` and 18.
+ */
+function digitsOf(text: string): string {
+  const [, whole = "", fraction = "", exponent = "0"] =
+    /^-?(\d*)\.?(\d*)(?:e([+-]?\d+))?$/i.exec(text) ?? [];
+  const all = whole + fraction;
+  const digits = all.replace(/^0+/, "");
+  const point = whole.length + Number(exponent) - (all.length - digits.length);
+  return `${digits.replace(/0+$/, "")} ${point}`;
+}
+
 function fromDatabase(column: ColumnMeta, value: unknown): unknown {
   if (value === null || value === undefined) return null;
   if (column.type === "integer" || column.type === "number") {
@@ -529,7 +542,10 @@ function fromDatabase(column: ColumnMeta, value: unknown): unknown {
       Number.isFinite(number) &&
       (column.type === "integer"
         ? Number.isSafeInteger(number)
-        : text.replace(/\D/g, "").replace(/^0+/, "").length <= 15 || String(number) === text);
+        : text.replace(/\D/g, "").replace(/^0+/, "").length <= 15 ||
+          // Only a float is written with an exponent, and it is a double already (#1283).
+          /e/i.test(text) ||
+          digitsOf(text) === digitsOf(String(number)));
     return exact ? number : text;
   }
   if (column.type === "timestamp") {

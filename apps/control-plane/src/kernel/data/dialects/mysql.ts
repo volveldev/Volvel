@@ -28,7 +28,9 @@ function selected(column: ColumnMeta): Sql {
   const as = sql.id(column.name);
   // A spatial type, kept as its text (`mysqlColumnType`).
   if (column.conversion === "text") return sql`st_astext(${ref}) as ${as}`;
-  if (BINARY.has(column.type)) return sql`concat('0x', hex(${ref})) as ${as}`;
+  // A `\` by its number: in quotes, `NO_BACKSLASH_ESCAPES` changes what it is.
+  if (BINARY.has(column.type))
+    return sql`concat(char(92 using utf8mb4), 'x', lower(hex(${ref}))) as ${as}`;
   return sql`${ref} as ${as}`;
 }
 
