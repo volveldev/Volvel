@@ -3,6 +3,7 @@ import { GitPullRequestArrow } from "lucide-react";
 import { useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
+import { BusyNotice } from "../kit/BusyNotice.tsx";
 import { ChangeList } from "../kit/ChangeList.tsx";
 import { CheckResult, useCheck } from "../kit/Check.tsx";
 import { ago } from "../kit/format.ts";
@@ -11,7 +12,7 @@ import { Panel, SectionLabel } from "../kit/layout.tsx";
 import { RefusalList } from "../kit/RefusalList.tsx";
 import { Mono, StatePill } from "../kit/status.tsx";
 import { breakingOf, breakingText, PromotionConfirm } from "./PromotionConfirm.tsx";
-import { BusyNotice, PreviewPanels, type PromotionPreview } from "./Release.tsx";
+import { PreviewPanels, type PromotionPreview } from "./Release.tsx";
 
 /** A request for a promotion, as the API shows it. */
 export interface PromotionRequest {

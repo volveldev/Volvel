@@ -423,6 +423,35 @@ test("a check that the control plane refuses says so, with a way to ask again (B
   expect(await screen.findByRole("heading", { name: "Ready to publish" })).toBeTruthy();
 });
 
+test("a publish check that gave way to another change is not a thing to fix, and is asked again", async () => {
+  withAside({});
+  const before = globalThis.fetch;
+  let busy = true;
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) =>
+    busy && address.includes("/changes/preview")
+      ? new Response(
+          JSON.stringify({
+            possible: false,
+            refusal: {
+              code: "busy",
+              detail: "Another change to this workspace is in progress. Check again in a moment.",
+              errors: [],
+            },
+            summary: null,
+          }),
+          { status: 200 },
+        )
+      : before(address, init),
+  );
+  await open();
+  fireEvent.click(screen.getAllByRole("button", { name: "Publish" })[0] as HTMLElement);
+  expect(await screen.findByText(/Another change to this workspace is in progress/)).toBeTruthy();
+  expect(screen.queryByText(/Not ready to publish/)).toBeNull();
+  busy = false;
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  expect(await screen.findByRole("heading", { name: "Ready to publish" })).toBeTruthy();
+});
+
 test("tables and groups that could not be read are said, not taken for missing (BLD-03)", async () => {
   withAside({ rules: { seenBy: { groups: ["vanished"] } } });
   (stored.pages[0] as { widgets: PageWidget[] }).widgets.push({

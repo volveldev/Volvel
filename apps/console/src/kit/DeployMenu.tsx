@@ -98,7 +98,7 @@ export function DeployMenu({
 
   type Preview = {
     possible: boolean;
-    refusal: { detail: string; errors: RefusalItem[] } | null;
+    refusal: { code?: string; detail: string; errors: RefusalItem[] } | null;
   };
   /** The checks a full deploy makes, when they refuse it. */
   const check = async () => {
@@ -129,6 +129,15 @@ export function DeployMenu({
   };
 
   const sayRefused = async (preview: Preview) => {
+    // The check gave way to another change in the workspace: nothing is wrong with this one.
+    if (preview.refusal?.code === "busy") {
+      notify.error(
+        new Error(
+          `${path} was not deployed. Another change to this workspace is in progress. Deploy it again in a moment.`,
+        ),
+      );
+      return;
+    }
     const errors = preview.refusal?.errors ?? [];
     const taken = onRefused?.(splitRefusal(errors).flows.length > 0 ? errors : []);
     if (taken) {
