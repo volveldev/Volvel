@@ -4,6 +4,7 @@ import { httpLanding, landRows, Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { failUntakenModelRuns, startModelPreview } from "./kernel/code-models.js";
 import { sweepLanding } from "./kernel/data/landing.js";
+import { startBackground } from "./kernel/execution/background.js";
 import { queueName, reapDeadRuns, requeueLostRuns } from "./kernel/execution/runs.js";
 import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -449,6 +450,102 @@ describe("before any worker runs", () => {
       expect(await tableRows("shop/again")).toEqual([...before, { region: "first", amount: 1 }]);
     }
   });
+
+  test("a model run that the end of its code did not end is ended by the background, in the run's words; others are left", async () => {
+    // As a control plane that stops leaves them: the run's end is stored, and nothing after it.
+    const leave = async (
+      path: string,
+      status: "succeeded" | "failed",
+      options: { message?: string; ago?: number } = {},
+    ) => {
+      const asked = await start({ model: path });
+      await runModelJobs(t.kernel);
+      await settleModelJobs(t.kernel);
+      const { body } = await asWorker("POST", "/claim", {
+        workerId: "0190a0b0-0000-7000-8000-000000000001",
+        waitSeconds: 0,
+        kinds: ["run"],
+      });
+      const { runId, script } = body.job;
+      expect(script.path).toBe(path);
+      const run = await t.db
+        .updateTable("run")
+        .set({
+          status,
+          finished_at: new Date(Date.now() - (options.ago ?? 120_000)),
+          error: options.message ? JSON.stringify({ message: options.message }) : null,
+        })
+        .where("id", "=", runId)
+        .returning(["queue_job_id", "workspace_id", "model_run_id"])
+        .executeTakeFirstOrThrow();
+      await t.kernel.queue.complete(queueName(run.workspace_id), run.queue_job_id as string);
+      return { id: asked.id as string, runId, modelRunId: run.model_run_id as string };
+    };
+    const failed = await leave("shop/feed", "failed", { message: "the feed is down" });
+    const silent = await leave("shop/broken", "succeeded");
+    const lost = await leave("shop/mismatch", "failed", {
+      message: "The run timed out, or its worker stopped responding, and it had no retries left.",
+    });
+    const gone = await leave("shop/slow", "failed", { message: "Long ago." });
+    await t.db.deleteFrom("run").where("id", "=", gone.runId).execute();
+    // Not these: its database is asked if its rows were saved, and its end was a moment ago.
+    const asking = await leave("shop/writer", "failed", { message: "The connection was lost." });
+    await t.db
+      .updateTable("model_run")
+      .set({ error: JSON.stringify({ code: "asking", message: "Volvel asks the database." }) })
+      .where("id", "=", asking.modelRunId)
+      .execute();
+    const recent = await leave("shop/stray", "failed", { message: "Just now.", ago: 0 });
+
+    const inBackground = async (ids: string[]) => {
+      const background = startBackground(t.kernel, undefined, 50);
+      try {
+        for (let i = 0; i < 100; i += 1) {
+          const ends = await Promise.all(ids.map((id) => pipelineRun(id)));
+          if (ends.every((one) => one.pipelineRun.finishedAt)) return ends;
+          await sleep(100);
+        }
+        throw new Error("The model runs are still under way.");
+      } finally {
+        await background.stop();
+      }
+    };
+    const errorOf = (run: { modelRuns: Any[] }) => run.modelRuns[0].error;
+    const ends = await inBackground([failed.id, silent.id, lost.id, gone.id]);
+    expect(ends.map((one) => one.pipelineRun.status)).toEqual(Array(4).fill("failed"));
+    expect(ends.map(errorOf)).toEqual([
+      { code: "code_failed", message: "The code failed: the feed is down" },
+      {
+        code: "not_landed",
+        message: "The code ended without handing its rows to Volvel. Nothing was written.",
+      },
+      ...Array(2).fill({
+        code: "lost",
+        message:
+          "The code's worker stopped responding, or the code ran past its time limit, and it had no retries left. Nothing was written.",
+      }),
+    ]);
+    for (const one of [asking, recent]) {
+      expect((await pipelineRun(one.id)).modelRuns[0].status).toBe("running");
+    }
+    // They end when it is their turn, and a model that hung runs again.
+    await t.db
+      .updateTable("model_run")
+      .set({ error: null })
+      .where("id", "=", asking.modelRunId)
+      .execute();
+    await t.db
+      .updateTable("run")
+      .set({ finished_at: new Date(Date.now() - 120_000) })
+      .where("id", "=", recent.runId)
+      .execute();
+    await inBackground([asking.id, recent.id]);
+    const again = await start({ model: "shop/feed" });
+    await runModelJobs(t.kernel);
+    await settleModelJobs(t.kernel);
+    expect((await pipelineRun(again.id)).modelRuns[0].status).toBe("queued");
+    await alice.post(`${ws()}/pipeline-runs/${again.id}/cancel`, {});
+  }, 60_000);
 });
 
 describe("with a worker", () => {

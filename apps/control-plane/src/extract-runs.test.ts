@@ -4,6 +4,7 @@ import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { startBackground } from "./kernel/execution/background.js";
 import { sweepTasks } from "./kernel/execution/tasks.js";
 import { seeWorker } from "./kernel/execution/workers.js";
 import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
@@ -664,6 +665,61 @@ describe("an extract's run on the worker", () => {
       await sql`update worker set last_seen_at = now() - interval '1 hour' where version = '0.11.0'`.execute(
         t.db,
       );
+      startWorker();
+    }
+  }, 60_000);
+
+  test("a run that the end of its read did not end is ended by the background, in the same words", async () => {
+    await stopWorker();
+    try {
+      for (const [status, error, expected] of [
+        [
+          "failed",
+          { message: "Its worker stopped responding." },
+          {
+            code: "worker_lost",
+            message:
+              "The worker reading old-records.visit stopped responding, and a read is not resumed. Nothing was written: the table keeps the rows it had. Run it again.",
+          },
+        ],
+        [
+          "succeeded",
+          null,
+          {
+            code: "not_landed",
+            message:
+              "The read ended without handing its rows to Volvel. Nothing was written: the table keeps the rows it had.",
+          },
+        ],
+      ] as const) {
+        const started = await alice.post(`${ws()}/models/run`, { model: "old_records_reader" });
+        const id = started.body.pipelineRun.id as string;
+        await runModelJobs(t.kernel);
+        await settleModelJobs(t.kernel);
+        const now = async () => (await alice.get(`${ws()}/pipeline-runs/${id}`)).body;
+        // As a control plane that stops leaves it: the task's end is stored, and nothing after it.
+        await t.db
+          .updateTable("task")
+          .set({
+            status,
+            error: error && JSON.stringify(error),
+            started_at: new Date(Date.now() - 180_000),
+            finished_at: new Date(Date.now() - 120_000),
+          })
+          .where("subject", "=", runOf(await now(), "old_records_reader").id)
+          .execute();
+        const background = startBackground(t.kernel, undefined, 50);
+        try {
+          for (let i = 0; i < 100 && !(await now()).pipelineRun.finishedAt; i += 1)
+            await sleep(100);
+        } finally {
+          await background.stop();
+        }
+        const ended = await now();
+        expect(ended.pipelineRun.status).toBe("failed");
+        expect(runOf(ended, "old_records_reader").error).toEqual(expected);
+      }
+    } finally {
       startWorker();
     }
   }, 60_000);
