@@ -1,11 +1,11 @@
 import { Button, Dialog, type MenuItem, Notice, TextField } from "@volvel/ui";
 import { ArrowUpRight } from "lucide-react";
 import { useEffect, useState } from "react";
-import { ApiError, api, useLoad } from "../api.ts";
+import { api, useLoad } from "../api.ts";
 import { failureText, notify, takenText } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
-import { putDraft } from "../kit/draftApi.ts";
+import { putDraft, readDeployed, readDraft } from "../kit/draftApi.ts";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { nameOf } from "../kit/folderTree.ts";
 import { ago } from "../kit/format.ts";
@@ -460,14 +460,8 @@ function RenameApp({
     try {
       // What each is now: its draft over what is deployed. The rest of each body is kept.
       const read = async (path: string): Promise<Stored | undefined> => {
-        const missing = (caught: unknown) => {
-          if (caught instanceof ApiError && caught.status === 404) return undefined;
-          throw caught;
-        };
-        const [draft, deployed] = await Promise.all([
-          api.get<Stored>(`${root}/drafts/${path}`).catch(missing),
-          api.get<Stored>(`${root}/resources/${path}`).catch(missing),
-        ]);
+        const draft = await readDraft(root, path);
+        const deployed = await readDeployed<Stored>(root, path, draft);
         // What is deployed has no draft's revision: the change is a new draft over it.
         return (
           draft ??

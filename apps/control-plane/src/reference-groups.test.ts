@@ -278,6 +278,13 @@ describe("rows grouped by a reference", () => {
     ]);
     const counts = Object.fromEntries(read.groups.map((one: Any) => [nameOf(one.key), one.count]));
     expect(counts).toEqual({ Hilltop: 2, Northside: 2, Southside: 2, none: 1 });
+    // In the order of the rows: by the clinics' names, and those that point to none last (#1202).
+    expect(read.groups.map((one: Any) => nameOf(one.key))).toEqual([
+      "Hilltop",
+      "Northside",
+      "Southside",
+      "none",
+    ]);
   });
 
   test("with a limit, the rows it keeps are grouped", async () => {

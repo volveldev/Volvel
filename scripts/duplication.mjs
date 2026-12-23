@@ -4,10 +4,14 @@
  * one place misses its twin (POLISH-013 in CLAUDE.md, "The polish gate"). `.jscpd.json` says what is
  * scanned: the source of apps/ and packages/, without tests, `dist`, generated files and fixtures.
  *
- * `scripts/duplication.json` is the baseline: how many clones there are, how many lines they
- * duplicate, and the lines of each pair of files that share a clone. More clones or more lines than
- * the baseline fails, naming the clones of each pair of files that grew, so the author can reuse
- * the first copy instead. Fewer also fails, so the number never drifts back up: bring the baseline down.
+ * `scripts/duplication.json` is the baseline: each pair of files that share a clone, with the lines
+ * they share, one pair on a line, sorted. A pair with more lines than the baseline, or one that is
+ * not in it, fails, naming its clones, so the author can reuse the first copy instead. A pair with
+ * fewer lines, or one that is gone, also fails, so no number drifts back up: bring the baseline down.
+ *
+ * It holds no totals. With them, two changes that each removed a clone met on the same two lines, or
+ * wrote the same totals and were wrong together without a conflict. Totals also let a new clone pass
+ * when another of its size went away. Now each pair answers for itself, and totals are only printed.
  *
  *   node scripts/duplication.mjs check
  *     Runs jscpd and compares what it finds with scripts/duplication.json.
@@ -29,7 +33,7 @@ const REPORT = join(ROOT, "node_modules/.cache/jscpd/jscpd-report.json");
 
 /** What to do about a new clone, in every message that names one. */
 const INSTEAD =
-  "Reuse the code that was there first, or move it into one function that both places call. Where the two copies must stay apart, say why in the pull request and run `node scripts/duplication.mjs record`.";
+  "Reuse the code that was there first, or move it into one function that both places call. Where the two copies must stay apart, say why in the pull request and run `node scripts/duplication.mjs record`. A file that was only renamed or moved needs `record` alone.";
 
 /** The key of the pair of files a clone joins, the same whichever file jscpd names first. */
 const pairOf = (clone) => [clone.first.path, clone.second.path].sort().join(" ");
@@ -37,48 +41,50 @@ const pairOf = (clone) => [clone.first.path, clone.second.path].sort().join(" ")
 const place = (side) => `${side.path}:${side.start}-${side.end}`;
 
 /**
- * What jscpd found, as the baseline holds it. `clones` is a list of
- * `{ lines, first: { path, start, end }, second: { path, start, end } }`; `lines` is jscpd's count
- * of duplicated lines, which counts a line that two clones share once.
+ * What jscpd found, as the baseline holds it: the lines of each pair of files. `clones` is a list of
+ * `{ lines, first: { path, start, end }, second: { path, start, end } }`.
  */
-export function measure(clones, lines) {
+export function measure(clones) {
   const pairs = {};
   for (const clone of clones) pairs[pairOf(clone)] = (pairs[pairOf(clone)] ?? 0) + clone.lines;
-  const sorted = Object.fromEntries(Object.entries(pairs).sort(([a], [b]) => a.localeCompare(b)));
-  return { clones: clones.length, lines, pairs: sorted };
+  // By character and not by a language's order, which can differ between machines.
+  return Object.fromEntries(Object.entries(pairs).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
 /**
  * What is wrong with what jscpd found, against the baseline. Returns the problems, as sentences;
  * none when it matches.
  */
-export function compare(clones, lines, baseline) {
-  const now = measure(clones, lines);
-  const counts = `${now.clones} clones and ${now.lines} duplicated lines, where scripts/duplication.json says ${baseline.clones} and ${baseline.lines}`;
-  if (now.clones > baseline.clones || now.lines > baseline.lines) {
-    // The pairs of files whose shared lines grew, or that share none in the baseline.
-    const grew = new Set(
-      Object.entries(now.pairs)
-        .filter(([pair, count]) => count > (baseline.pairs?.[pair] ?? 0))
-        .map(([pair]) => pair),
+export function compare(clones, baseline) {
+  const now = measure(clones);
+  const was = (pair) => baseline[pair] ?? 0;
+  const more = Object.keys(now).filter((pair) => now[pair] > was(pair));
+  const fewer = Object.keys(baseline).filter((pair) => (now[pair] ?? 0) < was(pair));
+  const problems = [];
+  if (more.length > 0) {
+    problems.push("More duplicated code than scripts/duplication.json says:");
+    for (const pair of more) {
+      problems.push(`  ${pair}: ${now[pair]} lines, where it says ${was(pair)}`);
+      for (const clone of clones.filter((one) => pairOf(one) === pair)) {
+        problems.push(
+          `    ${place(clone.first)} and ${place(clone.second)} (${clone.lines} lines)`,
+        );
+      }
+    }
+    problems.push(INSTEAD);
+  }
+  if (fewer.length > 0) {
+    problems.push("Less duplicated code than scripts/duplication.json says:");
+    for (const pair of fewer) {
+      problems.push(`  ${pair}: ${now[pair] ?? 0} lines, where it says ${was(pair)}`);
+    }
+    problems.push(
+      more.length > 0
+        ? "When the code above is settled, bring the baseline down too: `record` does both."
+        : "Bring the baseline down: run `node scripts/duplication.mjs record` and commit scripts/duplication.json.",
     );
-    const named = clones
-      .filter((clone) => grew.has(pairOf(clone)))
-      .map((clone) => `  ${place(clone.first)} and ${place(clone.second)} (${clone.lines} lines)`);
-    return [
-      `More duplicated code: ${counts}.`,
-      ...(named.length > 0
-        ? ["Clones of a pair of files that has more than the baseline:", ...named]
-        : ["A clone the baseline holds grew longer."]),
-      INSTEAD,
-    ];
   }
-  if (now.clones < baseline.clones || now.lines < baseline.lines) {
-    return [
-      `Less duplicated code: ${counts}. Bring the baseline down: run \`node scripts/duplication.mjs record\` and commit scripts/duplication.json.`,
-    ];
-  }
-  return [];
+  return problems;
 }
 
 /** Runs jscpd with `.jscpd.json` and reads its report, with paths from the repository's root. */
@@ -111,7 +117,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const command = process.argv[2];
   if (command === "check") {
     const { clones, lines } = scan();
-    const problems = compare(clones, lines, JSON.parse(readFileSync(BASELINE, "utf8")));
+    const problems = compare(clones, JSON.parse(readFileSync(BASELINE, "utf8")));
     if (problems.length > 0) {
       console.error(problems.join("\n"));
       process.exit(1);
@@ -119,7 +125,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     console.log(`jscpd: ${clones.length} clones, ${lines} duplicated lines, as the baseline says.`);
   } else if (command === "record") {
     const { clones, lines } = scan();
-    writeBaseline(BASELINE, measure(clones, lines));
+    writeBaseline(BASELINE, measure(clones));
     console.log(`scripts/duplication.json: ${clones.length} clones, ${lines} duplicated lines.`);
   } else {
     console.error("Usage: node scripts/duplication.mjs check | record");

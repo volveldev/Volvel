@@ -27,7 +27,7 @@ import { useHelpTopic } from "../help/store.ts";
 import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
-import { isDraftClash, putDraft, readDraft } from "../kit/draftApi.ts";
+import { isDraftClash, putDraft, readDeployed, readDraft } from "../kit/draftApi.ts";
 import { useEvery } from "../kit/every.ts";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { useHistory } from "../kit/history.ts";
@@ -72,6 +72,10 @@ interface Summary {
   description?: string;
   mine: boolean;
   owner: string;
+  /** Its owner was removed from the tenant: nobody can change it until someone takes it over. */
+  ownerLeft?: boolean;
+  /** Whether this member can take it over now. */
+  mayTakeOver?: boolean;
   shared: boolean;
   sharedWith?: { id: string; name: string }[];
   revision: number;
@@ -142,6 +146,57 @@ function withDrafts(items: Summary[], drafts: DraftRow[]): ListRow[] {
     });
   }
   return rows;
+}
+
+/** Who a dashboard is shown to. Group names are said as written: only Volvel's words are in lower case. */
+const audienceOf = (row: Summary) =>
+  row.shared
+    ? "everyone in this workspace"
+    : (row.sharedWith ?? []).length > 0
+      ? (row.sharedWith ?? []).map((group) => group.name).join(", ")
+      : "only you";
+
+/** Asks, then makes a dashboard this member's. Its spinner turns until the server has answered. */
+function TakeOver({
+  root,
+  row,
+  size = "regular",
+  onDone,
+}: {
+  root: string;
+  row: Summary;
+  size?: "regular" | "small";
+  onDone: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    const sure = await ask.confirm({
+      title: `Take over ${row.title}?`,
+      text: `This dashboard becomes yours. It stays open to the people who see it now: ${audienceOf(row)}. You cannot give it back to ${row.owner}, also if they are added to this tenant again.`,
+      action: "Take over",
+    });
+    if (!sure) return;
+    setBusy(true);
+    try {
+      await api.post(`${root}/dashboards/${row.id}/take-over`, {});
+      notify.success(`${row.title} is yours now.`);
+      onDone();
+    } catch (error) {
+      notify.error(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Button
+      size={size}
+      loading={busy}
+      aria-label={size === "small" ? `Take over ${row.title}` : undefined}
+      onClick={go}
+    >
+      Take over…
+    </Button>
+  );
 }
 
 /** Dashboards in a workspace: the reader's own, those shared with them, and those the workspace keeps. */
@@ -247,18 +302,30 @@ export function Dashboards({ root, link }: { root: string; link: string }) {
             </span>
           ),
         },
+        // Volvel's own words stay on one line: the table gives a column the width they need.
         {
           header: "Whose",
           priority: 2,
           cell: (row) =>
-            row.kind === "resource" ? "The workspace's" : row.mine ? "Yours" : row.owner,
+            row.kind === "resource" ? (
+              <span className="whitespace-nowrap">The workspace's</span>
+            ) : row.mine ? (
+              "Yours"
+            ) : row.ownerLeft ? (
+              <span className="flex flex-col">
+                {row.owner}
+                <span className="text-meta text-ink-muted">No longer a member</span>
+              </span>
+            ) : (
+              row.owner
+            ),
         },
         {
           header: "Seen by",
           priority: 3,
           cell: (row) =>
             row.kind === "resource" || row.shared ? (
-              "Everyone here"
+              <span className="whitespace-nowrap">Everyone here</span>
             ) : row.sharedWith && row.sharedWith.length > 0 ? (
               row.sharedWith.map((group) => group.name).join(", ")
             ) : (
@@ -270,6 +337,18 @@ export function Dashboards({ root, link }: { root: string; link: string }) {
           priority: 3,
           cell: (row) => (row.draft === "new" ? "" : <Time value={row.updatedAt} mode="ago" />),
         },
+        // Only while there is one to take over: any other list has no column for it.
+        ...(list.data?.items.some((row) => row.mayTakeOver)
+          ? [
+              {
+                header: "",
+                cell: (row: ListRow) =>
+                  row.mayTakeOver ? (
+                    <TakeOver root={root} row={row} size="small" onDone={list.reload} />
+                  ) : null,
+              },
+            ]
+          : []),
       ]}
     />
   );
@@ -356,19 +435,15 @@ export function DashboardView({
     if (!path || (!editable && base)) return base as Dashboard;
     // A dashboard the workspace keeps: what is deployed, and the draft over it.
     const draft = editable ? await readDraft<DashboardBody>(root, path) : undefined;
-    const deployed = await api
-      .get<{
-        id: string;
-        kind: string;
-        body: DashboardBody;
-        title: string | null;
-        ownership: "ui" | "code";
-        updatedAt: string;
-      }>(`${root}/resources/${draft?.renamedFrom ?? path}`)
-      .catch((error: ApiError) => {
-        if (error.status === 404) return undefined;
-        throw error;
-      });
+    const deployed = await readDeployed<{
+      id: string;
+      kind: string;
+      body: DashboardBody;
+      title: string | null;
+      ownership: "ui" | "code";
+      updatedAt: string;
+      // One that a draft renames is still deployed at the path it had.
+    }>(root, draft?.renamedFrom ?? path, draft?.renamedFrom ? undefined : draft);
     const kept = deployed && deployed.kind === "dashboard" ? deployed : undefined;
     if (!kept && !draft) throw new ApiError(404, { detail: "There is no dashboard here." });
     const shown = draft && !draft.deleted ? draft.body : (kept?.body as DashboardBody);
@@ -595,12 +670,7 @@ export function DashboardView({
   };
   restoring.current = keep;
 
-  // Group names are said as written: only the words Volvel supplies begin a sentence in lower case.
-  const audience = loaded.shared
-    ? "everyone in this workspace"
-    : (loaded.sharedWith ?? []).length > 0
-      ? (loaded.sharedWith ?? []).map((group) => group.name).join(", ")
-      : "only you";
+  const audience = audienceOf(loaded);
   const asking = body.widgets
     .filter((one) => Object.keys(definitionOf(one.type)?.data ?? {}).length > 0)
     .map((one) => one.id);
@@ -844,6 +914,8 @@ export function DashboardView({
               </Button>
               {menu}
             </>
+          ) : loaded.mayTakeOver ? (
+            <TakeOver root={root} row={loaded} onDone={() => setAttempt((n) => n + 1)} />
           ) : resource && editable ? (
             <>
               {/* One defined in code is taken over first, from the bar under the title (#679). */}
@@ -890,6 +962,15 @@ export function DashboardView({
       }
     >
       {body.description ? <p className="-mt-3 m-0 text-body-sm text-ink-muted">{whose}</p> : null}
+      {loaded.ownerLeft ? (
+        <Notice tone="info">
+          {loaded.owner} is no longer a member of this tenant, so nobody can change or delete this
+          dashboard.{" "}
+          {loaded.mayTakeOver
+            ? "Take it over to make it yours."
+            : "A member with the permissions workspace:write and dashboard:write in this workspace can take it over."}
+        </Notice>
+      ) : null}
       {loaded.problems && loaded.problems.length > 0 ? (
         <Notice tone="attention">
           <p className="m-0">

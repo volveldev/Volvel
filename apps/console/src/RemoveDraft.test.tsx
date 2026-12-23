@@ -478,6 +478,10 @@ describe("where it is used", () => {
   });
 
   test("a flow drafted for removal is shown as deployed and cannot be changed", async () => {
+    routes[`GET ${api}/drafts`] = () => [
+      200,
+      { items: [{ path: "orders/sync", kind: "flow", deleted: true, change: "delete" }] },
+    ];
     routes[`GET ${api}/drafts/orders/sync`] = () => [
       200,
       { path: "orders/sync", kind: "flow", revision: 2, deleted: true, body: {} },

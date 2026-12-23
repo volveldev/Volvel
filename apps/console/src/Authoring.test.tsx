@@ -47,6 +47,14 @@ beforeEach(() => {
     if (!answer && method === "GET" && path.startsWith(`${base}/drafts/`)) {
       return new Response(JSON.stringify({ title: "Not found" }), { status: 404 });
     }
+    // The list has each draft that is served by itself, as the server's does.
+    if (!answer && method === "GET" && path === `${base}/drafts`) {
+      const at = `GET ${base}/drafts/`;
+      const items = Object.keys(routes)
+        .filter((one) => one.startsWith(at))
+        .map((one) => ({ ...(routes[one]?.(undefined) as object), path: one.slice(at.length) }));
+      return new Response(JSON.stringify({ items }), { status: 200 });
+    }
     const value = answer ? answer(body) : method === "GET" ? { items: [] } : {};
     return new Response(JSON.stringify(value), {
       status: 200,
@@ -721,3 +729,20 @@ test("#269: a proposal for an open script is applied in its editor and saved by 
   expect(saves.at(-1)?.body.source.code).toBe("// new\n");
   expect(saves.at(-1)?.body.description).toBe("Greets");
 }, 15_000);
+
+test("#936: a deployed script opens in the editor without asking for a draft that is not there", async () => {
+  routes[`GET ${base}/resources/hello/greet`] = () => ({
+    path: "hello/greet",
+    kind: "script",
+    ownership: "ui",
+    version: 1,
+    body: { source: { language: "typescript", code: "export default async () => ({});\n" } },
+  });
+  history.replaceState(null, "", "/t/t1/workspaces/w1/scripts/edit/hello/greet");
+  show(<AtAddress />);
+  await waitFor(() =>
+    expect(calls.some((one) => one.url === `${base}/resources/hello/greet`)).toBe(true),
+  );
+  await screen.findAllByText(/greet/);
+  expect(calls.filter((one) => one.url.startsWith(`${base}/drafts/`))).toEqual([]);
+});
