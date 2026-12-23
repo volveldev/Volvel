@@ -430,3 +430,37 @@ test("#1050: Show older entries pressed twice adds the page once", async () => {
   // The heading row, and one row for each entry.
   expect(screen.getAllByRole("row")).toHaveLength(3);
 });
+
+test("#1047: what the log is narrowed by stays shown when nothing is left of it", async () => {
+  const before = globalThis.fetch;
+  vi.stubGlobal("fetch", async (address: string) =>
+    address.includes("/audit-facets") && address.includes("area=")
+      ? new Response(JSON.stringify({ actions: [], actors: [], targetTypes: [] }))
+      : before(address),
+  );
+  show(<AuditTable title="Audit log" description="" path="/tenants/t1/audit" />);
+  await screen.findAllByText("secret.set");
+  fireEvent.click(screen.getByRole("button", { name: "More filters" }));
+  await screen.findByRole("option", { name: "jane@acme.test (6)" });
+  const who = screen.getByLabelText("Who") as HTMLSelectElement;
+  const id = "00000000-0000-7000-8000-00000000aaaa";
+  fireEvent.change(who, { target: { value: id } });
+  fireEvent.change(screen.getByLabelText("Action"), { target: { value: "secret.set" } });
+  fireEvent.change(screen.getByLabelText("Done to"), { target: { value: "secret" } });
+  fireEvent.change(screen.getByLabelText("Area"), { target: { value: "role" } });
+  await screen.findByRole("option", { name: "jane@acme.test (0)" });
+  expect(who.value).toBe(id);
+  expect((screen.getByLabelText("Action") as HTMLSelectElement).value).toBe("secret.set");
+  expect((screen.getByLabelText("Done to") as HTMLSelectElement).value).toBe("secret");
+});
+
+test("#1048: a year of five digits says so at the dates, and the page stays", async () => {
+  history.replaceState(null, "", "/t/t1/audit?since=custom&from=20266-10-01");
+  show(<AuditTable title="Audit log" description="" path="/tenants/t1/audit" />);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "The From date is not a real date, so the list does not use it.",
+  );
+  await screen.findAllByText("secret.set");
+  expect(lastList()).not.toContain("from=");
+  history.replaceState(null, "", "/");
+});

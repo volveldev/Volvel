@@ -1,6 +1,6 @@
 import { newId, sql } from "@volvel/db";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { mutate } from "./kernel/audit.js";
+import { mutate, type Trx } from "./kernel/audit.js";
 import { check, explainAccess, grants, reaches } from "./kernel/authorize.js";
 import { promote } from "./kernel/execution/promote.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -27,6 +27,31 @@ const deployDev = async () => {
   const deployed = await alice.post(`${ws()}/changes/deploy`, {});
   expect(deployed.status, JSON.stringify(deployed.body)).toBeLessThan(300);
 };
+
+/** Asks for something while `change` is written and not yet committed: it is, once the request waits for it. */
+async function meanwhile<T>(
+  change: (trx: Trx) => { execute: () => Promise<unknown> },
+  ask: () => PromiseLike<T>,
+): Promise<T> {
+  let asked: Promise<T> | undefined;
+  await t.db.transaction().execute(async (trx) => {
+    await change(trx).execute();
+    asked = Promise.resolve(ask());
+    await expect
+      .poll(
+        async () =>
+          (
+            await sql<{ n: number }>`
+              select count(*)::int as n from pg_stat_activity
+              where datname = current_database() and wait_event_type = 'Lock'
+            `.execute(t.db)
+          ).rows[0]?.n,
+        { timeout: 10_000 },
+      )
+      .toBeGreaterThan(0);
+  });
+  return asked as Promise<T>;
+}
 
 beforeAll(async () => {
   t = await startTestApp();
@@ -212,6 +237,23 @@ describe("asking for a promotion", () => {
       status: "promoted",
       decidedBy: { name: "alice" },
     });
+  });
+
+  test("a request decided while its withdrawal waits stays decided (#1085)", async () => {
+    const request = (await dave.post(`${ws()}/promotion-requests`, {})).body.id;
+    // The withdrawal reads the request while it waits for a decision, and writes after it has one.
+    const withdrawn = await meanwhile(
+      (trx) =>
+        trx.updateTable("promotion_request").set({ status: "promoted" }).where("id", "=", request),
+      () => dave.delete(`/tenants/${tenant}/promotion-requests/${request}`),
+    );
+    expect(withdrawn.status, JSON.stringify(withdrawn.body)).toBe(409);
+    const kept = await t.db
+      .selectFrom("promotion_request")
+      .select("status")
+      .where("id", "=", request)
+      .executeTakeFirstOrThrow();
+    expect(kept.status).toBe("promoted");
   });
 
   test("a declined request says why, to the one who asked", async () => {

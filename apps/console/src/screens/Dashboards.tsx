@@ -27,7 +27,7 @@ import { useHelpTopic } from "../help/store.ts";
 import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
-import { isDraftClash, putDraft, readDraft } from "../kit/draftApi.ts";
+import { isDraftClash, putDraft, readDeployed, readDraft } from "../kit/draftApi.ts";
 import { useEvery } from "../kit/every.ts";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { useHistory } from "../kit/history.ts";
@@ -356,19 +356,15 @@ export function DashboardView({
     if (!path || (!editable && base)) return base as Dashboard;
     // A dashboard the workspace keeps: what is deployed, and the draft over it.
     const draft = editable ? await readDraft<DashboardBody>(root, path) : undefined;
-    const deployed = await api
-      .get<{
-        id: string;
-        kind: string;
-        body: DashboardBody;
-        title: string | null;
-        ownership: "ui" | "code";
-        updatedAt: string;
-      }>(`${root}/resources/${draft?.renamedFrom ?? path}`)
-      .catch((error: ApiError) => {
-        if (error.status === 404) return undefined;
-        throw error;
-      });
+    const deployed = await readDeployed<{
+      id: string;
+      kind: string;
+      body: DashboardBody;
+      title: string | null;
+      ownership: "ui" | "code";
+      updatedAt: string;
+      // One that a draft renames is still deployed at the path it had.
+    }>(root, draft?.renamedFrom ?? path, draft?.renamedFrom ? undefined : draft);
     const kept = deployed && deployed.kind === "dashboard" ? deployed : undefined;
     if (!kept && !draft) throw new ApiError(404, { detail: "There is no dashboard here." });
     const shown = draft && !draft.deleted ? draft.body : (kept?.body as DashboardBody);

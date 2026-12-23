@@ -1419,6 +1419,29 @@ describe("an export that someone changed, who knows its passphrase", () => {
     await nothingWritten();
   });
 
+  test("a table's rows without a column are refused, naming the table (#1114)", async () => {
+    const path = `data/${main}/t_orders.0001.jsonl`;
+    const rows = async (change: (row: Any) => unknown) =>
+      altered((files) => {
+        files.set(path, jsonl(lines(files.get(path)).map(change)));
+      });
+    // What an export held of a table with a column named t: that column alone.
+    for (const lost of [
+      () => "only a word",
+      () => null,
+      () => ({ id: 5 }),
+      ({ id }: Any) => ({ id }),
+    ]) {
+      await refusedWith(
+        await rows(lost),
+        /it does not hold every column of the table "orders" in the workspace "[a-z-]+"\. Make a new export/,
+      );
+      await nothingWritten();
+      await refusedWith(await rows(lost), /every column of the table/, "?dataLocation=acme-db");
+      await nothingWritten();
+    }
+  });
+
   test("a binding of the whole instance is refused", async () => {
     const operatorRole = (await rolesOf(b)).operator_admin;
     await refusedWith(

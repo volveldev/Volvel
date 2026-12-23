@@ -25,7 +25,7 @@ npm install --global @volvel/cli
 volvel --version
 ```
 
-The package is `@volvel/cli` on npm. A repository gets the SDK from its own `package.json`. `volvel init` writes the dependency `@volvel/sdk` at `^0.5.0`, and `npm install` in the repository fetches it.
+The package is `@volvel/cli` on npm. A repository gets the SDK from its own `package.json`. `volvel init` writes the dependency `@volvel/sdk` at the version of the CLI (`volvel --version`) or a later compatible one, and `npm install` in the repository fetches it.
 
 ## Install from tarballs
 
@@ -42,7 +42,7 @@ Use this to run the code of a checkout, for example one you changed. It is not n
    (cd packages/widget-sdk && pnpm pack --pack-destination ~/volvel-tarballs)
    ```
 
-   The folder holds `volvel-cli-0.5.0.tgz`, `volvel-sdk-0.5.0.tgz` and `volvel-widgets-0.5.0.tgz`.
+   The folder holds `volvel-cli-0.5.0.tgz`, `volvel-sdk-0.5.0.tgz` and `volvel-widgets-0.5.0.tgz`. The number is the version of the checkout. Use your own number in the commands below.
 3. Install the CLI from its tarball, away from the checkout:
 
    ```bash

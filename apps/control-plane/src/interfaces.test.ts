@@ -748,6 +748,13 @@ describe("someone who maintains apps made in the console, and is not a developer
     // She sees her drafts and not the rest.
     const listed = (await mona.get(`${devWs()}/drafts`)).body.items.map((item: Any) => item.path);
     expect(listed).toEqual(["screens/stock", "stock-app"]);
+    // Asked for by its path, a draft she may not see is as one that is not there.
+    const draftAt = async (path: string) =>
+      (await mona.get(`${devWs()}/drafts?path=${encodeURIComponent(path)}`)).body.items.map(
+        (item: Any) => item.path,
+      );
+    expect(await draftAt("screens/stock")).toEqual(["screens/stock"]);
+    expect(await draftAt("limits/batch")).toEqual([]);
     expect((await mona.get(`${devWs()}/drafts/screens/stock`)).body.body.title).toBe("Stock");
     expect((await mona.get(`${devWs()}/drafts/limits/batch`)).status).toBe(404);
     expect((await alice.get(`${devWs()}/drafts`)).body.items).toHaveLength(3);

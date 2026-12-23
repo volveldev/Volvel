@@ -23,6 +23,8 @@ const versionBody = (bundle: FlowVersion) =>
   typeof bundle === "string" ? { bundle } : { bundleId: bundle.bundleId };
 
 export interface RetryPlan {
+  /** The flow's path in the version the retry runs on. */
+  flow: string;
   bundleVersion: number;
   changed: string[];
   kept: string[];
@@ -38,17 +40,26 @@ interface Again {
   started: (id: string) => void;
 }
 
+/** Said when what runs again was moved or renamed after the run: the title has its path now. */
+const wasAt = (ran: string, now: string) => (ran === now ? "" : ` It was ${ran} when it ran.`);
+
 /** A script run, again with the same input. */
 export async function scriptAgain(
-  run: Again & { script: string; bundleVersion: number },
+  run: Again & {
+    script: string;
+    /** The script's path now, which the version deployed now has. */
+    scriptNow?: string | undefined;
+    bundleVersion: number;
+  },
   bundle: Version,
 ): Promise<void> {
+  const script = bundle === "active" ? (run.scriptNow ?? run.script) : run.script;
   const sure = await ask.confirm({
-    title: `Run ${run.script} again?`,
+    title: `Run ${script} again?`,
     text:
       bundle === "original"
         ? `With the same input, on version ${run.bundleVersion}, the one it ran.`
-        : "With the same input, on the version deployed now.",
+        : `With the same input, on the version deployed now.${wasAt(run.script, script)}`,
     action: "Run again",
   });
   if (!sure) return;
@@ -57,26 +68,34 @@ export async function scriptAgain(
     .then((one) => run.started(one.id), notify.error);
 }
 
-/** A flow run, from its failed step: what runs again and what is kept are said first. */
-export async function flowFromFailed(run: Again, bundle: FlowVersion = "original"): Promise<void> {
-  let plan: RetryPlan;
+/** What a retry on a version does, from the server. A version it cannot run on is said, and gives nothing. */
+async function planOf(run: Again, bundle: FlowVersion): Promise<RetryPlan | undefined> {
   try {
     const named = typeof bundle === "string" ? bundle : bundle.bundleId;
-    plan = await api.get(`${run.root}/flow-runs/${run.id}/retry-plan?bundle=${named}`);
+    return await api.get(`${run.root}/flow-runs/${run.id}/retry-plan?bundle=${named}`);
   } catch (caught) {
     notify.error(caught);
-    return;
+    return undefined;
   }
+}
+
+/** A flow run, from its failed step: what runs again and what is kept are said first. */
+export async function flowFromFailed(
+  run: Again & { flow: string },
+  bundle: FlowVersion = "original",
+): Promise<void> {
+  const plan = await planOf(run, bundle);
+  if (!plan) return;
   const approvals = plan.approvalsKept
     .map((one) => `${one.node}${one.decidedBy ? ` (${one.decided})` : ""}`)
     .join(", ");
   const sure = await ask.confirm({
-    title: "Retry from the failed step?",
+    title: `Retry ${plan.flow} from the failed step?`,
     text:
       `Runs again: ${plan.again.join(", ") || "nothing"}. ` +
       `Kept as it was: ${plan.kept.join(", ") || "nothing"}. ` +
       (approvals ? `Approvals kept, not asked again: ${approvals}. ` : "") +
-      `On version ${plan.bundleVersion}${bundle === "active" ? ", the one deployed now" : ""}, with the same input.` +
+      `On version ${plan.bundleVersion}${bundle === "active" ? ", the one deployed now" : ""}, with the same input.${wasAt(run.flow, plan.flow)}` +
       (plan.changed.length > 0
         ? ` That version draws ${plan.changed.join(", ")} differently, so this retry would be refused: retry from the start instead.`
         : ""),
@@ -96,14 +115,16 @@ export async function flowFromStart(
   run: Again & { flow: string; bundleVersion: number },
   bundle: FlowVersion,
 ): Promise<void> {
+  // In the version it ran, the flow is where it was. Another version may have it elsewhere.
+  const plan = bundle === "original" ? { flow: run.flow } : await planOf(run, bundle);
+  if (!plan) return;
+  const where =
+    bundle === "active"
+      ? "the version deployed now"
+      : `version ${typeof bundle === "string" ? run.bundleVersion : bundle.version}`;
   const sure = await ask.confirm({
-    title: `Run ${run.flow} again from the start?`,
-    text:
-      bundle === "original"
-        ? `Every step runs again, with the same input, on version ${run.bundleVersion}.`
-        : typeof bundle !== "string"
-          ? `Every step runs again, with the same input, on version ${bundle.version}.`
-          : "Every step runs again, with the same input, on the version deployed now.",
+    title: `Run ${plan.flow} again from the start?`,
+    text: `Every step runs again, with the same input, on ${where}.${wasAt(run.flow, plan.flow)}`,
     action: "Run again",
   });
   if (!sure) return;

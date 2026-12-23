@@ -728,7 +728,12 @@ export function RunsWorkbench({
           ]
         : []),
       ...(mine && one.kind === "flow" && one.state === "failed"
-        ? [{ label: "Retry from the failed step…", onSelect: () => void flowFromFailed(again) }]
+        ? [
+            {
+              label: "Retry from the failed step…",
+              onSelect: () => void flowFromFailed({ ...again, flow: one.target }),
+            },
+          ]
         : []),
       ...(mine && one.kind === "flow" && !going
         ? [

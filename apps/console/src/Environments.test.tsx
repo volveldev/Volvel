@@ -148,10 +148,12 @@ test("cloning asks about data and safety, and says what the copy can reach", asy
   const dialog = await screen.findByRole("dialog");
   // Safety is on unless someone turns it off.
   expect((screen.getByLabelText("Safety") as HTMLSelectElement).value).toBe("on");
-  expect(dialog.textContent).toContain("The copy gets no connection, data source or secret value.");
+  expect(dialog.textContent).toContain(
+    "The copy gets no connections, data sources, group members or secrets until you set them up.",
+  );
   fireEvent.change(screen.getByLabelText("Safety"), { target: { value: "off" } });
   expect(dialog.textContent).toContain(
-    "The copy gets this workspace's connections, data source passwords and secrets. This is recorded in the audit log.",
+    "The copy gets this workspace's connections, data sources, group members and secrets. The audit log records this.",
   );
   fireEvent.change(screen.getByLabelText("Safety"), { target: { value: "on" } });
   fireEvent.change(screen.getByLabelText("Rows and files"), { target: { value: "yes" } });
@@ -175,6 +177,51 @@ test("cloning asks about data and safety, and says what the copy can reach", asy
     "it cannot reach a real system until you set it up",
   );
   expect(screen.getByRole("button", { name: "Open the copy" })).toBeTruthy();
+});
+
+const openClone = async (workspace: typeof main) => {
+  show(<WorkspaceControls base={base} tenantId="t1" workspace={workspace} reload={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Clone workspace" }));
+  await screen.findByRole("dialog");
+  return within(screen.getByLabelText("Safety")).getByRole("option", {
+    name: /^Off/,
+  }) as HTMLOptionElement;
+};
+test("Safety cannot be turned off without each permission it needs, and the dialog says which (#928)", async () => {
+  routes[`GET /api/v1${base}/workspaces/w-main/allowed`] = () => [
+    200,
+    { allowed: ["secret:write", "connection:write", "promotion:write"] },
+  ];
+  const off = await openClone(main);
+  await waitFor(() => expect(off.disabled).toBe(true));
+  const dialog = screen.getByRole("dialog").textContent;
+  expect(dialog).toContain("To turn Safety off, you need data_source:write in Main.");
+  expect(dialog).not.toContain("secret:write");
+});
+
+test("a dev workspace is copied with Safety off without the permission to promote (#928)", async () => {
+  routes[`GET /api/v1${base}/workspaces/w-dev/allowed`] = () => [
+    200,
+    { allowed: ["secret:write", "connection:write", "data_source:write"] },
+  ];
+  const off = await openClone(dev);
+  await waitFor(() =>
+    expect(calls.some((call) => call.url.includes("/workspaces/w-dev/allowed?"))).toBe(true),
+  );
+  expect(off.disabled).toBe(false);
+  expect(screen.getByRole("dialog").textContent).not.toContain("To turn Safety off");
+});
+
+test("a clone that failed does not offer the empty workspace as the copy (#928)", async () => {
+  routes[`POST /api/v1${base}/workspaces/w-main/clones`] = () => [
+    202,
+    { id: "c1", workspaceId: "w-new", status: "failed", error: "It broke.", report: {} },
+  ];
+  await openClone(main);
+  fireEvent.submit(screen.getByRole("dialog").querySelector("form") as HTMLFormElement);
+  await waitFor(() => expect(screen.getByRole("dialog").textContent).toContain("It broke."));
+  expect(screen.queryByRole("button", { name: "Open the copy" })).toBeNull();
+  expect(screen.getByRole("dialog").textContent).toContain("Main copy is empty");
 });
 
 test("an export needs the passphrase typed twice the same", async () => {
@@ -245,7 +292,7 @@ test("an import is uploaded and checked first, then imported with its passphrase
       counts: { workspace: 2, resource: 30 },
       members: { created: 2, linked: 1 },
       objects: 5,
-      cancelled: { runs: 2, flowRuns: 0 },
+      cancelled: { runs: 2, flowRuns: 0, pipelineRuns: 1 },
       pausedWorkspaces: 2,
       notCarried: ["API keys: create new ones on the instance the tenant moves to."],
     },
@@ -293,7 +340,9 @@ test("an import is uploaded and checked first, then imported with its passphrase
   );
   expect(page).toContain('Its custom tables are in the database location "acme-db".');
   expect(page).toContain("All 2 workspaces arrived with their triggers paused.");
-  expect(page).toContain("2 runs and 0 flow runs were unfinished");
+  expect(page).toContain(
+    "Not finished in the export, and recorded here as canceled: 2 runs and 1 pipeline run.",
+  );
   expect(page).toContain("Not carried: API keys");
 });
 
@@ -311,7 +360,7 @@ test("an import of a tenant with no workspaces does not say All 0 workspaces arr
       counts: {},
       members: { created: 0, linked: 0 },
       objects: 0,
-      cancelled: { runs: 0, flowRuns: 0 },
+      cancelled: { runs: 0, flowRuns: 0, pipelineRuns: 0 },
       pausedWorkspaces: 0,
       notCarried: [],
     },
@@ -629,7 +678,7 @@ async function importWith(
       counts: {},
       members,
       objects: 0,
-      cancelled: { runs: 0, flowRuns: 0 },
+      cancelled: { runs: 0, flowRuns: 0, pipelineRuns: 0 },
       pausedWorkspaces: 0,
       notCarried: [],
     },

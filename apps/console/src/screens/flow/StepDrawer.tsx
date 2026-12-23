@@ -1,8 +1,16 @@
 import { FLOW_STEPS } from "@volvel/manifest";
 import { iconClassesOf, Menu } from "@volvel/ui";
 import { ChevronRight, Ellipsis, FileCode2, Pencil, TriangleAlert, X } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { chipsOf } from "../../kit/celChips.ts";
+import {
+  Fragment,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { type Chip, chipsOf } from "../../kit/celChips.ts";
 import { StatePill } from "../../kit/status.tsx";
 import { InputHeading } from "./inputMode.tsx";
 import { chipFamily, KIND_ICONS, KIND_MOTION, kindFamily, kindScope, LIT } from "./kindFamily.ts";
@@ -588,6 +596,19 @@ export function SentenceView({
   );
 }
 
+/**
+ * What stands between two chips of an expression in a sentence. A field sets them apart with
+ * space; a sentence needs the marks: a name is followed by its value, and the parts by a comma.
+ */
+const between = (before: Chip | undefined, chip: Chip): string =>
+  !before
+    ? ""
+    : before.kind === "key"
+      ? ": "
+      : chip.kind === "key" || chip.kind === "more"
+        ? ", "
+        : " ";
+
 /** An expression at rest, as its field draws it: a path is a chip, a literal is text. */
 function ExpressionChips({
   expression,
@@ -601,37 +622,37 @@ function ExpressionChips({
     <>
       {chips.map((chip, at) => {
         const key = `${at}:${chip.source}`;
-        if (chip.kind === "path")
-          return (
-            <span
-              key={key}
-              {...kindScope(chipFamily(chip.root, (step) => kindOf?.(step)))}
-              className="inline-flex items-center rounded-inner bg-selected px-1 py-px align-baseline font-mono text-code-sm text-ink"
-            >
-              <span className={`text-kind ${KIND_MOTION}`}>{chip.root}</span>
-              <span className="whitespace-pre">
-                {chip.parts.map((one) => ` · ${one}`).join("")}
-              </span>
-            </span>
-          );
-        if (chip.kind === "key")
-          return (
-            <span key={key} className="font-mono text-code-sm">
-              {chip.name}
-            </span>
-          );
-        if (chip.kind === "text")
-          return (
-            <span key={key} className="text-ink">
-              {chip.text}
-            </span>
-          );
         return (
-          <code key={key} className="break-all font-mono text-code-sm text-ink">
-            {chip.source}
-          </code>
+          <Fragment key={key}>
+            {between(chips[at - 1], chip)}
+            <SentenceChip chip={chip} kindOf={kindOf} />
+          </Fragment>
         );
       })}
     </>
   );
+}
+
+function SentenceChip({
+  chip,
+  kindOf,
+}: {
+  chip: Chip;
+  kindOf?: ((step: string) => string | undefined) | undefined;
+}) {
+  if (chip.kind === "path")
+    return (
+      <span
+        {...kindScope(chipFamily(chip.root, (step) => kindOf?.(step)))}
+        className="inline-flex items-center rounded-inner bg-selected px-1 py-px align-baseline font-mono text-code-sm text-ink"
+      >
+        <span className={`text-kind ${KIND_MOTION}`}>{chip.root}</span>
+        <span className="whitespace-pre">{chip.parts.map((one) => ` · ${one}`).join("")}</span>
+      </span>
+    );
+  if (chip.kind === "key") return <span className="font-mono text-code-sm">{chip.name}</span>;
+  if (chip.kind === "text") return <span className="text-ink">{chip.text}</span>;
+  // How many parts are not shown: words of the sentence, not code.
+  if (chip.kind === "more") return <span>{chip.source}</span>;
+  return <code className="break-all font-mono text-code-sm text-ink">{chip.source}</code>;
 }

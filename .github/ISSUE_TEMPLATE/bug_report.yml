@@ -50,6 +50,21 @@ body:
       label: What happened instead
     validations:
       required: true
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often it happens
+      options:
+        - Every time
+        - Sometimes
+        - Once so far
+    validations:
+      required: true
+  - type: input
+    id: seen
+    attributes:
+      label: Where you saw it
+      description: A run's ID, the link of a CI run, or the address of a page.
   - type: textarea
     id: logs
     attributes:
@@ -62,3 +77,9 @@ body:
       label: Browser and screen width
       description: Only if it is about the console or an app.
       placeholder: "Firefox 140, 390 px"
+  - type: textarea
+    id: test
+    attributes:
+      label: A failing test
+      description: If you have a test, a request or a script that shows the bug, paste it here. Take out secrets, tokens and personal data first.
+      render: text

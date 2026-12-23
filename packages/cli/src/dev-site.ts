@@ -32,7 +32,7 @@ import {
   searchAnswer,
   searchPage,
 } from "@volvel/docs-site";
-import { appPolicy } from "@volvel/manifest";
+import { appPolicy, WIDGET_POLICY } from "@volvel/manifest";
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { contentTypeOf } from "./apps.js";
 import { buildRepository } from "./build.js";
@@ -268,6 +268,14 @@ export async function startSiteServer(options: SiteServerOptions) {
       ? html.replace("</body>", '<script src="/_dev/reload.js"></script></body>')
       : `${html}<script src="/_dev/reload.js"></script>`;
 
+  const unanswered = (response: ServerResponse) =>
+    send(
+      response,
+      502,
+      "text/plain; charset=utf-8",
+      `The instance at ${instance} did not answer. Check that it is running and that its address is right.`,
+    );
+
   // The platform's own calls, answered by the instance as the developer.
   const forward = (
     request: IncomingMessage,
@@ -293,7 +301,13 @@ export async function startSiteServer(options: SiteServerOptions) {
       target,
       {
         method: request.method,
-        headers: { ...request.headers, host: target.host, ...headers },
+        headers: {
+          ...request.headers,
+          host: target.host,
+          // An answer that is read here is asked for as it is: a proxy may compress it otherwise.
+          ...(rewrite ? { "accept-encoding": "identity" } : {}),
+          ...headers,
+        },
       },
       (answer) => {
         const out = { ...answer.headers };
@@ -313,15 +327,62 @@ export async function startSiteServer(options: SiteServerOptions) {
         answer.pipe(response);
       },
     );
-    upstream.on("error", () =>
-      send(
-        response,
-        502,
-        "text/plain; charset=utf-8",
-        `The instance at ${instance} did not answer. Check that it is running and that its address is right.`,
-      ),
-    );
+    upstream.on("error", () => unanswered(response));
     request.pipe(upstream);
+  };
+
+  /** The address an instance serves apps and widgets at when it has a second one, as it says. */
+  const appsOrigin = async (): Promise<string | undefined> => {
+    const said = (await fetch(new URL("/api/v1/instance", instanceOrigin), { redirect: "manual" })
+      .then((answer) => (answer.ok ? answer.json() : undefined))
+      .catch(() => undefined)) as { appsUrl?: unknown } | undefined;
+    if (typeof said?.appsUrl !== "string" || !URL.canParse(said.appsUrl)) return undefined;
+    const { origin, protocol, hostname, port } = new URL(said.appsUrl);
+    if (protocol !== "http:" && protocol !== "https:") return undefined;
+    // This server is not the apps address, whatever is said: it would ask itself.
+    const at = port || (protocol === "https:" ? "443" : "80");
+    return ownHost(`${hostname}:${at}`, ownPort) ? undefined : origin;
+  };
+
+  // The frame page and the script of a deployed widget, which the page loads from its own address.
+  // They are the same for everyone, so they are asked for as no one. They come from the instance,
+  // or from its apps address when the instance sends the call on to the same path there. Nothing
+  // else is followed. The policy is put on here, whatever was answered: a frame has no origin, so
+  // it cannot read this page.
+  const widgetFile = async (request: IncomingMessage, response: ServerResponse, path: string) => {
+    const framed = { "content-security-policy": WIDGET_POLICY };
+    const text = "text/plain; charset=utf-8";
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return send(response, 405, text, "Method not allowed.", framed);
+    }
+    const askAt = (origin: string) => {
+      // As in `forward`: only the path is the request's, never the address.
+      const target = new URL(origin);
+      target.pathname = path;
+      return target.origin === origin
+        ? fetch(target, { redirect: "manual" }).catch(() => undefined)
+        : undefined;
+    };
+    const sentOn = (answer: Response) => answer.status >= 300 && answer.status < 400;
+    let answer = await askAt(instanceOrigin);
+    if (answer && sentOn(answer)) {
+      const to = answer.headers.get("location") ?? "";
+      const apps = await appsOrigin();
+      const same = apps !== undefined && URL.canParse(to) && new URL(to).href === `${apps}${path}`;
+      if (same) answer = await askAt(apps);
+      if (!same || (answer && sentOn(answer))) {
+        return send(
+          response,
+          502,
+          text,
+          "A widget's frame comes from the instance or its apps address, and nowhere else.",
+          framed,
+        );
+      }
+    }
+    if (!answer) return unanswered(response);
+    const type = answer.headers.get("content-type") ?? "application/octet-stream";
+    send(response, answer.status, type, Buffer.from(await answer.arrayBuffer()), framed);
   };
 
   const interfaceCall = new RegExp(
@@ -365,6 +426,9 @@ export async function startSiteServer(options: SiteServerOptions) {
       if (path.startsWith("/portal/") || path === "/portal") {
         return forward(request, response, { origin: instance });
       }
+      if (app.kind === "interface" && url.pathname.startsWith("/_widgets/")) {
+        return await widgetFile(request, response, url.pathname);
+      }
       const loaded = await current;
 
       if (path.startsWith("/api/")) {
@@ -394,8 +458,9 @@ export async function startSiteServer(options: SiteServerOptions) {
           ? { authorization: `Bearer ${options.instance.token}` }
           : {};
         if (!mine) return forward(request, response, headers);
-        // The definition is the file's. What the instance adds to it (the columns of its tables,
-        // the names of its groups) is the deployed interface's, kept when there is one.
+        // The definition is the file's. All that the instance adds to it (the columns of its
+        // tables, the names of its groups, the deployed widgets it uses) is the deployed
+        // interface's, kept when there is one.
         const local = loaded.manifests.find(
           (one) => one.kind === "interface" && one.path === app.of,
         );
@@ -410,8 +475,8 @@ export async function startSiteServer(options: SiteServerOptions) {
           return Buffer.from(
             JSON.stringify({
               tables: {},
-              ...(said.tables ? { tables: said.tables } : {}),
-              ...(said.groupNames ? { groupNames: said.groupNames } : {}),
+              // An answer with no definition is a refusal: nothing of it is the interface's.
+              ...(said.body ? said : {}),
               path: app.of,
               body: local.body,
             }),

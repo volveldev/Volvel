@@ -117,6 +117,7 @@ beforeEach(() => {
     [`GET ${root}/flow-runs/f2/retry-plan`]: () => [
       200,
       {
+        flow: "orders/reorder",
         bundleVersion: 4,
         changed: [],
         kept: ["a"],
@@ -267,6 +268,52 @@ test("a flow run is retried from its failed step after saying what runs again an
   expect(said).toContain("gate (Ana decided via AI assistant)");
   await waitFor(() => expect(location.pathname).toBe(`${link}/runs/f3`));
   expect(calls.find((call) => call.method === "POST")?.body).toEqual({ from: "failed" });
+});
+
+test("a run again names the flow by the path it has in the version it runs on (#934)", async () => {
+  const plan = routes[`GET ${root}/flow-runs/f2/retry-plan`] as (
+    ...args: unknown[]
+  ) => [number, object];
+  // The flow was moved after the run: the version deployed now has it at another path.
+  routes[`GET ${root}/flow-runs/f2/retry-plan`] = (_body: unknown, address: string) => [
+    200,
+    address.includes("bundle=active")
+      ? { ...plan()[1], bundleVersion: 5, flow: "stock/reorder" }
+      : plan()[1],
+  ];
+  show(<RunPage root={root} link={link} id="f2" />);
+  const choose = async (item: RegExp | string) => {
+    fireEvent.click(await screen.findByRole("button", { name: /Re-run/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+  };
+  await choose("On the version deployed now");
+  const start = await answer("Run again");
+  expect(start).toContain("Run stock/reorder again from the start?");
+  expect(start).toContain("It was orders/reorder when it ran.");
+  await waitFor(() => expect(location.pathname).toBe(`${link}/runs/f3`));
+  cleanup();
+  show(<RunPage root={root} link={link} id="f2" />);
+  await choose(/Retry from the failed step on v5/);
+  const failed = await answer("Retry");
+  expect(failed).toContain("Retry stock/reorder from the failed step?");
+  expect(failed).toContain("It was orders/reorder when it ran.");
+  cleanup();
+  // In the version it ran, the flow is where it was.
+  show(<RunPage root={root} link={link} id="f2" />);
+  await choose("Again from the start");
+  const same = await answer("Run again");
+  expect(same).toContain("Run orders/reorder again from the start?");
+  expect(same).not.toContain("when it ran");
+});
+
+test("a script run again on the version deployed now names the path the script has now (#934)", async () => {
+  routes[`GET ${root}/runs/r1`] = () => [200, { ...scriptRun, scriptNow: "messages/send" }];
+  show(<RunPage root={root} link={link} id="r1" />);
+  fireEvent.click(await screen.findByRole("button", { name: /Re-run/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "On the version deployed now" }));
+  const said = await answer("Run again");
+  expect(said).toContain("Run messages/send again?");
+  expect(said).toContain("It was reminders/send when it ran.");
 });
 
 test("a flow run started by another flow is retried through that one, and has no Re-run (FLW-16)", async () => {

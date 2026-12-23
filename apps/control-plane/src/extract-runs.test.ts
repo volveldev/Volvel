@@ -40,6 +40,9 @@ const manifest = (kind: string, path: string, body: Record<string, unknown>): Bu
   body,
 });
 
+/** The upper bound of a read: the moment it was asked for, today (decision 0034). */
+const ASKED = expect.stringMatching(new RegExp(`^${new Date().toISOString().slice(0, 4)}-`));
+
 const SOURCE = manifest("data_source", "old-records", { connector: "postgres" });
 const extract = (more: Record<string, unknown> = {}) =>
   manifest("model", "old_records_reader", {
@@ -197,7 +200,7 @@ describe("an extract's run on the worker", () => {
     expect(read.window).toEqual({
       by: "changed_at",
       from: null,
-      to: null,
+      to: ASKED,
       watermark: "2026-01-01 05:00:00+00",
     });
     expect(read.tests).toEqual([expect.objectContaining({ passed: true })]);
@@ -228,12 +231,12 @@ describe("an extract's run on the worker", () => {
     const second = await ran({ model: "old_records_reader" });
     expect(second.pipelineRun.status, JSON.stringify(second.modelRuns)).toBe("succeeded");
     const next = runOf(second, "old_records_reader");
-    // From the highest kept less the lookback, included, to the snapshot's highest, included:
+    // From the highest kept less the lookback, included, to the moment it was asked for:
     // the rows of the hour before 05:00 (240 to 300), the change and the new row.
     expect(next.window).toEqual({
       by: "changed_at",
       from: "2026-01-01 04:00:00+00",
-      to: "2026-01-02 00:30:00+00",
+      to: ASKED,
       watermark: "2026-01-02 00:30:00+00",
     });
     expect(next.snapshot.rows).toBe(63);
@@ -276,6 +279,51 @@ describe("an extract's run on the worker", () => {
     expect(fresh.rows).toMatchObject({ given: 300, inserted: 300, deleted: 301 });
     expect((await rowsOf("old_records_reader")).some((row) => row.visit_no === 2)).toBe(false);
   }, 60_000);
+
+  test("a row dated in the future waits, and does not stop the reads after it (#1068)", async () => {
+    await sql`create table booking (booking_no int primary key, starts timestamptz)`.execute(
+      there(),
+    );
+    await sql`insert into booking values (1, now() - interval '1 hour'), (2, now() + interval '1 year'), (3, null)`.execute(
+      there(),
+    );
+    const bookings = (mode: string) =>
+      manifest("model", `bookings_${mode}`, {
+        extract: { source: "old-records", table: "booking" },
+        writeMode: mode,
+        ...(mode === "merge" ? { mergeKey: ["booking_no"] } : {}),
+        incremental: { by: "starts", lookback: "1 day" },
+      });
+    const paths = ["bookings_merge", "bookings_replace"];
+    const held = async (path: string) =>
+      ((await alice.get(`${ws()}/rows/${path}?limit=100`)).body.items as Any[])
+        .map((row) => row.booking_no)
+        .sort();
+    try {
+      await deploy([SOURCE, extract(), READER, bookings("merge"), bookings("replace")]);
+      for (const path of paths) {
+        // Every row is read; the one to come is not written, and the one with no time is.
+        const first = runOf(await ran({ model: path }), path);
+        expect(first.status, JSON.stringify(first.error)).toBe("succeeded");
+        expect(first.snapshot.rows).toBe(3);
+        expect(first.rows).toMatchObject({ given: 2, inserted: 2 });
+        expect(await held(path)).toEqual([1, 3]);
+      }
+      await sql`insert into booking values (4, now() - interval '1 minute')`.execute(there());
+      for (const path of paths) {
+        // The worker is asked for no row past the start of the read.
+        const next = runOf(await ran({ model: path }), path);
+        expect(next.status, JSON.stringify(next.error)).toBe("succeeded");
+        expect(next.snapshot.rows).toBe(2);
+        expect(await held(path)).toEqual([1, 3, 4]);
+        const full = runOf(await ran({ model: path, full: true }), path);
+        expect(full.rows).toMatchObject({ given: 3 });
+        expect(await held(path)).toEqual([1, 3, 4]);
+      }
+    } finally {
+      await deploy([SOURCE, extract(), READER]);
+    }
+  }, 90_000);
 
   test("a replace reads its window and replaces only that window", async () => {
     await deploy([SOURCE, extract({ writeMode: "replace", mergeKey: undefined }), READER]);

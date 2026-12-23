@@ -17,6 +17,8 @@ export interface ObjectStore {
   put(key: string, body: string | Buffer, contentType: string): Promise<void>;
   /** Throws if there is no such object. */
   get(key: string): Promise<Buffer>;
+  /** Undefined if there is no such object. Throws if the store cannot say. */
+  find(key: string): Promise<Buffer | undefined>;
   remove(key: string): Promise<void>;
   close(): void;
 }
@@ -71,6 +73,15 @@ export class S3ObjectStore implements ObjectStore {
     return Buffer.from(await result.Body.transformToByteArray());
   }
 
+  async find(key: string): Promise<Buffer | undefined> {
+    try {
+      return await this.get(key);
+    } catch (error) {
+      if ((error as Error).name === "NoSuchKey") return undefined;
+      throw error;
+    }
+  }
+
   async remove(key: string): Promise<void> {
     await this.#client.send(new DeleteObjectCommand({ Bucket: this.#bucket, Key: key }));
   }
@@ -92,6 +103,9 @@ export class MemoryObjectStore implements ObjectStore {
     const found = this.objects.get(key);
     if (!found) throw new Error(`No stored object at ${key}.`);
     return found;
+  }
+  async find(key: string) {
+    return this.objects.has(key) ? this.get(key) : undefined;
   }
   async remove(key: string) {
     this.objects.delete(key);

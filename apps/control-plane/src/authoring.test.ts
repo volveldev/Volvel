@@ -176,6 +176,14 @@ describe("drafts", () => {
 
     const listed = await alice.get(`${ws()}/drafts`);
     expect(listed.body.items.map((item: { path: string }) => item.path)).toEqual(["orders/hello"]);
+    // Asked for one path, the list has that draft as it is in the whole list, or nothing.
+    expect(
+      (await draft("orders/other", scriptBody("export default async () => ({});\n"))).status,
+    ).toBe(200);
+    const at = (path: string) => alice.get(`${ws()}/drafts?path=${encodeURIComponent(path)}`);
+    expect((await at("orders/hello")).body).toEqual({ items: listed.body.items });
+    expect(await at("orders/none")).toMatchObject({ status: 200, body: { items: [] } });
+    expect((await alice.delete(`${ws()}/drafts/orders/other`)).status).toBe(204);
     expect((await alice.get(`${ws()}/drafts/orders/hello`)).body.body.source.code).toContain(
       "hello: input.name",
     );
