@@ -347,7 +347,7 @@ describe("deciding from the link", () => {
     const shown = await t.anonymous.get(`/approval-links/${bob}`);
     expect(shown.status).toBe(403);
     expect(shown.body.detail).toMatch(/no longer approve or reject/);
-    for (const told of ["Refund the Brooks family", "120", "refunds/approve", "Acme"]) {
+    for (const told of ["Refund the Brooks family", '"amount"', "refunds/approve", "Acme"]) {
       expect(JSON.stringify(shown.body)).not.toContain(told);
     }
     // Nor to a member who is no longer among the approvers.
