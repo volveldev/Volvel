@@ -2421,6 +2421,7 @@ describe("retrying a flow run", () => {
       flow: "retrying",
       bundleVersion: failed.bundleVersion,
       changed: [],
+      missing: [],
       kept: ["a"],
       again: ["b", "c"],
       approvalsKept: [],

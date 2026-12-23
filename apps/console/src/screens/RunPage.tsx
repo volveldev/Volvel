@@ -709,7 +709,7 @@ function FlowRunHeader({
     navigate(`${link}/runs/${started.id}`);
   };
   // A newer version, such as a fix just promoted, can be retried on from the failed step
-  // when the steps kept are the same in it.
+  // when the steps kept are the same in it, and their large values are still there.
   const onFix = useLoad<RetryPlan>(
     finishedBadly ? `${root}/flow-runs/${run.id}/retry-plan?bundle=active` : null,
   );
@@ -717,7 +717,8 @@ function FlowRunHeader({
     onFix.data &&
     typeof onFix.data.bundleVersion === "number" &&
     onFix.data.bundleVersion !== run.bundleVersion &&
-    (onFix.data.changed ?? []).length === 0
+    (onFix.data.changed ?? []).length === 0 &&
+    (onFix.data.missing ?? []).length === 0
       ? onFix.data.bundleVersion
       : undefined;
   const again = {

@@ -50,6 +50,8 @@ The run opens at once and says "Waiting until *time*". In the Runs list it count
 
 If the version you chose draws a kept step differently, the question says "That version draws *steps* differently, so this retry would be refused: retry from the start instead."
 
+Volvel keeps a value over 256 KB in the file storage. If the file of a kept step is gone, the question says "The file storage does not have the large values of *steps* any more, so this retry would be refused: retry from the start instead."
+
 To run many at once, check their rows in the Runs list and press **Run again**. Scripts run again with the same input on the version they ran. Flows retry from their failed step, or from the start if none failed.
 
 ## The result
