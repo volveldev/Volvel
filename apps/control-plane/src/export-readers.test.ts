@@ -97,6 +97,15 @@ function slowExport(who: { tenant: string; client: Client }) {
   );
 }
 
+/** Every reader so far leaves, so the places that they held are given back soon after. */
+function readersLeave() {
+  for (const res of held.splice(0)) res.destroy();
+}
+
+/** Asks for an export that nobody reads, until there is a place for it. */
+const slowExportWhenFree = (who: { tenant: string; client: Client }) =>
+  expect.poll(async () => (await slowExport(who)).status, { timeout: 15_000 }).toBe(200);
+
 beforeAll(async () => {
   t = await startTestApp();
   await t.app.listen({ host: "127.0.0.1", port: 0 });
@@ -104,7 +113,7 @@ beforeAll(async () => {
   for (const slug of ["slow-a", "slow-b", "slow-c", "slow-d"]) await tenantWithAdmin(slug);
 }, 60_000);
 afterAll(async () => {
-  for (const res of held) res.destroy();
+  readersLeave();
   await t?.stop();
 });
 
@@ -133,18 +142,17 @@ test("slow readers cannot hold more exports than the instance allows, and the ne
 
 test("an export whose reader stops taking it is ended and its place is given back", async () => {
   const before = { ...exportLimits };
-  exportLimits.stallMs = 400;
+  // Long, until the second export was refused: a slow machine must not end the first one before.
+  exportLimits.stallMs = 60_000;
   try {
     const who = people[3] as (typeof people)[0];
-    // The earlier test's slow readers are still holding places: they are ended too.
-    await sleep(2500);
-    const first = await slowExport(who);
-    expect(first.status).toBe(200);
+    readersLeave();
+    await slowExportWhenFree(who);
     // While it is held, the tenant has no second one.
     expect((await slowExport(who)).status).toBe(429);
-    await sleep(2500);
-    const next = await slowExport(who);
-    expect(next.status, "the stalled export kept its place").toBe(200);
+    // Its reader stays and takes nothing. Now that is too long, and it is ended.
+    exportLimits.stallMs = 400;
+    await slowExportWhenFree(who);
   } finally {
     Object.assign(exportLimits, before);
   }
@@ -187,13 +195,13 @@ test("a tenant may be given more than one export at once", async () => {
   const before = { ...exportLimits };
   exportLimits.perTenant = 2;
   exportLimits.atOnce = 10;
+  // No export is ended for its slow reader here, however long the three requests take.
+  exportLimits.stallMs = 60_000;
   try {
     const who = people[1] as (typeof people)[0];
-    // Places held by the earlier tests' readers are ended by their stall time.
-    exportLimits.stallMs = 400;
-    await sleep(2500);
-    expect((await slowExport(who)).status).toBe(200);
-    expect((await slowExport(who)).status).toBe(200);
+    readersLeave();
+    await slowExportWhenFree(who);
+    await slowExportWhenFree(who);
     expect((await slowExport(who)).status).toBe(429);
   } finally {
     Object.assign(exportLimits, before);
