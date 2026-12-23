@@ -51,6 +51,13 @@ beforeAll(async () => {
       },
     }),
     manifest("table", "ticks", { columns: { n: { type: "integer" } } }),
+    manifest("table", "calls", {
+      columns: {
+        owner: { type: "reference", references: "owners" },
+        made: { type: "date" },
+        due: { type: "date" },
+      },
+    }),
     manifest("query", "reports/stays", { sql: "select nights, day from stays" }),
     manifest("data_source", "erp", { connector: "postgres" }),
   ]);
@@ -116,6 +123,57 @@ test("a summary of more groups than a read gives says it is cut", async () => {
   const summary = await read();
   expect(summary.rows).toHaveLength(10_000);
   expect(summary.cut).toBe(true);
+});
+
+test("the period before is read whole or said to be cut, with the names only it has, and its undated rows", async () => {
+  const [now, before] = (await add("owners", [{ name: "Now" }, { name: "Before" }])) as [
+    string,
+    string,
+  ];
+  // Each call is due on a day of its own, so it is a group of its own, and one more has no day.
+  const calls = (made: string, owner: string, count: number) =>
+    Array.from({ length: count + 1 }, (_, n) => ({
+      owner,
+      made,
+      ...(n === count ? {} : { due: day(n) }),
+    }));
+  await add("calls", [
+    ...calls("2026-03-01", before, 1200),
+    ...calls("2026-03-02", now, 1),
+    ...calls("2026-03-11", before, 10_001),
+    ...calls("2026-03-12", now, 1),
+  ]);
+  const read = await on.board(
+    {
+      visual: {
+        table: "calls",
+        groupBy: [{ column: "due", bucket: "day" }, { column: "owner" }],
+        measures: [{ fn: "count", as: "calls" }],
+      },
+    },
+    { filters: [{ filter: "when", column: "made" }] },
+    { type: "core/chart", config: { mark: "line", compare: true, compareTo: "when" } },
+    [{ name: "when", label: "When", type: "date_range" }],
+  );
+  const against = async (day: string) => {
+    const when = { from: day, to: day };
+    const summary = await read({ filters: JSON.stringify({ when }) });
+    expect(summary.compared).toEqual(when);
+    expect(summary.rows).toHaveLength(2);
+    expect(summary.names.owner).toEqual({ [now]: "Now", [before]: "Before" });
+    return summary;
+  };
+  const undated = (rows: Any[]) => rows.filter((row) => row.due_day === null).length;
+
+  const whole = await against("2026-03-02");
+  expect(undated(whole.rows)).toBe(1);
+  expect(whole.previous).toHaveLength(1201);
+  expect(undated(whole.previous)).toBe(1);
+  expect(whole).not.toHaveProperty("cut");
+
+  const long = await against("2026-03-12");
+  expect(long.previous).toHaveLength(10_000);
+  expect(long.cut).toBe(true);
 });
 
 test("a page of 1,000 rows has the name of every row its references point to", async () => {
