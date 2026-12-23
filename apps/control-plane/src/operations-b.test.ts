@@ -407,7 +407,8 @@ describe("a script's own failure alert", () => {
     try {
       const run = await until(
         async () => (await alice.get(`${ws()}/runs/${id}`)).body as Any,
-        (one) => one.alert !== null,
+        // Begun first, and its outcome is kept when all of it is sent.
+        (one) => one.alert?.notified !== undefined,
       );
       expect(run.alert).toMatchObject({ alertedAt: expect.any(String), notified: null });
     } finally {
