@@ -246,12 +246,23 @@ test("a draft that was saved while its text was deployed, and was removed with i
   let meanwhile = 0;
   // The text stays what is deployed, so the deploy removes this draft too, after it kept a number.
   await whileDeploying(async () => {
-    meanwhile = await save("one", "same", { title: "Theirs", revision: mine });
+    meanwhile = await save("one", "same", { revision: mine });
   });
   expect(meanwhile).toBe(mine + 1);
   expect((await me.get(`${ws()}/drafts/one`)).status).toBe(404);
   expect(await save("one", "another text")).toBeGreaterThan(meanwhile);
   await refusedAt("one", meanwhile);
+}, 60_000);
+
+test("a draft that got only a title while its text was deployed stays", async () => {
+  const mine = await save("one", "same");
+  await whileDeploying(async () => {
+    await save("one", "same", { title: "Theirs", revision: mine });
+  });
+  expect((await me.get(`${ws()}/drafts/one`)).body).toMatchObject({
+    title: "Theirs",
+    revision: mine + 1,
+  });
 }, 60_000);
 
 test("a draft that got another text while it was deployed stays, at its own number", async () => {
