@@ -45,6 +45,18 @@ describe("a stored number is put back where only it can be meant", () => {
       `{"l":[${A},${B}],"c":1}`,
     ],
     [
+      "two that read the same, in one object where another key changed",
+      `{"who":{"id":${A},"of":${B},"n":1}}`,
+      (v) => ({ who: { ...v.who, n: 2 } }),
+      `{"who":{"id":${A},"of":${B},"n":2}}`,
+    ],
+    [
+      "two that read the same, in objects as they were",
+      `{"p":{"n":"x","id":${A}},"q":{"n":"y","id":${B}},"r":{"s":1}}`,
+      (v) => ({ ...v, r: { s: 2 } }),
+      `{"p":{"n":"x","id":${A}},"q":{"n":"y","id":${B}},"r":{"s":2}}`,
+    ],
+    [
       "a number with many decimals",
       '{"a":0.12345678901234567891}',
       (v) => ({ ...v, c: 1 }),
@@ -74,10 +86,28 @@ describe("a stored number is put back where only it can be meant", () => {
 
 describe("where another could be meant, the number stays rounded and is told of", () => {
   const two = `[{"n":"x","id":${A}},{"n":"y","id":${B}}]`;
+  const named = `{"p":{"n":"x","id":${A}},"q":{"n":"y","id":${B}}}`;
+  const inner = `{"p":{"n":"x","of":{"id":${A}}},"q":{"n":"y","of":{"id":${B}}}}`;
+  const lists = `{"p":{"n":"x","l":[${A}]},"q":{"n":"y","l":[${B}]}}`;
   test.each([
     ["two that read the same changed places", two, (v) => [v[1], v[0]], ["/0/id", "/1/id"]],
     ["an item in front of two", two, (v) => [{}, ...v], ["/1/id", "/2/id"]],
     ["an item of two changed", two, (v) => [{ ...v[0], n: "z" }, v[1]], ["/0/id", "/1/id"]],
+    ["two objects changed places", named, (v) => ({ p: v.q, q: v.p }), ["/p/id", "/q/id"]],
+    ["an object took another's place", named, (v) => ({ p: v.q }), ["/p/id"]],
+    ["a number took another's place", `{"a":${A},"b":${B}}`, (v) => ({ a: v.b }), ["/a"]],
+    [
+      "what is around two objects changed places",
+      inner,
+      (v) => ({ p: v.q, q: v.p }),
+      ["/p/of/id", "/q/of/id"],
+    ],
+    [
+      "what is around two lists changed places",
+      lists,
+      (v) => ({ p: v.q, q: v.p }),
+      ["/p/l/0", "/q/l/0"],
+    ],
     // The one added can be another row's.
     ["one more than there was", `[${A}]`, (v) => [v[0], v[0]], ["/0", "/1"]],
     ["nothing is stored that reads so", '{"a":1}', () => ({ id: Number(A) }), ["/id"]],
@@ -111,7 +141,9 @@ test("the check of numbers has limits", () => {
   const stored = readJson(`{"l":[${items.join()}]}`);
   const next = JSON.stringify({ l: [{}, ...(JSON.parse(`[${items.join()}]`) as unknown[])] });
   const deep = `${"[".repeat(3000)}${`${READ},`.repeat(20_000)}1${"]".repeat(3000)}`;
+  const inside = `${'{"a":'.repeat(3000)}[${`${READ},`.repeat(20_000)}1]${"}".repeat(3000)}`;
   const start = performance.now();
+  expect(keepNumbers(inside, readJson(`{"a":${A},"b":${B}}`)).kept).toEqual([]);
   expect(keepNumbers(next, stored).rounded).toHaveLength(100);
   expect(JSON.stringify(keepNumbers(deep, stored).rounded).length).toBeLessThan(10_000);
   expect(performance.now() - start).toBeLessThan(2000);
