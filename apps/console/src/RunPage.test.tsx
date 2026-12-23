@@ -120,6 +120,7 @@ beforeEach(() => {
         flow: "orders/reorder",
         bundleVersion: 4,
         changed: [],
+        missing: [],
         kept: ["a"],
         again: ["b", "c"],
         approvalsKept: [
@@ -268,6 +269,31 @@ test("a flow run is retried from its failed step after saying what runs again an
   expect(said).toContain("gate (Ana decided via AI assistant)");
   await waitFor(() => expect(location.pathname).toBe(`${link}/runs/f3`));
   expect(calls.find((call) => call.method === "POST")?.body).toEqual({ from: "failed" });
+});
+
+test("a retry that would be refused because a kept step's large value is gone says so first (#1336)", async () => {
+  const plan = routes[`GET ${root}/flow-runs/f2/retry-plan`] as () => [number, object];
+  const [, whole] = plan();
+  routes[`GET ${root}/flow-runs/f2/retry-plan`] = (_body: unknown, address: string) => [
+    200,
+    {
+      ...whole,
+      missing: ["a"],
+      ...(address.includes("bundle=active") ? { bundleVersion: 5 } : {}),
+    },
+  ];
+  show(<RunPage root={root} link={link} id="f2" />);
+  await waitFor(() =>
+    expect(calls.some((call) => call.url.includes("retry-plan?bundle=active"))).toBe(true),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /Re-run/ }));
+  const item = await screen.findByRole("menuitem", { name: "Retry from the failed step…" });
+  // The newer version would be refused in the same way.
+  expect(screen.queryByRole("menuitem", { name: /on v5/ })).toBeNull();
+  fireEvent.click(item);
+  expect(await answer("Retry")).toContain(
+    "The file storage does not have the large values of a any more, so this retry would be refused: retry from the start instead.",
+  );
 });
 
 test("a run again names the flow by the path it has in the version it runs on (#934)", async () => {

@@ -27,6 +27,8 @@ export interface RetryPlan {
   flow: string;
   bundleVersion: number;
   changed: string[];
+  /** Kept steps with a large value whose file is gone. */
+  missing: string[];
   kept: string[];
   again: string[];
   /** `decided` says who and how, in the words every list of decisions uses: "Ana decided via AI assistant". */
@@ -98,6 +100,9 @@ export async function flowFromFailed(
       `On version ${plan.bundleVersion}${bundle === "active" ? ", the one deployed now" : ""}, with the same input.${wasAt(run.flow, plan.flow)}` +
       (plan.changed.length > 0
         ? ` That version draws ${plan.changed.join(", ")} differently, so this retry would be refused: retry from the start instead.`
+        : "") +
+      (plan.missing.length > 0
+        ? ` The file storage does not have the large values of ${plan.missing.join(", ")} any more, so this retry would be refused: retry from the start instead.`
         : ""),
     action: "Retry",
   });
