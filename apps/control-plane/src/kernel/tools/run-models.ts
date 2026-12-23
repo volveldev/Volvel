@@ -352,7 +352,7 @@ export async function modelRunner(
           const key = options?.idempotencyKey;
           let id = "";
           await ctx.mutate(async (_trx, audit) => {
-            id = await runModels(kernel, {
+            const run = await runModels(kernel, {
               workspaceId: workspace.id,
               ...(whole ? { models: [], pipeline: path } : { models: [path] }),
               ...(downstream ? { downstream: true } : {}),
@@ -364,6 +364,7 @@ export async function modelRunner(
               from: "assistant",
               ...(key ? { idempotencyKey: `assistant:${ctx.principal.id}:${key}` } : {}),
             });
+            id = run.id;
             await audit({
               action: "pipeline_run.started",
               targetType: "pipeline_run",
@@ -377,6 +378,7 @@ export async function modelRunner(
                 ...(to ? { to } : {}),
                 ...(range ? { range } : {}),
                 from: "assistant",
+                repeated: run.existing,
               },
             });
           });

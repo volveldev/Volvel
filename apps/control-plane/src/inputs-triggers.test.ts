@@ -163,7 +163,7 @@ afterAll(async () => {
 const by = { startedBy: { type: "user", id: null }, from: "api" as const };
 /** Starts models as a person does, and runs them to their end. */
 async function start(paths: string[], more: Any = {}) {
-  const id = await runModels(t.kernel, {
+  const { id } = await runModels(t.kernel, {
     workspaceId: dev,
     models: paths,
     trigger: { type: "manual" },
@@ -660,7 +660,7 @@ describe("a model that was renamed", () => {
   test("has one run at a time, also when one was made before the rename", async () => {
     const body = { sql: "select ref from events where note = 'mv'" };
     await deploy([manifest("model", "mv/old", body)]);
-    const first = await runModels(t.kernel, {
+    const { id: first } = await runModels(t.kernel, {
       workspaceId: dev,
       models: ["mv/old"],
       trigger: { type: "manual" },
@@ -669,7 +669,7 @@ describe("a model that was renamed", () => {
     models.delete("mv/old");
     await deploy([{ ...manifest("model", "mv/new", body), key: "mv/old" } as Any]);
     expect(await onSchedule("mv/new")).toEqual({ skipped: "overlap" });
-    const second = await runModels(t.kernel, {
+    const { id: second } = await runModels(t.kernel, {
       workspaceId: dev,
       models: ["mv/new"],
       trigger: { type: "manual" },

@@ -798,6 +798,9 @@ export const pipelineRoutes =
             "succeeded; one that reads a model that did not is Blocked. A run started by a " +
             "person always runs, even when one is waiting or the model is paused. The CLI says " +
             "it is the CLI in the `x-volvel-client` header, and the run records it.\n\n" +
+            "The same request with the same `idempotencyKey` answers 200 with the first pipeline run. The " +
+            "key counts for all models and pipelines of the workspace: a different request with " +
+            "it is refused with 409, and nothing starts.\n\n" +
             "With `range`, a backfill: `range.from` and `range.to` are days, both included, and the range is " +
             "cut into `slice`s (a day unless it says `week` or `month`). Only an incremental " +
             "model that reads by a timestamp or a date is backfilled. Each slice is a model run " +
@@ -879,7 +882,13 @@ export const pipelineRoutes =
             ),
           }),
           response: {
-            200: Type.Object({ plan: PlanSchema }),
+            200: Type.Union([
+              Type.Object({ plan: PlanSchema }, { description: "A check." }),
+              Type.Object(
+                { pipelineRun: PipelineRunSchema },
+                { description: "A repeat: the first run of its `idempotencyKey`." },
+              ),
+            ]),
             201: Type.Object({ pipelineRun: PipelineRunSchema }),
           },
         },
@@ -950,8 +959,9 @@ export const pipelineRoutes =
           ctx.principal.id ?? ctx.principal.type,
           body.idempotencyKey,
         );
+        let repeated = false;
         await ctx.mutate(async (_trx, audit) => {
-          id = await runModels(kernel, {
+          const run = await runModels(kernel, {
             workspaceId: params.w,
             ...asked,
             ...(body.downstream ? { downstream: true } : {}),
@@ -963,6 +973,8 @@ export const pipelineRoutes =
             idempotencyKey,
             ...(body.full ? { fullRefresh: true } : {}),
           });
+          id = run.id;
+          repeated = run.existing;
           await audit({
             action: "pipeline_run.started",
             targetType: "pipeline_run",
@@ -978,10 +990,13 @@ export const pipelineRoutes =
               ...(range ? { range } : {}),
               ...(body.full ? { full: true } : {}),
               from,
+              repeated,
             },
           });
         });
-        return reply.code(201).send({ pipelineRun: await onePipelineRun(params.w, id) });
+        return reply
+          .code(repeated ? 200 : 201)
+          .send({ pipelineRun: await onePipelineRun(params.w, id) });
       },
     );
 

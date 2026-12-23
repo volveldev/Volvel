@@ -186,13 +186,13 @@ async function heldAt(moment: Moment, path: string, there: (id: string) => Promi
   let id = "";
   try {
     await sql`select pg_advisory_xact_lock(${sql.lit(HOLD)})`.execute(gate);
-    id = await runModels(t.kernel, {
+    ({ id } = await runModels(t.kernel, {
       workspaceId: dev,
       models: [path],
       trigger: { type: "manual" },
       startedBy: { type: "user", id: null },
       from: "api",
-    });
+    }));
     await runModelJobs(t.kernel);
     await expect
       .poll(
@@ -309,13 +309,13 @@ describe("a connection lost during the commit", () => {
     const path = await model();
     let id: string;
     try {
-      id = await runModels(t.kernel, {
+      ({ id } = await runModels(t.kernel, {
         workspaceId: dev,
         models: [path],
         trigger: { type: "manual" },
         startedBy: { type: "user", id: null },
         from: "api",
-      });
+      }));
       await drain();
     } finally {
       models.transaction = begin;
