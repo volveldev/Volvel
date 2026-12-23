@@ -45,9 +45,11 @@ export const MODEL_TRIGGER = "model";
  */
 export async function markTakenModelRun(
   kernel: Kernel,
-  run: { tenant_id: string; workspace_id: string; model_run_id: string | null },
+  run: { tenant_id: string; workspace_id: string; model_run_id: string | null; attempt: number },
 ): Promise<void> {
-  if (!run.model_run_id) return;
+  // A later attempt keeps the marks of the first. Rows that the first one landed are the run's, and
+  // this one then runs no code: what was written since was read by neither.
+  if (!run.model_run_id || run.attempt > 1) return;
   try {
     const before = await kernel.db
       .selectFrom("model_run")

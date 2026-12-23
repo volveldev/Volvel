@@ -79,9 +79,6 @@ const network = fc.array(fc.array(fc.constantFrom(...FAULTS), { maxLength: 4 }),
   maxLength: 5,
 });
 
-/** #1241: a worker does not try the opening of a landing again, so its answer is not lost here. */
-const spared = (path: string) => path.endsWith("/landing");
-
 /** Whether the answer to the next commit is lost: see `cut`. */
 let cutNext = false;
 const cutting = () =>
@@ -96,7 +93,7 @@ function faulty(plan: Fault[][]): typeof fetch {
   return async (input, init) => {
     const path = new URL(String(input)).pathname;
     if (!calls.has(path)) calls.set(path, [...(plan[calls.size % plan.length] ?? [])]);
-    const now = spared(path) ? "ok" : (calls.get(path)?.shift() ?? "ok");
+    const now = calls.get(path)?.shift() ?? "ok";
     if (now === "drop") throw new Error("connection refused");
     if (now === "late") await new Promise((resolve) => setTimeout(resolve, 15));
     if (now === "cut") cutNext = true;
@@ -150,7 +147,7 @@ describe("over a network that drops, repeats and delays requests, and loses answ
     PROPERTY_TIMEOUT,
   );
 
-  test.skip("the opening too is tried again when its answer is lost (#1241)", async () => {
+  test("the opening too is tried again when its answer is lost", async () => {
     await withRun("lost", async ({ job }) => {
       let sent = 0;
       const once: typeof fetch = async (input, init) => {
@@ -232,7 +229,7 @@ test(
   PROPERTY_TIMEOUT,
 );
 
-test.skip("copies of an opening at the same moment get one session that takes rows (#1240)", async () => {
+test("copies of an opening at the same moment get one session that takes rows", async () => {
   for (let round = 0; round < 10; round += 1) {
     await withRun("copies", async ({ job }) => {
       // Connections that are open already: as on an instance in use.
@@ -294,7 +291,7 @@ test(
   PROPERTY_TIMEOUT,
 );
 
-test.skip("a worker that dies after its commit has landed the run's rows: the next attempt adds none, and the run succeeds (#1238)", async () => {
+test("a worker that dies after its commit has landed the run's rows: the next attempt adds none, and the run succeeds", async () => {
   for (let round = 0; round < 8; round += 1) {
     const before = await p.rowsOf("again");
     await withRun("again", async ({ job, modelRunId }) => {

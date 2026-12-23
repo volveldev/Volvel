@@ -457,8 +457,24 @@ describe("before any worker runs", () => {
         .where("id", "=", job.runId)
         .execute();
       await requeueLostRuns(t.kernel);
+      // Written after the code read its inputs: the rows that were landed do not have it.
+      const marks = async () =>
+        (
+          await t.db
+            .selectFrom("model_run")
+            .select("input_marks")
+            .where("run_id", "=", job.runId)
+            .executeTakeFirstOrThrow()
+        ).input_marks;
+      const marked = await marks();
+      expect(marked).toEqual({ orders: expect.any(Number) });
+      const late = await alice.post(`${ws()}/rows/orders`, { region: "late", amount: 1 });
+      expect(late.status, JSON.stringify(late.body)).toBe(201);
       const next = await claim();
       expect(next).toMatchObject({ runId: job.runId, attempt: 2 });
+      // So the run does not say that it read it: "inputs changed" starts the model again.
+      expect(await marks()).toEqual(marked);
+      await alice.delete(`${ws()}/row/${late.body.items[0].id}/orders`);
       let read = 0;
       const said = await land(next, function* () {
         read += 1;
