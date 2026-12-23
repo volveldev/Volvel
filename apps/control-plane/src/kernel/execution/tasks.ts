@@ -18,6 +18,7 @@ import {
   mustHold,
   onMachine,
   readersOf,
+  seeWorker,
   workerHeardSince,
 } from "./workers.js";
 
@@ -286,9 +287,13 @@ export async function heldTask(db: Db | Trx, scope: WorkerScope, id: string): Pr
   return task;
 }
 
-/** Records that the worker holding a task is still at it. */
+/**
+ * Records that the worker holding a task is still at it. A worker whose places are all taken asks
+ * for no more work, so this is how it is heard from: what waits for its pool waits for its turn.
+ */
 export async function beatTask(kernel: Kernel, scope: WorkerScope, id: string) {
-  await heldTask(kernel.db, scope, id);
+  const held = await heldTask(kernel.db, scope, id);
+  if (held.worker_id) await seeWorker(kernel, scope, held.worker_id);
   await kernel.db
     .updateTable("task")
     .set({ last_heartbeat_at: new Date() })
@@ -378,17 +383,19 @@ const WAIT_ON_SECONDS = 60;
  * take it was heard from in its wait: the worker is busy, and the read waits for its turn.
  */
 export async function sweepTasks(kernel: Kernel): Promise<number> {
+  const waitsOn = sql`kind = 'extract'
+    and ${workerHeardSince("task", new Date(Date.now() - WAIT.extract))}`;
   await sql`
     update task set expires_at = now() + make_interval(secs => ${WAIT_ON_SECONDS})
-    where kind = 'extract' and status = 'queued' and expires_at <= now()
-      and ${workerHeardSince("task", new Date(Date.now() - WAIT.extract))}
+    where status = 'queued' and expires_at <= now() and ${waitsOn}
   `.execute(kernel.db);
   const stuck = await sql<
     Pick<TaskRow, "id" | "status" | "tenant_id" | "workspace_id" | "pool" | "connector">
   >`
     select id, status, tenant_id, workspace_id, pool, connector from task
     where (status = 'running' and last_heartbeat_at < now() - make_interval(secs => ${SILENT_MS / 1000}))
-       or (status = 'queued' and expires_at <= now())
+       -- A wait can end after the statement above: the next sweep lets that one wait on.
+       or (status = 'queued' and expires_at <= now() and not (${waitsOn}))
     limit 200
   `.execute(kernel.db);
   for (const task of stuck.rows) {

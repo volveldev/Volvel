@@ -4,7 +4,7 @@ import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { sweepTasks } from "./kernel/execution/tasks.js";
+import { beatTask, sweepTasks } from "./kernel/execution/tasks.js";
 import { seeWorker } from "./kernel/execution/workers.js";
 import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -619,6 +619,101 @@ describe("an extract's run on the worker", () => {
       startWorker();
     }
   }, 60_000);
+
+  describe("a read that waits while a worker of its pool is there", () => {
+    const LONG_AGO = () => new Date(Date.now() - 3_600_000);
+    /** A worker of the pool, last heard from an hour ago, as the only one there is. */
+    async function onlyWorker() {
+      const { id: credentialId } = await t.db
+        .selectFrom("worker_credential")
+        .select("id")
+        .where("tenant_id", "=", tenant)
+        .where("name", "=", "reader")
+        .executeTakeFirstOrThrow();
+      const scope = { credentialId, tenantId: tenant, workspaceId: null, pool: null };
+      const id = newId();
+      await seeWorker(t.kernel, scope, id);
+      await t.db
+        .updateTable("worker")
+        .set({ last_seen_at: LONG_AGO() })
+        .where("tenant_id", "=", tenant)
+        .execute();
+      return { scope, id };
+    }
+    async function readTask(over: { worker_id?: string; expires_at: Date }) {
+      const id = newId();
+      await t.db
+        .insertInto("task")
+        .values({
+          id,
+          tenant_id: tenant,
+          workspace_id: dev,
+          kind: "extract",
+          connector: "postgres",
+          request: "{}",
+          status: over.worker_id ? "running" : "queued",
+          ...(over.worker_id ? { started_at: new Date(), last_heartbeat_at: new Date() } : {}),
+          ...over,
+        })
+        .execute();
+      return id;
+    }
+    const statusOf = async (id: string) =>
+      (
+        await t.db
+          .selectFrom("task")
+          .select("status")
+          .where("id", "=", id)
+          .executeTakeFirstOrThrow()
+      ).status;
+
+    test("a worker whose one place is taken by a long read is heard from by its heartbeat", async () => {
+      await stopWorker();
+      const { scope, id } = await onlyWorker();
+      const tasks: string[] = [];
+      try {
+        const long = await readTask({
+          worker_id: id,
+          expires_at: new Date(Date.now() + 3_600_000),
+        });
+        const waits = await readTask({ expires_at: new Date(Date.now() - 1000) });
+        tasks.push(long, waits);
+        await beatTask(t.kernel, scope, long);
+        await sweepTasks(t.kernel);
+        expect(await statusOf(waits)).toBe("queued");
+      } finally {
+        await t.db.deleteFrom("task").where("id", "in", tasks).execute();
+        startWorker();
+      }
+    });
+
+    test("a wait that ends in the middle of a sweep goes on", async () => {
+      await stopWorker();
+      const { scope, id } = await onlyWorker();
+      await seeWorker(t.kernel, scope, id);
+      const waits = await readTask({ expires_at: new Date(Date.now() + 3_600_000) });
+      // Its wait ends right after the sweep's first statement, which lets the waits before it go on.
+      await sql`create function wait_ends() returns trigger language plpgsql as ${sql.lit(
+        `begin
+          if pg_trigger_depth() = 1 then
+            update task set expires_at = now() - interval '1 second' where id = '${waits}';
+          end if;
+          return null;
+        end`,
+      )}`.execute(t.db);
+      await sql`create trigger wait_ends after update on task
+        for each statement execute function wait_ends()`.execute(t.db);
+      try {
+        await sweepTasks(t.kernel);
+        expect(await statusOf(waits)).toBe("queued");
+      } finally {
+        await sql`drop trigger wait_ends on task`.execute(t.db);
+        await sql`drop function wait_ends()`.execute(t.db);
+        await t.db.deleteFrom("task").where("id", "=", waits).execute();
+        startWorker();
+      }
+    });
+  });
 
   test("with only workers that cannot read its database online, it fails saying so (#588)", async () => {
     await stopWorker();
