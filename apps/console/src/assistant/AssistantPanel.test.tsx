@@ -35,13 +35,21 @@ const json = (body: unknown, status = 200) =>
 
 let seq = 0;
 function keep(role: Message["role"], text: string, stop: StopReason | null = null, words = "") {
+  keepParts(role, text ? [{ type: "text", text }] : [], stop, words);
+}
+function keepParts(
+  role: Message["role"],
+  parts: Message["parts"],
+  stop: StopReason | null = null,
+  words = "",
+) {
   if (!kept) throw new Error("no conversation");
   seq += 1;
   kept.messages.push({
     id: `m${seq}`,
     seq,
     role,
-    parts: text ? [{ type: "text", text }] : [],
+    parts,
     stop,
     stopMessage: words || null,
     createdAt: new Date().toISOString(),
@@ -224,6 +232,37 @@ describe("a reply streams in (#268)", () => {
     );
     await waitFor(() => expect(panel().textContent).not.toContain("Asking a worker"));
     expect(panel().textContent).toContain("Listed the tables");
+  });
+
+  test("reads that a person opened while the reply was written stay open, and keep the focus, when it ends", async () => {
+    await ask("What is in the phone assistant folder?");
+    const reads = [
+      { id: "call_1", name: "list_resources", input: { search: "phone" } },
+      { id: "call_2", name: "read_resource", input: { path: "agent/folder" } },
+    ];
+    act(() => {
+      for (const { id, name } of reads) {
+        stream?.push("tool", { id, name, phase: "done", summary: `Used ${name}.` });
+      }
+    });
+    const streamed = await within(panel()).findByRole("button", { name: "Read 2 things" });
+    streamed.focus();
+    fireEvent.click(streamed);
+    act(() => {
+      for (const read of reads) keepParts("assistant", [{ type: "tool_call", ...read }]);
+    });
+    finish("The folder holds one agent.");
+    await waitFor(() => expect(within(panel()).getByRole("button", { name: "Send" })).toBeTruthy());
+    const row = within(panel()).getByRole("button", { name: "Read 2 things" });
+    expect(row).not.toBe(streamed);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(row);
+    // The stored lines say more than the streamed ones, and what is opened there is kept too.
+    fireEvent.click(within(panel()).getByRole("button", { name: /agent\/folder/ }));
+    expect(within(panel()).getByText("path: agent/folder")).toBeTruthy();
+    // Closed by the person, it is closed.
+    fireEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("false");
   });
 
   test("the reply is said to a screen reader a paragraph at a time, and the log itself is quiet", async () => {
