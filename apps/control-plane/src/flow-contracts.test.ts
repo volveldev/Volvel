@@ -322,3 +322,48 @@ describe("GET platform-events", () => {
     }
   });
 });
+
+describe("a flow's draft with values of the wrong kind", () => {
+  const start = { type: "trigger", trigger: { type: "manual" } };
+  const good = {
+    nodes: { start, go: { type: "set", values: { a: "1" } } },
+    edges: [{ from: "start", to: "go" }],
+  };
+
+  // One person's unfinished draft is in the lists that everyone in the workspace reads.
+  test.each<[string, unknown]>([
+    ["a start with no settings", { type: "trigger", trigger: null }],
+    ["a start whose event is not text", { type: "trigger", trigger: { type: "event", event: 5 } }],
+    ["a step that is nothing", null],
+    ["a step whose grants are no list", { type: "script", script: 5, with: { tables: 5 } }],
+    ["flows to choose from that are no list", { type: "subflow", flowFrom: 5, allow: 5 }],
+    ["cases that are none", { type: "branch", cases: [null] }],
+  ])("%s: the lists answer, with the draft in them", async (_name, step) => {
+    await alice.delete(`${ws()}/drafts/odd/new`);
+    await alice.delete(`${ws()}/drafts/odd/live`);
+    await alice.delete(`${ws()}/drafts/odd/good`);
+    const deployed = (await alice.get(`${ws()}/resources/odd/live`)).status === 200;
+    if (!deployed) {
+      expect((await draft("odd/live", good, "flow")).status).toBe(200);
+      const done = await alice.post(`${ws()}/changes/deploy`, { paths: ["odd/live"] });
+      expect(done.status, JSON.stringify(done.body)).toBeLessThan(300);
+    }
+    // A good draft beside them, that starts one of them: each list has something to say of it.
+    const other = { ...good, nodes: { start, go: { type: "subflow", flow: "odd/live" } } };
+    expect((await draft("odd/good", other, "flow")).status).toBeLessThan(300);
+    const body = { ...good, nodes: { start, go: step } };
+    for (const path of ["odd/new", "odd/live"])
+      expect((await draft(path, body, "flow")).status).toBe(200);
+    for (const list of ["flows", "drafts", "flow-contracts", "references?drafts=true"]) {
+      const answer = await alice.get(`${ws()}/${list}`);
+      expect(answer.status, `${list}: ${JSON.stringify(answer.body).slice(0, 200)}`).toBe(200);
+      // The good flow is still there, and so are the two to repair.
+      const text = JSON.stringify(answer.body);
+      expect(text, list).toContain('"odd/good"');
+      if (!list.startsWith("references"))
+        for (const path of ["odd/new", "odd/live"]) expect(text, list).toContain(`"${path}"`);
+    }
+    // The draft itself is as it was sent.
+    expect((await alice.get(`${ws()}/drafts/odd/new`)).body.body.nodes.go).toEqual(step);
+  });
+});

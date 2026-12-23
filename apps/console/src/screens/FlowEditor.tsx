@@ -1,10 +1,16 @@
 import {
+  changeStep,
+  dropOddValue,
   FLOW_STEPS,
   type FlowProblem,
   type FlowBody as ManifestFlow,
   manifestProblems,
+  oddValues,
   problemsAt,
   problemsOf,
+  putStepBack,
+  setStepAside,
+  setStepsAside,
   stepOutputSchema,
 } from "@volvel/manifest";
 import {
@@ -140,6 +146,7 @@ import {
 } from "./flow/canvasKeys.ts";
 import { FlowMiniMap, MiniMapToggle, miniMapClass, useMiniMapShown } from "./flow/FlowMiniMap.tsx";
 import { makeScriptDraft } from "./flow/newScript.ts";
+import { OddValues } from "./flow/OddValues.tsx";
 import { RunBanner } from "./flow/RunBanner.tsx";
 import { mergeProblems, refusalProblems, settleKinds } from "./flow/refusalProblems.ts";
 import { readRun } from "./flow/runState.ts";
@@ -768,7 +775,8 @@ export function FlowEditor({
    * the assistant's, saved by the autosave as any change is. Steps that were already there keep
    * where they are on the canvas.
    */
-  const applyBody = (body: FlowBody) => {
+  const applyBody = (given: FlowBody) => {
+    const body = { ...given, nodes: setStepsAside(given.nodes) };
     history.record(APPLIED_LABEL);
     const shown = directionOf(body.direction);
     const was = new Map(nodes.map((node) => [node.id, node.position]));
@@ -798,7 +806,9 @@ export function FlowEditor({
   });
 
   const open = useCallback(
-    (body: FlowBody) => {
+    (given: FlowBody) => {
+      // A value of the wrong kind is set aside, named as a problem, and put back by a save.
+      const body = { ...given, nodes: setStepsAside(given.nodes) };
       clearHistory();
       // A flow that does not say which way it is drawn is horizontal, so its saved positions look right.
       const shown = directionOf(body.direction);
@@ -909,6 +919,7 @@ export function FlowEditor({
     run: live.run,
   });
   const chosenNode = chosen?.data.node;
+  const odd = oddValues(chosenNode);
   /** The flow the chosen Run a flow or For each names, as the contracts know it. */
   const child = useChildFlow(
     root,
@@ -1157,8 +1168,18 @@ export function FlowEditor({
     setNodes((before) =>
       before.map((node) =>
         node.id === id
-          ? { ...node, data: { id, node: { ...node.data.node, ...change } as FlowNode } }
+          ? { ...node, data: { id, node: changeStep(node.data.node as FlowNode, change) } }
           : node,
+      ),
+    );
+    touch();
+  };
+  /** Takes a value that cannot be used out of a step. */
+  const removeOdd = (id: string, at: readonly string[]) => {
+    history.record(`Change ${id}`);
+    setNodes((before) =>
+      before.map((node) =>
+        node.id === id ? { ...node, data: { id, node: dropOddValue(node.data.node, at) } } : node,
       ),
     );
     touch();
@@ -1171,7 +1192,8 @@ export function FlowEditor({
     history.record(`Rename ${from}`);
     let updated = 0;
     const renamed = nodes.map((node) => {
-      const own = node.id === start ? { ...node.data.node, trigger } : node.data.node;
+      const own =
+        node.id === start ? changeStep(node.data.node as FlowNode, { trigger }) : node.data.node;
       const { node: changed, count } = renameFieldInNode(
         own as unknown as Record<string, unknown>,
         from,
@@ -1286,7 +1308,7 @@ export function FlowEditor({
       nodes.map((node) => ({
         id: node.id,
         position: node.position,
-        node: node.data.node as unknown as ClipStep["node"],
+        node: putStepBack(node.data.node) as unknown as ClipStep["node"],
       })),
       edges.map(toFlowEdge),
       new Set(ids),
@@ -1296,7 +1318,7 @@ export function FlowEditor({
     if (readOnly) return;
     history.record(`Paste ${plural(clip.steps.length)}`);
     const pasted = pasteSteps(
-      clip,
+      { ...clip, steps: clip.steps.map((step) => ({ ...step, node: setStepAside(step.node) })) },
       nodes.map((node) => node.id),
       offset,
     );
@@ -1825,7 +1847,9 @@ export function FlowEditor({
   toSend.current = () => ({
     direction,
     ...(description ? { description } : {}),
-    nodes: flowNodes,
+    nodes: Object.fromEntries(
+      Object.entries(flowNodes).map(([id, node]) => [id, putStepBack(node)]),
+    ) as FlowBody["nodes"],
     edges: flowEdges,
     layout: Object.fromEntries(
       nodes.map((node) => [
@@ -2518,6 +2542,14 @@ export function FlowEditor({
                 problems={found
                   .filter((one) => one.node === chosen.id && !one.flow)
                   .map((one) => ({ ...one, onField: typedMessages.has(one.message) }))}
+                odd={
+                  odd.length > 0 ? (
+                    <OddValues
+                      values={odd}
+                      {...(readOnly ? {} : { onRemove: (at) => removeOdd(chosen.id, at) })}
+                    />
+                  ) : null
+                }
                 sentence={stepSentence(chosen.id, node, {
                   next: edges
                     .filter(

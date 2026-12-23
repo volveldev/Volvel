@@ -13,6 +13,7 @@ import {
   entryFor,
   enumValues,
   type FlowBody,
+  flowToRead,
   folderPathProblem,
   jsonSchemaProblem,
   keyOf,
@@ -356,9 +357,9 @@ export async function flowContracts(
 
   const flows = allowed.flows
     ? byPath("flow").map((one) => {
-        const body = one.body as unknown as FlowBody;
+        const body = flowToRead(one.body as unknown as FlowBody);
         const triggers = Object.values(body.nodes ?? {}).flatMap((node) =>
-          node.type === "trigger" ? [node.trigger] : [],
+          node.type === "trigger" && node.trigger.type ? [node.trigger] : [],
         );
         const manual = triggers.find((trigger) => trigger.type === "manual");
         return {

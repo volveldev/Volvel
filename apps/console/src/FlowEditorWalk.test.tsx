@@ -1325,3 +1325,77 @@ describe("the canvas by keyboard alone (#159)", () => {
     await waitFor(() => expect(puts).toHaveLength(1));
   });
 });
+
+describe("a draft with a value of the wrong kind, as the API saves it", () => {
+  /** The flow, with the step `greet` in the middle. */
+  const flowOf = (greet: unknown): FlowBody => ({
+    nodes: { start: manual, greet: greet as Record<string, unknown> },
+    edges: [{ from: "start", to: "greet" }],
+  });
+  const place = { name: "Values that cannot be used" };
+
+  test.each<[string, unknown, string]>([
+    ["input", { type: "script", script: "a/b", input: {} }, "input"],
+    [
+      "one input",
+      { type: "script", script: "core/send-email", inputs: { subject: 5 } },
+      "inputs, subject",
+    ],
+    ["values", { type: "set", values: null }, "values"],
+    ["cases", { type: "branch", cases: [null] }, "cases"],
+    ["a case", { type: "branch", cases: [{ name: "a", when: {} }] }, "cases, number 1, when"],
+    ["items", { type: "foreach", items: [1], script: "a/b" }, "items"],
+    ["detail", { type: "approval", title: "x", detail: {} }, "detail"],
+    ["headers", { type: "respond", headers: { a: 5 } }, "headers, a"],
+    ["message", { type: "fail", message: {} }, "message"],
+    ["filter", { type: "trigger", trigger: { type: "event", event: "a", filter: {} } }, "filter"],
+    [
+      "a form's fields",
+      { type: "trigger", trigger: { type: "form", title: "x", fields: [5] } },
+      "fields",
+    ],
+    ["the whole step", 5, "the step"],
+  ])(
+    "%s: it opens, is named, and a change of another step saves it as it was",
+    async (_name, step, where) => {
+      await openAt(flowOf(step), "greet", DRAWER);
+      const values = await screen.findByRole("region", place);
+      expect(within(values).getByText(where)).toBeTruthy();
+      // A step that is no step has no field to fill in: the whole step goes.
+      expect(within(values).queryByText(/Remove the step, and add a new one/) !== null).toBe(
+        where === "the step",
+      );
+      expect(screen.getAllByText(/^greet (has a value it cannot use|cannot be read)/).length).toBe(
+        1,
+      );
+      expect(puts).toEqual([]);
+      cleanup();
+
+      await openAt(flowOf(step), "start", DRAWER);
+      rename("Name", 0, "begin");
+      const saved = await lastSaved();
+      expect(Object.keys(saved.nodes)).toContain("begin");
+      expect(saved.nodes.greet).toEqual(step);
+    },
+  );
+
+  test("Remove takes the value out, and Undo brings it back", async () => {
+    const step = { type: "script", script: "a/b", input: {} };
+    await openAt(flowOf(step), "greet", DRAWER);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove the value of input" }));
+    expect(screen.queryByRole("region", place)).toBeNull();
+    expect((await lastSaved()).nodes.greet).toEqual({ type: "script", script: "a/b" });
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    await screen.findByRole("region", place);
+    expect((await lastSaved()).nodes.greet).toEqual(step);
+  });
+
+  test("a copy of the step has the value too", async () => {
+    const step = { type: "branch", cases: 5 };
+    await openAt(flowOf(step), "greet", DRAWER);
+    fireEvent.keyDown(document.body, { key: "d", ctrlKey: true });
+    const saved = await lastSaved();
+    const copy = Object.keys(saved.nodes).find((id) => id !== "start" && id !== "greet") as string;
+    expect(saved.nodes[copy]).toEqual(step);
+  });
+});

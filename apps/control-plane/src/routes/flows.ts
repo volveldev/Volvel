@@ -1,6 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
-import { type FlowBody, keyOf, PATH_PATTERN } from "@volvel/manifest";
+import { type FlowBody, flowToRead, keyOf, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import type { Target } from "../kernel/authorize.js";
 import {
@@ -558,7 +558,9 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             approvals: approvalStepsOf(body as Parameters<typeof approvalStepsOf>[0]),
             title,
             triggers: Object.values(body.nodes ?? {})
-              .flatMap((node) => (node.type === "trigger" ? [node.trigger.type] : []))
+              .flatMap((node) =>
+                node.type === "trigger" && node.trigger.type ? [node.trigger.type] : [],
+              )
               .sort(),
             manualInput:
               Object.values(body.nodes ?? {}).flatMap((node) =>
@@ -578,7 +580,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             draft: draft ? (draft.deleted ? ("removed" as const) : ("changed" as const)) : null,
             ownership,
             starts: Object.values(body.nodes ?? {}).flatMap((node) => {
-              if (node.type !== "trigger") return [];
+              if (node.type !== "trigger" || !node.trigger.type) return [];
               const trigger = node.trigger as {
                 type: string;
                 event?: string;
@@ -614,7 +616,9 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // A flow drawn in the console and not yet deployed is listed too, as a draft.
         const onlyDrafts = drafts
           .filter((draft) => !draft.deleted && !versions.has(draft.path))
-          .map((draft) => describe(draft.path, draft.body as unknown as FlowBody, null, "ui"));
+          .map((draft) =>
+            describe(draft.path, flowToRead(draft.body as unknown as FlowBody), null, "ui"),
+          );
         return {
           items: [...deployed, ...onlyDrafts].sort((a, b) => a.path.localeCompare(b.path)),
         };

@@ -27,6 +27,7 @@ import type { JSONValue } from "@volvel/assistant";
 import {
   type BundleManifest,
   flowProblems,
+  flowToRead,
   folderFilePath,
   folderOfFilePath,
   inWords,
@@ -517,7 +518,9 @@ async function flowFacts(kernel: Kernel, workspace: WorkspaceRef) {
     if (one.kind === "script") {
       specs.set(path, { input: (one.body.input ?? {}) as ProblemSpec["input"] });
     } else {
-      const nodes = Object.values((one.body.nodes ?? {}) as Record<string, ProblemNode>);
+      const nodes = Object.values(
+        (flowToRead(one.body).nodes ?? {}) as Record<string, ProblemNode>,
+      );
       flowStarts.set(path, {
         starts: nodes.flatMap((node) =>
           node.type === "trigger" ? [String((node.trigger as { type?: unknown })?.type ?? "")] : [],
@@ -704,7 +707,7 @@ export function makeDraftTools(
       const words = startWords(body, `the script ${codeSpan(String(body.script))}`, enabled);
       if (words) said.push(words);
     } else if (kind === "flow") {
-      const nodes = (body.nodes ?? {}) as Record<string, Record<string, unknown>>;
+      const nodes = (flowToRead(body).nodes ?? {}) as Record<string, Record<string, unknown>>;
       const was = (before?.nodes ?? {}) as Record<string, unknown>;
       for (const [name, node] of Object.entries(nodes)) {
         if (node.type !== "trigger" || !isRecord(node.trigger)) continue;

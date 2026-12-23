@@ -6,6 +6,7 @@
  */
 import { Environment } from "@marcbachmann/cel-js";
 import { checkFlow, type FlowBody, OTHERWISE } from "./flow.js";
+import { oddProblems, setStepsAside } from "./flow-odd.js";
 import { FORM_RESERVED_NAMES } from "./form.js";
 
 /** A step of a flow as the editor holds it. */
@@ -240,7 +241,7 @@ export function manifestProblems(
 ): FlowProblem[] {
   let issues: { path: string; message: string }[];
   try {
-    issues = checkFlow({ nodes, edges } as unknown as FlowBody);
+    issues = checkFlow({ nodes: setStepsAside(nodes), edges } as unknown as FlowBody);
   } catch {
     return [];
   }
@@ -291,7 +292,7 @@ export function flowProblems(...args: Parameters<typeof problemsAt>): {
 
 /** What is wrong with a flow that can be seen without asking the server, each with its place. */
 export function problemsAt(
-  nodes: Record<string, ProblemNode>,
+  steps: Record<string, ProblemNode>,
   edges: ProblemEdge[],
   /** The scripts that are nodes with a form of their own, by path. */
   specs: ReadonlyMap<string, ProblemSpec> = new Map(),
@@ -300,8 +301,9 @@ export function problemsAt(
   /** The workspace's flows by path, once read: a step's flow is checked to be one that can be started. */
   flows?: ReadonlyMap<string, { starts: string[] }>,
 ): FlowProblem[] {
-  const problems: FlowProblem[] = [];
+  const nodes = setStepsAside(steps);
   const ids = Object.keys(nodes);
+  const problems: FlowProblem[] = ids.flatMap((id) => oddProblems(id, nodes[id]));
   const answers = ids.some((id) => nodes[id]?.type === "respond");
   if (!ids.some((id) => nodes[id]?.type === "trigger"))
     problems.push({ message: "Add a way for the flow to start." });

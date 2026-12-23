@@ -60,8 +60,13 @@ function describeStep(node: Record<string, unknown>): string {
 }
 
 function describeFlow(before: Body, after: Body): string[] {
-  const was = (before?.nodes ?? {}) as Record<string, Record<string, unknown>>;
-  const now = (after?.nodes ?? {}) as Record<string, Record<string, unknown>>;
+  // A draft may hold a step that is not an object: it is described as a step of no kind.
+  const stepsOf = (body: Body) =>
+    Object.fromEntries(
+      Object.entries((body?.nodes ?? {}) as object).map(([id, step]) => [id, step ?? {}]),
+    ) as Record<string, Record<string, unknown>>;
+  const was = stepsOf(before);
+  const now = stepsOf(after);
   const out: string[] = [];
   for (const id of Object.keys(now).filter((id) => !(id in was)))
     out.push(`Adds the step ${id} (${describeStep(now[id] as Record<string, unknown>)}).`);

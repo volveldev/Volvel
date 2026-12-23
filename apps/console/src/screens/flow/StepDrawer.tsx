@@ -141,6 +141,8 @@ export interface StepDrawerProps {
   state?: string | undefined;
   /** What is wrong with the step: each is said under its section, and the header counts them. */
   problems?: readonly DrawerProblem[] | undefined;
+  /** The values that no field can show, as `OddValues` draws them. Above the sections. */
+  odd?: ReactNode;
   /** The summary sentence. */
   sentence?: readonly SentencePart[] | undefined;
   /** The kind of a step named in the sentence, for its chip's icon. */
@@ -187,6 +189,7 @@ export function StepDrawer(props: StepDrawerProps) {
   const {
     kind,
     problems = [],
+    odd,
     sentence,
     run,
     sections = DRAWER_SECTIONS,
@@ -250,6 +253,7 @@ export function StepDrawer(props: StepDrawerProps) {
           // biome-ignore lint/suspicious/noArrayIndexKey: two problems can have the same words
           <ProblemBox key={`${at}:${one.message}`} message={one.message} />
         ))}
+        {has(odd) ? odd : null}
         {has(run) ? run : null}
         <InputHeading.Provider value={inputHeading}>
           {drawn.map((section) => (

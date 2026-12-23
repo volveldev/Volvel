@@ -234,7 +234,11 @@ export function renameInNode<T extends Expressions>(
   };
   const record = (value: unknown) =>
     value && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, one(inner)]))
+      ? // Spread first: what was set aside from the values stays with them (flow-odd.ts).
+        {
+          ...value,
+          ...Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, one(inner)])),
+        }
       : value;
   const next: Expressions = { ...node };
   switch (node.type) {

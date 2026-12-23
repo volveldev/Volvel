@@ -3,6 +3,7 @@ import {
   type FlowBody,
   flowGrants,
   flowReferences,
+  flowToRead,
   type InterfaceBody,
   type ModelBody,
   widgetFlows,
@@ -128,7 +129,7 @@ export async function workspaceReferences(
       if (extract) add("data_source", extract.source, by, `copies its table ${extract.table}`);
     }
     if (resource.kind === "flow") {
-      const flow = body as unknown as FlowBody;
+      const flow = flowToRead(body as unknown as FlowBody);
       for (const reference of flowReferences(flow)) {
         const step = reference.path.split("/")[3] ?? "";
         add(
