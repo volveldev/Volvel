@@ -4,10 +4,10 @@ import { Database, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type BundleManifest, bundleDigest, formatFor } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "vitest";
 import { fromWorkerText } from "./kernel/data/source-script-reads.js";
 import { sweepTasks } from "./kernel/execution/tasks.js";
-import { type Client, startTestApp, type TestApp } from "./testing.js";
+import { type Client, poolGone, startTestApp, type TestApp } from "./testing.js";
 
 /**
  * A script's `uses.sources` read of a source only workers reach (decision 0024 §9, #595): the
@@ -368,11 +368,8 @@ describe("a script reads a source only workers reach through a worker of its poo
 
   test("with no worker of the pool online, the script is told at once, naming the pool", async () => {
     await stopClinicWorker();
-    await t.db
-      .updateTable("worker")
-      .set({ last_seen_at: new Date(Date.now() - 10 * 60_000) })
-      .where("tenant_id", "=", tenant)
-      .execute();
+    const gone = await poolGone(t, { tenantId: tenant, pool: "clinic" }, 10 * 60_000);
+    onTestFinished(gone.back);
     const run = await runs.run();
     const before = (await readTasks()).length;
     const started = Date.now();

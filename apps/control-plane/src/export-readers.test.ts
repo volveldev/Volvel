@@ -97,6 +97,20 @@ function slowExport(who: { tenant: string; client: Client }) {
   );
 }
 
+/** Lets go of every export still held: a place never waits for the time a stalled one is given. */
+function letGo() {
+  for (const res of held.splice(0)) res.destroy();
+}
+
+/** Asks until there is a place: one let go is given back a moment later. */
+async function whenThereIsRoom<T extends { status: number }>(ask: () => Promise<T>): Promise<T> {
+  for (;;) {
+    const answer = await ask();
+    if (answer.status !== 429) return answer;
+    await sleep(100);
+  }
+}
+
 beforeAll(async () => {
   t = await startTestApp();
   await t.app.listen({ host: "127.0.0.1", port: 0 });
@@ -104,7 +118,7 @@ beforeAll(async () => {
   for (const slug of ["slow-a", "slow-b", "slow-c", "slow-d"]) await tenantWithAdmin(slug);
 }, 60_000);
 afterAll(async () => {
-  for (const res of held) res.destroy();
+  letGo();
   await t?.stop();
 });
 
@@ -127,35 +141,38 @@ test("slow readers cannot hold more exports than the instance allows, and the ne
     exportLimits.atOnce = 10;
     expect((await slowExport(a)).status).toBe(429);
   } finally {
+    letGo();
     Object.assign(exportLimits, before);
   }
 });
 
 test("an export whose reader stops taking it is ended and its place is given back", async () => {
   const before = { ...exportLimits };
-  exportLimits.stallMs = 400;
+  // No export is ended for its reader yet, however late the next is asked.
+  exportLimits.stallMs = Number.POSITIVE_INFINITY;
   try {
     const who = people[3] as (typeof people)[0];
-    // The earlier test's slow readers are still holding places: they are ended too.
-    await sleep(2500);
-    const first = await slowExport(who);
+    const first = await whenThereIsRoom(() => slowExport(who));
     expect(first.status).toBe(200);
     // While it is held, the tenant has no second one.
     expect((await slowExport(who)).status).toBe(429);
-    await sleep(2500);
-    const next = await slowExport(who);
-    expect(next.status, "the stalled export kept its place").toBe(200);
+    // Now it is. Were its place kept, this would ask until the test's time is over.
+    exportLimits.stallMs = 400;
+    const next = await whenThereIsRoom(() => slowExport(who));
+    expect(next.status).toBe(200);
   } finally {
+    letGo();
     Object.assign(exportLimits, before);
   }
 }, 30_000);
 
 test("an export read in full still works", async () => {
   const who = people[0] as (typeof people)[0];
-  await sleep(100);
-  const done = await who.client.post(`/tenants/${who.tenant}/exports`, {
-    passphrase: "a-long-enough-passphrase",
-  });
+  const done = await whenThereIsRoom(() =>
+    who.client.post(`/tenants/${who.tenant}/exports`, {
+      passphrase: "a-long-enough-passphrase",
+    }),
+  );
   expect(done.status).toBe(200);
 });
 
@@ -189,13 +206,13 @@ test("a tenant may be given more than one export at once", async () => {
   exportLimits.atOnce = 10;
   try {
     const who = people[1] as (typeof people)[0];
-    // Places held by the earlier tests' readers are ended by their stall time.
-    exportLimits.stallMs = 400;
-    await sleep(2500);
-    expect((await slowExport(who)).status).toBe(200);
+    // Both stay open until the test lets them go, however late the third is asked.
+    exportLimits.stallMs = Number.POSITIVE_INFINITY;
+    expect((await whenThereIsRoom(() => slowExport(who))).status).toBe(200);
     expect((await slowExport(who)).status).toBe(200);
     expect((await slowExport(who)).status).toBe(429);
   } finally {
+    letGo();
     Object.assign(exportLimits, before);
   }
 }, 30_000);
