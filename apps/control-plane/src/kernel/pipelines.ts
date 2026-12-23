@@ -1770,8 +1770,9 @@ async function runJob(kernel: Kernel, jobId: string, modelRunId: string, session
     await finishLostModelRun(kernel, modelRunId);
     return;
   }
-  // The run's record says how it ended now: what the write left beside the table is not needed.
-  await forgetWrite(kernel, finished).catch(() => undefined);
+  // The run's record says how it ended now: what the write left beside the table is not needed. A
+  // job that found the run in another's hands leaves it: that write may need it still.
+  if (ENDED.includes(finished.status)) await forgetWrite(kernel, finished).catch(() => undefined);
   await kernel.queue.complete(MODELS_QUEUE, jobId).catch(() => false);
   await refreshFreshness(kernel, modelRunId).catch(() => undefined);
   await afterModelRun(kernel, finished);

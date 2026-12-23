@@ -1,11 +1,13 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
-import { Worker } from "@volvel/worker";
+import { httpLanding, landRows, Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { failUntakenModelRuns, startModelPreview } from "./kernel/code-models.js";
 import { sweepLanding } from "./kernel/data/landing.js";
-import { queueName, reapDeadRuns } from "./kernel/execution/runs.js";
-import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
+import { startBackground } from "./kernel/execution/background.js";
+import { queueName, reapDeadRuns, requeueLostRuns } from "./kernel/execution/runs.js";
+import { modelInputsChanged, runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -67,6 +69,10 @@ const MODELS = [
   codeModel("shop/mismatch", "mismatch"),
   codeModel("shop/slow", "slow"),
   codeModel("shop/flaky", "flaky", { retries: { limit: 1, delaySeconds: 0, backoff: false } }),
+  codeModel("shop/again", "flaky", {
+    retries: { limit: 1, delaySeconds: 0, backoff: false },
+    writeMode: "append",
+  }),
   codeModel("shop/writer", "writer"),
   codeModel("shop/stray", "stray", { reads: [] }),
 ];
@@ -536,6 +542,261 @@ describe("before any worker runs", () => {
       .execute();
     expect(sessions.map((one) => one.status)).toEqual(["dropped"]);
   });
+
+  const claim = async () =>
+    (
+      await asWorker("POST", "/claim", {
+        workerId: "0190a0b0-0000-7000-8000-000000000001",
+        waitSeconds: 0,
+        kinds: ["run"],
+      })
+    ).body.job as Any;
+  const land = (job: Any, rows: () => Iterable<Record<string, unknown>>) =>
+    landRows(
+      httpLanding({ url, token, holder: `/runs/${job.runId}`, attempt: job.attempt }),
+      rows(),
+    );
+  /** The worker of the first attempt says nothing more, and its run goes to the next one. */
+  const diesAndNext = async (job: Any) => {
+    const run = await t.db
+      .selectFrom("run")
+      .select(["queue_job_id", "workspace_id"])
+      .where("id", "=", job.runId)
+      .executeTakeFirstOrThrow();
+    await t.kernel.queue.fail(queueName(run.workspace_id), run.queue_job_id as string, {});
+    await t.db
+      .updateTable("run")
+      .set({ last_heartbeat_at: new Date(Date.now() - 60 * 60_000) })
+      .where("id", "=", job.runId)
+      .execute();
+    await requeueLostRuns(t.kernel);
+    const next = await claim();
+    expect(next).toMatchObject({ runId: job.runId, attempt: 2 });
+    return next;
+  };
+
+  test("a worker that dies after its commit has landed the rows: the next attempt lands none, before the write and after it", async () => {
+    for (const written of [false, true]) {
+      const before = await tableRows("shop/again");
+      const asked = await start({ model: "shop/again" });
+      // The job of the first attempt is asked for, then taken.
+      await runModelJobs(t.kernel);
+      await settleModelJobs(t.kernel);
+      const job = await claim();
+      // What its code read is counted as it reads.
+      await t.db
+        .updateTable("model_run")
+        .set({ rows_read: JSON.stringify({ orders: 3 }) })
+        .where("id", "=", byPath((await pipelineRun(asked.id)).modelRuns)["shop/again"].id)
+        .execute();
+      await land(job, () => [{ region: "first", amount: 1 }]);
+      if (written) {
+        await runModelJobs(t.kernel);
+        await settleModelJobs(t.kernel);
+      }
+      const next = await diesAndNext(job);
+      let read = 0;
+      const said = await land(next, function* () {
+        read += 1;
+        yield { region: "second", amount: 2 };
+        yield { region: "second", amount: 3 };
+      });
+      // Its code did not run, and it says what was landed.
+      expect({ said, read }).toEqual({ said: { chunks: 1, rows: 1 }, read: 0 });
+      const completed = await asWorker("POST", `/runs/${next.runId}/complete`, {
+        attempt: next.attempt,
+        output: said,
+      });
+      expect(completed.status, JSON.stringify(completed.body)).toBeLessThan(300);
+      const ended = await finished(asked.id);
+      expect(ended.pipelineRun.status).toBe("succeeded");
+      expect(byPath(ended.modelRuns)["shop/again"]).toMatchObject({
+        status: "succeeded",
+        rows: { given: 1, inserted: 1, read: { orders: 3 } },
+        work: { status: "succeeded", attempt: 2 },
+      });
+      expect(await tableRows("shop/again")).toEqual([...before, { region: "first", amount: 1 }]);
+    }
+  });
+
+  test("only the first attempt marks the inputs: what is written after it is a change, if the second one runs the code or not", async () => {
+    const model = await t.db
+      .selectFrom("resource")
+      .select("id")
+      .where("workspace_id", "=", dev)
+      .where("path", "=", "shop/again")
+      .executeTakeFirstOrThrow();
+    const changed = async () =>
+      (
+        await modelInputsChanged(t.kernel, dev, tenant, [
+          { id: model.id, path: "shop/again", inputs: ["orders"], appends: true },
+        ])
+      ).get(model.id)?.changed;
+    const marksOf = async (runId: string) =>
+      await t.db
+        .selectFrom("model_run")
+        .select(["input_marks", "table_marks"])
+        .where("run_id", "=", runId)
+        .executeTakeFirstOrThrow();
+    const taken = async () => {
+      const asked = await start({ model: "shop/again" });
+      await runModelJobs(t.kernel);
+      await settleModelJobs(t.kernel);
+      return { id: asked.id as string, job: await claim() };
+    };
+    const ends = async (id: string, job: Any, output: unknown) => {
+      const said = await asWorker("POST", `/runs/${job.runId}/complete`, {
+        attempt: job.attempt,
+        output,
+      });
+      expect(said.status, JSON.stringify(said.body)).toBeLessThan(300);
+      expect((await finished(id)).pipelineRun.status).toBe("succeeded");
+    };
+    const late: string[] = [];
+    // The first attempt landed what it read; or it stopped before it read anything.
+    for (const landed of [true, false]) {
+      const { id, job } = await taken();
+      const marked = await marksOf(job.runId);
+      expect(marked.input_marks).toEqual({ orders: expect.any(Number) });
+      expect(Object.keys(marked.table_marks ?? {})).toHaveLength(1);
+      if (landed) await land(job, () => [{ region: "first", amount: 1 }]);
+      const row = await alice.post(`${ws()}/rows/orders`, { region: "late", amount: 1 });
+      expect(row.status, JSON.stringify(row.body)).toBe(201);
+      late.push(row.body.items[0].id);
+      const next = await diesAndNext(job);
+      expect(await marksOf(job.runId)).toEqual(marked);
+      let read = 0;
+      const said = await land(next, function* () {
+        read += 1;
+        yield { region: "second", amount: 2 };
+      });
+      expect(read).toBe(landed ? 0 : 1);
+      await ends(id, next, said);
+      // Never one run too few. When the second attempt read the row after all, it is one too many,
+      expect(await changed()).toEqual(["orders"]);
+      // and only one: the run it starts reads all there is.
+      const again = await taken();
+      await ends(again.id, again.job, await land(again.job, () => []));
+      expect(await changed()).toEqual([]);
+    }
+    for (const id of late)
+      expect((await alice.delete(`${ws()}/row/${id}/orders`)).status).toBe(204);
+  });
+
+  // As a control plane that stops leaves them: the run's end is stored, and nothing after it.
+  const leave = async (
+    path: string,
+    status: "succeeded" | "failed",
+    options: { message?: string; ago?: number } = {},
+  ) => {
+    const asked = await start({ model: path });
+    await runModelJobs(t.kernel);
+    await settleModelJobs(t.kernel);
+    const { body } = await asWorker("POST", "/claim", {
+      workerId: "0190a0b0-0000-7000-8000-000000000001",
+      waitSeconds: 0,
+      kinds: ["run"],
+    });
+    const { runId, script } = body.job;
+    expect(script.path).toBe(path);
+    const run = await t.db
+      .updateTable("run")
+      .set({
+        status,
+        finished_at: new Date(Date.now() - (options.ago ?? 120_000)),
+        error: options.message ? JSON.stringify({ message: options.message }) : null,
+      })
+      .where("id", "=", runId)
+      .returning(["queue_job_id", "workspace_id", "model_run_id"])
+      .executeTakeFirstOrThrow();
+    await t.kernel.queue.complete(queueName(run.workspace_id), run.queue_job_id as string);
+    return { id: asked.id as string, runId, modelRunId: run.model_run_id as string };
+  };
+  const inBackground = async (ids: string[]) => {
+    const background = startBackground(t.kernel, undefined, 50);
+    try {
+      for (let i = 0; i < 100; i += 1) {
+        const ends = await Promise.all(ids.map((id) => pipelineRun(id)));
+        if (ends.every((one) => one.pipelineRun.finishedAt)) return ends;
+        await sleep(100);
+      }
+      throw new Error("The model runs are still under way.");
+    } finally {
+      await background.stop();
+    }
+  };
+
+  test("a model run that the end of its code did not end is ended by the background, in the run's words; others are left", async () => {
+    const failed = await leave("shop/feed", "failed", { message: "the feed is down" });
+    const silent = await leave("shop/broken", "succeeded");
+    const lost = await leave("shop/mismatch", "failed", {
+      message: "The run timed out, or its worker stopped responding, and it had no retries left.",
+    });
+    const gone = await leave("shop/slow", "failed", { message: "Long ago." });
+    await t.db.deleteFrom("run").where("id", "=", gone.runId).execute();
+    // Not these: its database is asked if its rows were saved, and its end was a moment ago.
+    const asking = await leave("shop/writer", "failed", { message: "The connection was lost." });
+    await t.db
+      .updateTable("model_run")
+      .set({ error: JSON.stringify({ code: "asking", message: "Volvel asks the database." }) })
+      .where("id", "=", asking.modelRunId)
+      .execute();
+    const recent = await leave("shop/stray", "failed", { message: "Just now.", ago: 0 });
+
+    const errorOf = (run: { modelRuns: Any[] }) => run.modelRuns[0].error;
+    const ends = await inBackground([failed.id, silent.id, lost.id, gone.id]);
+    expect(ends.map((one) => one.pipelineRun.status)).toEqual(Array(4).fill("failed"));
+    expect(ends.map(errorOf)).toEqual([
+      { code: "code_failed", message: "The code failed: the feed is down" },
+      {
+        code: "not_landed",
+        message: "The code ended without handing its rows to Volvel. Nothing was written.",
+      },
+      ...Array(2).fill({
+        code: "lost",
+        message:
+          "The code's worker stopped responding, or the code ran past its time limit, and it had no retries left. Nothing was written.",
+      }),
+    ]);
+    for (const one of [asking, recent]) {
+      expect((await pipelineRun(one.id)).modelRuns[0].status).toBe("running");
+    }
+    // They end when it is their turn, and a model that hung runs again.
+    await t.db
+      .updateTable("model_run")
+      .set({ error: null })
+      .where("id", "=", asking.modelRunId)
+      .execute();
+    await t.db
+      .updateTable("run")
+      .set({ finished_at: new Date(Date.now() - 120_000) })
+      .where("id", "=", recent.runId)
+      .execute();
+    await inBackground([asking.id, recent.id]);
+    const again = await start({ model: "shop/feed" });
+    await runModelJobs(t.kernel);
+    await settleModelJobs(t.kernel);
+    expect((await pipelineRun(again.id)).modelRuns[0].status).toBe("queued");
+    await alice.post(`${ws()}/pipeline-runs/${again.id}/cancel`, {});
+  }, 60_000);
+
+  test("one that cannot be ended now does not keep the others under way", async () => {
+    const stuck = await leave("shop/feed", "failed", { message: "the feed is down" });
+    const other = await leave("shop/broken", "failed", { message: "the other is down" });
+    // The oldest is looked at first. Its end is refused, as when its database is away.
+    await sql`create function refuse_end() returns trigger language plpgsql as
+      $$ begin raise exception 'no answer'; end $$`.execute(t.db);
+    await sql`create trigger refuse_end before update on model_run for each row
+      when (old.id = ${sql.lit(stuck.modelRunId)}) execute function refuse_end()`.execute(t.db);
+    try {
+      await inBackground([other.id]);
+      expect((await pipelineRun(stuck.id)).modelRuns[0].status).toBe("running");
+    } finally {
+      await sql`drop trigger refuse_end on model_run`.execute(t.db);
+      await sql`drop function refuse_end()`.execute(t.db);
+    }
+    await inBackground([stuck.id]);
+  }, 60_000);
 });
 
 describe("with a worker", () => {

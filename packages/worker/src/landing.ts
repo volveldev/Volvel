@@ -23,6 +23,13 @@ export interface LandingColumn {
 /** A session as the control plane answers it. */
 export interface LandingSession {
   session: string;
+  /**
+   * `open`, or none from a control plane before 0.15.0. Anything else is the session of an earlier
+   * attempt that committed the run's rows, with what it landed.
+   */
+  status?: string;
+  chunks?: number;
+  rows?: number;
   columns: LandingColumn[];
   limits: {
     rows: number;
@@ -159,6 +166,8 @@ export const csvHeader = (columns: LandingColumn[]) =>
 export class Lander {
   readonly session: string;
   readonly columns: LandingColumn[];
+  /** What an earlier attempt committed, when one did: this one then has nothing to land. */
+  readonly landed: { chunks: number; rows: number } | undefined;
   readonly #transport: LandingTransport;
   readonly #options: Required<Omit<LanderOptions, "signal">> & { signal?: AbortSignal };
   readonly #header: string;
@@ -179,6 +188,10 @@ export class Lander {
   ) {
     this.session = session.session;
     this.columns = session.columns;
+    this.landed =
+      (session.status ?? "open") === "open"
+        ? undefined
+        : { chunks: session.chunks ?? 0, rows: session.rows ?? 0 };
     this.#transport = transport;
     this.#options = {
       chunkRows: Math.max(1, Math.min(options.chunkRows ?? Infinity, session.limits.chunkRows)),
@@ -374,8 +387,8 @@ export class Lander {
 }
 
 /**
- * Lands every row a source gives, then commits; on a failure, aborts the session and throws. A
- * code model's rows and an extract's reader both come through here.
+ * Lands every row a source gives, then commits; on a failure, aborts the session and throws. When
+ * an earlier attempt committed the run's rows, no row is asked for, and what it landed is returned.
  */
 export async function landRows(
   transport: LandingTransport,
@@ -383,6 +396,7 @@ export async function landRows(
   options: LanderOptions = {},
 ): Promise<{ chunks: number; rows: number }> {
   const lander = await Lander.open(transport, options);
+  if (lander.landed) return lander.landed;
   try {
     await lander.writeMany(rows);
     return await lander.commit();

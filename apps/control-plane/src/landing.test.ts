@@ -10,7 +10,12 @@ import { workspaceSchema } from "./kernel/data/apply.js";
 import { stagingName, sweepLanding } from "./kernel/data/landing.js";
 import { createModelRun } from "./kernel/data/model-run.js";
 import { queueTask, sweepTasks } from "./kernel/execution/tasks.js";
-import { cancelPipelineRun, runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
+import {
+  cancelPipelineRun,
+  MODELS_QUEUE,
+  runModelJobs,
+  settleModelJobs,
+} from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -818,6 +823,68 @@ describe("a landing session", () => {
       }
       expect(await ended(modelRunId)).toMatchObject({ status: "succeeded" });
     }
+  });
+
+  test("a second committed session of a run is not written, during the first one's write or after it", async () => {
+    const before = await rowsOf("landed/append");
+    const { modelRunId, transport } = await underWay("landed/append");
+    await landRows(transport, orders(3));
+    const [first] = await sessionsOf(modelRunId);
+    // As a control plane before 0.15.0 left them: two attempts, both committed.
+    const second = newId();
+    const data = (await store()).owner;
+    await sql`
+      insert into landing_session (id, tenant_id, workspace_id, model_run_id, holder_kind, holder_id,
+        attempt, table_id, columns, location, status, chunks, rows, bytes)
+      select ${second}, tenant_id, workspace_id, model_run_id, holder_kind, holder_id,
+        attempt + 1, table_id, columns, location, status, chunks, rows, bytes
+      from landing_session where id = ${first?.id}
+    `.execute(t.db);
+    await sql`create unlogged table ${sql.id("vx_landing", stagingName(second))}
+      (like ${sql.id("vx_landing", stagingName(first?.id as string))})`.execute(data);
+    const job = await t.kernel.queue.enqueue(MODELS_QUEUE, { modelRunId, session: second });
+    await t.db
+      .updateTable("landing_session")
+      .set({ job_id: job })
+      .where("id", "=", second)
+      .execute();
+    // The first is taken, and its write goes on; what it left beside the table is there.
+    const statusOf = async (status: "committed" | "writing") => {
+      await t.db
+        .updateTable("landing_session")
+        .set({ status })
+        .where("id", "=", first?.id as string)
+        .execute();
+    };
+    await statusOf("writing");
+    await sql`insert into data_model_write (model_run_id, table_id) values (${modelRunId}, ${first?.table_id})`.execute(
+      data,
+    );
+    const left = async () =>
+      (await sql`select 1 from data_model_write where model_run_id = ${modelRunId}`.execute(data))
+        .rows.length;
+    await runModelJobs(t.kernel);
+    await settleModelJobs(t.kernel);
+    expect((await sessionsOf(modelRunId)).map((one) => [one.id, one.status])).toEqual([
+      [first?.id, "writing"],
+      [second, "dropped"],
+    ]);
+    // The second job touched neither the record nor what the first one's write left.
+    expect(await left()).toBe(1);
+    const during = await t.db
+      .selectFrom("model_run")
+      .select("status")
+      .where("id", "=", modelRunId)
+      .executeTakeFirstOrThrow();
+    expect(during.status).toBe("running");
+    expect(await rowsOf("landed/append")).toHaveLength(before.length);
+    // Then the first is written, once.
+    await sql`delete from data_model_write where model_run_id = ${modelRunId}`.execute(data);
+    await statusOf("committed");
+    await t.kernel.queue.enqueue(MODELS_QUEUE, { modelRunId, session: first?.id as string });
+    expect(await ended(modelRunId)).toMatchObject({ status: "succeeded", rows_inserted: "3" });
+    expect(await rowsOf("landed/append")).toHaveLength(before.length + 3);
+    expect(await left()).toBe(0);
   });
 
   test("a staging table no session names is dropped once it is an hour old", async () => {

@@ -877,13 +877,16 @@ async function claimNext(
             .executeTakeFirstOrThrow();
           // A code model's run is taken by a worker: its model run is running from now
           // (decision 0017 §4). Each attempt starts from nothing, so what it read is counted again.
+          // Not when an earlier attempt landed its rows: then this one does not run the code, and
+          // what was read stays true.
           if (run.model_run_id) {
             await trx
               .updateTable("model_run")
               .set({
                 status: "running",
                 started_at: sql`coalesce(started_at, now())`,
-                rows_read: null,
+                rows_read: sql`case when exists (select 1 from landing_session l
+                  where l.model_run_id = model_run.id and l.job_id is not null) then rows_read end`,
               })
               .where("id", "=", run.model_run_id)
               .where("status", "in", ["queued", "running"])

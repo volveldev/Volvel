@@ -46,9 +46,11 @@ export const MODEL_TRIGGER = "model";
  */
 export async function markTakenModelRun(
   kernel: Kernel,
-  run: { tenant_id: string; workspace_id: string; model_run_id: string | null },
+  run: { tenant_id: string; workspace_id: string; model_run_id: string | null; attempt: number },
 ): Promise<void> {
-  if (!run.model_run_id) return;
+  // A later attempt keeps the marks of the first. Rows that the first one landed are the run's, and
+  // this one then runs no code: what was written since was read by neither.
+  if (!run.model_run_id || run.attempt > 1) return;
   try {
     const before = await kernel.db
       .selectFrom("model_run")
@@ -191,6 +193,9 @@ export async function queueCodeModelRun(
   return id;
 }
 
+/** What the dead-letter path stores on a run (`reapDeadRuns`): nobody reported how it ended. */
+const LOST_RUN = "The run timed out, or its worker stopped responding, and it had no retries left.";
+
 /** The worker's words for how a run ended, said of a model's code. */
 export function codeFailure(
   error: RunFailure,
@@ -218,7 +223,7 @@ export function codeFailure(
       message: "The code was stopped: its worker's machine ran low on memory. Nothing was written.",
     };
   }
-  if (lost) {
+  if (lost || message === LOST_RUN) {
     return {
       code: "lost",
       message:
@@ -329,6 +334,81 @@ export async function afterModelWork(
       message: "The code ended without handing its rows to Volvel. Nothing was written.",
     });
   }
+}
+
+/** How long a worker's run or task has been over before its model run counts as left behind. */
+const LEFT_MS = 60_000;
+
+/**
+ * The background step `left model runs`: ends the model runs whose work on a worker is over and
+ * that nothing ended with it (#1239). The work's end is stored first and the model run's after it,
+ * so a replica that stops between the two, or loses its database, leaves the model run under way,
+ * and every later run of the model waits behind it. One whose rows were committed is its write's,
+ * and one whose rows may be saved (`asking`) is its database's to end: both are left.
+ */
+export async function endLeftModelRuns(kernel: Kernel, now = new Date()): Promise<number> {
+  const before = new Date(now.getTime() - LEFT_MS);
+  const left = await sql<{ model_run_id: string; run_id: string | null; task_id: string | null }>`
+    select m.id as model_run_id, r.id as run_id, t.id as task_id
+    from model_run m
+    left join run r on r.id = m.run_id
+    left join lateral (
+      select id, status, finished_at from task
+      where m.run_id is null and tenant_id = m.tenant_id and kind = 'extract'
+        and subject = m.id::text
+      order by id desc limit 1
+    ) t on true
+    where m.status in ('queued', 'running') and m.backend_pid is null
+      and coalesce(m.error ->> 'code', '') <> 'asking'
+      and (
+        (r.status in ('succeeded', 'failed', 'cancelled') and r.finished_at < ${before})
+        or (t.status in ('succeeded', 'failed') and t.finished_at < ${before})
+        -- One that hung for so long that retention took its worker's run.
+        or (m.run_id is not null and r.id is null)
+      )
+      and not exists (
+        select 1 from landing_session s
+        where s.model_run_id = m.id and s.job_id is not null
+      )
+    order by m.id limit 100
+  `.execute(kernel.db);
+  const end = async (one: (typeof left.rows)[number]) => {
+    kernel.log.warn({ modelRun: one.model_run_id }, "a model run was left behind by its work");
+    if (one.task_id) {
+      const { endLeftExtract } = await import("./data/extract-run.js");
+      await endLeftExtract(kernel, one.model_run_id, one.task_id);
+      return;
+    }
+    const run = one.run_id
+      ? await kernel.db
+          .selectFrom("run")
+          .select(["id", "model_run_id", "attempt", "status", "error"])
+          .where("id", "=", one.run_id)
+          .executeTakeFirst()
+      : undefined;
+    if (!run) {
+      const { endLandedModelRun } = await import("./pipelines.js");
+      const failure = codeFailure({ message: LOST_RUN });
+      await endLandedModelRun(kernel, one.model_run_id, "failed", failure);
+      return;
+    }
+    await afterModelWork(
+      kernel,
+      run,
+      run.status as "succeeded" | "failed" | "cancelled",
+      (run.error as RunFailure | null) ?? undefined,
+    );
+  };
+  for (const one of left.rows) {
+    // One whose database does not answer is tried again in a minute, and keeps no other waiting.
+    await end(one).catch((error) =>
+      kernel.log.error(
+        { err: error, modelRun: one.model_run_id },
+        "a model run could not be ended",
+      ),
+    );
+  }
+  return left.rows.length;
 }
 
 /** How long a preview waits for a worker before it is canceled: a person is watching (§8). */

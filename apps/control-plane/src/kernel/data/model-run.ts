@@ -47,7 +47,7 @@ import type { Kernel } from "../kernel.js";
 import { resolveResource } from "../resolve.js";
 import { currentColumnOf, loadCatalog, workspaceSchema } from "./apply.js";
 import { rebuiltSelect, rebuiltTest } from "./derived.js";
-import { clearLanding, type LandedRows, stagingName } from "./landing.js";
+import { clearLanding, type LandedRows, stagingName, takeForWrite } from "./landing.js";
 import { type RunMarks, runMarks } from "./marks.js";
 import type { CatalogTable } from "./plan.js";
 import { actual, type PlanNode, rowsSaid, type Scanned, scannedRows } from "./plan-rows.js";
@@ -196,14 +196,7 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
     kernel.db.selectFrom("model_run").selectAll().where("id", "=", runId).executeTakeFirstOrThrow();
   let session: LandedRows | undefined;
   if (landed) {
-    session = (await kernel.db
-      .updateTable("landing_session")
-      .set({ status: "writing" })
-      .where("id", "=", landed.session)
-      .where("model_run_id", "=", runId)
-      .where("status", "=", "committed")
-      .returningAll()
-      .executeTakeFirst()) as LandedRows | undefined;
+    session = await takeForWrite(kernel, runId, landed.session);
     if (!session) return record();
   }
   const started = await kernel.db

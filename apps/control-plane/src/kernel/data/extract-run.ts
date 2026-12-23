@@ -384,6 +384,31 @@ async function failureOf(
   };
 }
 
+/**
+ * Ends the model run of a read that is over and did not end it (`endLeftModelRuns`), in the words
+ * its end would have used, and then the read's landing session.
+ */
+export async function endLeftExtract(kernel: Kernel, runId: string, taskId: string) {
+  const task = (await kernel.db
+    .selectFrom("task")
+    .selectAll()
+    .where("id", "=", taskId)
+    .executeTakeFirstOrThrow()) as TaskRow;
+  const { endLandedModelRun } = await import("../pipelines.js");
+  await endLandedModelRun(
+    kernel,
+    runId,
+    "failed",
+    task.error
+      ? await failureOf(kernel, task, task.error.message)
+      : {
+          code: "not_landed",
+          message: `The read ended without handing its rows to Volvel. ${KEPT}`,
+        },
+  );
+  await afterLandingAttempt(kernel, { kind: "task", id: task.id, attempt: task.attempt });
+}
+
 // The task's end ends what it started: its rows' session, and its model run when its rows never
 // reached their write, in the source's words.
 onTaskEnded("extract", async (kernel, task, outcome, db) => {

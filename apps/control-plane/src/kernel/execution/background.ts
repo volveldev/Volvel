@@ -1,6 +1,6 @@
 import { sweepDueAppFiles } from "../apps/assets.js";
 import { removeExpiredAppSessions } from "../apps/sessions.js";
-import { failUntakenModelRuns, tellOfWaits } from "../code-models.js";
+import { endLeftModelRuns, failUntakenModelRuns, tellOfWaits } from "../code-models.js";
 import { checkDueSources, HEALTH_EVERY_MS } from "../data/health.js";
 import { sweepLanding } from "../data/landing.js";
 import { foldAllChanges } from "../data/marks.js";
@@ -106,6 +106,13 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     await failUntakenModelRuns(kernel);
     await tellOfWaits(kernel);
   };
+  let ended = 0;
+  /** Each minute: model runs that the end of their work on a worker did not end (#1239). */
+  const leftModelRuns = async () => {
+    if (Date.now() - ended < 60_000) return;
+    ended = Date.now();
+    await endLeftModelRuns(kernel);
+  };
   let passed = 0;
   /** Every 15 seconds: what trigger sources gave that could not be passed on at once (#1040). */
   const answers = async () => {
@@ -165,6 +172,8 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["landing", landing],
     // Code models no worker took (decision 0017 §4).
     ["waiting for workers", waitingForWorkers],
+    // Model runs whose work is over, and that nothing ended with it.
+    ["left model runs", leftModelRuns],
     ["freshness", freshness],
     ["source rows", sourceRows],
     ["files to remove", files],
