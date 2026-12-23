@@ -5,7 +5,7 @@
  */
 import type { VisualCondition, VisualOperator } from "@volvel/manifest";
 import type { ConditionColumn, ConditionOperator, ConditionValue } from "@volvel/ui";
-import { type CatalogColumn, choiceWords, heading, isChoiceLike } from "./model.ts";
+import { type CatalogColumn, choiceWords, heading, isChoiceLike, NOT_SET } from "./model.ts";
 import { iconOfType, NUMERIC, TEMPORAL } from "./queryParts.tsx";
 
 /** What a condition's test is called in a sentence, whatever the column. */
@@ -132,11 +132,12 @@ export function conditionColumns(columns: readonly CatalogColumn[]): ConditionCo
   }));
 }
 
-/** A value a choice column holds, as people say it ("Paid"); any other value as it is. */
+/** A value a choice column holds, as people say it ("Paid"); any other value as it is; "…" for none yet. */
 function choiceValue(value: unknown, column: CatalogColumn | undefined): string {
-  if (!isChoiceLike(column)) return shownValue(value);
+  if (value === undefined || value === null) return NOT_SET;
+  if (!isChoiceLike(column)) return shownValue(value) || NOT_SET;
   const say = (one: unknown) => choiceWords(column, String(one));
-  return Array.isArray(value) ? value.map(say).join(", ") : say(value);
+  return (Array.isArray(value) ? value.map(say).join(", ") : say(value)) || NOT_SET;
 }
 
 /** What a value taken from the page's record or from the person looking is called in a sentence. */

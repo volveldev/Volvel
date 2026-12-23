@@ -13,6 +13,7 @@ import {
   choiceWords,
   heading,
   isChoiceLike,
+  NOT_SET,
   withSystemColumns,
 } from "./model.ts";
 
@@ -398,15 +399,19 @@ export function conditionColumn(
   return undefined;
 }
 
-/** What a condition compares with, as people say it: a choice by its words ("Unpaid"), the rest as written. */
+/**
+ * What a condition compares with, as people say it: a choice by its words ("Unpaid"), the rest as
+ * written, and "…" for one that has no value yet.
+ */
 export function conditionValueWords(
   one: Extract<Condition, { field: string }>,
   ctx?: ActionContext,
 ): string {
   const column = conditionColumn(one, ctx);
   const say = (value: unknown) =>
-    isChoiceLike(column) ? choiceWords(column, String(value)) : String(value ?? "");
-  return Array.isArray(one.value) ? listWords(one.value.map(say)) : say(one.value);
+    isChoiceLike(column) ? choiceWords(column, String(value)) : String(value);
+  if (one.value === undefined || one.value === null) return NOT_SET;
+  return (Array.isArray(one.value) ? listWords(one.value.map(say)) : say(one.value)) || NOT_SET;
 }
 
 /** "Status is Unpaid" and the other sentences, in the reader's words. */

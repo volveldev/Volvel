@@ -28,6 +28,13 @@ describe("conditions that take several values", () => {
     ).toBe(true);
   });
 
+  test("one with no value yet reads as not finished", () => {
+    for (const value of [undefined, null, "", []])
+      expect(conditionWords({ field: "status", test: "is_not", value })).toBe("status is not …");
+    expect(conditionWords({ field: "total", test: "is", value: 0 })).toBe("total is 0");
+    expect(conditionWords({ field: "status", test: "is_empty" })).toBe("status is empty");
+  });
+
   test("they read as a sentence, and the schema accepts them", () => {
     expect(conditionWords({ field: "status", test: "is", value: ["A", "B", "C"] })).toBe(
       "status is A, B or C",
