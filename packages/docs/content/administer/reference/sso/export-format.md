@@ -49,7 +49,7 @@ The file is read from one snapshot of each database, so it is the tenant as it w
 
 ## Always, and only with history
 
-Always: workspaces, resources and their versions, bundles and deployments, apps' files, roles, bindings, groups and members, groups of end users, identity providers with their domains, links and group mapping, service accounts, bindings of connections and data sources, variable values, secrets, triggers with webhook addresses, flow layouts, files, custom tables, members and their dashboards, end users, the tenant's branding and logo, and the audit log.
+Always: workspaces, resources and their versions, bundles and deployments, apps' files, roles, bindings, groups and members, groups of end users, identity providers with their domains, links and group mapping, service accounts, bindings of connections and data sources, variable values, secrets, triggers with webhook addresses, flow layouts, files, custom tables, members and their dashboards, end users, the tenant's branding and logo, the tokens that the assistant used each month, the notes on files that were replaced or whose row was deleted, and the audit log.
 
 Only with history: runs and their logs, flow runs and their steps, events, and the payloads they point at.
 

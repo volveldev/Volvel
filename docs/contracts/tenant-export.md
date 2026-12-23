@@ -141,7 +141,7 @@ The file is read from one snapshot of each database, so it is the tenant as it w
 
 ## What is in it, and what is not
 
-Always: workspaces, resources and their versions, bundles and deployments, the files of the bundles' apps, roles, bindings, groups and their members, groups of end users and their members, identity providers with their domains, links and group mapping, service accounts, connection and data source bindings, variable values, secrets, triggers with their webhook addresses, flow layouts, files, the custom tables, the members and their dashboards, the end users, the tenant's branding and its logo, and the audit log.
+Always: workspaces, resources and their versions, bundles and deployments, the files of the bundles' apps, roles, bindings, groups and their members, groups of end users and their members, identity providers with their domains, links and group mapping, service accounts, connection and data source bindings, variable values, secrets, triggers with their webhook addresses, flow layouts, files, the custom tables, the members and their dashboards, the end users, the tenant's branding and its logo, the tokens the assistant used each month, the notes on files that a row no longer has, and the audit log.
 
 Only with history: runs and their logs, flow runs and their steps, events, the payloads they point at, and people's conversations with the assistant.
 
