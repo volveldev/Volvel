@@ -18,7 +18,7 @@ import {
 } from "@volvel/ui";
 import type { ColumnInfo, RecordData, WidgetViewProps } from "@volvel/widgets";
 import { moneyFormatOf, mustGive } from "@volvel/widgets";
-import { exactJson, longNumberProblem, readJson, roundedOf } from "@volvel/widgets/json";
+import { exactJson, longNumberProblem, readJson, roundedOf } from "@volvel/widgets/internal/json";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { offeredFor } from "./format.ts";
 

@@ -9,7 +9,7 @@ import {
   type Transaction,
 } from "@volvel/db";
 import { addWholeRowFunctions } from "@volvel/sql";
-import { readJsonValue } from "@volvel/widgets/json";
+import { readJsonValue } from "@volvel/widgets/internal/json";
 import type { FastifyBaseLogger } from "fastify";
 import type { Db, Trx } from "../audit.js";
 import type { Vault } from "../crypto.js";

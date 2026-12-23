@@ -17,7 +17,7 @@ import {
 } from "@volvel/manifest";
 import { holdQuery, QueryRefused, writtenAgain } from "@volvel/sql";
 import type { ColumnFilter, ColumnInfo, DataInputDeclaration } from "@volvel/widgets";
-import type { RoundedValue } from "@volvel/widgets/json";
+import type { RoundedValue } from "@volvel/widgets/internal/json";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../../errors.js";
 import { namedFigures, type ReadableFigure, readFigures } from "../../figures-read.js";
 import type { RequestContext } from "../../http.js";

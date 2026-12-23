@@ -5,7 +5,7 @@ import {
   sourceEngineMissing,
   type TestSourceDatabase,
 } from "@volvel/db/testing-sources";
-import { readJsonValue, roundedOf } from "@volvel/widgets/json";
+import { readJsonValue, roundedOf } from "@volvel/widgets/internal/json";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import { type Boards, manifest, startBoards } from "./testing-board.js";

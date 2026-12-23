@@ -6,7 +6,7 @@ import {
   QueryRefused,
   type ToCheckAgain,
 } from "@volvel/sql";
-import { readJson } from "@volvel/widgets/json";
+import { readJson } from "@volvel/widgets/internal/json";
 import { badRequest, HttpError } from "../../errors.js";
 import type { Kernel } from "../../kernel.js";
 import type { AnyDb } from "../dialect.js";

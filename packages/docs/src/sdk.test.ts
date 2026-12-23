@@ -68,7 +68,6 @@ test("every export of @volvel/sdk, @volvel/widgets and @volvel/widget-frame says
     "@volvel/widgets",
     "@volvel/widgets/action",
     "@volvel/widgets/frame",
-    "@volvel/widgets/json",
     "@volvel/widgets/page",
     "@volvel/widgets/pattern",
     "@volvel/widgets/schema-order",

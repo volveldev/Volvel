@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { keepAnswer } from "@volvel/widgets/json";
+import { keepAnswer } from "@volvel/widgets/internal/json";
 import { describe, expect, test } from "vitest";
 import { type Result, toCsv, toXlsx } from "./export.ts";
 

@@ -28,7 +28,7 @@ import {
   workerStatement,
 } from "@volvel/db";
 import { type SourceConfig, sourceConnectorTitle, sourceSchema } from "@volvel/manifest";
-import { readJsonValue } from "@volvel/widgets/json";
+import { readJsonValue } from "@volvel/widgets/internal/json";
 import { HttpError } from "../errors.js";
 import type { TaskRow } from "../execution/tasks.js";
 import type { Kernel } from "../kernel.js";

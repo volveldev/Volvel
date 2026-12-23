@@ -6,7 +6,7 @@ import {
   roundedHeader,
   roundedNumbers,
   roundedOf,
-} from "@volvel/widgets/json";
+} from "@volvel/widgets/internal/json";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { Type } from "typebox";
 import { badRequest } from "../errors.js";

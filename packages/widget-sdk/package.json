@@ -22,7 +22,7 @@
       "types": "./dist/frame.d.ts",
       "default": "./dist/frame.js"
     },
-    "./json": {
+    "./internal/json": {
       "types": "./dist/json.d.ts",
       "default": "./dist/json.js"
     },

@@ -607,8 +607,7 @@ export interface RowsData {
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /**
    * The numbers in `json` values that were rounded, because they have more digits than a double
-   * holds. To save such a value changes them. `exactJson` of `@volvel/widgets/json` writes a value
-   * with the numbers the database has. Left out when there are none.
+   * holds. To save such a value changes them. Left out when there are none.
    */
   rounded?: readonly RoundedValue[];
 }
@@ -682,8 +681,7 @@ export interface RecordData {
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /**
    * The numbers in `json` values that were rounded, because they have more digits than a double
-   * holds. To save such a value changes them. `exactJson` of `@volvel/widgets/json` writes a value
-   * with the numbers the database has. Left out when there are none.
+   * holds. To save such a value changes them. Left out when there are none.
    */
   rounded?: readonly RoundedValue[];
 }

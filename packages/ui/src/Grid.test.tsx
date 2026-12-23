@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { keepAnswer } from "@volvel/widgets/json";
+import { keepAnswer } from "@volvel/widgets/internal/json";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { keepsKey } from "./Grid.tsx";
 import { Grid, type GridColumn, parseValue, showValue } from "./index.ts";

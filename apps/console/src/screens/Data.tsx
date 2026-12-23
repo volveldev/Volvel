@@ -45,7 +45,7 @@ import {
   utcOf,
   ValueChip,
 } from "@volvel/ui";
-import { exactJson } from "@volvel/widgets/json";
+import { exactJson } from "@volvel/widgets/internal/json";
 import { Download, Ellipsis, Keyboard, Lock } from "lucide-react";
 import {
   createContext,

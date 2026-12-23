@@ -2,6 +2,9 @@
  * JSON whose numbers a double cannot hold. `JSON.parse` makes each number a double, so an ID of 19
  * digits becomes another ID and nothing says so. These functions find such numbers in the text, and
  * write a value back with the numbers its text had.
+ *
+ * Exported as `@volvel/widgets/internal/json`, for Volvel's own packages: it is not documented, and
+ * it can change in any version.
  */
 
 /** A number that reading the JSON changed: where it is, and what the text has. */

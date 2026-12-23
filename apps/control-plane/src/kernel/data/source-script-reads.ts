@@ -17,7 +17,7 @@ import {
   sourceChanged,
   sourceSchema,
 } from "@volvel/manifest";
-import { readJsonValue } from "@volvel/widgets/json";
+import { readJsonValue } from "@volvel/widgets/internal/json";
 import { HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { dialectOf } from "./dialect.js";

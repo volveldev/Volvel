@@ -11,7 +11,7 @@ import {
   ToastProvider,
 } from "@volvel/ui";
 import type { DeployedWidget } from "@volvel/widgets";
-import { keepAnswer } from "@volvel/widgets/json";
+import { keepAnswer } from "@volvel/widgets/internal/json";
 import { corePack } from "@volvel/widgets-core/views";
 import { labsPack } from "@volvel/widgets-labs/views";
 import { StrictMode, useCallback, useEffect, useMemo, useState } from "react";

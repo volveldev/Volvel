@@ -4,7 +4,7 @@
  * pages, on dashboards and in served apps alike.
  */
 
-import { exactJson } from "@volvel/widgets/json";
+import { exactJson } from "@volvel/widgets/internal/json";
 
 /** The columns and rows of what a widget read. */
 export interface Result {

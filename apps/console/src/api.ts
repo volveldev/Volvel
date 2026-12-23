@@ -1,6 +1,6 @@
 import { keepPreviousData, QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
 import { grants, isErrorCode } from "@volvel/manifest";
-import { fromRoundedHeader, keepAnswer, keepRounded } from "@volvel/widgets/json";
+import { fromRoundedHeader, keepAnswer, keepRounded } from "@volvel/widgets/internal/json";
 import { useCallback, useContext } from "react";
 import { sessionIsOpen, whenRenewed } from "./session.ts";
 

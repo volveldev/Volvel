@@ -1,6 +1,6 @@
 import type { PageWidget } from "@volvel/manifest";
 import type { ColumnFilter, WidgetData, WidgetState } from "@volvel/widgets";
-import type { RoundedValue } from "@volvel/widgets/json";
+import type { RoundedValue } from "@volvel/widgets/internal/json";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FilterValues, PageDataClient, WireData } from "./types.ts";
 import { isEmpty, toWidgetData } from "./wire.ts";

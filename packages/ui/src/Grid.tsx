@@ -1,4 +1,4 @@
-import { exactJson, longNumberProblem } from "@volvel/widgets/json";
+import { exactJson, longNumberProblem } from "@volvel/widgets/internal/json";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";

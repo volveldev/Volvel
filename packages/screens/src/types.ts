@@ -7,7 +7,7 @@ import type {
   WidgetDefinition,
   WidgetViewProps,
 } from "@volvel/widgets";
-import type { RoundedValue } from "@volvel/widgets/json";
+import type { RoundedValue } from "@volvel/widgets/internal/json";
 import type { ComponentType } from "react";
 
 /** What whoever reads a page set its filters to, by filter name. Absent: the filter's default. `null`: not narrowed. */

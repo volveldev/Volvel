@@ -1,5 +1,5 @@
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
-import { isRounded } from "@volvel/widgets/json";
+import { isRounded } from "@volvel/widgets/internal/json";
 import { withoutFieldOrder } from "@volvel/widgets/schema-order";
 import {
   Document,

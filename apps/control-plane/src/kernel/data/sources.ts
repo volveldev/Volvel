@@ -21,7 +21,7 @@ import {
   validateJson,
 } from "@volvel/manifest";
 import { checkedConnect, checkedConnector, checkedSocket } from "@volvel/manifest/addresses";
-import { readJsonValue } from "@volvel/widgets/json";
+import { readJsonValue } from "@volvel/widgets/internal/json";
 import type { Db, Trx } from "../audit.js";
 import { checkHost, egressCheck } from "../egress.js";
 import { badRequest, HttpError, notFound } from "../errors.js";

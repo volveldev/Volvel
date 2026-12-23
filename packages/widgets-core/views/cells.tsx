@@ -2,7 +2,7 @@ import { showValue } from "@volvel/ui";
 import { ArrowDownRight, ArrowUpRight, Minus } from "@volvel/ui/icons";
 import type { ColumnInfo, RowsData } from "@volvel/widgets";
 import { choiceWords, formatDay, formatMoment, formatOfColumn } from "@volvel/widgets";
-import { exactJson } from "@volvel/widgets/json";
+import { exactJson } from "@volvel/widgets/internal/json";
 import type { ReactNode } from "react";
 import { formatNumber, labelOf, numberOf, type ValueFormat } from "./format.ts";
 
