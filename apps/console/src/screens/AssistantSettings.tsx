@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, api, type Loaded, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { openHelp } from "../help/store.ts";
+import { fieldsSavedUnlessChanged } from "../kit/afterSave.ts";
 import { NotAllowed, useCan, useKnownAtTenant } from "../kit/Can.tsx";
 import { ago, count, counted, type TokensUsed, tokensUsed } from "../kit/format.ts";
 import { ErrorState, Loading, Pending } from "../kit/LoadState.tsx";
@@ -386,8 +387,8 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
       // The key just tested is the saved one now: its models stay in the picker.
       if (tested && typed !== "" && tested.key === typed) setTested({ ...tested, key: "" });
       listedFor.current = null;
-      setDraft(NOTHING);
       await loaded.reload();
+      setDraft(fieldsSavedUnlessChanged(draft, NOTHING));
       void usage.reload();
       notify.success("The assistant's settings are saved.");
     } catch (error) {

@@ -2,6 +2,7 @@ import { Button, Notice, TextField } from "@volvel/ui";
 import { useState } from "react";
 import { type ApiError, api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
+import { fieldsSavedUnlessChanged, savedUnlessChanged } from "../kit/afterSave.ts";
 import { type Branding, BrandMark, useBrand } from "../kit/brand.tsx";
 import { Can } from "../kit/Can.tsx";
 import { sendIcons } from "../kit/icons.ts";
@@ -63,9 +64,9 @@ function Editor({ stored, reload }: { stored: Branding; reload: () => void }) {
         productName: name.trim() || null,
         theme: { tokens: set(light), dark: set(dark) },
       });
-      setLight(now.theme.tokens);
-      setDark(now.theme.dark);
-      setName(now.named ? now.productName : "");
+      setName(savedUnlessChanged(name, now.named ? now.productName : ""));
+      setLight(fieldsSavedUnlessChanged(light, now.theme.tokens));
+      setDark(fieldsSavedUnlessChanged(dark, now.theme.dark));
       notify.success("The console's branding is saved. Everyone sees it on their next page.");
       refreshInstanceTheme();
       brand.reload();

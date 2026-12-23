@@ -11,6 +11,7 @@ import {
 import { type CSSProperties, useState } from "react";
 import { type ApiError, api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
+import { fieldsSavedUnlessChanged } from "../kit/afterSave.ts";
 import { Can } from "../kit/Can.tsx";
 import { sendIcons } from "../kit/icons.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
@@ -525,8 +526,8 @@ function BrandingForm({ base, data, reload }: { base: string; data: Portal; relo
         signUp,
         theme: { tokens: set(light), dark: set(dark) },
       });
-      setLight(now.theme.tokens);
-      setDark(now.theme.dark);
+      setLight(fieldsSavedUnlessChanged(light, now.theme.tokens));
+      setDark(fieldsSavedUnlessChanged(dark, now.theme.dark));
       notify.success("Branding saved. The portal and apps show it from their next page.");
       reload();
     } catch (caught) {

@@ -2,6 +2,7 @@ import { TextField } from "@volvel/ui";
 import { useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
+import { fieldsSavedUnlessChanged } from "../kit/afterSave.ts";
 import { Can } from "../kit/Can.tsx";
 import { count } from "../kit/format.ts";
 import { ErrorState, Pending } from "../kit/LoadState.tsx";
@@ -123,6 +124,7 @@ export function RetentionSettings({ base, bare = false }: { base: string; bare?:
       });
       if (!sure) return;
     }
+    const sent = draft;
     setBusy(true);
     try {
       await api.put(
@@ -134,8 +136,9 @@ export function RetentionSettings({ base, bare = false }: { base: string; bare?:
           }),
         ),
       );
-      setDraft({});
-      loaded.reload();
+      await loaded.reload();
+      // A field changed while this was under way keeps its newer text, with Save offered for it.
+      setDraft(fieldsSavedUnlessChanged(sent, {}));
       notify.success("Retention saved.");
     } catch (caught) {
       notify.error(caught);
