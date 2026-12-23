@@ -202,6 +202,7 @@ export function PageEditor({
   draft = false,
   value,
   onChange: hostChange,
+  onFill,
   selected,
   onSelect,
   shell,
@@ -224,6 +225,12 @@ export function PageEditor({
   value: PageValue;
   /** Every change goes through here, with words for Undo; `key` joins quick changes into one step. */
   onChange: (next: PageValue, label: string, key?: string) => void;
+  /**
+   * What the editor fills in by itself, in widgets a person added. It is no step to undo: `fill` is
+   * applied to what is on the screen and to each state that Undo and Redo can bring back, and gives
+   * the same list when there is nothing to fill.
+   */
+  onFill: (fill: (widgets: PageWidget[], page?: Page) => PageWidget[]) => void;
   selected: string | undefined;
   onSelect: (widget: string | undefined) => void;
   /** The toolbar and its notices, as the host around the page has them. */
@@ -249,7 +256,7 @@ export function PageEditor({
   /** Someone who may not edit looks at the page: nothing is added, moved or changed, and the drawer is read. */
   readOnly?: boolean;
 }) {
-  const { catalog, error: catalogError } = useCatalog(root);
+  const { catalog, loading: catalogLoading, error: catalogError } = useCatalog(root);
   const { groups: keyed } = useGroupKeys(root);
   // What each group the rules name is called now: a renamed group keeps its key.
   const groupNames = useMemo(
@@ -430,6 +437,60 @@ export function PageEditor({
     );
   };
 
+  /** A new widget with what it starts with, chosen from the columns of the table the page reads. */
+  const started = (
+    definition: WidgetDefinition,
+    bare: PageWidget,
+    others: PageWidget[],
+    page: Page | undefined,
+  ): PageWidget => {
+    let made: PageWidget = {
+      ...bare,
+      // A widget that says what it is added with (Approvals reads the workspace's) keeps it.
+      ...(definition.initialData === undefined && Object.keys(definition.data).length > 0
+        ? { data: defaultInputs(definition, mainTable(others, catalog), catalog) }
+        : {}),
+    };
+    // A List, Pivot or Record detail starts with places and fields from the table the page reads,
+    // written in its own configuration: what the drawer shows is what the page draws.
+    const reads = page?.record?.table ?? mainTable(others, catalog);
+    made = startingConfigFor(
+      made,
+      catalog.tables.find((one) => one.name === reads),
+      {
+        widgets: others,
+        ...(page ? { kind: page.kind, record: page.record } : {}),
+      },
+    );
+    made = onThePagesRecord(made, page);
+    if (made.data && Object.keys(made.data).length === 0) delete made.data;
+    for (const filter of filtersOf(others)) made = bindFilter(made, filter, catalog, others);
+    return made;
+  };
+  /** What is chosen in a widget, apart from where it stands. */
+  const chosenIn = ({ at: _at, in: _in, ...chosen }: PageWidget) => JSON.stringify(chosen);
+  // Widgets added before the columns were read. Once they are, each that nobody has changed since
+  // gets what it would have started with, once: what a person takes out later stays out.
+  const early = useRef<{ definition: WidgetDefinition; bare: PageWidget; as: string }[]>([]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the columns are there, and what it reads besides is as new
+  useEffect(() => {
+    if (catalogLoading || catalogError || readOnly || early.current.length === 0) return;
+    const waiting = early.current;
+    early.current = [];
+    onFill((on, page) => {
+      let next = on;
+      for (const { definition, bare, as } of waiting) {
+        const now = next.find((one) => one.id === bare.id);
+        if (!now || chosenIn(now) !== as) continue;
+        const others = next.filter((one) => one !== now);
+        const { at: _at, in: _in, ...chosen } = started(definition, bare, others, page);
+        const filled: PageWidget = { ...chosen, at: now.at, ...(now.in ? { in: now.in } : {}) };
+        if (chosenIn(filled) !== as) next = next.map((one) => (one === now ? filled : one));
+      }
+      return next;
+    });
+  }, [catalogLoading, catalogError]);
+
   /** Adds a widget: at the end of the page, or where it was carried to (`at`). */
   const add = (definition: WidgetDefinition, at?: Box, dropped?: WidgetIn) => {
     // A Search and filter goes at the top, where the reader looks for it, with what follows it bound.
@@ -449,24 +510,9 @@ export function PageEditor({
     const into = at ? dropped : definition.role === "container" ? undefined : addsTo;
     if (at) added = { ...added, at, ...(dropped ? { in: dropped } : {}) };
     else added = placedAtBottom(widgets, added, into);
-    added = {
-      ...added,
-      // A widget that says what it is added with (Approvals reads the workspace's) keeps it.
-      ...(definition.initialData === undefined && Object.keys(definition.data).length > 0
-        ? { data: defaultInputs(definition, mainTable(widgets, catalog), catalog) }
-        : {}),
-    };
-    // A List, Pivot or Record detail starts with places and fields from the table the page reads,
-    // written in its own configuration: what the drawer shows is what the page draws.
-    const reads = pageInfo?.page.record?.table ?? mainTable(widgets, catalog);
-    added = startingConfigFor(
-      added,
-      catalog.tables.find((one) => one.name === reads),
-      { widgets, ...(pageInfo ? { kind: pageInfo.page.kind, record: pageInfo.page.record } : {}) },
-    );
-    added = onThePagesRecord(added, pageInfo?.page);
-    if (added.data && Object.keys(added.data).length === 0) delete added.data;
-    for (const filter of filters) added = bindFilter(added, filter, catalog, widgets);
+    const bare = added;
+    added = started(definition, bare, widgets, pageInfo?.page);
+    if (catalogLoading) early.current.push({ definition, bare, as: chosenIn(added) });
     let next = at ? placed([...widgets, added], id, at) : [...widgets, added];
     if (definition.role === "filters") {
       next = bindHolderFilters(next, filtersOf([added]), catalog);
@@ -484,6 +530,8 @@ export function PageEditor({
     );
   };
 
+  const addNow = useRef(add);
+  addNow.current = add;
   // A widget dragged out of "Add to page" is carried by the canvas until it is let go.
   const [carrying, setCarrying] = useState<CarryRequest>();
   const [told, setTold] = useState("");
@@ -503,7 +551,8 @@ export function PageEditor({
       from,
       onDrop: (at, dropped) => {
         setCarrying(undefined);
-        if (at) add(definition, at, dropped);
+        // On the page as it is now: its columns may have been read while the widget was held.
+        if (at) addNow.current(definition, at, dropped);
         else setTold(`${definition.title} was not added.`);
       },
     });

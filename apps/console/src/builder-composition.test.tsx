@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   checkInterface,
   containerHeight,
@@ -50,6 +50,8 @@ vi.mock("@volvel/widgets-core/views", async (original) => {
 const root = "/tenants/t1/workspaces/w1";
 const api = `/api/v1${root}`;
 let stored: InterfaceBody;
+/** What the workspace's tables wait for before they answer. */
+let tablesAnswer: Promise<void> | undefined;
 
 const invoices: TableInfo = {
   name: "invoices",
@@ -162,6 +164,7 @@ const context = (body: InterfaceBody = money()): PageContext => ({
 beforeEach(() => {
   history.replaceState(null, "", "/");
   stored = money();
+  tablesAnswer = undefined;
   const columns = [
     { name: "number", type: "text", required: true, status: "active" },
     { name: "note", type: "long_text", status: "active" },
@@ -225,6 +228,7 @@ beforeEach(() => {
     const method = init.method ?? "GET";
     const sent = init.body ? JSON.parse(init.body as string) : undefined;
     const path = address.split("?")[0] as string;
+    if (path === `${api}/queries/schema`) await tablesAnswer;
     const handler = routes[`${method} ${address}`] ?? routes[`${method} ${path}`];
     const [status, reply] =
       handler?.(sent) ??
@@ -717,4 +721,156 @@ test("an empty page offers the table starters, on the canvas and in Add to page,
   // The empty page is the start, not left behind beside it.
   expect(stored.pages.map((one) => one.id)).not.toContain("home");
   expect(problems(stored)).toEqual([]);
+});
+
+/** The workspace's tables answer once the function it gives is called. */
+const holdTables = () => {
+  let answer = () => {};
+  tablesAnswer = new Promise((done) => {
+    answer = done;
+  });
+  return answer;
+};
+/** The builder is open and a widget is added while the workspace's tables have not answered. */
+const addedEarly = async (type: string, name: RegExp) => {
+  const answer = holdTables();
+  await open();
+  fireEvent.click(screen.getAllByRole("button", { name: /^Add to page/ })[0] as HTMLElement);
+  const dialog = within(await screen.findByRole("dialog", { name: "Add to page" }));
+  fireEvent.click(dialog.getByRole("button", { name }));
+  await saved((body) => widgetOf(body, type) !== undefined);
+  return answer;
+};
+const widgetOf = (body: InterfaceBody, type: string) =>
+  body.pages[0]?.widgets.find((one) => one.type === type);
+const chartAddedEarly = () => addedEarly("core/chart", /^Chart/);
+const chartOf = (body: InterfaceBody) => widgetOf(body, "core/chart");
+
+test("a chart added before the columns are read is broken down once they are, and one Undo takes it away", async () => {
+  const answer = await chartAddedEarly();
+  expect(problems(stored)).toEqual([expect.stringContaining("is broken down 1 to 2 ways")]);
+  answer();
+  await saved((body) => problems(body).length === 0);
+  expect(chartOf(stored)?.data?.rows?.source).toMatchObject({
+    visual: { table: "invoices", groupBy: [{ column: "created_at", bucket: "week" }] },
+  });
+  fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+  await saved((body) => chartOf(body) === undefined);
+  expect(stored).toEqual(money());
+});
+
+test("a chart added before the columns are read and changed since keeps what the person chose", async () => {
+  const answer = await chartAddedEarly();
+  const settings = within(screen.getByRole("complementary", { name: "Settings" }));
+  fireEvent.click(settings.getByRole("tab", { name: /^Display/ }));
+  fireEvent.change(await screen.findByRole("textbox", { name: "Title" }), {
+    target: { value: "By hand" },
+  });
+  await saved((body) => chartOf(body)?.title === "By hand");
+  const mine = chartOf(stored);
+  answer();
+  await new Promise((done) => setTimeout(done, 100));
+  fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
+  await new Promise((done) => setTimeout(done, 100));
+  expect(chartOf(stored)).toEqual(mine);
+});
+
+test("a list and a pivot table added before the columns are read start with them too", async () => {
+  (await addedEarly("core/list", /^List/))();
+  await saved((body) => typeof widgetOf(body, "core/list")?.config?.title === "string");
+  cleanup();
+  stored = money();
+  (await addedEarly("core/pivot", /^Pivot/))();
+  await saved((body) => {
+    const source = widgetOf(body, "core/pivot")?.data?.rows?.source;
+    return source !== undefined && "visual" in source && source.visual.groupBy?.length === 2;
+  });
+});
+
+test("a list added before the columns are read stays empty when the person clears its places", async () => {
+  (await addedEarly("core/list", /^List/))();
+  await saved((body) => typeof widgetOf(body, "core/list")?.config?.title === "string");
+  const places = ["title", "subtitle", "right", "badge", "picture"];
+  const settings = within(screen.getByRole("complementary", { name: "Settings" }));
+  fireEvent.click(settings.getByRole("tab", { name: /^Display/ }));
+  await screen.findByTestId("slots-preview");
+  for (;;) {
+    const filled = places.find((one) => widgetOf(stored, "core/list")?.config?.[one]);
+    if (!filled) break;
+    fireEvent.click(document.querySelector(`[data-slot="${filled}"]`) as HTMLElement);
+    fireEvent.click(await screen.findByRole("button", { name: "None" }));
+    await saved((body) => !widgetOf(body, "core/list")?.config?.[filled]);
+  }
+  await new Promise((done) => setTimeout(done, 100));
+  fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
+  await new Promise((done) => setTimeout(done, 100));
+  const config = widgetOf(stored, "core/list")?.config ?? {};
+  expect(places.filter((one) => config[one])).toEqual([]);
+});
+
+/** The chosen widget gets another title. */
+const rename = async (title: string) => {
+  const settings = within(screen.getByRole("complementary", { name: "Settings" }));
+  fireEvent.click(settings.getByRole("tab", { name: /^Display/ }));
+  const row = settings.queryByRole("button", { name: /^Title/ });
+  if (row) fireEvent.click(row);
+  fireEvent.change(await screen.findByRole("textbox", { name: "Title" }), {
+    target: { value: title },
+  });
+  await saved((body) => body.pages[0]?.widgets.some((one) => one.title === title) === true);
+};
+const undo = () => fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+const redo = () => fireEvent.keyDown(document.body, { key: "z", ctrlKey: true, shiftKey: true });
+const brokenDown = (body: InterfaceBody) =>
+  chartOf(body) !== undefined && problems(body).length === 0;
+
+test("Redo brings back a chart added early with its breakdown, whether it was undone before the columns were read or after", async () => {
+  const answer = await chartAddedEarly();
+  undo();
+  await saved((body) => chartOf(body) === undefined);
+  answer();
+  await new Promise((done) => setTimeout(done, 100));
+  expect(chartOf(stored)).toBeUndefined();
+  redo();
+  await saved(brokenDown);
+  undo();
+  await saved((body) => chartOf(body) === undefined);
+  redo();
+  await saved(brokenDown);
+});
+
+test("Undo of a change made before the columns were read gives a chart added early its breakdown", async () => {
+  const answer = await chartAddedEarly();
+  await rename("By hand");
+  answer();
+  await new Promise((done) => setTimeout(done, 100));
+  undo();
+  await saved((body) => chartOf(body)?.title === "Chart" && brokenDown(body));
+});
+
+test("a chart held by the pointer while the columns are read lands with its breakdown", async () => {
+  const answer = holdTables();
+  await open();
+  const box = { left: 0, top: 0, right: 1188, bottom: 520, width: 1188, height: 520, x: 0, y: 0 };
+  const measured = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockReturnValue({ ...box, toJSON: () => box } as DOMRect);
+  try {
+    fireEvent.click(screen.getAllByRole("button", { name: /^Add to page/ })[0] as HTMLElement);
+    const dialog = within(await screen.findByRole("dialog", { name: "Add to page" }));
+    fireEvent.pointerDown(dialog.getByRole("button", { name: /^Chart/ }), {
+      button: 0,
+      pointerType: "mouse",
+      clientX: 10,
+      clientY: 10,
+    });
+    fireEvent(window, new PointerEvent("pointermove", { clientX: 60, clientY: 40 }));
+    answer();
+    await act(() => new Promise((done) => setTimeout(done, 100)));
+    fireEvent(window, new PointerEvent("pointermove", { clientX: 300, clientY: 10 }));
+    fireEvent(window, new PointerEvent("pointerup", { clientX: 300, clientY: 10 }));
+    await saved(brokenDown);
+  } finally {
+    measured.mockRestore();
+  }
 });

@@ -65,6 +65,11 @@ export class History<T> {
     return entry.snapshot;
   }
 
+  /** Changes each state that can come back, for what is filled in by itself and is no step. */
+  amend(change: (snapshot: T) => T) {
+    for (const entry of [...this.#past, ...this.#future]) entry.snapshot = change(entry.snapshot);
+  }
+
   clear() {
     this.#past = [];
     this.#future = [];
@@ -105,6 +110,7 @@ export function useHistory<T>(capture: () => T, restore: (state: T) => void) {
     if (forward !== undefined) latest.current.restore(forward);
     setVersion((n) => n + 1);
   }, [history]);
+  const amend = useCallback((change: (snapshot: T) => T) => history.amend(change), [history]);
   const clear = useCallback(() => {
     history.clear();
     setVersion((n) => n + 1);
@@ -113,6 +119,7 @@ export function useHistory<T>(capture: () => T, restore: (state: T) => void) {
     record,
     undo,
     redo,
+    amend,
     clear,
     undoLabel: history.undoLabel,
     redoLabel: history.redoLabel,

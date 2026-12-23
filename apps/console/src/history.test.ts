@@ -52,3 +52,15 @@ test("nothing that did not change is a step, and only the last hundred are kept"
   expect(undone).toBe(HISTORY_LIMIT);
   expect(at).toBe(20);
 });
+
+test("what is filled in by itself reaches each state that Undo and Redo bring back, and is no step", () => {
+  const history = new History<string>();
+  history.record("a", "Change", undefined, 0);
+  history.record("ab", "Change", undefined, 5000);
+  expect(history.undo("abc")).toBe("ab");
+  history.amend((state) => `${state}!`);
+  expect(history.redo("ab!")).toBe("abc!");
+  expect(history.undo("abc!")).toBe("ab!");
+  expect(history.undo("ab!")).toBe("a!");
+  expect(history.undo("a!")).toBeUndefined();
+});

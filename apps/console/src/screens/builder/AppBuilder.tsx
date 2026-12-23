@@ -765,6 +765,20 @@ export function AppBuilder({
                   })}
             />
           }
+          onFill={(fill) => {
+            const filled = (one: InterfaceBody): InterfaceBody => {
+              const pages = one.pages.map((each) => {
+                const widgets = fill(each.widgets, each);
+                return widgets === each.widgets ? each : { ...each, widgets };
+              });
+              return pages.some((each, at) => each !== one.pages[at]) ? { ...one, pages } : one;
+            };
+            history.amend((one) => one && filled(one));
+            const next = filled(body);
+            if (next === body) return;
+            edited.current = true;
+            setBody(next);
+          }}
           onChange={(next, label, key) =>
             change(
               (draft) => {
