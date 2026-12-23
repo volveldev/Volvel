@@ -1,4 +1,4 @@
-import { newId } from "@volvel/db";
+import { newId, sql } from "@volvel/db";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -597,13 +597,111 @@ describe("the other ways a bundle or an access change comes to be the one that h
     ]);
     const quin = await person("quin", [{ roleId: cloner }]);
     const asked = await quin.client.post(`${ws()}/clones`, { slug: "dev-copy", name: "Dev copy" });
-    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
-    let done = asked;
-    for (let i = 0; i < 100 && ["queued", "running"].includes(done.body.status); i++) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      done = await alice.get(`/tenants/${tenant}/workspace-clones/${asked.body.id}`);
-    }
-    expect(done.body.status, JSON.stringify(done.body)).toBe("failed");
-    expect(done.body.error).toContain("role:write");
+    // It is refused before anything is made, and says which permission is missing (#928).
+    expect(asked.status, JSON.stringify(asked.body)).toBe(403);
+    expect(asked.body.detail).toContain("role:write");
+    expect(asked.body.detail).toContain("copy");
+    expect(asked.body.detail).not.toContain("deploy");
+    const listed = await alice.get(`/tenants/${tenant}/workspaces`);
+    expect(listed.body.items.map((one: { slug: string }) => one.slug)).not.toContain("dev-copy");
+    const clones = await alice.get(`/tenants/${tenant}/workspace-clones`);
+    expect(JSON.stringify(clones.body)).not.toContain("dev-copy");
+  });
+
+  describe("what a clone asks before it makes a workspace (#928)", () => {
+    const BASE = ["workspace:write", "workspace:read", "deployment:read"];
+    const source = async (slug: string) =>
+      (await alice.post(`/tenants/${tenant}/workspaces`, { slug, name: slug, type: "dev" })).body
+        .id as string;
+    const at = (id: string) => `/tenants/${tenant}/workspaces/${id}`;
+    const putRole = async (id: string, path: string, name: string, permissions: string[]) => {
+      const put = await alice.put(`${at(id)}/resources/${path}`, {
+        kind: "role",
+        schemaVersion: 1,
+        ownership: "ui",
+        body: { name, permissions },
+      });
+      expect(put.status, JSON.stringify(put.body)).toBeLessThan(300);
+    };
+    /** Deploys a bundle that carries a role the console manages. */
+    const shipRole = async (id: string, name: string, permissions: string[]) => {
+      const uploaded = await alice.post(
+        `${at(id)}/bundles`,
+        bundle([{ ...manifest("role", "roles/d", { name, permissions }), ownership: "ui" }], name),
+      );
+      const done = await alice.post(`${at(id)}/deployments`, { bundleId: uploaded.body.id });
+      expect(done.status, JSON.stringify(done.body)).toBe(201);
+    };
+    const refusedClone = async (as: Client, from: string, slug: string) => {
+      const asked = await as.post(`${at(from)}/clones`, { slug, name: slug });
+      expect(asked.status, JSON.stringify(asked.body)).toBe(403);
+      const left = (await alice.get(`/tenants/${tenant}/workspaces`)).body.items;
+      expect(left.map((one: { slug: string }) => one.slug)).not.toContain(slug);
+      return asked.body.detail as string;
+    };
+
+    test("a role the deployed bundle holds counts, though the console deleted it since", async () => {
+      const { client } = await person("cora", [{ roleId: await role("clones_only", BASE) }]);
+      const from = await source("clone-deleted");
+      await shipRole(from, "was_here", ["run:read"]);
+      expect((await alice.delete(`${at(from)}/resources/roles/d`)).status).toBeLessThan(300);
+      const detail = await refusedClone(client, from, "copy-deleted");
+      expect(detail).toContain("roles/d");
+      expect(detail).toContain("role:write");
+    });
+
+    test("a role is held to what it gives in the deployed bundle too, and the refusal names it", async () => {
+      const { client } = await person("dora", [
+        { roleId: await role("clones_and_roles", [...BASE, "role:write", "run:read"]) },
+      ]);
+      const from = await source("clone-narrowed");
+      await shipRole(from, "was_wide", ["secret:write"]);
+      await putRole(from, "roles/d", "was_wide", ["run:read"]);
+      const detail = await refusedClone(client, from, "copy-narrowed");
+      expect(detail).toContain("roles/d");
+      expect(detail).toContain("secret:write");
+      expect(detail).not.toContain("that workspace");
+    });
+
+    test("a permission lost while the clone waits still stops the copying", async () => {
+      const { id, client } = await person("edda", [
+        { roleId: await role("clones_data", [...BASE, "data_all:read", "file:read", "run:read"]) },
+      ]);
+      const binding = await alice.post(`/tenants/${tenant}/bindings`, {
+        principalType: "member",
+        principalId: id,
+        roleId: await role("writes_roles", ["role:write"]),
+      });
+      const from = await source("clone-waits");
+      await putRole(from, "roles/a", "reads_runs", ["run:read"]);
+      // Another clone, holding the one turn to copy rows, so this one waits after its answer.
+      const holder = (
+        await sql<{ id: string }>`
+          insert into workspace_clone (id, tenant_id, source_workspace_id, workspace_id, status,
+            with_data, safe, created_by_type)
+          values (gen_random_uuid(), ${tenant}, gen_random_uuid(), gen_random_uuid(), 'running',
+            true, true, 'member')
+          returning id
+        `.execute(t.db)
+      ).rows[0]?.id as string;
+      const asked = await client.post(`${at(from)}/clones`, {
+        slug: "copy-waits",
+        name: "Copy waits",
+        withData: true,
+      });
+      expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+      expect(asked.body.status).toBe("queued");
+      await alice.delete(`/tenants/${tenant}/bindings/${binding.body.id}`);
+      await sql`update workspace_clone set status = 'succeeded' where id = ${holder}`.execute(t.db);
+      let done = asked;
+      for (let i = 0; i < 200 && ["queued", "running"].includes(done.body.status); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        done = await alice.get(`/tenants/${tenant}/workspace-clones/${asked.body.id}`);
+      }
+      expect(done.body.status, JSON.stringify(done.body)).toBe("failed");
+      expect(done.body.error).toContain("role:write");
+      const copied = await alice.get(`${at(asked.body.workspaceId)}/resources`);
+      expect(copied.body.items).toEqual([]);
+    }, 60_000);
   });
 });

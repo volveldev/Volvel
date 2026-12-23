@@ -571,7 +571,10 @@ export interface RowsData {
   more?: () => void;
   /** With a next page: how many rows there are in all, as the filters leave them. */
   total?: number;
-  /** For rows grouped by a column, with a next page: how many rows each group has in all, by what the group is. */
+  /**
+   * For rows grouped by a column, with a next page: how many rows each group has in all, by what
+   * the group is, in the order the rows have.
+   */
   groups?: readonly { key: unknown; count: number }[];
   /**
    * A table's rows in the order of one column, read from the server over all its rows, not the

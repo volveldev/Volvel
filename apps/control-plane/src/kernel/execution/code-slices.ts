@@ -5,7 +5,7 @@
  * that declares it, or the one an `export { local as name }` list points at.
  */
 
-import { splitAs } from "@volvel/manifest";
+import { type Bundle, type BundleManifest, splitAs } from "@volvel/manifest";
 
 const START =
   /^(?:export\s+)?(?:async\s+function|function|class|var|let|const)\s+([A-Za-z_$][\w$]*)/;
@@ -56,4 +56,29 @@ export function exportChanged(before: string, after: string, name: string): bool
   const now = exportSlices(after).get(name);
   if (was === undefined || now === undefined) return true;
   return was !== now;
+}
+
+/** The files a bundle carries for one app or widget, each with what it holds, in one order. */
+const filesOf = (bundle: Pick<Bundle, "assets">, path: string) =>
+  (bundle.assets ?? [])
+    .filter((asset) => asset.app === path)
+    .map((asset) => `${asset.path} ${asset.sha256}`)
+    .sort()
+    .join("\n");
+
+/**
+ * Whether what a manifest runs is not what it was, for a manifest that says the same as before.
+ * An app's and a widget's `entry` is one of its files, so their files are compared. Any other
+ * kind's is the name of an export of the bundle's code.
+ */
+export function codeChanged(
+  before: Pick<Bundle, "code" | "assets">,
+  after: Pick<Bundle, "code" | "assets">,
+  manifest: Pick<BundleManifest, "kind" | "path" | "body">,
+): boolean {
+  if (manifest.kind === "app" || manifest.kind === "widget") {
+    return filesOf(before, manifest.path) !== filesOf(after, manifest.path);
+  }
+  const entry = (manifest.body as { entry?: unknown }).entry;
+  return typeof entry === "string" && exportChanged(before.code, after.code, entry);
 }
