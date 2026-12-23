@@ -224,7 +224,13 @@ export function GiveAccess({
               setPrincipalName(options.find((one) => one.value === next)?.label);
             }}
             onSearch={setTyped}
-            empty={found.loading ? "Looking…" : "Nobody by that name."}
+            empty={
+              found.error
+                ? "The names could not be read."
+                : found.loading
+                  ? "Looking…"
+                  : "Nobody by that name."
+            }
           />
         )}
         {inWorkspace ? (

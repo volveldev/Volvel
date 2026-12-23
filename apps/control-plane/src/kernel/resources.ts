@@ -5,6 +5,7 @@ import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import { isAccessKind } from "./grant-limits.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
+import { keyForNew } from "./keys.js";
 import type { KindHook } from "./kinds.js";
 import { renamePathState } from "./rename.js";
 import { dropAlias, leaveAlias } from "./resolve.js";
@@ -150,7 +151,7 @@ export async function putResource(
   const columns = {
     kind: input.kind,
     schema_version: input.schemaVersion,
-    key: existing?.key ?? input.key ?? input.path,
+    key: existing?.key ?? input.key ?? (await keyForNew(trx, workspace.id, input.path)),
     path: input.path,
     title: input.title !== undefined ? input.title : (existing?.title ?? null),
     meta: JSON.stringify(meta),

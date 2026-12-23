@@ -61,7 +61,7 @@ A column of a row of another table has **Change table** in place of **Change typ
 4. Press **Save**.
 :::
 
-A value that is no longer offered stays on the rows that hold it. The **Columns** table says "No longer offered, kept on the rows that hold them". A row that holds one keeps it when it is saved.
+A value that is no longer offered stays on the rows that hold it. The **Columns** table says "No longer offered, kept on the rows that hold them". A row that holds one keeps it when it is saved, in the console and in an app's form. The list there shows it with "(no longer offered)" after it.
 
 ## Add an index
 

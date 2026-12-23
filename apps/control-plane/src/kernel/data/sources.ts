@@ -21,6 +21,7 @@ import {
   validateJson,
 } from "@volvel/manifest";
 import { checkedConnect, checkedConnector, checkedSocket } from "@volvel/manifest/addresses";
+import { float32Text } from "@volvel/manifest/source-types";
 import type { Db, Trx } from "../audit.js";
 import { checkHost, egressCheck } from "../egress.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
@@ -616,6 +617,7 @@ export async function openSource(
       password,
       ssl: (config as PostgresSourceConfig).ssl,
       stream: checkedSocket(egressCheck),
+      real: float32Text,
     });
   }
   engines.set(connection, connector);

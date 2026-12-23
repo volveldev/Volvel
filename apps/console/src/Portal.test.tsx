@@ -236,7 +236,7 @@ test("inviting an end user shows the link once, and says to pass it on when no m
   const dialog = screen.getByRole("dialog").textContent ?? "";
   expect(dialog).toContain("This instance sends no mail, so pass the link on yourself.");
   expect(dialog).toContain("It works once");
-  expect(screen.getByRole("button", { name: "Copy link" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy the link" })).toBeTruthy();
   await screen.findByText("Invited");
 });
 
@@ -283,11 +283,15 @@ test("a link that was emailed says so and shows none, and the search is sent to 
   fireEvent.click(await screen.findByText(ada.email));
   // Ada has a password, so she is offered a reset and not a new invitation.
   expect(screen.queryByText("New invitation link")).toBeNull();
-  fireEvent.click(await screen.findByText("Password reset link"));
+  // The same question, dialog and words as a member's link (#935).
+  fireEvent.click(await screen.findByText("Create a password reset link"));
+  const said = await answer("Create a password reset link");
+  expect(said).toContain(`Create a password reset link for ${ada.email}?`);
+  expect(said).toContain("ends all their other sign-ins");
   await waitFor(() =>
     expect(screen.getByRole("dialog").textContent).toContain(`It was emailed to ${ada.email}.`),
   );
-  expect(screen.queryByText("Copy link")).toBeNull();
+  expect(screen.queryByText("Copy the link")).toBeNull();
   expect(sent("POST")[0]?.body).toEqual({ purpose: "reset" });
 
   fireEvent.input(screen.getByLabelText("Find an end user"), { target: { value: "ada" } });
@@ -319,7 +323,7 @@ test("an end user is disabled and deleted through their own routes, and both ask
 
   // A disabled account is offered no link, and can be enabled again.
   await screen.findByRole("button", { name: "Enable" });
-  expect(screen.queryByText("Password reset link")).toBeNull();
+  expect(screen.queryByText("Create a password reset link")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   expect(await answer("Cancel")).toContain("Their rows in tables are kept.");
@@ -935,6 +939,23 @@ test("w-builder 1: an app named in the address by its path (as the palette's Rec
 });
 
 test("a second click makes no second link for an end user (#1233)", async () => {
+  // Someone with no password yet is offered an invitation, which asks nothing first.
+  routes[`GET /api/v1${base}/end-users`] = () => [200, { items: [invited], nextCursor: null }];
+  routes[`POST /api/v1${base}/end-users/u2/links`] = () => [
+    201,
+    { url: "https://x.test/link", expiresAt: "2026-11-13T00:00:00.000Z", emailed: false },
+  ];
+  wide();
+  show(<EndUsers base={base} />);
+  fireEvent.click(await screen.findByText(invited.email));
+  const make = await screen.findByRole("button", { name: "New invitation link" });
+  fireEvent.click(make);
+  fireEvent.click(make);
+  await screen.findByRole("dialog");
+  expect(sent("POST")).toHaveLength(1);
+});
+
+test("a reset link that is being made is not asked for again (#1233)", async () => {
   routes[`GET /api/v1${base}/end-users`] = () => [200, { items: [ada], nextCursor: null }];
   routes[`POST /api/v1${base}/end-users/u1/links`] = () => [
     201,
@@ -942,10 +963,27 @@ test("a second click makes no second link for an end user (#1233)", async () => 
   ];
   wide();
   show(<EndUsers base={base} />);
+  // The link's answer is held back, so that it is still being made when the button is pressed again.
+  const served = globalThis.fetch;
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    const answered = await served(address, init);
+    if (init?.method === "POST") await held;
+    return answered;
+  });
   fireEvent.click(await screen.findByText(ada.email));
-  const make = await screen.findByRole("button", { name: "Password reset link" });
-  fireEvent.click(make);
-  fireEvent.click(make);
-  await screen.findByRole("dialog");
+  const name = "Create a password reset link";
+  fireEvent.click(await screen.findByRole("button", { name }));
+  await answer(name);
+  await waitFor(() => expect(sent("POST")).toHaveLength(1));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name }));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  arrive();
+  expect((await screen.findByRole("dialog")).textContent).toContain("https://x.test/link");
   expect(sent("POST")).toHaveLength(1);
 });

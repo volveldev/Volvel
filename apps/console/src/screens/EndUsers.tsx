@@ -5,12 +5,19 @@ import { ask, notify } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { Inspector, KeyValues, SectionLabel } from "../kit/layout.tsx";
+import {
+  askForResetLink,
+  type LinkPurpose,
+  type MadeLink,
+  PasswordLinkDialog,
+  RESET_LINK,
+} from "../kit/PasswordLink.tsx";
 import { noMatch, SearchBox } from "../kit/SearchBox.tsx";
 import { StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
 import { useOnce } from "../kit/useOnce.ts";
-import { CopyButton, CreateDialog } from "../ListScreen.tsx";
+import { CreateDialog } from "../ListScreen.tsx";
 import { useUrlParam } from "../router.tsx";
 import { AttributesDialog } from "./Groups.tsx";
 import type { Framed } from "./Members.tsx";
@@ -32,16 +39,10 @@ interface EndUser {
   lastSignedInAt: string | null;
   createdAt: string;
 }
-interface MadeLink {
-  /** Null when the link was emailed to the person: then only they have it. */
-  url: string | null;
-  expiresAt: string;
-  emailed: boolean;
-}
 /** A link that was just made, and what it is for. It is shown once. */
 interface ShownLink extends MadeLink {
   email: string;
-  purpose: "invite" | "reset";
+  purpose: LinkPurpose;
 }
 
 const PAGE = 50;
@@ -60,18 +61,24 @@ function AddressDialog({
   onClose,
   onChosen,
 }: {
-  asked: { email: string; purpose: "invite" | "reset" } | undefined;
+  asked: { email: string; purpose: LinkPurpose } | undefined;
   addresses: Address[];
   onClose: () => void;
   onChosen: (domainId: string | undefined) => void;
 }) {
   const [chosen, setChosen] = useState("");
+  // It stands in for the question a reset link asks where there is no address to choose.
+  const reset = asked?.purpose === "reset";
   return (
     <Dialog
       open={asked !== undefined}
       onClose={onClose}
-      title={asked?.purpose === "reset" ? "Password reset link" : "Invitation link"}
-      description={`Whoever opens it lands on the address you choose. For ${asked?.email ?? "them"}.`}
+      title={reset ? RESET_LINK.title(asked.email) : "Invitation link"}
+      description={
+        reset
+          ? RESET_LINK.text
+          : `Whoever opens it lands on the address you choose. For ${asked?.email ?? "them"}.`
+      }
     >
       <form
         className="flex flex-col gap-3"
@@ -94,7 +101,7 @@ function AddressDialog({
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary">
-            Create link
+            {reset ? RESET_LINK.action : "Create link"}
           </Button>
         </div>
       </form>
@@ -116,62 +123,6 @@ function Status({ user }: { user: EndUser }) {
   return <StatePill state="active" />;
 }
 
-/**
- * The one time a sign-in link is shown, where the instance sends no mail: whoever holds it chooses
- * the account's password. Where it sends mail, the link went to the person and is not shown.
- */
-function LinkDialog({ link, onClose }: { link: ShownLink | undefined; onClose: () => void }) {
-  return (
-    <Dialog
-      open={link !== undefined}
-      onClose={onClose}
-      title={link?.purpose === "reset" ? "Password reset link" : "Invitation link"}
-      {...(link
-        ? {
-            description:
-              link.purpose === "reset"
-                ? `Whoever opens it sets a new password for ${link.email}.`
-                : `Whoever opens it chooses the password for ${link.email}.`,
-          }
-        : {})}
-    >
-      {link ? (
-        <div className="flex flex-col gap-3">
-          {link.url ? (
-            <>
-              <div className="flex flex-col gap-2 rounded-control border border-line bg-sunken p-3">
-                <code className="font-mono text-code break-all select-all">{link.url}</code>
-                <div>
-                  <CopyButton value={link.url} label="Copy link" />
-                </div>
-              </div>
-              <p className="m-0">
-                This instance sends no mail, so pass the link on yourself. It works once, until{" "}
-                <Time value={link.expiresAt} mode="stamp" zone />. It is not shown again here: make
-                a new one if it is lost.
-              </p>
-            </>
-          ) : (
-            <p className="m-0">
-              It was emailed to {link.email}. It works once, until{" "}
-              <Time value={link.expiresAt} mode="stamp" zone />. The link is not shown here.
-            </p>
-          )}
-          <div className="flex justify-end">
-            <Button
-              variant="primary"
-              {...(link.url ? {} : { "data-autofocus": "" })}
-              onClick={onClose}
-            >
-              Done
-            </Button>
-          </div>
-        </div>
-      ) : null}
-    </Dialog>
-  );
-}
-
 export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
   const [search, setSearch] = useUrlParam("q", "");
   // The cursor of each page opened so far, so that Previous can go back.
@@ -183,7 +134,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
   const [selected, setSelected] = useUrlParam("user", undefined, { push: true });
   const [addressFor, setAddressFor] = useState<{
     user: EndUser;
-    purpose: "invite" | "reset";
+    purpose: LinkPurpose;
   }>();
   // Someone who may not read the domains has no choice to make: links are built as they always were.
   const domains = useLoad<{ items: Address[] }>(`${base}/domains`);
@@ -208,7 +159,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
     }
   };
   const [makeLinkOn, makingLink] = useOnce(
-    (user: EndUser, purpose: "invite" | "reset", domainId?: string) =>
+    (user: EndUser, purpose: LinkPurpose, domainId?: string) =>
       act(async () => {
         const made = await api.post<MadeLink>(`${base}/end-users/${user.id}/links`, {
           purpose,
@@ -217,8 +168,11 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
         setLink({ ...made, email: user.email, purpose });
       }),
   );
-  const makeLink = (user: EndUser, purpose: "invite" | "reset") =>
-    addresses.length > 0 ? setAddressFor({ user, purpose }) : makeLinkOn(user, purpose);
+  const makeLink = async (user: EndUser, purpose: LinkPurpose) => {
+    if (addresses.length > 0) return setAddressFor({ user, purpose });
+    if (purpose === "reset" && !(await askForResetLink(user.email))) return;
+    return makeLinkOn(user, purpose);
+  };
   const actions = (user: EndUser) => [
     {
       label: "Rename",
@@ -248,7 +202,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
       : user.hasPassword
         ? [
             {
-              label: "Password reset link",
+              label: RESET_LINK.action,
               busy: makingLink,
               onSelect: () => makeLink(user, "reset"),
             },
@@ -551,7 +505,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
           page.reload();
         }}
       />
-      <LinkDialog link={link} onClose={() => setLink(undefined)} />
+      <PasswordLinkDialog link={link} onClose={() => setLink(undefined)} />
       <AddressDialog
         asked={
           addressFor ? { email: addressFor.user.email, purpose: addressFor.purpose } : undefined
