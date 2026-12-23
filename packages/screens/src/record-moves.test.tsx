@@ -16,7 +16,7 @@ import type { PageWidget } from "@volvel/manifest";
 import { ToastProvider } from "@volvel/ui";
 import { corePack } from "@volvel/widgets-core/views";
 import { useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { PageView, type PageViewProps } from "./PageView.tsx";
 import { type FilterValues, type PageDataClient, viewRegistry, type WireData } from "./types.ts";
 
@@ -202,6 +202,89 @@ test("a save under way while another row is chosen stays with its record, and sa
   ).toBeTruthy();
   expect(act.mock.calls).toEqual([SAVED_IN_A]);
   expect(screen.getByText("about b")).toBeTruthy();
+});
+
+/** Runs `then` once `isDrawn`, before React has run the effects of that drawing. */
+const asDrawn = (isDrawn: () => boolean, then: () => void) => {
+  const watch = new MutationObserver(() => {
+    if (!isDrawn()) return;
+    watch.disconnect();
+    then();
+  });
+  watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+};
+
+const EDITS = {
+  id: "detail",
+  type: "core/form",
+  at: at(6, 6),
+  data: { record: { source: FOLLOWS } },
+  config: { mode: "edit", fields: [{ column: "notes" }], submit: { steps: [] } },
+} as unknown as PageWidget;
+
+describe.each([
+  ["before the other record's answer, at once with it", "before"],
+  ["after the other record's answer, at once with it", "after"],
+  ["as the other record is drawn", "drawn"],
+])("a save that is refused %s says so once", (_name, when) => {
+  /** Holds the save, and refuses it at that moment. `send` starts it. */
+  const refusedAt = async (
+    { act, waiting }: Awaited<ReturnType<typeof typedForA>>,
+    send: () => void,
+    isDrawn: () => boolean,
+  ) => {
+    let refuse: () => void = () => undefined;
+    act.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = () => reject(new Error("Notes is too long."));
+        }),
+    );
+    send();
+    await waitFor(() => expect(act).toHaveBeenCalledTimes(1));
+    choose("INV-B");
+    await waitFor(() => expect(waiting.length).toBe(3));
+    if (when === "drawn") asDrawn(isDrawn, refuse);
+    if (when === "before") refuse();
+    waiting[2]?.answer(recordWire("b"));
+    if (when === "after") refuse();
+  };
+
+  test("a field of record details", async () => {
+    const all = await typedForA();
+    const box = await open();
+    await refusedAt(
+      all,
+      () => fireEvent.keyDown(box, { key: "Enter" }),
+      () => document.body.textContent?.includes("about b") === true,
+    );
+    await screen.findByText("about b");
+    expect(
+      await screen.findAllByText(
+        'Notes of INV-A was not saved. Notes is too long. You typed "typed for a".',
+      ),
+    ).toHaveLength(1);
+    expect(all.act.mock.calls).toEqual([SAVED_IN_A]);
+  });
+
+  test("a form", async () => {
+    const all = await typedForA(EDITS);
+    const notes = () => screen.getByRole("textbox", { name: /Notes/ }) as HTMLInputElement;
+    await waitFor(() => expect(notes().value).toBe("about a"));
+    const old = notes();
+    fireEvent.change(old, { target: { value: "typed for a" } });
+    await refusedAt(
+      all,
+      () => fireEvent.submit(old.closest("form") as HTMLFormElement),
+      // A form shows its record in its boxes: the new one is there when the old box is not.
+      () => !old.isConnected,
+    );
+    await waitFor(() => expect(notes().value).toBe("about b"));
+    expect(
+      await screen.findAllByText("What you typed for INV-A was not saved. Notes is too long."),
+    ).toHaveLength(1);
+    expect(all.act).toHaveBeenCalledTimes(1);
+  });
 });
 
 test("a form left by choosing another row says what was not saved, and starts on the other record", async () => {
