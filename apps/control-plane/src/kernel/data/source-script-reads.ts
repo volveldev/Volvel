@@ -30,6 +30,7 @@ import {
   type SourceAt,
 } from "./source-reach.js";
 import { sourceColumnMeta } from "./sources.js";
+import { mysqlSourceType } from "./sources-mysql.js";
 
 /** The most rows a script's `find` is given from such a source at once (decision 0024 §3). */
 export const SCRIPT_FIND_MOST = 200;
@@ -74,6 +75,7 @@ export function describedRowTarget(
         // SQL Server's row layer writes a value as text by its type (`sqlserverTextSql`).
         ...(connector === "sqlserver" ? { sourceType: column.type } : {}),
         ...(column.collation ? { collation: column.collation } : {}),
+        ...(connector === "mysql" ? mysqlSourceType(column.type) : {}),
         required: !column.nullable,
         hasDefault: false,
         writable: false,
