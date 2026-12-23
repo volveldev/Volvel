@@ -46,7 +46,8 @@ import {
 } from "./filters.js";
 import { dayValue } from "./reader-days.js";
 import { checkFor, momentColumns, QUERY_ROWS, type QueryResult, refusal, runQuery } from "./run.js";
-import { type RowsGroup, rowsGroupKey } from "./visual.js";
+import { type RowsGroup, rowsGroupKey, rowsGroupOrder } from "./visual.js";
+import { wholeNumbers } from "./whole-numbers.js";
 import {
   asRows,
   conditionsFor,
@@ -93,6 +94,8 @@ export type WireData =
       buckets?: Record<string, "day" | "week" | "month" | "quarter" | "year">;
       /** The days the page's date filter gives the first date breakdown, both ends. */
       span?: { from: string; to: string };
+      /** There were more groups than a read gives: these are the first of them, in their order. */
+      cut?: true;
       /** The days `previous` is compared with, both ends: the period before is as long, and ends the day before. */
       compared?: { from: string; to: string };
       /** A figure's number over the time it covers, oldest first. */
@@ -428,6 +431,17 @@ function asRecords(result: QueryResult, names?: string[]): Record<string, unknow
 
 const NUMERIC = new Set(["number", "integer"]);
 
+/** A condition as the row layer takes it. */
+const asFilter = ({ column, op, value }: VisualCondition): Filter =>
+  op === "not_null"
+    ? { column, op: "is_null", value: false }
+    : { column, op, ...(value !== undefined ? { value } : {}) };
+
+/** How many rows a reference points to are named by one read: the most a filter's list holds. */
+const NAMES_AT_ONCE = 200;
+/** A summary is read whole, as far as a read goes: its groups are drawn together, never a page at a time. */
+const WHOLE = { limit: QUERY_ROWS.most, offset: 0 };
+
 export async function readWidget(
   kernel: Kernel,
   request: ReadRequest,
@@ -525,24 +539,27 @@ export async function readWidget(
     return { pointed: { table: target, display } };
   };
 
-  /** How many rows each group has, of those a query finds. */
+  /** How many rows each group has, of those a query finds, in the order the rows have. */
   const groupsOf = async (
     asked: WidgetQuery,
     lead: RowsGroup,
     type: string,
   ): Promise<{ groups?: { key: unknown; count: number }[] }> => {
     const parameters = [...asked.parameters];
-    const key = rowsGroupKey(lead, type, `vx_c."${lead.column.replaceAll('"', '""')}"`, (value) => {
+    const bind = (value: unknown) => {
       parameters.push(value);
       return `$${parameters.length}`;
-    });
+    };
+    const key = rowsGroupKey(lead, type, `vx_c."${lead.column.replaceAll('"', '""')}"`, bind);
+    const order = rowsGroupOrder(lead, type, "vx_k.k", () => "vx_k.k", bind).join(", ");
     try {
       const counted = await run(
         {
           ...asked,
           text: await holdQuery(
             await writtenAgain(asked.text),
-            (query) => `select ${key} as k, count(*) as n from (${query}) as vx_c group by 1`,
+            (query) =>
+              `select k, n from (select ${key} as k, count(*) as n from (${query}) as vx_c group by 1) as vx_k order by ${order}`,
           ),
           parameters,
         },
@@ -576,7 +593,7 @@ export async function readWidget(
         ...new Set(
           rows.map((row) => row[column.name]).filter((id): id is string => typeof id === "string"),
         ),
-      ].slice(0, 200);
+      ];
       if (ids.length === 0) continue;
       const pointed = catalog.tables.get(target);
       const where = { ...at, resourceId: pointed?.resourceId ?? undefined };
@@ -597,9 +614,16 @@ export async function readWidget(
         ctx.principal,
         await ctx.allowed("data_all:read", where),
       );
-      const read = await withData(kernel, at, pointedScope, (data) =>
-        findRows(data, described, { filter: { column: "id", op: "in", value: ids }, limit: 200 }),
-      );
+      // Every one of them, a lot at a time: a download's page holds up to 1,000 rows.
+      const items = await withData(kernel, at, pointedScope, async (data) => {
+        const found: Record<string, unknown>[] = [];
+        for (let from = 0; from < ids.length; from += NAMES_AT_ONCE) {
+          const value = ids.slice(from, from + NAMES_AT_ONCE);
+          const filter = { column: "id", op: "in", value };
+          found.push(...(await findRows(data, described, { filter, limit: value.length })).items);
+        }
+        return found;
+      });
       const keep = (name: string, id: unknown, value: unknown) => {
         if (value === null || value === undefined) return;
         found[name] ??= {};
@@ -607,7 +631,7 @@ export async function readWidget(
           typeof value === "object" ? JSON.stringify(value) : String(value);
       };
       if (display) found[column.name] ??= {};
-      for (const row of read.items) {
+      for (const row of items) {
         if (display) keep(column.name, row.id, row[display]);
         for (const field of fields) keep(`${column.name}.${field}`, row.id, row[field]);
         const value = key ? row[key] : undefined;
@@ -664,7 +688,6 @@ export async function readWidget(
           ...(visual.filters ?? []),
           ...extra.filter((one): one is VisualCondition => !("search" in one)),
         ].flatMap((one, index): Filter[] => {
-          if (one.op === "not_null") return [{ column: one.column, op: "is_null", value: false }];
           if (one.op === "last" || one.op === "between") {
             // Written as the two ends it stands for; the end day is whole, as a page's date range reads it.
             const type = typeOf(one.column);
@@ -677,9 +700,9 @@ export async function readWidget(
             if (one.op === "between" && typeof (one.value as unknown[])[0] === "number") {
               const [from, to] = one.value as number[];
               return [
-                { column: one.column, op: "gte", value: from },
-                { column: one.column, op: "lte", value: to },
-              ];
+                ...wholeNumbers({ column: one.column, op: "gte", value: from }, type),
+                ...wholeNumbers({ column: one.column, op: "lte", value: to }, type),
+              ].map(asFilter);
             }
             const range =
               one.op === "last"
@@ -697,13 +720,7 @@ export async function readWidget(
               { column: one.column, op: "lt", value: dayAfter(range.to) },
             ];
           }
-          return [
-            {
-              column: one.column,
-              op: one.op,
-              ...(one.value !== undefined ? { value: one.value } : {}),
-            },
-          ];
+          return wholeNumbers(one, typeOf(one.column)).map(asFilter);
         });
         // A day on a column of times is the moment it begins where the reader is.
         const conditions: Filter[] = written.map((one) =>
@@ -1017,7 +1034,7 @@ export async function readWidget(
         throw badRequest("Rows of a data source's table can be listed, not totalled.");
       }
       const asked = await inputQuery(kernel, at, input, page, { shape: "summary" });
-      const result = await run(asked);
+      const result = await run(asked, WHOLE);
       const rows = asRecords(result, asked.columns);
       let columns: ColumnInfo[];
       let breakdowns: string[];
@@ -1052,6 +1069,7 @@ export async function readWidget(
         breakdowns,
         values,
         rows,
+        ...(result.truncated ? { cut: true } : {}),
       };
       if (asked.followed) wire.followed = asked.followed;
       // The period of each date breakdown, and the days the page asks for it, so that a chart can
@@ -1099,8 +1117,10 @@ export async function readWidget(
           },
           { shape: "summary" },
         );
-        wire.previous = asRecords(await run(before), before.columns);
+        const earlier = await run(before, WHOLE);
+        wire.previous = asRecords(earlier, before.columns);
         wire.compared = { from: range.from, to: range.to };
+        if (earlier.truncated) wire.cut = true;
       }
 
       // A breakdown by a reference is drawn by the names of the rows it points to, not their IDs:
@@ -1126,7 +1146,7 @@ export async function readWidget(
         });
         const [byColumn, measureColumn] = trended.columns ?? [];
         if (byColumn && measureColumn) {
-          wire.trend = asRecords(await run(trended), trended.columns).map((row) => ({
+          wire.trend = asRecords(await run(trended, WHOLE), trended.columns).map((row) => ({
             at: String(row[byColumn]),
             value: Number(row[measureColumn] ?? 0),
           }));

@@ -935,7 +935,9 @@ export function SaveAsModelDialog({
       );
       notify.success(`${path} is made as a draft. The query is as it was.`);
       onClose();
-      navigate(editorOf(link, path));
+      // A query never saved is kept: its SQL is the model's. A saved query stays as it was saved, so
+      // leaving asks about its changes.
+      navigate(editorOf(link, path), { kept: query === undefined });
     } catch (error) {
       const onName = takenText(error);
       setFailed(onName ? { on: "name", text: onName } : { on: "other", text: failureText(error) });

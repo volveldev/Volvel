@@ -44,7 +44,7 @@ Choosing a row opens the inspector (eyebrow **Member**, title the name). It show
 | --- | --- |
 | **Name** | Required. |
 | **Email** | Required. An email already on the instance is refused: "A member with that email already exists." |
-| **Initial password** | At least 12 characters (the field says "Use at least 12 characters." when it is shorter). The hint says "They can change it on their Account screen after signing in." |
+| **Initial password** | 12 to 128 characters (the field says "Use at least 12 characters." when it is shorter). The hint says "They can change it on their Account screen after signing in." |
 
 The new member belongs to no tenant and holds no role. A tenant admin adds them to a tenant, or an operator makes them an operator from [Operators](operators). When it works the console says "Created." and the list shows the member. The dialog's button is disabled while the instance is read only.
 

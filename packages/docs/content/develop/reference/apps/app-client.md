@@ -88,7 +88,7 @@ A page of an app written as code has no `localStorage`, `sessionStorage` or cook
 | `signInUrl(returnTo)` | The address of the tenant's sign-in page. A page of an app written as code cannot sign a person in by calling the API, so it sends them here. The page opened there sends the person back to where they are now (or to `returnTo`). |
 | `staffSignInUrl(returnTo)` | The address that signs a member of staff in to this app. |
 | `signOut()` | Ends the sign-in the page's token stands on, and the page then calls as no one. A member's console session is left alone. |
-| `logoUrl()` | The address of the tenant's logo, or `null` when it has none. |
+| `logoUrl()` | The address of the tenant's logo, or `null` when it has none. The address changes when the logo does. |
 
 ## Queries and help
 

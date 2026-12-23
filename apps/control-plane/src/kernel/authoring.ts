@@ -8,6 +8,7 @@ import {
   CORE_PREFIX,
   carriesCode,
   checkTable,
+  DOC_KIND,
   type EnumValue,
   entryFor,
   enumValues,
@@ -42,6 +43,7 @@ import { onTaskEnded, queueTask } from "./execution/tasks.js";
 import { folderMoveOf } from "./folder-move.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
+import { keyForNew, sourceWithKey } from "./keys.js";
 import { INSTANCE_ROLES } from "./kinds.js";
 import { keepsRepository, withoutMark } from "./repository-draft.js";
 
@@ -95,6 +97,11 @@ export interface DraftInput {
    * by a route's caller.
    */
   replace?: boolean | undefined;
+  /**
+   * The key it had, for a draft that comes back from its history. Read when nothing has it now:
+   * a new resource gets it back when it is still free.
+   */
+  hadKey?: string | undefined;
 }
 
 export const PRODUCTION_REFUSAL =
@@ -452,7 +459,7 @@ const emptyBase = (): UnsignedBundle => ({
  * that holds the workspace, instead of holding a draft row the deploy then waits for (a deadlock
  * found by the phase 22 walk: a discard while a deploy settled its drafts).
  */
-async function holdWorkspace(trx: Trx, workspaceId: string) {
+export async function holdWorkspace(trx: Trx, workspaceId: string) {
   await trx
     .selectFrom("workspace")
     .select("id")
@@ -576,8 +583,12 @@ export async function saveDraft(
   if (input.create && (existing || resource)) {
     throw pathTaken(input.path, existing?.kind ?? resource?.kind ?? input.kind);
   }
-  // The draft is of the resource at its path, or of a new one that takes the path as its key.
-  const key = existing?.key ?? resource?.key ?? input.path;
+  // The draft is of the resource at its path, or of a new one. A new one takes the path as its
+  // key, unless that is the key of a resource that was renamed away from it (#1078).
+  const key =
+    existing?.key ??
+    resource?.key ??
+    (await keyForNew(trx, workspace.id, input.path, input.hadKey));
   // A rename: the draft moves to the path the resource is to have. Nothing else may be there.
   const path = input.moveTo ?? input.path;
   if (path !== input.path) {
@@ -609,6 +620,10 @@ export async function saveDraft(
         `${path} is the path of ${/^[aeiou]/.test(there.kind) ? "an" : "a"} ${there.kind.replaceAll("_", " ")}. Choose another, or rename that one first.`,
       );
     }
+  }
+  if (input.kind === DOC_KIND && !input.deleted && typeof input.body.source === "string") {
+    const source = await sourceWithKey(trx, workspace.id, input.body.source, { key, path });
+    input = { ...input, body: { ...input.body, source } };
   }
   const body = checkedDraftBody(kernel, workspace, { ...input, path }, key);
 

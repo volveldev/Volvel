@@ -78,6 +78,67 @@ export async function ownDashboard(
 }
 export type DashboardRow = Awaited<ReturnType<typeof ownDashboard>>;
 
+/** Whether a dashboard's owner is no longer a member of its tenant. A suspended one still is. */
+export const ownerLeft = sql<boolean>`not exists (
+    select 1 from tenant_member owner
+    where owner.tenant_id = member_dashboard.tenant_id
+      and owner.member_id = member_dashboard.member_id
+  )`;
+
+/**
+ * Makes a dashboard the caller's when its owner is no longer a member of the tenant: until then
+ * nobody can change it or delete it. It has to be open to the caller, so one that its owner kept
+ * to themselves stays not found. Who it is shown to stays, and so does its ID. The limit of
+ * dashboards does not count here: the workspace has the dashboard already.
+ */
+export async function takeOverDashboard(
+  writer: Writer,
+  workspace: WorkspaceRef,
+  id: string,
+  me: string,
+): Promise<void> {
+  await writer.mutate(async (trx, audit) => {
+    const row = await trx
+      .selectFrom("member_dashboard")
+      .select(["id", "member_id", "title", "revision", ownerLeft.as("owner_left")])
+      .where("workspace_id", "=", workspace.id)
+      .where("id", "=", id)
+      .where(openTo(me))
+      .forUpdate()
+      .executeTakeFirst();
+    if (!row) throw notFound("The dashboard");
+    if (row.member_id === me) throw conflict("This dashboard is yours already.");
+    if (!row.owner_left) {
+      throw conflict(
+        "The owner of this dashboard is still a member of this tenant. You can take over a dashboard only after its owner is removed.",
+      );
+    }
+    // An operator with a grant acts here and is not a member: it would again belong to nobody here.
+    const member = await trx
+      .selectFrom("tenant_member")
+      .select("member_id")
+      .where("tenant_id", "=", workspace.tenantId)
+      .where("member_id", "=", me)
+      .executeTakeFirst();
+    if (!member) {
+      throw forbiddenBecause("Only a member of this tenant can take over a dashboard.");
+    }
+    await trx
+      .updateTable("member_dashboard")
+      .set({ member_id: me, revision: row.revision + 1, updated_at: new Date() })
+      .where("id", "=", id)
+      .execute();
+    await audit({
+      action: "dashboard.taken_over",
+      targetType: "dashboard",
+      targetId: id,
+      tenantId: workspace.tenantId,
+      workspaceId: workspace.id,
+      details: { title: row.title, earlierOwnerId: row.member_id },
+    });
+  });
+}
+
 /** The groups a dashboard is shown to, by name. */
 export async function dashboardGroups(kernel: Kernel, id: string) {
   return kernel.db

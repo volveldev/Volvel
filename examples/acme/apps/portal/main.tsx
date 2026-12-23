@@ -62,14 +62,19 @@ function Orders() {
 
   return (
     <div className="grid gap-6">
-      {found.error ? <Notice tone="danger">{found.error.message}</Notice> : null}
+      {found.error ? (
+        <Notice tone="danger">Your orders could not be read. {found.error.message}</Notice>
+      ) : null}
       <Table
         rows={rows}
         rowKey={(row) => row.id}
         empty={
-          <EmptyState title={found.loading ? "Loading your orders" : "No orders yet"}>
-            {found.loading ? null : "Ask for one below and it will show here."}
-          </EmptyState>
+          // Empty is what was read, not what is still loading or failed: the notice above says that.
+          found.error ? null : found.data ? (
+            <EmptyState title="No orders yet">Ask for one below and it will show here.</EmptyState>
+          ) : (
+            <EmptyState title="Loading your orders" />
+          )
         }
         columns={[
           { header: "Order", cell: (row) => row.number },
@@ -130,13 +135,20 @@ function Notices() {
   const rows = found.data ?? [];
   return (
     <div className="grid gap-6">
+      {found.error ? (
+        <Notice tone="danger">The notices could not be read. {found.error.message}</Notice>
+      ) : null}
       <Table
         rows={rows}
         rowKey={(row) => row.id}
         empty={
-          <EmptyState title="No notices">
-            What you write here is shown on the public page.
-          </EmptyState>
+          found.error ? null : found.data ? (
+            <EmptyState title="No notices">
+              What you write here is shown on the public page.
+            </EmptyState>
+          ) : (
+            <EmptyState title="Loading the notices" />
+          )
         }
         columns={[
           { header: "Title", cell: (row) => row.title },

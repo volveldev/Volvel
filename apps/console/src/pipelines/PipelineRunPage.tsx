@@ -66,6 +66,7 @@ import {
   type ModelRun,
   modelRunName,
   modelRunsNamed,
+  movedOut,
   type PipelineRun,
   type PipelineRunDetail,
   poolWords,
@@ -427,6 +428,12 @@ function PipelineRunHeader({
             </span>
             {run.retryOf ? (
               <Link to={`${link}/pipeline-runs/${run.retryOf}`}>Retry of a run</Link>
+            ) : null}
+            {movedOut(run).length > 0 ? (
+              <span className="min-w-0 break-words text-ink-muted">
+                Not run, because {movedOut(run).length === 1 ? "it is" : "they are"} not in this
+                pipeline now: {movedOut(run).join(", ")}
+              </span>
             ) : null}
           </>
         }
@@ -935,6 +942,8 @@ function StandingNotice({ one, pathOf }: { one: ModelRun; pathOf: Map<string, st
         </Notice>
       );
     case "running":
+      // Its database has not said yet if it kept the rows.
+      if (message) return <Notice tone="attention">{message}</Notice>;
       if (one.snapshot && one.snapshot.at === null)
         return (
           <Notice tone="info">

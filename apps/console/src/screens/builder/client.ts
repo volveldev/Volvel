@@ -1,5 +1,6 @@
 import type { PageWidget } from "@volvel/manifest";
 import { ActionError, choicesOf, type FilterOptions, WidgetReadError } from "@volvel/screens";
+import type { ValueFormat } from "@volvel/widgets";
 import { ApiError, api } from "../../api.ts";
 import { askingWords } from "../../kit/WorkerWait.tsx";
 import type { ActResponse } from "./contract.ts";
@@ -193,6 +194,12 @@ export function pageClient(
       if (!found) throw new WidgetReadError("The rows could not be read.", 404);
       return found;
     },
+    formats: async () =>
+      (
+        await api.get<{ formats: Record<string, ValueFormat> }>(
+          `${root}/filter-formats?${page(new URLSearchParams())}`,
+        )
+      ).formats,
     options: async (filter, filters) => {
       const params = page(new URLSearchParams({ filter }));
       if (filters && Object.keys(filters).length > 0)
