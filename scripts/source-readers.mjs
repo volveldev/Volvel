@@ -65,6 +65,9 @@ export const ALWAYS = [
   "scripts/security-policy.test.mjs",
   "scripts/workflows.test.mjs",
   // They read a file of another package, the examples, deploy/, the docs or their fixtures.
+  "packages/app/src/example-acme-portal.test.ts",
+  "packages/app/src/example-clinic-load.test.ts",
+  "packages/app/src/example-front-desk.test.ts",
   "apps/console/src/SsoWords.test.tsx",
   "apps/console/src/help/around.test.ts",
   "apps/console/src/screens/CaseSentence.test.ts",

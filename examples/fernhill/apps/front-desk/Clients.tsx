@@ -13,9 +13,11 @@ import {
   dollars,
   Invoices,
   Loading,
+  NotRead,
   Panel,
   Pets,
   StatusBadge,
+  useQueryOf,
 } from "./shared.tsx";
 
 /** Waits until typing stops before a value is used. */
@@ -84,7 +86,7 @@ export function ClientSearch({
         autoComplete="off"
       />
       {found.error ? <Notice tone="danger">{found.error.message}</Notice> : null}
-      {query.length >= 2 && !found.loading && rows.length === 0 ? (
+      {query.length >= 2 && !found.loading && !found.error && rows.length === 0 ? (
         <p className="m-0 text-meta text-ink-muted">Nobody matches “{query}”.</p>
       ) : null}
       {rows.length > 0 ? (
@@ -117,7 +119,7 @@ export function ClientSearch({
 
 /** One owner: how to reach them, their animals, their visits and what they owe. */
 export function ClientDetail({ code, onBook }: { code: string; onBook: (code: string) => void }) {
-  const data = useQuery(async () => {
+  const data = useQueryOf(code, async () => {
     const [client] = await Clients().find({ filter: { column: "code", value: code }, limit: 1 });
     if (!client) return null;
     // Pets, visits and invoices point to the client's row, and to their clinic's.
@@ -147,10 +149,11 @@ export function ClientDetail({ code, onBook }: { code: string; onBook: (code: st
       owed: totalOf(unpaid, "sum:total"),
       owedCount: totalOf(unpaid, "count"),
     };
-  }, [code]);
+  });
 
-  if (data.error) return <Notice tone="danger">{data.error.message}</Notice>;
-  if (!data.data) return <Loading what="the client" />;
+  if (data.error) return <NotRead what="The client" error={data.error} again={data.reload} />;
+  // `null` was read, and says that there is no such client. `undefined` was not read yet.
+  if (data.data === undefined) return <Loading what="the client" />;
   if (data.data === null) {
     return (
       <EmptyState title="No such client">
