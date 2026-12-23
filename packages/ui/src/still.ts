@@ -46,7 +46,8 @@ function listen() {
 /**
  * `now`, but unchanged while a press is under way. For what takes room above a button, such as why a
  * field is refused: leaving the field to press **Save** says it, and the button must not move before
- * the press has reached it.
+ * the press has reached it. `now` is a text or another value that is compared as itself: an element
+ * made anew on each render would set state without end.
  */
 export function useStill<T>(now: T): T {
   const [shown, setShown] = useState(now);
