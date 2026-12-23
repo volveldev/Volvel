@@ -799,7 +799,7 @@ function RowsBrowser(
             onSort={(column, additive) => {
               setUrl({ sort: nextSort(sort, column, additive), ...toFirst });
             }}
-            editor={({ column: edited, value, save, cancel }) => {
+            editor={({ column: edited, value, save, cancel, changed }) => {
               const meta = columns.find((one) => one.name === edited.name);
               return meta && CELL_CONTROLS.has(meta.type) ? (
                 <CellControl
@@ -808,9 +808,11 @@ function RowsBrowser(
                   rowsPath={props.rowsPath}
                   save={save}
                   cancel={cancel}
+                  changed={changed}
                 />
               ) : undefined;
             }}
+            onEditLost={(column, lost) => sayLost(column, lost)}
             filters={typed}
             filterErrors={filterErrors}
             onFilter={(column, text) => {
@@ -1009,6 +1011,28 @@ const listIsOpen = (select: HTMLSelectElement) => {
 const CELL_CONTROLS = new Set(["enum", "enum_list", "reference", "date", "timestamp"]);
 
 /**
+ * Says that a change to a cell was not saved because its row left the list, and offers the text.
+ * Where the browser gives no clipboard, the message comes back with the whole text to copy by hand.
+ */
+function sayLost(column: string, lost: string, whole = false) {
+  const text = lost.length > 80 && !whole ? `${lost.slice(0, 80)}…` : lost;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(lost);
+      notify.success("Copied what you entered.");
+    } catch {
+      sayLost(column, lost, true);
+    }
+  };
+  notify.error(
+    new Error(
+      `Your change to ${column} was not saved, because its row is not in this list any more.${text ? ` You entered: ${text}` : ""}`,
+    ),
+    lost && !whole ? { action: { label: "Copy what I entered", onClick: () => void copy() } } : {},
+  );
+}
+
+/**
  * The control that changes one cell of the grid, where a value is chosen and not typed: a list's
  * value in a select, and a several-valued list, a row of another table, a day or a moment in a
  * small dialog that holds the field the row's inspector has. Escape puts the cell back.
@@ -1019,12 +1043,15 @@ function CellControl({
   rowsPath,
   save,
   cancel,
+  changed,
 }: {
   column: RowColumn;
   value: unknown;
   rowsPath: string;
   save: (next: unknown) => Promise<void>;
   cancel: () => void;
+  /** Told what was chosen and not saved yet, in words. */
+  changed: (chosen: string) => void;
 }) {
   const held = Array.isArray(value) ? value.map(String) : value == null ? [] : [String(value)];
   const [text, setText] = useState(
@@ -1036,6 +1063,11 @@ function CellControl({
           ? ""
           : String(value),
   );
+  const choose = (next: string) => {
+    setText(next);
+    // An ID says nothing to a person: that a row was chosen is said without it.
+    changed(column.type === "reference" ? "" : next.split(",").join(", "));
+  };
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   // An arrow key in a closed select changes its value at once, on the way to the one that is meant:
@@ -1076,6 +1108,7 @@ function CellControl({
         onChange={(event) => {
           const next = event.currentTarget.value;
           setChosen(next);
+          changed(event.currentTarget.selectedOptions[0]?.textContent ?? next);
           if (!byKey.current) keep(next);
         }}
         onPointerDown={() => {
@@ -1141,10 +1174,10 @@ function CellControl({
               inline
               value={listOf(text)}
               options={options}
-              onChange={(next) => setText(next.join(","))}
+              onChange={(next) => choose(next.join(","))}
             />
           ) : column.type === "reference" ? (
-            <ReferenceField column={column} rowsPath={rowsPath} value={text} onChange={setText} />
+            <ReferenceField column={column} rowsPath={rowsPath} value={text} onChange={choose} />
           ) : (
             <DateField
               name={column.name}
@@ -1152,7 +1185,7 @@ function CellControl({
               value={text}
               required={false}
               {...(column.type === "timestamp" ? { withTime: true, hint: "Your time zone." } : {})}
-              onChange={setText}
+              onChange={choose}
             />
           )}
           {error ? <Notice tone="danger">{error}</Notice> : null}

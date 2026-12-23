@@ -60,6 +60,7 @@ The rows of a table that a deploy defines can be changed the same way. The colum
 
 ## If it does not work
 
+- **"Your change to number was not saved, because its row is not in this list any more."** Someone deleted the row while you typed, or a filter does not match it any more. Press **Copy what I entered** to keep your text. Then clear the filters, find the row and make the change again.
 - **"No rows match the filters."** Clear a box, or change **Rows must match** to **any filter**. Two boxes that cannot both be true find nothing.
 - **A red notice under the table names a column.** Its box holds text the column's type cannot read, such as a letter in a number column. Correct or clear it.
 - **The rows do not load and the screen says an index makes it faster.** The table is slow to read for the filter and sort you asked for. Follow **Add an index** (a table made in the console only) or filter on fewer columns. See [Change a table's columns](table-definition).

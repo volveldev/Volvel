@@ -190,7 +190,14 @@ export function ToastProvider({
       {icons[toast.tone]}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         {toast.title ? <span className="font-medium">{toast.title}</span> : null}
-        <span className={toast.title ? "text-body-sm text-ink-muted" : ""}>{toast.message}</span>
+        {/* A message can carry what a person typed: long, over lines, or one long word. */}
+        <span
+          className={`max-h-[40vh] overflow-y-auto break-words whitespace-pre-line ${
+            toast.title ? "text-body-sm text-ink-muted" : ""
+          }`}
+        >
+          {toast.message}
+        </span>
         {toast.link || toast.action ? (
           <span className="flex flex-wrap items-center gap-3 pt-0.5">
             {toast.link ? (
