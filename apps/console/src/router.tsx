@@ -140,9 +140,10 @@ function go(to: string, options: { replace?: boolean }) {
 
 const pathOf = (to: string) => new URL(to, location.href).pathname;
 
-export function navigate(to: string, options: { replace?: boolean } = {}) {
+/** With `kept`, what the screen held unsaved is kept where this leads: nobody is asked. */
+export function navigate(to: string, options: { replace?: boolean; kept?: boolean } = {}) {
   // The same page changing its query, such as opening a row's inspector, is not leaving it.
-  if (blockers.size === 0 || options.replace || pathOf(to) === location.pathname) {
+  if (blockers.size === 0 || options.replace || options.kept || pathOf(to) === location.pathname) {
     go(to, options);
     return;
   }
