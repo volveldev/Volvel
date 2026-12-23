@@ -2,6 +2,7 @@ import { Button } from "@volvel/ui";
 import { useState } from "react";
 import { ApiError, api } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
+import { useMayDraft } from "./Can.tsx";
 import { putOnDraftNow } from "./draftApi.ts";
 import { keepPlace } from "./focus.ts";
 
@@ -59,7 +60,8 @@ interface RemoveOptions {
 /**
  * Removing a resource, or discarding its draft, from wherever it is offered: a button, or an item
  * of a ⋯ menu (F9). It asks first and says what it will do. `offered` is false for one the
- * repository keeps, which is removed there.
+ * repository keeps, which is removed there. `refusal` says why this member may not, and is for
+ * the greyed control.
  */
 export function useRemoveDraft({
   root,
@@ -73,6 +75,7 @@ export function useRemoveDraft({
   onDone,
 }: RemoveOptions) {
   const [busy, setBusy] = useState(false);
+  const { reason: refusal } = useMayDraft(root, kind);
   const words = removeWords(state, noun, then, verb);
   const draft = state === "draft" || state === "removed";
   const run = async (opener?: HTMLElement | null) => {
@@ -109,7 +112,7 @@ export function useRemoveDraft({
       settle();
     }
   };
-  return { words, busy, run, offered: state !== "repository" };
+  return { words, busy, run, refusal, offered: state !== "repository" };
 }
 
 /**
@@ -126,7 +129,7 @@ export function RemoveDraftButton({
   disabled?: boolean;
   size?: "small";
 }) {
-  const { words, busy, run, offered } = useRemoveDraft(options);
+  const { words, busy, run, refusal, offered } = useRemoveDraft(options);
   const { noun, state } = options;
   // The repository's own are removed there: the server refuses a draft that removes one,
   // so no button is offered that would only be refused (POLISH-010).
@@ -141,7 +144,8 @@ export function RemoveDraftButton({
     <Button
       variant={state === "removed" ? "secondary" : "danger"}
       {...(size ? { size } : {})}
-      disabled={disabled || busy}
+      disabled={disabled || busy || refusal !== undefined}
+      {...(refusal ? { tooltip: refusal } : {})}
       onClick={(event) => void run(event.currentTarget)}
     >
       {words.button}

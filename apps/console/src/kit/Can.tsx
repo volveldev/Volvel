@@ -313,3 +313,24 @@ export function useNeeds(needs: Needs | undefined) {
     reason: !can && needs ? `It needs ${needs.permission}${or}. ${askForAccess()}` : undefined,
   };
 }
+
+/** Kinds whose drafts another permission is enough for, as the server counts it. */
+const DRAFT_ALONE: Record<string, string[]> = {
+  interface: ["interface:write"],
+  app: ["interface:write", "doc:write"],
+  doc: ["doc:write"],
+};
+
+/**
+ * Whether this member may save, rename or delete a draft of `kind` in a workspace, and the words
+ * for a control that is greyed. The server asks this at the workspace: a grant on the one
+ * resource does not count.
+ */
+export function useMayDraft(root: string, kind: string) {
+  return useNeeds({
+    base: root,
+    permission: "resource:write",
+    what: `this ${kind.replaceAll("_", " ")}`,
+    alone: DRAFT_ALONE[kind],
+  });
+}

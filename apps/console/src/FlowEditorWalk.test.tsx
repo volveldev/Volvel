@@ -1,5 +1,13 @@
 // @vitest-environment happy-dom
-import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  configure,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { autoLayout, type GraphNode } from "./flowCanvas.ts";
 import { FlowEditor } from "./screens/FlowEditor.tsx";
@@ -46,6 +54,8 @@ let owner: "ui" | "code" = "ui";
 /** The status the read of the flow's page answers with. */
 let flowStatus = 200;
 /** The path the flow has now, when the one it is opened by is an old one. */
+/** What the member may do in the workspace. Nothing here: the server does not say. */
+let held: string[] | undefined;
 let renamedTo: string | undefined;
 
 interface FlowBody {
@@ -96,6 +106,7 @@ beforeEach(() => {
   owner = "ui";
   flowStatus = 200;
   renamedTo = undefined;
+  held = undefined;
   history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -124,6 +135,7 @@ beforeEach(() => {
       return send(200, { path: renamedTo ?? "orders/sync", ownership: owner, body: deployed });
     if (path === `${api}/resources`) return send(200, { items: listed });
     if (path === api) return send(200, { timeZone: zone });
+    if (path === `${api}/allowed` && held) return send(200, { allowed: held });
     if (path === `${api}/scripts`) return send(200, { items: scripts });
     if (path === "/api/v1/core-nodes") return send(200, { items: [sendEmail, gate] });
     return send(200, { items: [] });
@@ -1297,6 +1309,78 @@ describe("the canvas by keyboard alone (#159)", () => {
     fireEvent.click(undo);
     await waitFor(() => expect(place()).toBe(before));
     expect(undo.disabled).toBe(true);
+  });
+
+  test("Shift and an arrow move the step with the focus, selected or not, and the others with it only when it is one of them", async () => {
+    measuredCanvas();
+    await openAt(twoSteps, "first", DRAWER);
+    await waitFor(() => expect(card("first")).not.toBeNull());
+    const places = () => ["start", "first"].map((id) => card(id).style.transform);
+    const press = (id: string) => {
+      card(id).focus();
+      fireEvent.keyDown(card(id), { key: "ArrowRight", shiftKey: true, bubbles: true });
+    };
+    const before = places();
+    // "first" is the one chosen; "start" only has the focus.
+    press("start");
+    await waitFor(() => expect(places()[0]).not.toBe(before[0]));
+    expect(places()[1]).toBe(before[1]);
+    fireEvent.contextMenu(document.querySelector(".react-flow__pane") as Element);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Select every step" }));
+    await waitFor(() => expect(card("first").classList.contains("selected")).toBe(true));
+    const both = places();
+    press("first");
+    await waitFor(() => expect(places()[1]).not.toBe(both[1]));
+    expect(places()[0]).not.toBe(both[0]);
+  });
+
+  test("a person who may not change flows cannot move, rename or delete one", async () => {
+    held = ["resource:read"];
+    measuredCanvas();
+    deployed = twoSteps;
+    history.replaceState(null, "", "/?step=first");
+    show(<FlowEditor root={root} link={link} path="orders/sync" />);
+    await screen.findByRole("heading", { name: "first" });
+    const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+    for (const name of ["Tidy up", "Left to right", "Name and path", "Delete"])
+      await waitFor(() =>
+        expect(button(name).disabled || button(name).ariaDisabled === "true", name).toBe(true),
+      );
+    const before = card("start").style.transform;
+    card("start").focus();
+    fireEvent.keyDown(card("start"), { key: "ArrowRight", shiftKey: true, bubbles: true });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(card("start").style.transform).toBe(before);
+    expect(puts).toHaveLength(0);
+  });
+
+  test("the flow is fitted into view again when the canvas is drawn anew at another width", async () => {
+    // No place it was left at this session, which would be where it opens.
+    sessionStorage.clear();
+    measuredCanvas();
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(900);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    let wide = true;
+    const heard = new Set<() => void>();
+    vi.stubGlobal("matchMedia", () => ({
+      get matches() {
+        return wide;
+      },
+      addEventListener: (_: string, call: () => void) => heard.add(call),
+      removeEventListener: (_: string, call: () => void) => heard.delete(call),
+    }));
+    await openAt(twoSteps, "first", DRAWER);
+    const view = () =>
+      (document.querySelector(".react-flow__viewport") as HTMLElement | null)?.style.transform;
+    const origin = "translate(0px,0px) scale(1)";
+    await waitFor(() => expect(view()?.replaceAll(", ", ",")).not.toBe(origin));
+    const drawn = document.querySelector(".react-flow__viewport");
+    wide = false;
+    act(() => {
+      for (const call of [...heard]) call();
+    });
+    await waitFor(() => expect(document.querySelector(".react-flow__viewport")).not.toBe(drawn));
+    await waitFor(() => expect(view()?.replaceAll(", ", ",")).not.toBe(origin));
   });
 
   test("two steps moved one after the other are two Undos (#1089)", async () => {
