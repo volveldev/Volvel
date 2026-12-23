@@ -1,3 +1,4 @@
+import { exactJson, heldProblem, longNumberProblem } from "@volvel/widgets/internal/json";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { ChangeEvent, KeyboardEvent, ReactNode } from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -292,12 +293,19 @@ export function instantFromText(text: string): string {
   return at.toISOString();
 }
 
-/** A stored value as text a person can read and edit. */
-export function showValue(type: string, value: unknown): string {
+/** The text of a value that is read and edited as the same text. */
+function asTyped(type: string, value: unknown): string | undefined {
   if (value === null || value === undefined) return "";
   // Several of a column's values, as they are typed: with commas between.
   if (type === "enum_list" && Array.isArray(value)) return value.join(", ");
-  if (type === "json" || typeof value === "object") return JSON.stringify(value);
+  if (type === "json" || typeof value === "object") return exactJson(value);
+  return undefined;
+}
+
+/** A stored value as text a person can read and edit. */
+export function showValue(type: string, value: unknown): string {
+  const written = asTyped(type, value);
+  if (written !== undefined) return written;
   if (type === "boolean") return value ? "Yes" : "No";
   if (type === "timestamp" && typeof value === "string") {
     const at = new Date(value);
@@ -310,19 +318,28 @@ export function showValue(type: string, value: unknown): string {
 
 /** The text a cell is edited as: the stored value, not its friendly form. */
 function editText(type: string, value: unknown): string {
-  if (value === null || value === undefined) return "";
-  // Several of a column's values, as they are typed: with commas between.
-  if (type === "enum_list" && Array.isArray(value)) return value.join(", ");
-  if (type === "json" || typeof value === "object") return JSON.stringify(value);
+  const written = asTyped(type, value);
+  if (written !== undefined) return written;
   if (type === "timestamp" && typeof value === "string") return localWall(value);
   return String(value);
+}
+
+/**
+ * Whether the text of an editor still says what it said when the editor opened. The text does not
+ * always hold all of a value (the parts of a second, a digit past the last one shown), so text that
+ * nobody changed is not read back with `parseValue`: the value stays as it is and is not sent. A
+ * moment is compared by its minute, which is what a date field shows and gives back.
+ */
+export function isUntouched(type: string, text: string, opened: string): boolean {
+  const said = (one: string) => (type === "timestamp" ? one.replace(" ", "T").slice(0, 16) : one);
+  return said(text) === said(opened);
 }
 
 /**
  * Turns typed text into a value of the column's type. Empty text means no value.
  * Throws with a message for text that cannot be that type.
  */
-export function parseValue(type: string, text: string): unknown {
+export function parseValue(type: string, text: string, held?: unknown): unknown {
   const trimmed = text.trim();
   if (trimmed === "") return null;
   if (NUMERIC.has(type)) {
@@ -343,11 +360,15 @@ export function parseValue(type: string, text: string): unknown {
       .filter(Boolean);
   }
   if (type === "json") {
+    let value: unknown;
     try {
-      return JSON.parse(trimmed);
+      value = JSON.parse(trimmed);
     } catch {
-      throw new Error("Enter valid JSON.");
+      throw new Error(heldProblem(held) ?? "Enter valid JSON.");
     }
+    const problem = longNumberProblem(trimmed, held);
+    if (problem) throw new Error(problem);
+    return value;
   }
   if (type === "timestamp") return instantFromText(trimmed);
   if (type === "date") {
@@ -365,6 +386,14 @@ export function parseValue(type: string, text: string): unknown {
   }
   return type === "text" ? text : trimmed;
 }
+
+/** Why a cell's value was not saved. It wraps: a cell keeps its value on one line, and would cut this. */
+const CellError = ({ error }: { error: string | undefined }) =>
+  error ? (
+    <span role="alert" className="text-meta whitespace-normal text-danger">
+      {error}
+    </span>
+  ) : null;
 
 /** A text box gives every line break as `\n`: a text that held `\r\n` gets its own back. */
 export function withItsBreaks(text: string, held: unknown): string {
@@ -475,11 +504,7 @@ function EditableCell<Row extends Record<string, unknown>>({
           aria-label={column.name}
           onChange={(event) => save(event.currentTarget.checked)}
         />
-        {error ? (
-          <span role="alert" className="text-meta text-danger">
-            {error}
-          </span>
-        ) : null}
+        <CellError error={error} />
       </span>
     );
   }
@@ -501,11 +526,7 @@ function EditableCell<Row extends Record<string, unknown>>({
     return (
       <span className="flex min-w-0 flex-col gap-0.5" aria-busy={busy || undefined}>
         {control}
-        {error ? (
-          <span role="alert" className="text-meta text-danger">
-            {error}
-          </span>
-        ) : null}
+        <CellError error={error} />
       </span>
     );
   }
@@ -514,11 +535,7 @@ function EditableCell<Row extends Record<string, unknown>>({
       <span className="flex min-w-0 flex-col gap-0.5">
         {/* Cut short with its cell, which ends a long value in an ellipsis. */}
         <span className="block truncate">{shown}</span>
-        {error ? (
-          <span role="alert" className="text-meta text-danger">
-            {error}
-          </span>
-        ) : null}
+        <CellError error={error} />
       </span>
     );
   }
@@ -549,7 +566,7 @@ function EditableCell<Row extends Record<string, unknown>>({
       return;
     }
     try {
-      return save(parseValue(column.type, typed));
+      return save(parseValue(column.type, typed, from.current));
     } catch (caught) {
       setError((caught as Error).message);
     }
@@ -613,11 +630,7 @@ function EditableCell<Row extends Record<string, unknown>>({
           Enter saves. Shift+Enter adds a line.
         </span>
       ) : null}
-      {error ? (
-        <span role="alert" className="text-meta text-danger">
-          {error}
-        </span>
-      ) : null}
+      <CellError error={error} />
     </span>
   );
 }

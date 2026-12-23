@@ -3,6 +3,7 @@ import type {
   ApprovalsData,
   Choices,
   ColumnInfo,
+  RoundedValue,
   WidgetPack as SdkWidgetPack,
   ValueFormat,
   WidgetDefinition,
@@ -31,6 +32,8 @@ export type WireData =
        * a column of that row the page's words read (`{clinic.code}`), as text.
        */
       names?: Record<string, Record<string, string>>;
+      /** The numbers in `json` columns that could not be given exactly, as `RowsData` says. */
+      roundedNumbers?: RoundedValue[];
       followed?: Followed;
     }
   | {
@@ -56,6 +59,8 @@ export type WireData =
       record: Record<string, unknown> | null;
       /** For a reference column: the name of the row each id points to, as rows have. */
       names?: Record<string, Record<string, string>>;
+      /** The numbers in `json` columns that could not be given exactly, as `RowsData` says. */
+      roundedNumbers?: RoundedValue[];
       followed?: Followed;
     };
 

@@ -1,6 +1,7 @@
 import type { Socket } from "node:net";
 import { Kysely, MysqlDialect, type MysqlPool } from "kysely";
 import type { Pool, PoolConnection, PoolOptions, TypeCastField } from "mysql2";
+import type { JsonReader } from "./json-types.js";
 import { KEEP_ALIVE_MS } from "./lost-connection.js";
 
 export interface ExternalMysql {
@@ -17,6 +18,8 @@ export interface ExternalMysql {
    * when it is made, so the address checked is the one used.
    */
   stream?: (() => Socket) | undefined;
+  /** Reads the JSON in rows. Default: `JSON.parse`. */
+  readJson?: JsonReader | undefined;
 }
 
 /**
@@ -71,7 +74,7 @@ const ZERO = /^0000-|-00(?:[- ]|$)/;
  * date as its text, a zero date as empty, `json` parsed, `tinyint(1)` and `bit(1)` as booleans,
  * and every number as the server's text, for the row layer to keep exact where a double cannot.
  */
-function typeCast(field: TypeCastField): unknown {
+function castWith(field: TypeCastField, readJson: JsonReader): unknown {
   switch (field.type) {
     case "DATETIME":
     case "TIMESTAMP": {
@@ -85,7 +88,7 @@ function typeCast(field: TypeCastField): unknown {
     case "JSON": {
       // MySQL marks a `json` column as binary, but its text is always UTF-8 (#1017).
       const text = field.string("utf8");
-      return text == null ? null : JSON.parse(text);
+      return text == null ? null : readJson(text);
     }
     case "BIT": {
       const bytes = field.buffer();
@@ -133,7 +136,7 @@ export function openExternalMysql(config: ExternalMysql): Kysely<any> {
           keepAliveInitialDelay: KEEP_ALIVE_MS,
           charset: "utf8mb4",
           connectAttributes: { program_name: "volvel" },
-          typeCast,
+          typeCast: (field: TypeCastField) => castWith(field, config.readJson ?? JSON.parse),
           ...(config.stream ? { stream: config.stream } : {}),
         };
         const pool = mysql.createPool(options);

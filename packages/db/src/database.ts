@@ -1,6 +1,6 @@
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
-import { type DataStore, openDataStore } from "./datastore.js";
+import { type DataStore, type DataStoreOptions, openDataStore } from "./datastore.js";
 import { type Listener, type ListenOptions, listen } from "./listener.js";
 import { KEEP_ALIVE, setConnection, surviveLostConnections } from "./lost-connection.js";
 import { type MigrationResult, runMigrations } from "./migrate.js";
@@ -9,6 +9,7 @@ import { type PoolStats, statsOf } from "./pool-stats.js";
 import { JobQueue, type QueueTuning } from "./queue.js";
 import { TenantRouter } from "./router.js";
 import type { PlatformSchema } from "./schema.js";
+import { openSession, type Session } from "./session.js";
 import { inUtc } from "./utc.js";
 
 /** How long a request for a connection waits when all are in use. */
@@ -109,6 +110,11 @@ export class Database {
     return listen({ ...options, connectionString: this.#options.connectionString });
   }
 
+  /** Opens a connection outside the pool, for locks that are held for long. */
+  openSession(onLost: () => void): Promise<Session> {
+    return openSession(this.#options.connectionString, onLost, this.#options.onConnectionError);
+  }
+
   /** Applies pending migrations. Call once at start, before serving. */
   migrate(upTo?: number): Promise<MigrationResult> {
     return runMigrations(this.#pool, this.#migrationsDir, upTo);
@@ -118,12 +124,16 @@ export class Database {
    * This database as a place for custom tables. Call after `migrate()`.
    * `secret` is the instance's own: the restricted sign-in is derived from it.
    */
-  openDataStore(secret: Buffer, options: { setUp?: boolean } = {}): Promise<DataStore> {
+  openDataStore(
+    secret: Buffer,
+    options: Pick<DataStoreOptions, "setUp" | "readJson"> = {},
+  ): Promise<DataStore> {
     return openDataStore({
       connectionString: this.#options.connectionString,
       secret,
       ...(options.setUp === false ? { setUp: false } : {}),
       platform: this.#kysely,
+      readJson: options.readJson,
       ...((this.#options.dataConnections ?? this.#options.maxConnections)
         ? { maxConnections: this.#options.dataConnections ?? this.#options.maxConnections }
         : {}),

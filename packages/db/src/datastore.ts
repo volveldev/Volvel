@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { CompiledQuery, Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import copyStreams from "pg-copy-streams";
+import { type JsonReader, typesWith } from "./json-types.js";
 import {
   endWhenSilent,
   KEEP_ALIVE,
@@ -312,6 +313,8 @@ export interface DataStoreOptions {
   modelTempFileLimitMb?: number;
   /** The most a statement of a model run may take, which the run sets as its `statement_timeout`. */
   modelStatementTimeoutMs?: number;
+  /** Reads the JSON in rows. Default: `JSON.parse`. */
+  readJson?: JsonReader | undefined;
   onConnectionError?: (error: Error) => void;
 }
 
@@ -326,7 +329,7 @@ const MODEL_IDLE = "5min";
 function pool(
   connectionString: string,
   max: number,
-  onError?: (error: Error) => void,
+  { onConnectionError: onError, readJson }: DataStoreOptions,
   name = "volvel-data",
   onConnect: (client: pg.ClientBase) => Promise<void> = (client) => setConnection(client, onError),
 ) {
@@ -338,6 +341,7 @@ function pool(
     maxLifetimeSeconds: 60,
     connectionTimeoutMillis: 5_000,
     application_name: name,
+    types: typesWith(readJson),
     ...KEEP_ALIVE,
     onConnect: async (client) => {
       await onConnect(client);
@@ -360,7 +364,7 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
     options.platform ??
     new Kysely<PlatformSchema>({
       dialect: new PostgresDialect({
-        pool: pool(options.connectionString, max, options.onConnectionError),
+        pool: pool(options.connectionString, max, options),
       }),
     });
   try {
@@ -382,7 +386,7 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
 
     address.username = role;
     address.password = password;
-    const rowsPool = pool(address.toString(), max, options.onConnectionError);
+    const rowsPool = pool(address.toString(), max, options);
     const rows = new Kysely<PlatformSchema>({ dialect: new PostgresDialect({ pool: rowsPool }) });
     // Made lazily by `pg`: a store whose workspaces have no models opens none of these.
     const tempLimit = options.modelTempFileLimitMb ?? 0;
@@ -392,7 +396,7 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
         pool: pool(
           address.toString(),
           options.modelConnections ?? 2,
-          options.onConnectionError,
+          options,
           "volvel-models",
           async (client) => {
             if (options.modelStatementTimeoutMs) {
@@ -437,12 +441,7 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
     let lent = 0;
     const landing = (): Promise<LandingConnection> | undefined => {
       if (lent >= landingMax) return undefined;
-      landingPool ??= pool(
-        options.connectionString,
-        landingMax,
-        options.onConnectionError,
-        "volvel-landing",
-      );
+      landingPool ??= pool(options.connectionString, landingMax, options, "volvel-landing");
       lent += 1;
       return landingPool.connect().then(
         (client) => {

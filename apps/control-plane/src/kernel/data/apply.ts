@@ -19,7 +19,7 @@ import type { Db, Trx } from "../audit.js";
 import { badRequest, conflict, HttpError, notFound } from "../errors.js";
 import type { AppliedResource } from "../kinds.js";
 import { type CatalogTable, type KeptValue, type NewColumn, planTable, type Step } from "./plan.js";
-import { querySchema, queryViewsLock } from "./query/view-name.js";
+import { querySchema, queryViewsLock, workspaceSchemaLock } from "./query/view-name.js";
 
 /** The database role that requests for tenant data switch to. Row policies apply to it. */
 
@@ -189,6 +189,31 @@ export interface TableKey {
 }
 
 /**
+ * Makes sure that the schema of a workspace's tables is there, and that the data role may use it.
+ *
+ * Tables of one workspace may be made at the same moment, by two people or a script.
+ * Postgres refuses the second of two transactions that make one schema or change its rights, even
+ * when the right is there already. So nothing is written when nothing is missing, and those that
+ * find it missing take turns.
+ */
+async function ensureWorkspaceSchema(trx: Trx, role: string, workspaceId: string) {
+  const schema = workspaceSchema(workspaceId);
+  const ready = async () =>
+    (
+      await sql`
+        select 1 from pg_namespace
+        where nspname = ${schema} and has_schema_privilege(${role}, oid, 'usage')
+      `.execute(trx)
+    ).rows.length > 0;
+  if (await ready()) return;
+  await sql`select pg_advisory_xact_lock(${workspaceSchemaLock(workspaceId)}::bigint)`.execute(trx);
+  // Another transaction may have made it while this one waited.
+  if (await ready()) return;
+  await sql`create schema if not exists ${sql.id(schema)}`.execute(trx);
+  await sql`grant usage on schema ${sql.id(schema)} to ${sql.id(role)}`.execute(trx);
+}
+
+/**
  * Changes a workspace's tables to match one table's definition, in the
  * caller's transaction. Schema changes are transactional in Postgres, so if
  * anything later in the deploy fails, none of this happened. A model's derived
@@ -211,8 +236,7 @@ export async function applyTable(
     );
   }
   const schema = workspaceSchema(resource.workspaceId);
-  await sql`create schema if not exists ${sql.id(schema)}`.execute(trx);
-  await sql`grant usage on schema ${sql.id(schema)} to ${sql.id(role)}`.execute(trx);
+  await ensureWorkspaceSchema(trx, role, resource.workspaceId);
 
   // A policy names its column, and Postgres will not change the type of a column a policy
   // names. Policies are lifted for a widen and put back after, unless the save sets another.
@@ -1865,8 +1889,7 @@ export async function restoreStructure(trx: Trx, role: string, workspaceId: stri
   const catalog = await loadCatalog(trx, workspaceId);
   if (catalog.length === 0) return catalog;
   const schema = workspaceSchema(workspaceId);
-  await sql`create schema if not exists ${sql.id(schema)}`.execute(trx);
-  await sql`grant usage on schema ${sql.id(schema)} to ${sql.id(role)}`.execute(trx);
+  await ensureWorkspaceSchema(trx, role, workspaceId);
   for (const table of catalog) {
     const target = sql.id(schema, table.physicalName);
     const columns = table.columns.map((column) =>

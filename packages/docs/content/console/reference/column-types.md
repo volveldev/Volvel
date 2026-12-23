@@ -32,7 +32,7 @@ Every table also has three columns it fills in: `id` (**ID**), `created_at` and 
 | **Yes or no** | `true` or `false`. In the console, `true`, `yes`, `y` or `1`, and `false`, `no`, `n` or `0`. | The console says "Enter yes or no." |
 | **Date and time** | A moment, stored in UTC. The API takes it as ISO 8601 with a zone, such as `2026-01-31T09:30:00Z`. The console takes it in your own clock, such as `2026-06-01 09:00`, or with a zone as written. | The moment does not exist (31 February, 25:00). The console says "Enter a date and time that exists, such as 2026-06-01 09:00." |
 | **Date** | A day, as `2026-01-31`, with no time zone. | The day does not exist. The console says "Enter a day that exists, such as 2026-06-01." |
-| **JSON** | Any JSON value. | It is not valid JSON ("Enter valid JSON."), or holds the character with code 0. |
+| **JSON** | Any JSON value. | It is not valid JSON ("Enter valid JSON."), holds the character with code 0, or has a number with too many digits to save as a number. |
 | **ID** | A UUID. | It is not one. |
 | **Row of another table** | The ID of a row of the table the column points to. | It is not an ID, or no such row exists. |
 | **File** | The ID of a file stored in the workspace. A file is up to 25 MB; its name is kept to 255 characters. | It is not an ID, or a file the person may not already read. |

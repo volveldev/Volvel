@@ -132,6 +132,7 @@ test("every connection asks whether the other side is there, and has the server 
   await database.queue.start();
   const store = await database.openDataStore(Buffer.alloc(32, 7));
   const listener = await database.listen({ channels: ["nothing"], onMessage: () => {} });
+  const session = await database.openSession(() => {});
   try {
     const settings = async (db: Kysely<PlatformSchema>) =>
       (
@@ -149,6 +150,11 @@ test("every connection asks whether the other side is there, and has the server 
     expect(await settings(store.rows)).toEqual(usual);
     // A model run holds its table's locks: between two statements it does not wait for long.
     expect(await settings(store.models)).toEqual({ ...usual, waits: "5min" });
+    // A session holds locks for as long as it is there, so its server has to know when it is not.
+    await session.query("create table seen as select current_setting('tcp_keepalives_idle') as v");
+    expect((await sql`select v from seen`.execute(database.router.platform())).rows).toEqual([
+      { v: "30" },
+    ]);
     const lent = await store.landing();
     lent?.release();
     const { rows } = await sql<{ name: string }>`
@@ -162,11 +168,13 @@ test("every connection asks whether the other side is there, and has the server 
         "volvel-models",
         "volvel-landing",
         "volvel-events",
+        "volvel-holds",
       ]),
     );
     expect(asks.mock.calls.length).toBeGreaterThanOrEqual(rows.length);
     for (const call of asks.mock.calls) expect(call).toEqual([true, KEEP_ALIVE_MS]);
   } finally {
+    session.close();
     await listener.close();
     await store.close();
     await database.close();

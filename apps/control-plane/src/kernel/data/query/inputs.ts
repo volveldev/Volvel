@@ -17,6 +17,8 @@ import {
 } from "@volvel/manifest";
 import { holdQuery, QueryRefused, writtenAgain } from "@volvel/sql";
 import type { ColumnFilter, ColumnInfo, DataInputDeclaration } from "@volvel/widgets";
+import type { RoundedValue } from "@volvel/widgets/internal/json";
+import { newWork } from "@volvel/widgets/internal/json";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../../errors.js";
 import { namedFigures, type ReadableFigure, readFigures } from "../../figures-read.js";
 import type { RequestContext } from "../../http.js";
@@ -25,6 +27,7 @@ import { type ApprovalsWire, readApprovals } from "../../pages/approvals.js";
 import { principalEmail } from "../../pages/who.js";
 import { workspaceWidgets } from "../../widgets.js";
 import { daysBetween, startOfDayIn, todayIn } from "../../zones.js";
+import { roundedIn } from "../exact-json.js";
 import {
   describeTable,
   type Filter,
@@ -79,6 +82,8 @@ export type WireData =
       /** For a reference column: the name of the row each id points to. */
       names?: Record<string, Record<string, string>>;
       followed?: { names: string; now: string };
+      /** The numbers in `json` columns that this answer could not give exactly. */
+      roundedNumbers?: RoundedValue[];
     }
   | {
       shape: "summary";
@@ -116,6 +121,8 @@ export type WireData =
       followed?: { names: string; now: string };
       /** Why there is no record, in words: "Choose a row in Invoices". */
       empty?: string;
+      /** The numbers in `json` columns that this answer could not give exactly. */
+      roundedNumbers?: RoundedValue[];
     };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -463,6 +470,8 @@ export async function readWidget(
   }
   const wanted = request.only ? [request.only.input] : names;
   const filters = new Map(request.filters.map((filter) => [filter.name, filter]));
+  /** For the long numbers in all of the inputs: they are one answer. */
+  const work = newWork();
 
   const catalog = await workspaceCatalog(kernel, tenantId, workspaceId);
   // The columns the page's words read through a reference (`{clinic.code}`), by reference.
@@ -991,6 +1000,7 @@ export async function readWidget(
         shape: "rows",
         columns,
         rows,
+        ...roundedIn(rows, work),
         ...(result.truncated ? { next: encodeCursor(offset + rows.length) } : {}),
         ...(Object.keys(pointed).length > 0 ? { names: pointed } : {}),
       };
@@ -1254,12 +1264,18 @@ export async function readWidget(
     const outside = await external(input, offset);
     if (outside) {
       if (declared.shape === "record") {
-        out[name] = { shape: "record", columns: outside.columns, record: outside.rows[0] ?? null };
+        out[name] = {
+          shape: "record",
+          columns: outside.columns,
+          record: outside.rows[0] ?? null,
+          ...roundedIn(outside.rows.slice(0, 1), work),
+        };
       } else {
         out[name] = {
           shape: "rows",
           columns: outside.columns,
           rows: outside.rows,
+          ...roundedIn(outside.rows, work),
           ...(outside.nextOffset !== null && outside.nextOffset !== undefined
             ? { next: encodeCursor(outside.nextOffset) }
             : {}),
@@ -1325,6 +1341,7 @@ export async function readWidget(
         shape: "record",
         columns,
         record: rows[0] ?? null,
+        ...roundedIn(rows.slice(0, 1), work),
         ...(!rows[0] && whyEmpty ? { empty: whyEmpty } : {}),
         ...(Object.keys(pointedAt).length > 0 ? { names: pointedAt } : {}),
         ...(asked.followed ? { followed: asked.followed } : {}),
@@ -1336,6 +1353,7 @@ export async function readWidget(
       shape: "rows",
       columns,
       rows,
+      ...roundedIn(rows, work),
       ...(result.truncated ? { next: encodeCursor(offset + rows.length) } : {}),
       ...(result.truncated && offset === 0 ? await totalOf(asked) : {}),
       ...(lead && result.truncated && offset === 0 ? await groupsOf(asked, lead, leadType) : {}),

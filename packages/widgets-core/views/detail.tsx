@@ -1,4 +1,4 @@
-import { Button, Details, useToastIfAny } from "@volvel/ui";
+import { Button, Details, isUntouched, useToastIfAny, withItsBreaks } from "@volvel/ui";
 import type { ColumnInfo, RecordData, RowsData, WidgetViewProps } from "@volvel/widgets";
 import { formatOfColumn, moneyText, parseMoney } from "@volvel/widgets";
 import {
@@ -122,6 +122,9 @@ function sectionsOf(fields: readonly DetailField[]): { name: string; fields: Det
   return out;
 }
 
+/** The choices of a list as one text, whatever order they were ticked in. */
+const spell = (choices: readonly string[]) => JSON.stringify([...choices].sort());
+
 const CONTROL =
   "min-h-control w-full rounded-control border border-line-control bg-surface px-2 text-ink focus-visible:outline-2 focus-visible:outline-action";
 
@@ -154,13 +157,17 @@ function FieldEditor({
   about: string;
 }) {
   const type = info?.type ?? "text";
-  const [draft, setDraft] = useState(
-    value === null || value === undefined
-      ? ""
-      : money && typeof value === "number"
-        ? moneyText(value, money)
-        : String(value),
+  // What the editor opened with. An amount of more digits than a number holds comes as text.
+  const [opened] = useState(() =>
+    type === "enum_list"
+      ? spell(Array.isArray(value) ? (value as string[]) : [])
+      : value === null || value === undefined
+        ? ""
+        : money && Number.isFinite(Number(value))
+          ? moneyText(Number(value), money)
+          : String(value),
   );
+  const [draft, setDraft] = useState(opened);
   const [problem, setProblem] = useState<string>();
   const [saving, drawSaving] = useState(false);
   // Known at once: a field that goes in the same drawing as the answer is never drawn with it.
@@ -240,6 +247,12 @@ function FieldEditor({
       fail(half);
       return;
     }
+    const text = withItsBreaks(draft, opened);
+    // The text does not always say all of the value: what nobody changed is not sent.
+    if (isUntouched(type, type === "enum_list" ? spell(ticked) : text, opened)) {
+      finish();
+      return;
+    }
     if (type === "enum_list") {
       setSaving(true);
       const failed = await save(
@@ -268,7 +281,7 @@ function FieldEditor({
             ? Number(draft)
             : type === "boolean"
               ? draft === "true"
-              : draft;
+              : text;
     setSaving(true);
     const failed = await save(parsed);
     setSaving(false);

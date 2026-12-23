@@ -20,6 +20,8 @@ import {
   writerOf,
 } from "./dialect.js";
 import { postgresDialect } from "./dialects/postgres.js";
+import { ExactJson, keepBare } from "./exact-json.js";
+import { keepNumbers, type OnNumbers } from "./keep-numbers.js";
 import { PLATFORM_TYPES } from "./platform-types.js";
 export type Row = Record<string, unknown>;
 
@@ -483,6 +485,8 @@ function toDatabase(column: ColumnMeta, value: unknown, kept?: unknown): unknown
       if (!isCalendarDate(value)) throw fail("a day that exists, such as 2026-01-31");
       return value;
     case "json":
+      // What was read from a row and is copied to another (`exactText`).
+      if (value instanceof ExactJson) return value.text;
       if (hasNul(value)) throw fail("json without the character with code 0");
       return JSON.stringify(value);
     case "enum":
@@ -562,10 +566,13 @@ function fromDatabase(column: ColumnMeta, value: unknown): unknown {
 
 const selectList = (target: RowTarget, dialect: RowDialect) =>
   sql.join(target.columns.map((column) => dialect.selected(column)));
-const shape = (target: RowTarget, row: Row): Row =>
-  Object.fromEntries(
+function shape(target: RowTarget, row: Row): Row {
+  const shaped: Row = Object.fromEntries(
     target.columns.map((column) => [column.name, fromDatabase(column, row[column.name])]),
   );
+  for (const column of target.columns) if (column.type === "json") keepBare(shaped, column.name);
+  return shaped;
+}
 
 function column(target: RowTarget, name: unknown, path: string): ColumnMeta {
   const found =
@@ -1361,6 +1368,7 @@ export async function insertRows(
   target: RowTarget,
   inputs: unknown[],
   scope: DataScope,
+  onNumbers?: OnNumbers,
 ): Promise<Row[]> {
   refuseDerived(target);
   const writer = writerOf(target);
@@ -1383,6 +1391,16 @@ export async function insertRows(
   if (owner && scope.principalId)
     for (const values of rows) if (!values.has(owner)) values.set(owner, scope.principalId);
   const written = await naming(target, () => writer.insert(db, target, rows));
+  if (onNumbers) {
+    for (const values of rows) {
+      for (const [meta, value] of values) {
+        if (meta.type !== "json" || typeof value !== "string") continue;
+        // A new row has nothing stored to put back.
+        const numbers = keepNumbers(value, undefined);
+        if (numbers.rounded.length > 0) onNumbers(meta.name, numbers);
+      }
+    }
+  }
   return written.map((row) => shape(target, row));
 }
 
@@ -1391,6 +1409,7 @@ export async function updateRow(
   target: RowTarget,
   id: string,
   patch: unknown,
+  onNumbers?: OnNumbers,
 ): Promise<Row> {
   refuseDerived(target);
   const writer = writerOf(target);
@@ -1408,7 +1427,24 @@ export async function updateRow(
   );
   // A workspace's table has its time of change set, so it always has something to write.
   if (values.size === 0 && !target.managed) return getRow(db, target, id);
-  const row = await naming(target, () => writer.update(db, target, keyValue(target, id), values));
+  const key = keyValue(target, id);
+  const json = [...values].filter(([meta, value]) => meta.type === "json" && value !== null);
+  const write = async (held: AnyDb) => {
+    if (json.length > 0) {
+      const columns = json.map(([meta]) => meta);
+      const stored = await writer.hold(held, target, key, columns);
+      for (const [meta, text] of json) {
+        const kept = keepNumbers(text as string, stored?.[meta.name]);
+        values.set(meta, kept.text);
+        if (kept.kept.length > 0 || kept.rounded.length > 0) onNumbers?.(meta.name, kept);
+      }
+    }
+    return writer.update(held, target, key, values);
+  };
+  const row = await naming(target, () =>
+    // The lock lasts as long as the transaction: a data source's connection has none of its own.
+    json.length === 0 || db.isTransaction ? write(db) : db.transaction().execute(write),
+  );
   // A row the policy hides cannot be told apart from one that is not there.
   if (!row) throw notFound("The row");
   return shape(target, row);

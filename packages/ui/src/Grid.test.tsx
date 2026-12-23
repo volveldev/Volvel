@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { keepAnswer } from "@volvel/widgets/internal/json";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { keepsKey } from "./Grid.tsx";
 import { Grid, type GridColumn, parseValue, showValue } from "./index.ts";
@@ -174,6 +175,68 @@ describe("grid", () => {
     expect(screen.queryByLabelText("Filter by id")).toBeNull();
   });
 
+  test("JSON with a number that a double cannot hold shows it, and is not saved with it", async () => {
+    const onEdit = vi.fn(async () => undefined);
+    const row = keepAnswer({
+      items: [{ id: "r", extra: { id: Number("1234567890123456789") }, bare: 1e18 }],
+      roundedNumbers: [
+        { row: 0, column: "extra", numbers: [{ path: "/id", number: "1234567890123456789" }] },
+        { row: 0, column: "bare", numbers: [{ path: "", number: "1000000000000000001" }] },
+      ],
+    }).items;
+    render(
+      <Grid
+        label="Rows"
+        columns={[
+          { name: "extra", type: "json", editable: true },
+          { name: "bare", type: "json", editable: true },
+        ]}
+        rows={row}
+        rowKey={(r) => String(r.id)}
+        empty="None"
+        onEdit={onEdit}
+      />,
+    );
+    expect(screen.getByText("1000000000000000001")).toBeTruthy();
+    fireEvent.click(screen.getByText('{"id":1234567890123456789}'));
+    const input = screen.getByLabelText("extra") as HTMLInputElement;
+    fireEvent.input(input, { target: { value: '{"id":1234567890123456789,"a":1}' } });
+    fireEvent.focusOut(input);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The number 1234567890123456789 at id has too many digits to save as a number. To save it as text, put it in quotes.",
+    );
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  test("JSON whose long numbers are not all named says so in its cell, and is not changed there", async () => {
+    const onEdit = vi.fn(async () => undefined);
+    const { items } = keepAnswer({
+      items: [{ id: "r", extra: { id: Number("1234567890123456789") } }],
+      roundedNumbers: [{ row: 0, column: "extra", numbers: [], more: true }],
+    });
+    render(
+      <Grid
+        label="Rows"
+        columns={[{ name: "extra", type: "json", editable: true }]}
+        rows={items}
+        rowKey={(r) => String(r.id)}
+        empty="None"
+        onEdit={onEdit}
+      />,
+    );
+    fireEvent.click(screen.getByText(/^Numbers here can be rounded: {/));
+    const input = screen.getByLabelText("extra") as HTMLInputElement;
+    expect(input.value).toMatch(/^Numbers here can be rounded: {/);
+    for (const value of [input.value.replace(/: {/, ": { "), '{"a":1}']) {
+      fireEvent.input(input, { target: { value } });
+      fireEvent.focusOut(input);
+      expect((await screen.findByRole("alert")).textContent).toMatch(
+        /^This value has more long numbers than can be shown here exactly/,
+      );
+    }
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
   test("a cell is edited in place, as a value of the column's type", async () => {
     const onEdit = vi.fn(async () => undefined);
     render(
@@ -237,6 +300,37 @@ describe("grid", () => {
       }
     },
   );
+
+  test("a cell opened and left untouched does not write over what someone else saved meanwhile", async () => {
+    const onEdit = vi.fn(async () => undefined);
+    const held = { id: "a", title: "First", at: "2026-11-20T08:15:42.500Z", total: 10 };
+    const grid = (row: object) => (
+      <Grid
+        label="Rows"
+        columns={[
+          { name: "title", type: "text", editable: true },
+          { name: "at", type: "timestamp", editable: true },
+          { name: "total", type: "number", editable: true },
+        ]}
+        rows={[{ ...held, ...row }]}
+        rowKey={(r) => String(r.id)}
+        empty="None"
+        onEdit={onEdit}
+      />
+    );
+    const other = { title: "Theirs", at: "2026-12-01T09:00:00.000Z", total: 11 };
+    for (const name of ["title", "at", "total"] as const) {
+      const { rerender } = render(grid({}));
+      const cell = screen.getAllByTitle("Change this value")[Object.keys(other).indexOf(name)];
+      fireEvent.click(cell as HTMLElement);
+      const box = screen.getByLabelText(name);
+      rerender(grid(other));
+      fireEvent.focusOut(box);
+      expect(screen.queryByLabelText(name)).toBeNull();
+      cleanup();
+    }
+    expect(onEdit).not.toHaveBeenCalled();
+  });
 
   test("in a text, Shift and Enter is a line more, and Enter saves", async () => {
     const onEdit = vi.fn(async () => undefined);
