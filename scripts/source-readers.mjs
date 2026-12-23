@@ -114,6 +114,17 @@ export const ALWAYS = [
   "scripts/version-packages.test.mjs",
 ];
 
+/**
+ * Where the text of the assistant's tools and instructions is, and the lists that it names. The two
+ * tests of its size start the built control plane, so their imports do not reach it.
+ */
+const ASSISTANT_TEXT = [
+  "apps/control-plane/src/kernel/assistant/",
+  "apps/control-plane/src/kernel/tools/",
+  "apps/control-plane/src/kernel/data/dialect.ts",
+  "apps/control-plane/src/kernel/data/rows.ts",
+];
+
 /** Readers run when a changed path starts with one of the paths they read. */
 export const WHEN = {
   // The scans of a whole tree that also hold database tests.
@@ -173,9 +184,10 @@ export const WHEN = {
   "packages/cli/src/build.test.ts": ["examples/acme/", "packages/sdk/", "packages/widget-frame/"],
   "packages/cli/src/convert.test.ts": ["examples/", "packages/sdk/"],
   "packages/cli/src/dev-site.test.ts": ["examples/"],
-  "packages/cli/src/assistant-request-size.test.ts": ["examples/fernhill/"],
+  "packages/cli/src/assistant-request-size.test.ts": [...ASSISTANT_TEXT, "examples/fernhill/"],
   "packages/cli/src/example.test.ts": ["examples/acme/", "packages/sdk/"],
   "packages/cli/src/assistant-tools-fernhill.test.ts": [
+    ...ASSISTANT_TEXT,
     "examples/fernhill/",
     "packages/assistant/src/fixtures/gemini/",
   ],

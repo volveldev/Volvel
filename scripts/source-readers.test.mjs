@@ -25,6 +25,21 @@ describe("the tests that read the repository's files", () => {
     expect(docsOnly).toContain("apps/console/src/enforce.test.ts");
   });
 
+  test("the budgets of the assistant's text run when a tool's text or a list it names changes", () => {
+    for (const changed of [
+      "apps/control-plane/src/kernel/assistant/read-tools.ts",
+      "apps/control-plane/src/kernel/tools/workspace-tools.ts",
+      "apps/control-plane/src/kernel/data/rows.ts",
+    ]) {
+      expect(plan([changed])).toEqual(
+        expect.arrayContaining([
+          "packages/cli/src/assistant-request-size.test.ts",
+          "packages/cli/src/assistant-tools-fernhill.test.ts",
+        ]),
+      );
+    }
+  });
+
   test("a reader that takes longer runs when what it reads changes", () => {
     const always = ["a.test.ts"];
     const when = { "b.test.ts": ["examples/acme/"], "c.test.ts": ["packages/docs/"] };
