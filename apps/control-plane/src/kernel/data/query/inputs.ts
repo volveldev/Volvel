@@ -18,6 +18,7 @@ import {
 import { holdQuery, QueryRefused, writtenAgain } from "@volvel/sql";
 import type { ColumnFilter, ColumnInfo, DataInputDeclaration } from "@volvel/widgets";
 import type { RoundedValue } from "@volvel/widgets/internal/json";
+import { newWork } from "@volvel/widgets/internal/json";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../../errors.js";
 import { namedFigures, type ReadableFigure, readFigures } from "../../figures-read.js";
 import type { RequestContext } from "../../http.js";
@@ -469,6 +470,8 @@ export async function readWidget(
   }
   const wanted = request.only ? [request.only.input] : names;
   const filters = new Map(request.filters.map((filter) => [filter.name, filter]));
+  /** For the long numbers in all of the inputs: they are one answer. */
+  const work = newWork();
 
   const catalog = await workspaceCatalog(kernel, tenantId, workspaceId);
   // The columns the page's words read through a reference (`{clinic.code}`), by reference.
@@ -994,7 +997,7 @@ export async function readWidget(
         shape: "rows",
         columns,
         rows,
-        ...roundedIn(rows),
+        ...roundedIn(rows, work),
         ...(result.truncated ? { next: encodeCursor(offset + rows.length) } : {}),
         ...(Object.keys(pointed).length > 0 ? { names: pointed } : {}),
       };
@@ -1262,14 +1265,14 @@ export async function readWidget(
           shape: "record",
           columns: outside.columns,
           record: outside.rows[0] ?? null,
-          ...roundedIn(outside.rows.slice(0, 1)),
+          ...roundedIn(outside.rows.slice(0, 1), work),
         };
       } else {
         out[name] = {
           shape: "rows",
           columns: outside.columns,
           rows: outside.rows,
-          ...roundedIn(outside.rows),
+          ...roundedIn(outside.rows, work),
           ...(outside.nextOffset !== null && outside.nextOffset !== undefined
             ? { next: encodeCursor(outside.nextOffset) }
             : {}),
@@ -1335,7 +1338,7 @@ export async function readWidget(
         shape: "record",
         columns,
         record: rows[0] ?? null,
-        ...roundedIn(rows.slice(0, 1)),
+        ...roundedIn(rows.slice(0, 1), work),
         ...(!rows[0] && whyEmpty ? { empty: whyEmpty } : {}),
         ...(Object.keys(pointedAt).length > 0 ? { names: pointedAt } : {}),
         ...(asked.followed ? { followed: asked.followed } : {}),
@@ -1347,7 +1350,7 @@ export async function readWidget(
       shape: "rows",
       columns,
       rows,
-      ...roundedIn(rows),
+      ...roundedIn(rows, work),
       ...(result.truncated ? { next: encodeCursor(offset + rows.length) } : {}),
       ...(result.truncated && offset === 0 ? await totalOf(asked) : {}),
       ...(lead && result.truncated && offset === 0 ? await groupsOf(asked, lead, leadType) : {}),

@@ -66,7 +66,7 @@ A `has` on a column that is not a list of values answers `"has" works on a list 
 
 A `json` column holds numbers of any length. Most programs read a JSON number as a double, which holds about 16 digits. An answer gives a longer number rounded, and says so:
 
-- In a list of rows, `roundedNumbers` stands beside `items`. It gives the row's place in `items` (from 0), the column, and each number that was rounded: where it is in the value, as a JSON Pointer, and the number as the table has it. `more` means that the value has other such numbers, which are not named: `numbers` can then be empty. `roundedNumbers` is left out when no number was rounded. The result of a query has it too, beside `rows`.
+- In a list of rows, `roundedNumbers` stands beside `items`. It gives the row's place in `items` (from 0), the column, and each number that was rounded: where it is in the value, as a JSON Pointer, and the number as the table has it. `more` means that the value has other such numbers, which are not named: `numbers` can then be empty. The console writes "Numbers here can be rounded:" before such a value. `roundedNumbers` is left out when no number was rounded. The result of a query has it too, beside `rows`.
 
   ```json
   {

@@ -10,6 +10,7 @@ import {
   type Place,
   type RoundedValue,
   roundedHeader,
+  type Work,
   withNumbersAsText,
 } from "@volvel/widgets/internal/json";
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -39,11 +40,11 @@ export function keepBare(row: Row, column: string): void {
 const heldAt = (row: Row, column: string): unknown => bare.get(row)?.get(column) ?? row[column];
 
 /** What `roundedIn` says of the values of one answer, each with the row and the column it is in. */
-function named(values: Iterable<[row: number, column: string, value: unknown]>): {
-  roundedNumbers?: RoundedValue[];
-} {
+function named(
+  values: Iterable<[row: number, column: string, value: unknown]>,
+  work: Work = newWork(),
+): { roundedNumbers?: RoundedValue[] } {
   const out: RoundedValue[] = [];
-  const work = newWork();
   for (const [row, column, value] of values) {
     const { numbers, more } = foundIn(value, work);
     if (numbers.length > 0 || more) out.push({ row, column, numbers, ...(more ? { more } : {}) });
@@ -51,14 +52,18 @@ function named(values: Iterable<[row: number, column: string, value: unknown]>):
   return out.length > 0 ? { roundedNumbers: out } : {};
 }
 
-/** What an answer with these rows says of the numbers in them that were rounded: nothing when none was. */
-export function roundedIn(rows: readonly Row[]): { roundedNumbers?: RoundedValue[] } {
+/**
+ * What an answer with these rows says of the numbers in them that were rounded: nothing when none
+ * was. `work` is what is left for an answer that has other rows too.
+ */
+export function roundedIn(rows: readonly Row[], work?: Work): { roundedNumbers?: RoundedValue[] } {
   return named(
     (function* () {
       for (const [at, row] of rows.entries()) {
         for (const column of Object.keys(row)) yield [at, column, heldAt(row, column)];
       }
     })(),
+    work,
   );
 }
 

@@ -208,6 +208,35 @@ describe("grid", () => {
     expect(onEdit).not.toHaveBeenCalled();
   });
 
+  test("JSON whose long numbers are not all named says so in its cell, and is not changed there", async () => {
+    const onEdit = vi.fn(async () => undefined);
+    const { items } = keepAnswer({
+      items: [{ id: "r", extra: { id: Number("1234567890123456789") } }],
+      roundedNumbers: [{ row: 0, column: "extra", numbers: [], more: true }],
+    });
+    render(
+      <Grid
+        label="Rows"
+        columns={[{ name: "extra", type: "json", editable: true }]}
+        rows={items}
+        rowKey={(r) => String(r.id)}
+        empty="None"
+        onEdit={onEdit}
+      />,
+    );
+    fireEvent.click(screen.getByText(/^Numbers here can be rounded: {/));
+    const input = screen.getByLabelText("extra") as HTMLInputElement;
+    expect(input.value).toMatch(/^Numbers here can be rounded: {/);
+    for (const value of [`${input.value} `.replace("{", "{ "), '{"a":1}']) {
+      fireEvent.input(input, { target: { value } });
+      fireEvent.focusOut(input);
+      expect((await screen.findByRole("alert")).textContent).toMatch(
+        /^This value has more long numbers than can be shown here exactly/,
+      );
+    }
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
   test("a cell is edited in place, as a value of the column's type", async () => {
     const onEdit = vi.fn(async () => undefined);
     render(

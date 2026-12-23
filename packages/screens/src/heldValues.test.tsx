@@ -211,6 +211,28 @@ describe("a JSON field", () => {
       expect(await sent(act)).toEqual({ name: "Bea" });
     });
 
+    test("says when not all are named, and is no change when typed and put back", async () => {
+      const act = saves();
+      const { record } = keepAnswer({
+        inputs: {
+          record: {
+            record: { name: "Ann", extra: { id: Number("1234567890123456789") } },
+            roundedNumbers: [{ row: 0, column: "extra", numbers: [], more: true }],
+          },
+        },
+      }).inputs.record;
+      render(edit([name, extra], record, act));
+      const before = box().value;
+      expect(before).toMatch(/^Numbers here can be rounded: {/);
+      type(/More/, `${before} `);
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText(/more long numbers than can be shown here/)).toBeTruthy();
+      expect(act).not.toHaveBeenCalled();
+      type(/More/, before);
+      type(/Name/, "Bea");
+      expect(await sent(act)).toEqual({ name: "Bea" });
+    });
+
     test("shows the new number when another person changes only that", () => {
       const act = saves();
       const view = render(edit([name, extra], read(), act));

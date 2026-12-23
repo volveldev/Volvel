@@ -18,7 +18,13 @@ import {
 } from "@volvel/ui";
 import type { ColumnInfo, RecordData, WidgetViewProps } from "@volvel/widgets";
 import { moneyFormatOf, mustGive } from "@volvel/widgets";
-import { exactJson, longNumberProblem, readJson, roundedOf } from "@volvel/widgets/internal/json";
+import {
+  exactJson,
+  heldProblem,
+  longNumberProblem,
+  readJson,
+  roundedOf,
+} from "@volvel/widgets/internal/json";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { offeredFor } from "./format.ts";
 
@@ -481,13 +487,15 @@ function FormBody({
       if (kind === "json") {
         const text = typed[column.name] ?? jsonText(value);
         // What the record holds and nobody changed is not sent, so it may hold any number.
-        const untouched = edit && text === jsonText(original?.[column.name]);
-        const long =
-          untouched || !jsonIn(text).ok
-            ? undefined
-            : longNumberProblem(text, edit ? original?.[column.name] : undefined);
-        if (jsonIn(text).ok === false) found[column.name] = "This is not valid JSON.";
-        else if (long) found[column.name] = long;
+        const held = edit ? original?.[column.name] : undefined;
+        const untouched = edit && text === jsonText(held);
+        const { ok } = jsonIn(text);
+        const long = untouched
+          ? undefined
+          : ok
+            ? longNumberProblem(text, held)
+            : (heldProblem(held) ?? "This is not valid JSON.");
+        if (long) found[column.name] = long;
         else if (required && text.trim() === "") found[column.name] = "This is required.";
         continue;
       }
@@ -534,6 +542,8 @@ function FormBody({
       const value: unknown = values[column.name];
       const text = kind === "json" ? typed[column.name] : undefined;
       if (text !== undefined) {
+        // The text of a value that is not shown exactly is no JSON, and is not a change.
+        if (edit && text === jsonText(original?.[column.name])) continue;
         // JSON says itself what is empty: an empty list or text is a value, and only no text is none.
         const spelled = jsonIn(text).value ?? null;
         if (edit ? !agree(kind, spelled, baseOf(column.name, original)) : spelled !== null) {

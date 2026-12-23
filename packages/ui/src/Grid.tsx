@@ -1,4 +1,4 @@
-import { exactJson, longNumberProblem } from "@volvel/widgets/internal/json";
+import { exactJson, heldProblem, longNumberProblem } from "@volvel/widgets/internal/json";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -340,7 +340,7 @@ export function parseValue(type: string, text: string, held?: unknown): unknown 
     try {
       value = JSON.parse(trimmed);
     } catch {
-      throw new Error("Enter valid JSON.");
+      throw new Error(heldProblem(held) ?? "Enter valid JSON.");
     }
     const problem = longNumberProblem(trimmed, held);
     if (problem) throw new Error(problem);

@@ -113,3 +113,15 @@ test("a long number in JSON is in the file as the table has it", () => {
   expect(toCsv(rows)).toBe('extra\r\n"{""id"":1234567890123456789}"');
   expect(new TextDecoder().decode(toXlsx(rows, "Rows"))).toContain("1234567890123456789");
 });
+
+test("a file says it of a value whose long numbers were not all named", () => {
+  const answer = keepAnswer({
+    items: [{ extra: { id: Number("1234567890123456789") } }],
+    roundedNumbers: [{ row: 0, column: "extra", numbers: [], more: true }],
+  });
+  const rows = result([["extra", "json"]], [[answer.items[0]?.extra]]);
+  expect(toCsv(rows)).toContain("Numbers here can be rounded: {");
+  expect(new TextDecoder().decode(toXlsx(rows, "Rows"))).toContain(
+    "Numbers here can be rounded: {",
+  );
+});

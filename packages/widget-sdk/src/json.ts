@@ -403,22 +403,30 @@ function put(
   return root.value;
 }
 
-/** A value as JSON text, with the numbers its own text had where reading changed them. */
+/** What a text starts with when some numbers in it can be rounded: it is then no JSON. */
+const NOT_EXACT = "Numbers here can be rounded: ";
+
+/**
+ * A value as JSON text, with the numbers its own text had where reading changed them. When the
+ * server did not name them all, the text says so before the value: a rounded number that looks
+ * exact is one that somebody copies.
+ */
 export function exactJson(value: unknown, indent?: number): string {
   const plain = JSON.stringify(value, null, indent) ?? "";
   if (!isChanged(value)) return plain;
   const text = kept.get(value as object)?.text;
   if (text !== undefined && indent === undefined) return compact(text);
-  const numbers = roundedOf(value);
+  const { numbers, more } = foundIn(value);
   // What holds a number's place is text that the value does not have.
   let mark = "";
   do mark += Math.random().toString(36).slice(2);
   while (plain.includes(mark));
   const held = put(value, numbers, (_one, index) => `${mark}:${index}`);
-  return (JSON.stringify(held, null, indent) ?? "").replace(
+  const written = (JSON.stringify(held, null, indent) ?? "").replace(
     new RegExp(`"${mark}:(\\d+)"`, "g"),
     (all, index) => numbers[Number(index)]?.number ?? all,
   );
+  return more ? NOT_EXACT + written : written;
 }
 
 /**
@@ -480,14 +488,19 @@ export const shortNumber = (number: string) =>
 export const numberProblem = (number: string, place = "") =>
   `The number ${shortNumber(number)}${place} ${whyNot(number)}. To save it as text, put it in quotes.`;
 
+/** Why a value cannot be changed as text, when that text would not have each of its numbers. */
+export const heldProblem = (held: unknown): string | undefined =>
+  foundIn(held).more
+    ? "This value has more long numbers than can be shown here exactly, so it cannot be changed here."
+    : undefined;
+
 /**
  * What is wrong with a JSON text that would be saved as another number, or nothing. `held` is the
  * value the text was made from.
  */
 export function longNumberProblem(text: string, held?: unknown): string | undefined {
-  if (foundIn(held).more) {
-    return "This value has more long numbers than can be shown here exactly, so it cannot be changed here.";
-  }
+  const problem = heldProblem(held);
+  if (problem) return problem;
   const { numbers, more } = findRounded(text, { most: 1 });
   const [first] = numbers;
   if (first) {

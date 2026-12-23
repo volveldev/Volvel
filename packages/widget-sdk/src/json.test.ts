@@ -90,6 +90,21 @@ test("what the server says of its rows is kept, for a value that is the number i
   expect(exactJson(rows[1]?.bare)).toBe(ID);
 });
 
+test("a value whose numbers are not all named says that some can be rounded", () => {
+  const rows = [{ extra: { a: Number(ID), b: Number(ID) }, bare: 5 }];
+  keepRounded(rows, [
+    { row: 0, column: "extra", numbers: [{ path: "/a", number: ID }], more: true },
+    { row: 0, column: "bare", numbers: [], more: true },
+  ]);
+  const said = "Numbers here can be rounded: ";
+  expect(exactJson(rows[0]?.extra)).toBe(`${said}{"a":${ID},"b":${Number(ID)}}`);
+  expect(exactJson(rows[0]?.extra, 2)).toMatch(new RegExp(`^${said}{\\n`));
+  expect(exactJson(rows[0]?.bare)).toBe(`${said}5`);
+  // Where the value was read, its own text is there, with each number.
+  const many = `[${Array(1500).fill(ID).join()}]`;
+  expect(exactJson(readJson(many))).toBe(many);
+});
+
 test("a key that comes twice has its last value", () => {
   const found = (text: string) => findRounded(text).numbers;
   expect(found(`{"id":${ID},"id":5}`)).toEqual([]);
