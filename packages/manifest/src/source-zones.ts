@@ -172,15 +172,105 @@ export function wallToMoment(wall: string, zone: string): string {
 }
 
 /**
- * A moment (with its offset) as the wall time it is in `zone`, `YYYY-MM-DD HH:MM:SS[.ffffff]`: a
- * watermark's bound, compared with a column that holds wall times of that zone. A text with no
- * offset is taken as that wall time already.
+ * Where a bound that is a moment falls among a zone's wall times: the wall times whose moment
+ * (`wallToMoment`) is at or after it are those from `at` on, but for those of `skipped`.
  */
-export function momentToWall(moment: string, zone: string): string {
+export interface WallBound {
+  /** The first wall time whose moment is at or after the bound. */
+  at: string;
+  /** Whether that moment is the bound itself, not one after it: a bound not included leaves it out. */
+  exact: boolean;
+  /**
+   * Wall times after `at` whose moment is before the bound, the last not included: when the clocks
+   * go forward, an hour's moments are written by two wall times, one of which never happens.
+   */
+  skipped?: { from: string; to: string };
+}
+
+/**
+ * A bound that is a moment, as the wall times on either side of it in `zone`. Turning the moment
+ * itself into a wall time is not enough: on a day the clocks change, a later moment can have an
+ * earlier wall time (#1019). A reader that keeps the rows this says reads exactly those whose
+ * moment is on the bound's side, which are the ones a replace deletes.
+ *
+ * Postgres's rule reads every wall time before the change with the offset in force before it, and
+ * every one from it on with the offset after, where the change is the wall time that the clocks
+ * show just after it. So there are two runs of wall times, and the bound cuts each at one place.
+ *
+ * Text that is not a moment with its offset is given back as the bound: it is a wall time already.
+ */
+export function wallBound(moment: string, zone: string): WallBound {
   const found = parse(moment);
-  if (!found) return moment;
-  if (found.offset === undefined) return `${written(found.wall)}${found.fraction}`;
+  if (!found) return { at: moment, exact: true };
+  const text = (wall: number) => `${written(wall)}${found.fraction}`;
+  if (found.offset === undefined) return { at: text(found.wall), exact: true };
   const instant = found.wall - found.offset;
-  const offset = isUtc(zone) ? 0 : offsetAt(zone, instant);
-  return `${written(instant + offset)}${found.fraction}`;
+  if (isUtc(zone)) return { at: text(instant), exact: true };
+  const before = offsetAt(zone, instant - DAY);
+  const after = offsetAt(zone, instant + DAY);
+  if (before === after) return { at: text(instant + before), exact: true };
+  // The second the offset changes: a zone changes at most once in two days.
+  let from = Math.floor(instant / 1000) - DAY / 1000;
+  let to = from + (2 * DAY) / 1000;
+  while (to - from > 1) {
+    const middle = Math.floor((from + to) / 2);
+    if (offsetAt(zone, middle * 1000) === before) from = middle;
+    else to = middle;
+  }
+  // The first wall time read with the offset after the change.
+  const change = to * 1000 + after;
+  const early = instant + before;
+  const late = instant + after;
+  if (early >= change)
+    return late >= change
+      ? { at: text(late), exact: true }
+      : // The clocks go back over it: no wall time is read as this moment, and the next one is.
+        { at: written(change), exact: false };
+  return {
+    at: text(early),
+    exact: true,
+    ...(late >= change ? { skipped: { from: written(change), to: text(late) } } : {}),
+  };
+}
+
+/** A read's window, each bound as the platform writes it. */
+interface Window {
+  after?: string | null | undefined;
+  /** The row at `after` is read. */
+  included?: boolean | undefined;
+  /** Never included. */
+  before?: string | null | undefined;
+}
+
+/**
+ * The SQL that keeps a window's rows, the same in every engine: those whose moment is at or after
+ * `after`, and before `before`. `ref` is the column, `bound` says where a bound falls among its
+ * values, and `value` binds one and gives its SQL. Only the bare column is compared, so an index
+ * on it serves the read.
+ */
+export function boundsSql(
+  window: Window,
+  ref: string,
+  bound: (value: string) => WallBound,
+  value: (value: string) => string,
+): string[] {
+  const where: string[] = [];
+  if (window.after != null) {
+    const { at, exact, skipped } = bound(window.after);
+    // When no wall time is read as the bound, the first one after it is in, included or not.
+    where.push(`${ref} ${window.included || !exact ? ">=" : ">"} ${value(at)}`);
+    if (skipped) {
+      const until = `${ref} < ${value(skipped.from)}`;
+      where.push(`(${until} or ${ref} ${window.included ? ">=" : ">"} ${value(skipped.to)})`);
+    }
+  }
+  if (window.before != null) {
+    const { at, skipped } = bound(window.before);
+    const until = `${ref} < ${value(at)}`;
+    if (skipped) {
+      const from = `${ref} >= ${value(skipped.from)}`;
+      where.push(`(${until} or (${from} and ${ref} < ${value(skipped.to)}))`);
+    } else where.push(until);
+  }
+  return where;
 }

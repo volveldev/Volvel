@@ -6,6 +6,7 @@ import {
   DateField,
   EmptyState,
   FieldMarks,
+  halfTypedIn,
   type JsonSchema,
   MoneyField,
   MultiSelectField,
@@ -13,12 +14,15 @@ import {
   NumberField,
   type Option,
   SelectField,
+  stopAtHalfTyped,
   TextAreaField,
   TextField,
+  useToastIfAny,
 } from "@volvel/ui";
 import type { ColumnInfo, RecordData, WidgetViewProps } from "@volvel/widgets";
 import { moneyFormatOf, mustGive } from "@volvel/widgets";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { defaultColumns } from "./cells.tsx";
 import { offeredFor } from "./format.ts";
 
 /** One field of the form, as `config.fields` lists it. */
@@ -308,6 +312,7 @@ function FormBody({
   choices,
   viewer,
   close: onClose,
+  unsaved,
 }: FormViewProps & { record: RecordData }) {
   const edit = config.mode === "edit";
   const columns = data.columns as readonly FormColumn[];
@@ -378,6 +383,38 @@ function FormBody({
   const [pending, setPending] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const off = building || pending;
+  // A form is sent by its own button, so another record chosen under it does not send it: the host
+  // says what was typed and not saved. One that was being sent goes on, and says if it fails.
+  const toast = useToastIfAny();
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const [name] = defaultColumns(columns);
+  const named = name ? original?.[name.name] : undefined;
+  const about =
+    typeof named === "string" || typeof named === "number" ? String(named) : "the record before";
+  // A field keeps half a value to itself: the form looks once the field has read what was typed.
+  const [half, setHalf] = useState(false);
+  const look = () => queueMicrotask(() => setHalf(halfTypedIn(form.current) !== undefined));
+  // What was sent and taken is saved, though the record is not read again yet: `baseOf` has it.
+  const dirty =
+    edit &&
+    !pending &&
+    (half ||
+      fields.some(({ column }) => {
+        const kind = kindOf(byName.get(column) as FormColumn);
+        const base = baseOf(column, original);
+        const text = typed[column];
+        const read = text === undefined ? { ok: true, value: values[column] } : readJson(text);
+        return problems[column] !== undefined || !read.ok || !agree(kind, read.value, base);
+      }));
+  useEffect(() => {
+    unsaved?.(dirty ? `What you typed for ${about} was not saved.` : undefined);
+  }, [unsaved, dirty, about]);
 
   // The record read again with another value for a column: a field nobody touched takes it, and
   // one that was touched keeps what was typed, said so.
@@ -517,6 +554,7 @@ function FormBody({
     if (off || !act) return;
     setFailure(undefined);
     setNote(undefined);
+    if (stopAtHalfTyped(form.current)) return;
     const found = check();
     setErrors(found);
     const first = Object.keys(found)[0];
@@ -562,7 +600,9 @@ function FormBody({
       });
     } catch (caught) {
       setPending(false);
-      setFailure(caught instanceof Error ? caught.message : "It could not be sent. Try again.");
+      const message = caught instanceof Error ? caught.message : "It could not be sent. Try again.";
+      if (here.current) setFailure(message);
+      else toast?.danger(`What you typed for ${about} was not saved. ${message}`);
       return;
     }
     setPending(false);
@@ -578,6 +618,10 @@ function FormBody({
       return;
     }
     if ("cancelled" in outcome) return;
+    if (!here.current) {
+      toast?.danger(`What you typed for ${about} was not saved. ${outcome.message}`);
+      return;
+    }
     const fromServer: Record<string, string> = {};
     for (const [path, message] of Object.entries(outcome.fields ?? {})) {
       fromServer[columnOf(path)] = message;
@@ -789,6 +833,8 @@ function FormBody({
         noValidate
         aria-busy={pending}
         onSubmit={submit}
+        onInput={look}
+        onBlur={look}
         className="flex min-w-0 flex-col gap-4"
       >
         {failure ? <Notice tone="danger">{failure}</Notice> : null}

@@ -1,5 +1,4 @@
 import { sql } from "@volvel/db";
-import { MODEL_KIND } from "@volvel/manifest";
 import type { Db, Trx } from "./audit.js";
 
 /** How long the path a renamed resource had keeps answering. */
@@ -243,12 +242,3 @@ export function resourcesOf(db: Db | Trx, workspaceId: string, kind?: string) {
     .orderBy("path")
     .execute();
 }
-
-/** The keys of the models at these paths: a model's runs carry its key, which a move does not change. */
-export const modelKeys = (db: Db | Trx, workspaceId: string, paths: string[]) =>
-  db
-    .selectFrom("resource")
-    .select("key")
-    .where("workspace_id", "=", workspaceId)
-    .where("kind", "=", MODEL_KIND)
-    .where("path", "in", paths);
