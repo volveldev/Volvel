@@ -2,6 +2,7 @@ import { Button, Dialog, type JsonSchema, Notice, SchemaForm } from "@volvel/ui"
 import { useState } from "react";
 import type { ApiError } from "./api.ts";
 import { failureText } from "./ask.tsx";
+import { useOnce } from "./kit/useOnce.ts";
 
 /**
  * What the server refused, by place in the input: its `/input/...` paths made
@@ -194,6 +195,10 @@ function TooLarge({
   onSame: () => Promise<void>;
 }) {
   const [problem, setProblem] = useState<string>();
+  const [again, busy] = useOnce(async () => {
+    setProblem(undefined);
+    await onSame().catch((error) => setProblem(failureText(error)));
+  });
   return (
     <div className="flex flex-col gap-3">
       <Notice tone="attention">
@@ -204,12 +209,7 @@ function TooLarge({
         <Button variant="secondary" onClick={onCancel}>
           Cancel
         </Button>
-        <Button
-          onClick={() => {
-            setProblem(undefined);
-            onSame().catch((error) => setProblem(failureText(error)));
-          }}
-        >
+        <Button loading={busy} onClick={() => void again()}>
           {action} with the same input
         </Button>
       </div>

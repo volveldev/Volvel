@@ -933,3 +933,19 @@ test("w-builder 1: an app named in the address by its path (as the palette's Rec
   expect((await screen.findByRole("dialog")).textContent).toContain("Back office");
   history.replaceState(null, "", "/");
 });
+
+test("a second click makes no second link for an end user (#1233)", async () => {
+  routes[`GET /api/v1${base}/end-users`] = () => [200, { items: [ada], nextCursor: null }];
+  routes[`POST /api/v1${base}/end-users/u1/links`] = () => [
+    201,
+    { url: "https://x.test/link", expiresAt: "2026-11-13T00:00:00.000Z", emailed: false },
+  ];
+  wide();
+  show(<EndUsers base={base} />);
+  fireEvent.click(await screen.findByText(ada.email));
+  const make = await screen.findByRole("button", { name: "Password reset link" });
+  fireEvent.click(make);
+  fireEvent.click(make);
+  await screen.findByRole("dialog");
+  expect(sent("POST")).toHaveLength(1);
+});

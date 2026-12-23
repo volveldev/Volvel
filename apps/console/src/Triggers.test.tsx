@@ -208,3 +208,27 @@ test("a trigger not fired yet does not say that runs by hand are not counted (Fi
   expect(document.body.innerHTML).not.toMatch(/started by hand/);
   expect(screen.getAllByText("Not fired yet").length).toBeGreaterThan(0);
 });
+
+test("Fire now pressed twice fires once, and can be pressed again after a refusal (#1233)", async () => {
+  const answers: (() => void)[] = [];
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    if (init.method === "POST" && address.endsWith("/schedule-firings")) {
+      await new Promise<void>((go) => answers.push(go));
+      return Response.json({ detail: "The worker is away." }, { status: 503 });
+    }
+    return Response.json({
+      items: [trigger("reminders/hourly", "", "reminders/send", "script")],
+    });
+  });
+  history.replaceState(null, "", `${link}/triggers?trigger=reminders%2Fhourly`);
+  show(<TriggersWorkbench root={root} link={link} workspacePaused={false} production={false} />);
+  const fire = await screen.findByRole("button", { name: "Fire now" });
+  fireEvent.click(fire);
+  fireEvent.click(fire);
+  await vi.waitFor(() => expect(fire.getAttribute("aria-busy")).toBe("true"));
+  expect(answers).toHaveLength(1);
+  answers[0]?.();
+  await vi.waitFor(() => expect(fire.getAttribute("aria-busy")).toBeNull());
+  fireEvent.click(fire);
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+});

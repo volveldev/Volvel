@@ -233,6 +233,31 @@ test("an operator with no access of their own sees the access opened for service
   );
 });
 
+test("an access that did not end stays in the list and says so (#1244)", async () => {
+  const grant = {
+    ...{ id: "g1", memberId: null, memberEmail: null, roleName: "viewer", reason: "Ticket 7" },
+    ...{ serviceAccount: { id: "a1", name: "monitor" }, createdAt: "2026-11-27T00:00:00Z" },
+    ...{ expiresAt: "2099-11-29T00:00:00Z", active: true },
+  };
+  let refuses = true;
+  routes.push((method, url) => {
+    if (method === "GET" && url.endsWith("/tenants/t1/access-grants"))
+      return [200, { items: refuses ? [grant] : [] }];
+    if (method === "DELETE" && url.endsWith("/access-grants/g1"))
+      return refuses ? [503, { detail: "The database did not answer." }] : [204, null];
+    return undefined;
+  });
+  show(<Tenant tenantId="t1" me={operator as never} path="/t/t1/overview" />);
+  const end = await screen.findByRole("button", { name: "End access" });
+  fireEvent.click(end);
+  const said = await screen.findByText(/The access did not end/);
+  expect(said.textContent).toContain("The database did not answer.");
+  expect(screen.getByText("Service account: monitor")).toBeTruthy();
+  refuses = false;
+  fireEvent.click(end);
+  await waitFor(() => expect(screen.queryByText("Service account: monitor")).toBeNull());
+});
+
 test("the picker offers an instance account, labelled as one of the instance", async () => {
   routes.push((method, url) =>
     method === "GET" && url.includes("/principals")

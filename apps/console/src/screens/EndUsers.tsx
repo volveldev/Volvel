@@ -9,6 +9,7 @@ import { noMatch, SearchBox } from "../kit/SearchBox.tsx";
 import { StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
+import { useOnce } from "../kit/useOnce.ts";
 import { CopyButton, CreateDialog } from "../ListScreen.tsx";
 import { useUrlParam } from "../router.tsx";
 import { AttributesDialog } from "./Groups.tsx";
@@ -206,14 +207,16 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
       setProblem(failed(error));
     }
   };
-  const makeLinkOn = (user: EndUser, purpose: "invite" | "reset", domainId?: string) =>
-    act(async () => {
-      const made = await api.post<MadeLink>(`${base}/end-users/${user.id}/links`, {
-        purpose,
-        ...(domainId ? { domainId } : {}),
-      });
-      setLink({ ...made, email: user.email, purpose });
-    });
+  const [makeLinkOn, makingLink] = useOnce(
+    (user: EndUser, purpose: "invite" | "reset", domainId?: string) =>
+      act(async () => {
+        const made = await api.post<MadeLink>(`${base}/end-users/${user.id}/links`, {
+          purpose,
+          ...(domainId ? { domainId } : {}),
+        });
+        setLink({ ...made, email: user.email, purpose });
+      }),
+  );
   const makeLink = (user: EndUser, purpose: "invite" | "reset") =>
     addresses.length > 0 ? setAddressFor({ user, purpose }) : makeLinkOn(user, purpose);
   const actions = (user: EndUser) => [
@@ -243,11 +246,23 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
     ...(user.disabled
       ? []
       : user.hasPassword
-        ? [{ label: "Password reset link", onSelect: () => makeLink(user, "reset") }]
+        ? [
+            {
+              label: "Password reset link",
+              busy: makingLink,
+              onSelect: () => makeLink(user, "reset"),
+            },
+          ]
         : // Someone a provider signs in has no password to set: a link would add one beside it.
           user.signsInWithProvider || user.lastSignedInAt
           ? []
-          : [{ label: "New invitation link", onSelect: () => makeLink(user, "invite") }]),
+          : [
+              {
+                label: "New invitation link",
+                busy: makingLink,
+                onSelect: () => makeLink(user, "invite"),
+              },
+            ]),
     user.disabled
       ? {
           label: "Enable",
@@ -423,6 +438,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
                     <Button
                       key={action.label}
                       size="small"
+                      loading={"busy" in action && action.busy}
                       variant={action.label === "Delete" ? "danger" : "secondary"}
                       onClick={action.onSelect}
                     >

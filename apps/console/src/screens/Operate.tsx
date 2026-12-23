@@ -32,6 +32,7 @@ import { DraftMark, Mono, type RunState, StatePill, stateOf } from "../kit/statu
 import { Time } from "../kit/Time.tsx";
 import { WindowFields, windowOf } from "../kit/TimeWindow.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
+import { useOnce } from "../kit/useOnce.ts";
 import { ViewsMenu } from "../kit/views.tsx";
 import { CopyButton } from "../ListScreen.tsx";
 import { useRecordRecent } from "../recent.ts";
@@ -341,7 +342,7 @@ export function TriggersWorkbench({
     setChecked(new Set());
     list.reload();
   };
-  const fireNow = async (row: Trigger) => {
+  const [fireNow, firing] = useOnce(async (row: Trigger) => {
     try {
       const started = await api.post<{ id: string }>(`${root}/schedule-firings`, {
         path: row.path,
@@ -352,7 +353,7 @@ export function TriggersWorkbench({
     } catch (caught) {
       notify.error(caught);
     }
-  };
+  });
   const newTrigger = production ? (
     <Button
       disabled
@@ -660,7 +661,11 @@ export function TriggersWorkbench({
                         </Button>
                       )}
                       {mayFire && open.type === "schedule" && !workspacePaused && !open.pausedBy ? (
-                        <Button variant="primary" onClick={() => void fireNow(open)}>
+                        <Button
+                          variant="primary"
+                          loading={firing}
+                          onClick={() => void fireNow(open)}
+                        >
                           <Zap aria-hidden="true" size={16} /> Fire now
                         </Button>
                       ) : null}
