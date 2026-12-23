@@ -44,7 +44,7 @@ The text at the foot says "Use the account your administrator created for you, o
 | "That recovery code is not right, or was already used. Each code works once." | The code does not match an unused code of the account. |
 | The server's own words | Any other refusal. Past the limit of 20 attempts a minute from one address, "Too many requests. Please try again later." |
 
-When single sign-on sends you back with a reason, a red notice shows it and the reason is taken out of the address so a reload does not show it again. There are fourteen:
+When single sign-on sends you back with a reason, a red notice shows it and the reason is taken out of the address so a reload does not show it again. There are fifteen:
 
 | Reason | The notice |
 | --- | --- |
@@ -57,11 +57,12 @@ When single sign-on sends you back with a reason, a red notice shows it and the 
 | No email | "The identity provider did not send your email address. Tell your administrator: the provider's settings need a look." |
 | Email not verified | "The identity provider says your email address is not verified. Verify it there, then try again." |
 | Domain not proved | "Your email address is not in a domain this sign-in is set up for. Ask your administrator." |
-| Email not trusted | "Your account is tied to a different identity at the provider. Ask your administrator to untie it." |
+| Email not trusted | "An account with your email address is already here, and this sign-in cannot open it. Ask your administrator." |
 | No account | "There is no account here for you yet. Ask your administrator for one." |
 | Not in a tenant | "Your account has not been added here yet. Ask your administrator to add you." |
 | Account off | "Your account has been turned off." |
 | Runs the instance | "Your account runs this instance, and this sign-in does not open it. Use your password, or the instance sign-in." |
+| Too many tries | "Single sign-on was used too many times from your network in one minute. Wait one minute, then try again." |
 | Any other reason | "You could not be signed in. Try again." |
 
 ## After signing in

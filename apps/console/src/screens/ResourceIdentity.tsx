@@ -5,6 +5,7 @@ import { api } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
 import { useMayDraft } from "../kit/Can.tsx";
 import { putDraft, readDeployed, readDraft } from "../kit/draftApi.ts";
+import type { RenamesDraft } from "../kit/draftSave.ts";
 import { keepPlace } from "../kit/focus.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { ownershipWord } from "../kit/ownership.ts";
@@ -110,6 +111,7 @@ export function ResourceIdentity({
   root,
   link,
   row,
+  draft,
   onDone,
   label = "Rename",
   unsaved = false,
@@ -121,6 +123,8 @@ export function ResourceIdentity({
   link: string;
   /** An editor knows the path it opened and no key: the dialog reads the key itself. */
   row: Pick<NamedResource, "path" | "kind" | "ownership"> & { key?: string };
+  /** In an editor of the draft, its save: what the dialog saves is then the editor's own. */
+  draft?: RenamesDraft;
   /** Told the path the draft is at now, which is a new one after a rename. */
   onDone: (path: string) => void;
   label?: string;
@@ -158,6 +162,7 @@ export function ResourceIdentity({
         open={open}
         onClose={() => setOpen(false)}
         opener={opener}
+        {...(draft ? { draft } : {})}
         onDone={onDone}
       />
     </>
@@ -189,6 +194,7 @@ export function IdentityDialog({
   open,
   onClose,
   opener,
+  draft,
   onDone,
 }: {
   root: string;
@@ -197,6 +203,7 @@ export function IdentityDialog({
   open: boolean;
   onClose: () => void;
   opener: { current: HTMLElement | null };
+  draft?: RenamesDraft;
   onDone: (path: string) => void;
 }) {
   // A rename is told to the screen once the dialog has gone, so the screen it opens does not
@@ -237,7 +244,9 @@ export function IdentityDialog({
           link={link}
           row={row}
           onClose={onClose}
-          onDone={(path) => {
+          onDone={(path, over, revision) => {
+            // At once, not when the dialog has gone: typing goes on under it as it closes.
+            draft?.renamed(over, revision);
             renamed.current = path;
           }}
         />
@@ -257,7 +266,8 @@ function IdentityForm({
   link: string;
   row: Pick<NamedResource, "path" | "kind"> & { key?: string };
   onClose: () => void;
-  onDone: (path: string) => void;
+  /** Told the path, the revision this was saved over, if any, and the one it has now. */
+  onDone: (path: string, over: number | undefined, revision: number) => void;
 }) {
   const [stored, setStored] = useState<Stored>();
   const [draftRevision, setDraftRevision] = useState<number>();
@@ -351,7 +361,7 @@ function IdentityForm({
     setProblem(undefined);
     try {
       // Based on the draft this dialog read when it opened, or on none when there was none.
-      await putDraft(
+      const saved = await putDraft(
         root,
         row.path,
         {
@@ -370,7 +380,7 @@ function IdentityForm({
         { action: { label: "Review and deploy", onClick: () => navigate(`${link}/release`) } },
       );
       onClose();
-      onDone(path.trim());
+      onDone(path.trim(), draftRevision, saved.revision);
     } catch (error) {
       setProblem(failureText(error));
     } finally {

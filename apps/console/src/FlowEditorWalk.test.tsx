@@ -54,9 +54,9 @@ let owner: "ui" | "code" = "ui";
 /** The status the read of the flow's page answers with. */
 let flowStatus = 200;
 /** The path the flow has now, when the one it is opened by is an old one. */
+let renamedTo: string | undefined;
 /** What the member may do in the workspace. Nothing here: the server does not say. */
 let held: string[] | undefined;
-let renamedTo: string | undefined;
 
 interface FlowBody {
   direction?: "vertical" | "horizontal";
@@ -1440,6 +1440,35 @@ describe("the canvas by keyboard alone (#159)", () => {
     expect((await screen.findAllByRole("menuitem")).map((one) => one.textContent)).toEqual([
       expect.stringMatching(/^Copy/),
     ]);
+  });
+
+  test("nothing the editor put off is done once it is closed", async () => {
+    let closed = false;
+    const late: string[] = [];
+    const watched =
+      <Ask extends (run: never, ms?: number) => unknown>(ask: Ask, kind: string) =>
+      (run: (...given: unknown[]) => void, ms?: number) => {
+        const from = new Error().stack ?? "";
+        // The editor's own, not React's or the canvas library's.
+        const own = /FlowEditor\.tsx/.test(from);
+        return ask(
+          ((...given: unknown[]) => {
+            if (closed && own) late.push(`${kind} ${ms ?? ""}`);
+            run(...given);
+          }) as never,
+          ms,
+        );
+      };
+    await openAt(twoSteps, "first", DRAWER);
+    vi.stubGlobal("setTimeout", watched(setTimeout, "timer"));
+    vi.stubGlobal("requestAnimationFrame", watched(requestAnimationFrame, "frame"));
+    fireEvent.click(await screen.findByRole("button", { name: "Tidy up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close the step's settings" }));
+    cleanup();
+    closed = true;
+    vi.unstubAllGlobals();
+    await new Promise((done) => setTimeout(done, 700));
+    expect(late).toEqual([]);
   });
 
   test("Ctrl+S saves a flow taken over from the repository", async () => {

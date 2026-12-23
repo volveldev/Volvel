@@ -45,7 +45,7 @@ A widget is code, so it is the one part of a page that is not YAML. Its definiti
    {config.label}: {String(summary?.rows[0]?.[summary.values[0] ?? ""] ?? 0)}
    ```
 
-   The view is a React component. `createFrame` connects it to the page, and `useWidgetProps(frame)` gives it `config`, `data`, `state`, `size` and `theme` each time any changes. It draws its own loading, empty and failed states from `state.status`. See [The widget frame](../reference/tenant-widgets/the-widget-frame) for all of it.
+   The view is a React component. `createFrame` connects it to the page, and `useWidgetProps(frame)` gives it `config`, `data`, `state`, `size` and `theme` each time any changes. It draws its own loading, empty, failed and forbidden states from `state.status`, each in words of its own: see [What a view is given](../reference/tenant-widgets/what-a-view-is-given). See [The widget frame](../reference/tenant-widgets/the-widget-frame) for all of it.
 
 4. **Give it sample data.** `fixture.json` is what `volvel dev` gives the view. Change `data.value` to one number:
 

@@ -1,7 +1,7 @@
 import { grants, PERMISSION_KINDS } from "@volvel/manifest";
 import { Notice } from "@volvel/ui";
 import { type ReactNode, useEffect, useState } from "react";
-import { api, askForAccess, type Me, useLoad } from "../api.ts";
+import { api, askForAccess, type Me, useLoad, useLoadOf } from "../api.ts";
 
 interface Held {
   permissions: { permission: string; sources?: string[] }[];
@@ -82,23 +82,15 @@ export function useCan(
 
 /**
  * For several permissions at one tenant (`/tenants/<id>`): whether each is held there, as `useCan`
- * answers one, from the same reads. Yes while that is not known: the server decides again. With
- * no `base` nothing is asked and every answer is yes. For the navigation, whose entries each name
- * what they need.
- */
-export function useCanAtTenant(base: string | null): (permission: string) => boolean {
-  const known = useKnownAtTenant(base);
-  return (permission) => known(permission) ?? true;
-}
-
-/**
- * As `useCanAtTenant`, but undefined while it is not known, for a screen that asks the server for
- * something only a holder may ask, and should not ask before it knows.
+ * answers one, from the same reads. Undefined while that is not known, also just after another
+ * tenant was opened, and when it cannot be read: for the navigation, whose entries each name what
+ * they need, and for a screen that asks the server for something only a holder may ask, and should
+ * not ask before it knows. With no `base` nothing is asked and every answer is yes.
  */
 export function useKnownAtTenant(base: string | null): (permission: string) => boolean | undefined {
   const me = useLoad<Me>(base === null ? null : "/me");
   const id = me.data?.principal?.id;
-  const held = useLoad<Held>(base !== null && id ? `${base}/access/member/${id}` : null);
+  const held = useLoadOf<Held>(base !== null && id ? `${base}/access/member/${id}` : null);
   return (permission) => {
     if (base === null) return true;
     if (!Array.isArray(held.data?.permissions)) return undefined;

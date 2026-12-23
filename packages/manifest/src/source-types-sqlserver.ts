@@ -17,7 +17,27 @@ export interface SqlServerType {
   precision?: number | undefined;
   /** Digits after the point; for a time, of a second (7 is to 100 nanoseconds). */
   scale?: number | undefined;
+  /**
+   * The rules a text is compared and ordered by, `SQL_Latin1_General_CP1_CI_AS`: absent for a type
+   * that has none, and from a worker older than 0.15.
+   */
+  collation?: string | undefined;
 }
+
+/**
+ * What a column is called whose type the catalog does not say: a type that somebody made in .NET,
+ * which has no base type to read it as. An alias type's base type is always said, also to a login
+ * that may not see the type itself (#1303).
+ */
+export const SQLSERVER_TYPE_UNSAID = "user-defined type";
+
+/**
+ * A column's type as the reads of the catalog name it, of `sys.columns c` and a **left** join of
+ * `sys.types t`: that view shows a type somebody made only to a login with a right on it, and an
+ * inner join would leave its columns out without a word (#1303). An alias type is its base type.
+ */
+export const SQLSERVER_TYPE_SQL = `case when t.is_user_defined = 0 then t.name
+  else coalesce(type_name(c.system_type_id), '${SQLSERVER_TYPE_UNSAID}') end`;
 
 /** The types taken as they are, by name: no note, no conversion. */
 const TAKEN: Record<string, SourceColumnType> = {
@@ -44,7 +64,7 @@ const TAKEN: Record<string, SourceColumnType> = {
 };
 
 /** Types the platform cannot hold at all: left out, as Postgres's `bytea` is. */
-const LEFT_OUT = new Set(["binary", "varbinary", "image"]);
+const LEFT_OUT = new Set(["binary", "varbinary", "image", SQLSERVER_TYPE_UNSAID]);
 
 /** The one map's answer for a SQL Server type. */
 export function sqlserverColumnType(column: SqlServerType): SourceTypeAnswer {
@@ -134,6 +154,9 @@ export function sqlserverTextSql(name: string, column: SqlServerType): string {
     case "ntext":
     case "sysname":
       return ref;
+    case SQLSERVER_TYPE_UNSAID:
+      // Its value is read by its own code, which this login may have no right to run.
+      return `N'(${SQLSERVER_TYPE_UNSAID})'`;
     default:
       return `cast(${ref} as nvarchar(max))`;
   }

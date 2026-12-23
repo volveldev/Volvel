@@ -4,11 +4,14 @@ import { createGunzip } from "node:zlib";
 import {
   copyIn,
   type DataStore,
+  type Kysely,
   type LandingColumn,
   type LandingSessionTable,
   newId,
+  type PlatformSchema,
   type Selectable,
   sql,
+  type Transaction,
 } from "@volvel/db";
 import { badRequest, conflict, HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
@@ -96,7 +99,7 @@ export async function openLanding(
   opening: { tenantId: string; workspaceId: string; modelRunId: string; holder: LandingHolder },
 ): Promise<LandedRows> {
   const { holder } = opening;
-  const mine = await sessionOf(kernel, holder);
+  const mine = await sessionOf(kernel.db, holder);
   if (mine) {
     if (mine.status !== "open") throw ended(mine);
     return mine;
@@ -125,79 +128,130 @@ export async function openLanding(
   if (!UUID.test(target.table.id)) throw new Error("A table's catalog ID is not a UUID.");
   const columns: LandingColumn[] = target.columns;
 
-  await kernel.db
-    .updateTable("landing_session")
-    .set({
-      status: "dropped",
-      ended_at: new Date(),
-      error: JSON.stringify({
-        code: "superseded",
-        message: "Another attempt of the run started landing its rows, so these were dropped.",
-      }),
-    })
-    .where("model_run_id", "=", run.id)
-    .where("status", "=", "open")
-    .execute();
+  // The table first, so that a session that can be seen can take rows. It is made outside the
+  // transaction below, which would otherwise hold one connection and wait for another.
   const id = newId();
-  const made = await kernel.db
-    .insertInto("landing_session")
-    .values({
-      id,
-      tenant_id: run.tenant_id,
-      workspace_id: run.workspace_id,
-      model_run_id: run.id,
-      holder_kind: holder.kind,
-      holder_id: holder.id,
-      attempt: holder.attempt,
-      table_id: target.table.id,
-      columns: JSON.stringify(columns),
-      location,
+  await makeStaged(store, id, columns, target.table.id, {
+    tenantId: run.tenant_id,
+    workspaceId: run.workspace_id,
+  });
+  const unused = () =>
+    dropStaged(store, id).catch((error) =>
+      kernel.log.warn({ err: error }, "a staging table that is not used could not be dropped"),
+    );
+  const session = await kernel.db
+    .transaction()
+    .execute(async (trx) => {
+      await openRun(trx, run.id, "This model run has ended, so it takes no more rows.");
+      // Asked at the same moment: the first to have the lock made it.
+      const first = await sessionOf(trx, holder);
+      if (first) return first;
+      const later = await trx
+        .selectFrom("landing_session")
+        .select("id")
+        .where("holder_kind", "=", holder.kind)
+        .where("holder_id", "=", holder.id)
+        .where("attempt", ">", holder.attempt)
+        .executeTakeFirst();
+      if (later) throw conflict("A later attempt of the run is landing its rows.");
+      await trx
+        .updateTable("landing_session")
+        .set({
+          status: "dropped",
+          ended_at: new Date(),
+          error: JSON.stringify({
+            code: "superseded",
+            message: "Another attempt of the run started landing its rows, so these were dropped.",
+          }),
+        })
+        .where("model_run_id", "=", run.id)
+        .where("status", "=", "open")
+        .execute();
+      // A model run waits, queued, until its worker starts landing: an extract's read is under way.
+      await trx
+        .updateTable("model_run")
+        .set({ status: "running", started_at: sql`coalesce(started_at, now())` })
+        .where("id", "=", run.id)
+        .where("status", "=", "queued")
+        .execute();
+      return trx
+        .insertInto("landing_session")
+        .values({
+          id,
+          tenant_id: run.tenant_id,
+          workspace_id: run.workspace_id,
+          model_run_id: run.id,
+          holder_kind: holder.kind,
+          holder_id: holder.id,
+          attempt: holder.attempt,
+          table_id: target.table.id,
+          columns: JSON.stringify(columns),
+          location,
+        })
+        .returningAll()
+        .executeTakeFirstOrThrow();
     })
-    .onConflict((oc) => oc.columns(["holder_kind", "holder_id", "attempt"]).doNothing())
-    .returningAll()
+    .catch(async (error) => {
+      // Only a refusal says that the session is not there. After a lost connection it may be, so
+      // its table is left: the `landing` step drops it if no session names it.
+      if (error instanceof HttpError) await unused();
+      throw error;
+    });
+  if (session.id !== id) await unused();
+  if (session.status !== "open") throw ended(session);
+  return session;
+}
+
+/**
+ * Locks a model run that takes rows, or says that it has ended. What changes a model run and its
+ * sessions together locks the model run first, as a cancel does, so that no two wait for each other.
+ */
+async function openRun(trx: Transaction<PlatformSchema>, modelRunId: string, over: string) {
+  const run = await trx
+    .selectFrom("model_run")
+    .select(["status", "workspace_id"])
+    .where("id", "=", modelRunId)
+    .forUpdate()
     .executeTakeFirst();
-  // Asked twice at once: the first made it.
-  if (!made) return (await sessionOf(kernel, holder)) as LandedRows;
-  // A model run waits, queued, until its worker starts landing: an extract's read is under way.
-  await kernel.db
-    .updateTable("model_run")
-    .set({ status: "running", started_at: sql`coalesce(started_at, now())` })
-    .where("id", "=", run.id)
-    .where("status", "=", "queued")
-    .execute();
-  try {
-    const table = sql.id("vx_landing", stagingName(id));
-    const role = sql.id(store.role);
-    // Each type is the derived table's column type as Postgres's catalog names it.
-    const defined = columns.map((column) => sql`${sql.id(column.name)} ${sql.raw(column.type)}`);
-    await store.owner.transaction().execute(async (trx) => {
-      // Typed as the derived table's columns are, so Postgres checks each value as it is copied.
-      await sql`create unlogged table ${table} (${sql.join(defined)})`.execute(trx);
-      // Only a write of this table reads it (decision 0016 §2): a script, a person or another
-      // model's run, all on the same data role, read nothing from it.
-      await sql`alter table ${table} enable row level security`.execute(trx);
-      // DDL takes no bound parameter: the catalog ID was checked to be a UUID above. Read only
-      // in the run's own workspace, as every workspace table is (decision 0032).
-      const build = sql.lit(target.table.id);
-      const here = inWorkspace({ tenantId: run.tenant_id, workspaceId: run.workspace_id });
-      await sql`create policy rows_read on ${table} for select to ${role} using (${here} and (select vx.claim()) ->> 'build' = ${build})`.execute(
-        trx,
-      );
-      await sql`grant select on ${table} to ${role}`.execute(trx);
-    });
-  } catch (error) {
-    await endSession(kernel, made, "failed", {
-      code: "landing_failed",
-      message: `The rows' staging table could not be made: ${(error as Error).message}`,
-    });
-    throw error;
-  }
-  return made;
+  if (!run || !["queued", "running"].includes(run.status)) throw conflict(over);
+  return run;
+}
+
+/** Makes a session's staging table (decision 0016 §2). */
+async function makeStaged(
+  store: DataStore,
+  sessionId: string,
+  columns: LandingColumn[],
+  tableId: string,
+  workspace: { tenantId: string; workspaceId: string },
+) {
+  const table = sql.id("vx_landing", stagingName(sessionId));
+  const role = sql.id(store.role);
+  // Each type is the derived table's column type as Postgres's catalog names it.
+  const defined = columns.map((column) => sql`${sql.id(column.name)} ${sql.raw(column.type)}`);
+  await store.owner.transaction().execute(async (trx) => {
+    // Typed as the derived table's columns are, so Postgres checks each value as it is copied.
+    await sql`create unlogged table ${table} (${sql.join(defined)})`.execute(trx);
+    // Only a write of this table reads it (decision 0016 §2): a script, a person or another
+    // model's run, all on the same data role, read nothing from it.
+    await sql`alter table ${table} enable row level security`.execute(trx);
+    // DDL takes no bound parameter: the caller checked the catalog ID to be a UUID. Read only
+    // in the run's own workspace, as every workspace table is (decision 0032).
+    const build = sql.lit(tableId);
+    const here = inWorkspace(workspace);
+    await sql`create policy rows_read on ${table} for select to ${role} using (${here} and (select vx.claim()) ->> 'build' = ${build})`.execute(
+      trx,
+    );
+    await sql`grant select on ${table} to ${role}`.execute(trx);
+  });
 }
 
 /** The session an attempt opened, if it has. */
-async function sessionOf(kernel: Kernel, holder: LandingHolder): Promise<LandedRows | undefined> {
-  return kernel.db
+async function sessionOf(
+  db: Kysely<PlatformSchema>,
+  holder: LandingHolder,
+): Promise<LandedRows | undefined> {
+  return db
     .selectFrom("landing_session")
     .selectAll()
     .where("holder_kind", "=", holder.kind)
@@ -508,6 +562,11 @@ export async function commitLanding(
   }
   const { MODELS_QUEUE, JOB_SECONDS, runsAtOnce } = await import("../pipelines.js");
   const committed = await kernel.db.transaction().execute(async (trx) => {
+    const run = await openRun(
+      trx,
+      session.model_run_id,
+      "This model run has ended, so its rows are not written.",
+    );
     const done = (await trx
       .updateTable("landing_session")
       .set({ status: "committed", chunks: said.chunks, rows, bytes })
@@ -516,15 +575,6 @@ export async function commitLanding(
       .returningAll()
       .executeTakeFirst()) as LandedRows | undefined;
     if (!done) return undefined;
-    const run = await trx
-      .selectFrom("model_run")
-      .select(["status", "workspace_id"])
-      .where("id", "=", session.model_run_id)
-      .forUpdate()
-      .executeTakeFirst();
-    if (!run || !["queued", "running"].includes(run.status)) {
-      throw conflict("This model run has ended, so its rows are not written.");
-    }
     // As a SQL model's run is queued (decision 0014 §3), under the workspace's limit.
     const job = await kernel.queue.enqueue(
       MODELS_QUEUE,
@@ -547,7 +597,16 @@ export async function commitLanding(
       .execute();
     return { ...done, job_id: job };
   });
-  if (!committed) throw ended(now);
+  if (!committed) {
+    // Ended since it was read above: by a copy of this commit, or a cancel. It says which.
+    throw ended(
+      await kernel.db
+        .selectFrom("landing_session")
+        .selectAll()
+        .where("id", "=", session.id)
+        .executeTakeFirstOrThrow(),
+    );
+  }
   return committed;
 }
 
@@ -688,7 +747,7 @@ function lapsed(error: string | null): { code: string; message: string } {
  * finds the rest.
  */
 export async function afterLandingAttempt(kernel: Kernel, holder: LandingHolder): Promise<void> {
-  const session = await sessionOf(kernel, holder);
+  const session = await sessionOf(kernel.db, holder);
   if (!session) return;
   await settle(kernel, [session]);
 }

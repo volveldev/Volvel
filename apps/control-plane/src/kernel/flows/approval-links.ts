@@ -10,6 +10,7 @@ import { newId } from "@volvel/db";
 import type { Actor, Db, Trx } from "../audit.js";
 import { mutate } from "../audit.js";
 import { check } from "../authorize.js";
+import { callerAddress } from "../caller-address.js";
 import { forbidden, HttpError } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { approvalDetail, approvalTitle } from "./approval-detail.js";
@@ -269,7 +270,7 @@ export function linkActor(
 ): Actor {
   return {
     principal: { type: "member", id: member.id, name: member.name, email: member.email },
-    ipAddress: request.ip,
+    ipAddress: callerAddress(request.ip),
     userAgent: request.headers["user-agent"] as string | undefined,
     requestId: request.id,
   };

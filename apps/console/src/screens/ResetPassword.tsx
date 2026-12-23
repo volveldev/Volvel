@@ -3,38 +3,20 @@ import { useCallback, useEffect, useState } from "react";
 import { type ApiError, api } from "../api.ts";
 import { failureText } from "../ask.tsx";
 import { BrandMark, useBrand } from "../kit/brand.tsx";
+import { LinkRefused, type Refused, refusedLink, tooManyLinks } from "../kit/LinkRefused.tsx";
 import { Loading } from "../kit/LoadState.tsx";
 import { Time } from "../kit/Time.tsx";
 import { PASSWORD_HINT, passwordProblem } from "../passwords.ts";
 
-/** Why the page has no form: the link is of no more use, or it could not be looked at this time. */
-interface Refused {
-  title: string;
-  text: string;
-  /** Whether opening it again may work. */
-  again: boolean;
-}
-
-const TOO_MANY = "Password links were used too many times from your network in one minute.";
-
-function refusedBy(error: ApiError): Refused {
-  if (error.status === 410 || error.status === 400) {
-    return {
+const LINKS = "Password links";
+const refusedBy = (error: ApiError) =>
+  refusedLink(error, {
+    gone: {
       title: "Nothing to set here",
       text: "This link no longer works. It was used, it expired or it was canceled. Ask the person who gave it to you for a new one.",
-      again: false,
-    };
-  }
-  // The limit counts in windows of one minute, so a minute from now is always past its end.
-  if (error.status === 429) {
-    return {
-      title: "Too many tries",
-      text: `${TOO_MANY} Wait one minute, then try again.`,
-      again: true,
-    };
-  }
-  return { title: "The link could not be checked", text: failureText(error), again: true };
-}
+    },
+    links: LINKS,
+  });
 
 /**
  * Where a member's password link leads. No sign-in: the link is the member's own, and it works
@@ -76,20 +58,11 @@ export function ResetPassword({ token }: { token: string }) {
         <div className="flex min-w-0 flex-col gap-4 rounded-panel border border-line bg-canvas p-6 sm:p-8">
           <ContainedArea>
             {refused ? (
-              <>
-                <h1 className="m-0 text-display-lg">{refused.title}</h1>
-                <p className="m-0 text-ink-muted">{refused.text}</p>
-                {refused.again ? (
-                  <div>
-                    <Button onClick={load}>Try again</Button>
-                  </div>
-                ) : null}
-                <p className="m-0">
-                  <a href="/" className="text-action">
-                    Go to sign in
-                  </a>
-                </p>
-              </>
+              <LinkRefused refused={refused} onAgain={load} heading="text-display-lg">
+                <a href="/" className="text-action">
+                  Go to sign in
+                </a>
+              </LinkRefused>
             ) : done ? (
               <>
                 <h1 className="m-0 text-display-lg">Your password is set</h1>
@@ -122,7 +95,7 @@ export function ResetPassword({ token }: { token: string }) {
                     if (failure.status === 410) {
                       setRefused(refusedBy(failure));
                     } else if (failure.status === 429) {
-                      setProblem(`${TOO_MANY} Wait one minute, then press Set password again.`);
+                      setProblem(`${tooManyLinks(LINKS)} then press Set password again.`);
                     } else setProblem(failureText(error));
                   } finally {
                     setBusy(false);

@@ -49,13 +49,13 @@ To run the newest release, pull it: `docker pull volvel/volvel:0.14.0` ([Install
 
 ## Upgrading between versions
 
-Migrations run on start and move forward only. You can upgrade from any earlier version straight to the newest. There is no downgrade: go back by restoring a backup. A database that is newer than the image refuses to start with it.
+Migrations run on start and move forward only. You can upgrade from any earlier version straight to the newest. There is no downgrade: go back by restoring a backup. A database that is newer than the image refuses to start with it. For the upgrade to 0.15.0, stop all old replicas and the worker host before the new version starts: see [Upgrade an instance](../../how-to/running/upgrade-an-instance).
 
 | Rule | Value |
 | --- | --- |
 | Upgrading an instance | From any earlier version straight to the newest. |
 | A bundle built with an older SDK | Keeps running on an instance at least three minor versions newer. Today an instance runs bundles built for cores back to 0.2.0, and refuses older ones with a message that says to rebuild. |
-| Standalone workers | A worker keeps working with an instance up to three minor versions newer. Upgrade the instance first, then the workers. The Workers page marks a worker that needs an update. |
+| Standalone workers | A worker keeps working with an instance up to three minor versions newer. Upgrade the instance first, then the workers soon after it. The Workers page marks a worker that needs an update. |
 | A tenant import needs | An equal migration level on both instances. |
 
 See [Upgrade an instance](../../how-to/running/upgrade-an-instance).
