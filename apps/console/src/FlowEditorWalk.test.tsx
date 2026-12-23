@@ -230,6 +230,28 @@ describe("the flow editor, as a person uses it", () => {
     expect(screen.queryByText(/You do not have permission/)).toBeNull();
   });
 
+  for (const width of [768, 390]) {
+    test(`at ${width} pixels wide, This flow opens the flow's own settings, and nothing stays over them`, async () => {
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches: width >= Number(/min-width: (\d+)px/.exec(query)?.[1] ?? Number.POSITIVE_INFINITY),
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }));
+      deployed = { nodes: { start: manual }, edges: [] };
+      show(<FlowEditor root={root} link={link} path="orders/sync" />);
+      await screen.findByRole("button", { name: "Test" });
+      expect(screen.queryByRole("textbox", { name: /What it does/ })).toBeNull();
+      const more = screen.queryByRole("button", { name: /^More: this flow/ });
+      expect(more === null).toBe(width === 768);
+      if (more) fireEvent.click(more);
+      fireEvent.click(await screen.findByRole("button", { name: "This flow" }));
+      expect(await screen.findByRole("textbox", { name: /What it does/ })).toBeTruthy();
+      await waitFor(() => expect(document.activeElement?.textContent).toBe("This flow"));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "More" })).toBeNull());
+    });
+  }
+
   test("renaming a schedule that came with the flow leaves its time zone alone (FLW-03)", async () => {
     zone = "America/New_York";
     await openAt(

@@ -1,13 +1,58 @@
 import { Popover as Base } from "@base-ui/react/popover";
 import { X } from "lucide-react";
-import type { ReactElement, ReactNode, RefObject } from "react";
+import {
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { iconClassesOf } from "./Button.tsx";
 import { keepTabInside } from "./SideSheet.tsx";
+
+/**
+ * Closes a popover when the focus goes to something that is not its own: a sheet, a dialog or a
+ * panel that a button in it opened, which it would lie over. The library does this only until
+ * something in the popover is pressed. What belongs to the popover keeps it open, also when it is
+ * drawn elsewhere (a list, a dialog of its own): React tells the popover of a focus there.
+ */
+function useClosesWhenLeft(open: boolean, close: () => void) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const inside = useRef<Event>(undefined);
+  const latest = useRef(close);
+  latest.current = close;
+  useEffect(() => {
+    if (!open) return;
+    // Only once the focus was in it: one opened from elsewhere takes the focus a moment later.
+    let entered = false;
+    const moved = (event: FocusEvent) => {
+      if (inside.current === event) {
+        entered = true;
+        return;
+      }
+      const to = event.target as Element | null;
+      if (!entered || trigger.current?.contains(to)) return;
+      // The library's own stops at the popover's ends, which send the focus on.
+      if (to?.hasAttribute("data-base-ui-focus-guard")) return;
+      latest.current();
+    };
+    document.addEventListener("focusin", moved);
+    return () => document.removeEventListener("focusin", moved);
+  }, [open]);
+  return {
+    trigger,
+    onFocus: (event: { nativeEvent: Event }) => {
+      inside.current = event.nativeEvent;
+    },
+  };
+}
 
 /**
  * A small panel of words or controls that opens from a control and closes on
  * Escape or a click outside (08 §3.17): what a page is for, behind its help
  * control. Focus moves into it while it is open and back to the control after.
+ * It closes too when a button in it opens something elsewhere that takes the focus.
  */
 export function Popover({
   trigger,
@@ -45,12 +90,16 @@ export function Popover({
    */
   framed?: boolean;
 }) {
+  const [own, setOwn] = useState(false);
+  const shown = open ?? own;
+  const change = (next: boolean) => {
+    if (open === undefined) setOwn(next);
+    onOpenChange?.(next);
+  };
+  const left = useClosesWhenLeft(shown, () => change(false));
   return (
-    <Base.Root
-      {...(open === undefined ? {} : { open })}
-      {...(onOpenChange ? { onOpenChange: (next: boolean) => onOpenChange(next) } : {})}
-    >
-      <Base.Trigger render={trigger} />
+    <Base.Root open={shown} onOpenChange={(next: boolean) => change(next)}>
+      <Base.Trigger ref={left.trigger} render={trigger} />
       <Base.Portal>
         <Base.Positioner
           side={side}
@@ -61,6 +110,7 @@ export function Popover({
           className="layer-popover"
         >
           <Base.Popup
+            onFocus={left.onFocus}
             className={`max-h-(--available-height) rounded-panel border border-line-strong text-ink shadow-overlay transition-[opacity,translate] motion-base data-[ending-style]:opacity-0 data-[starting-style]:-translate-y-1 data-[starting-style]:opacity-0 ${
               framed
                 ? "flex max-w-[calc(100vw-1rem)] flex-col overflow-hidden bg-raised p-0"

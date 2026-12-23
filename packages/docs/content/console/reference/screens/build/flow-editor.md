@@ -22,6 +22,7 @@ What each step and start takes is in [Flow steps](../../../reference/flows/steps
 | Save state | One of the states in the table below. |
 | **Retry** | Appears after a save was given up. Tries to save again. |
 | **Top to bottom**, **Left to right** | The flow's direction: which way it is drawn. See [Direction](#direction). |
+| **This flow** | Opens the flow's own settings in the sheet, with no step chosen. It is there under 1024 pixels wide. On a wider screen the settings are beside the canvas. |
 | **Tidy up** | Lays the steps out again for the flow's direction, then fits the flow in view. One **Undo** takes it back. |
 | **Undo**, **Redo** | Step back and forward. The tooltip names the change, such as "Undo: Add approve". Undo holds 100 steps, and typing in one field within a second is one step. The selection is not undone. |
 | **Test** | Opens and closes the test panel: under the canvas on a laptop, in the sheet on a phone or a tablet. See [Test runs](#test-runs). |
@@ -117,7 +118,7 @@ While you type in a field, the keys act on the field: only :kbd[Mod+S] and help 
 
 ## On a phone or a tablet
 
-Under 1024 pixels wide the inspector is a sheet over the foot of the canvas, and the canvas has the rest of the screen. Choosing a step opens the sheet halfway, and the canvas moves so the step is in sight above it, still ringed. Drag the sheet's grip up, or press it, for the whole height; drag it down, press the ×, or press :kbd[Esc] to close it, and the focus goes back to the step. Tap a step again to open it. **This flow** under **⋯** opens it with nothing chosen. With a field focused and the on-screen keyboard open, the sheet stays above the keyboard and the field in view. A reload keeps the chosen step, and the sheet opens on it. During a test the sheet holds the test panel while no step is chosen: **Test** opens it there, and choosing a step shows what that step got and gave.
+Under 1024 pixels wide the inspector is a sheet over the foot of the canvas, and the canvas has the rest of the screen. Choosing a step opens the sheet halfway, and the canvas moves so the step is in sight above it, still ringed. Drag the sheet's grip up, or press it, for the whole height; drag it down, press the ×, or press :kbd[Esc] to close it, and the focus goes back to the step. Tap a step again to open it. **This flow** in the header (under **⋯** on a phone) opens it with nothing chosen. With a field focused and the on-screen keyboard open, the sheet stays above the keyboard and the field in view. A reload keeps the chosen step, and the sheet opens on it. During a test the sheet holds the test panel while no step is chosen: **Test** opens it there, and choosing a step shows what that step got and gave.
 
 ::screenshot{name=console/flow-editor-phone alt="The flow editor at a phone's width: the canvas above, and the chosen branch's settings in a sheet over its lower half."}
 

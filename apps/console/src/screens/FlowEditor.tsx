@@ -3067,6 +3067,22 @@ export function FlowEditor({
     </div>
   );
 
+  // Where the settings are a sheet, nothing on the canvas opens the flow's own: this does.
+  const thisFlow = (
+    <Button
+      size="small"
+      onClick={() => {
+        setSelected(undefined);
+        setNodes((before) =>
+          before.map((one) => (one.selected ? { ...one, selected: false } : one)),
+        );
+        setSheet("half");
+        onFrame(() => onFrame(() => sheetHeading.current?.focus()));
+      }}
+    >
+      This flow
+    </Button>
+  );
   // What the header holds beside Test run, Save draft and Deploy: on a phone it folds into a menu (#159).
   const foldable = (
     <>
@@ -3188,7 +3204,10 @@ export function FlowEditor({
           actions={
             <>
               {roomy ? (
-                foldable
+                <>
+                  {docked ? null : thisFlow}
+                  {foldable}
+                </>
               ) : (
                 <Popover
                   title="More"
@@ -3201,19 +3220,7 @@ export function FlowEditor({
                   }
                 >
                   <div className="flex flex-col items-start gap-3 p-1">
-                    <Button
-                      size="small"
-                      onClick={() => {
-                        setSelected(undefined);
-                        setNodes((before) =>
-                          before.map((one) => (one.selected ? { ...one, selected: false } : one)),
-                        );
-                        setSheet("half");
-                        onFrame(() => onFrame(() => sheetHeading.current?.focus()));
-                      }}
-                    >
-                      This flow
-                    </Button>
+                    {thisFlow}
                     <div className="flex flex-wrap items-center gap-2">{foldable}</div>
                   </div>
                 </Popover>
