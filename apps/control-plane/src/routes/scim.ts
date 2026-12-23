@@ -7,6 +7,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { keepingAnAdmin, keepingAnOperator } from "../kernel/administer.js";
 import { type Audit, SYSTEM, type Trx, writeAudit } from "../kernel/audit.js";
+import { callerAddress } from "../kernel/caller-address.js";
 import { notFound } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
@@ -452,7 +453,7 @@ export function scimRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const { provider, tokenPrefix } = request.scim;
         const actor = {
           principal: { ...SYSTEM, name: `SCIM: ${provider.name}` },
-          ipAddress: request.ip,
+          ipAddress: callerAddress(request.ip),
           userAgent: request.headers["user-agent"],
           requestId: request.id,
         };
