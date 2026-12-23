@@ -6,6 +6,7 @@ import { basename, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
+import { passphraseHeaders } from "@volvel/manifest";
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type { ApiReply, Io, RequestOptions, Settings } from "./cli.js";
 import { CliError } from "./errors.js";
@@ -325,6 +326,9 @@ interface Staged {
 function whyNot(inspection: Inspection, slug: string | undefined): string | undefined {
   if (inspection.problem) return inspection.problem;
   if (inspection.passphraseOk === false) return "The passphrase does not open this export.";
+  // Asked with a passphrase each time, so only an instance that cannot read it answers null.
+  if (inspection.passphraseOk === null)
+    return "This instance is older than version 0.15.0 and cannot read this passphrase: it has a space at one end, or characters that are not Western European. Upgrade the instance, then import again.";
   if (inspection.authenticated === false)
     return "The export's list of contents is not signed under its key.";
   if (!inspection.levelMatches)
@@ -376,7 +380,7 @@ export async function tenantImport(
       ...headers,
       "content-type": "application/x-tar",
       "content-length": String(size),
-      "x-export-passphrase": secret,
+      ...passphraseHeaders(secret),
     },
     counted.stream,
   ).catch((error: Error) => {
@@ -402,7 +406,7 @@ export async function tenantImport(
     });
     const again = await look(
       `/instance/tenant-imports/staged/${staged.id}?slug=${encodeURIComponent(values.slug)}`,
-      { headers: { "x-export-passphrase": secret }, hurry: false },
+      { headers: passphraseHeaders(secret), hurry: false },
     );
     if (again.status !== 200) throw api.refusal(again, "look at the export again");
     staged = again.body as Staged;
@@ -461,7 +465,7 @@ export async function tenantImport(
     settings.token,
     {
       method: "POST",
-      headers: { "x-export-passphrase": secret },
+      headers: passphraseHeaders(secret),
       look: "The import can still go on, and it is all or nothing: when the tenant is under All tenants in the console, it is done. Look there before you import it again.",
     },
   );

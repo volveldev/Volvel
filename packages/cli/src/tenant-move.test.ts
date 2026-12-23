@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { passphraseOf } from "@volvel/manifest";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type Io, run } from "./cli.js";
 import { endedBecause, sendStream } from "./tenant-move.js";
@@ -29,6 +30,10 @@ let calls: string[];
 let inspection: Record<string, unknown>;
 let importQuery: string | undefined;
 let importAnswer: ((res: ServerResponse) => void) | undefined;
+/** What the look at a staged file answers before the inspection, in order. */
+let lookAnswers: ((res: ServerResponse) => void)[];
+/** The passphrase that each request to an import carried, as an instance reads it. */
+let passphrases: (string | undefined)[];
 
 const good = {
   problem: null,
@@ -65,6 +70,8 @@ beforeAll(async () => {
   server = createServer(async (req, res) => {
     const path = `${req.method} ${req.url?.split("?")[0]}`;
     calls.push(path);
+    if (path.includes("tenant-imports") && req.method !== "DELETE")
+      passphrases.push(passphraseOf(req.headers));
     if (path === "GET /api/v1/tenants")
       return json(res, 200, { items: [{ id: "t1", slug: "big" }] });
     if (path === "GET /api/v1/me") return json(res, 200, {});
@@ -83,6 +90,8 @@ beforeAll(async () => {
       });
     }
     if (path === "GET /api/v1/instance/tenant-imports/staged/s1") {
+      const first = lookAnswers.shift();
+      if (first) return first(res);
       return json(res, 200, { id: "s1", fileName: "x.tar", sizeBytes: 1, inspection });
     }
     if (path === "DELETE /api/v1/instance/tenant-imports/staged/s1") {
@@ -114,7 +123,9 @@ beforeEach(() => {
   uploaded = undefined;
   importQuery = undefined;
   importAnswer = undefined;
+  lookAnswers = [];
   calls = [];
+  passphrases = [];
   inspection = good;
 });
 
@@ -321,6 +332,44 @@ describe("tenant import", () => {
     expect(done.err).toContain("Nothing was imported. Run it again with --yes");
     expect(calls).toContain("DELETE /api/v1/instance/tenant-imports/staged/s1");
     expect(calls).not.toContain("POST /api/v1/instance/tenant-imports/staged/s1/import");
+  });
+
+  test.each(["правильная лошадь", "a space at the end ", "crème brûlée à Zürich"])(
+    "the passphrase %j reaches each request of an import whole (#1403)",
+    async (passphrase) => {
+      const done = await cli(
+        ["tenant", "import", file(), "--yes", "--slug", "other"],
+        {},
+        { VOLVEL_EXPORT_PASSPHRASE: passphrase },
+      );
+      expect(done.err).toBe("");
+      expect(done.code).toBe(0);
+      expect(passphrases).toEqual([passphrase, passphrase, passphrase]);
+    },
+  );
+
+  test("a look that is repeated carries the same passphrase each time", async () => {
+    lookAnswers = [badGateway, (res) => void res.destroy()];
+    const done = await cli(
+      ["tenant", "import", file(), "--yes", "--slug", "other"],
+      {},
+      { VOLVEL_EXPORT_PASSPHRASE: "лошадь правильная " },
+    );
+    expect(done.code, done.err).toBe(0);
+    // The upload, the look three times, and the import, which is sent once.
+    expect(passphrases).toEqual(Array(5).fill("лошадь правильная "));
+  });
+
+  test("an older instance, which cannot read such a passphrase, is named as the reason", async () => {
+    inspection = { ...good, passphraseOk: null, authenticated: null };
+    const refused = await cli(
+      ["tenant", "import", file(), "--yes"],
+      {},
+      { VOLVEL_EXPORT_PASSPHRASE: "правильная лошадь" },
+    );
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("This instance is older than version 0.15.0");
+    expect(calls.at(-1)).toBe("DELETE /api/v1/instance/tenant-imports/staged/s1");
   });
 
   test("asks first where someone can answer, and a no imports nothing", async () => {

@@ -23,7 +23,7 @@ The title is **Import a tenant**. The description reads "Brings a tenant exporte
 | --- | --- |
 | **Uploads that wait** | Shown above the form when files were uploaded and not yet imported. "Checked and not imported yet. Each is kept for an hour after it came, then removed." Each shows the tenant's name, the file's name and size, and "kept until TIME". The list survives a reload. **Open** goes to the Check step for that file. **Delete** asks "Delete?": "FILE is deleted from the instance. The export it came from is not touched." A file kept by another replica of the control plane shows "Another replica keeps the file: upload it again" and offers only **Delete**. |
 | **Export file** | A file chooser for a `.tar` export. Required. |
-| **Its passphrase** | Optional here. "With it, the check also says whether it opens the file." Sent in the header `x-export-passphrase`, not in the address. |
+| **Its passphrase** | Optional here. "With it, the check also says whether it opens the file." Sent in the header `x-export-passphrase-encoded`, percent-encoded, and not in the address. |
 | **Upload and check** | Uploads the file (the button says "Uploading…") and opens the Check step. |
 
 Under the form: "The export must come from an instance at the same version as this one. For a large file, use the command line: `volvel tenant import <file>`." The limit is 50 GiB for one file. A larger one is refused with 413 "The export is larger than this instance accepts."

@@ -339,7 +339,7 @@ test("an import is uploaded and checked first, then imported with its passphrase
     screen.getByRole("button", { name: "Import tenant" }) as HTMLButtonElement;
   expect(importButton().disabled).toBe(true);
 
-  fireEvent.input(screen.getByLabelText("Its passphrase"), { target: { value: "the passphrase" } });
+  fireEvent.input(screen.getByLabelText("Its passphrase"), { target: { value: "лошадь " } });
   fireEvent.input(screen.getByLabelText("Slug on this instance"), { target: { value: "acme-2" } });
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));
   await screen.findByText("The passphrase opens it");
@@ -347,7 +347,9 @@ test("an import is uploaded and checked first, then imported with its passphrase
     call.url.startsWith("/api/v1/instance/tenant-imports/staged/"),
   );
   expect(check?.url).toBe("/api/v1/instance/tenant-imports/staged/s1?slug=acme-2");
-  expect(check?.headers["x-export-passphrase"]).toBe("the passphrase");
+  // Encoded, and never as it is: a browser refuses to send a header with these characters.
+  const encoded = { "x-export-passphrase-encoded": encodeURIComponent("лошадь ") };
+  expect(check?.headers).toEqual(encoded);
   await screen.findByRole("option", { name: "acme-db" });
   fireEvent.change(screen.getByLabelText("Where its custom tables go"), {
     target: { value: "acme-db" },
@@ -360,7 +362,7 @@ test("an import is uploaded and checked first, then imported with its passphrase
   expect(call?.url).toBe(
     "/api/v1/instance/tenant-imports/staged/s1/import?slug=acme-2&dataLocation=acme-db",
   );
-  expect(call?.headers["x-export-passphrase"]).toBe("the passphrase");
+  expect(call?.headers).toEqual(encoded);
   const page = document.body.textContent ?? "";
   expect(page).toMatch(
     /32 rows and 5 stored objects\. Members created:\s*2\. Members linked to accounts already here:\s*1\./,
@@ -399,7 +401,7 @@ test("an import of a tenant with no workspaces does not say All 0 workspaces arr
   fireEvent.change(screen.getByLabelText("Export file"), { target: { files: [file] } });
   fireEvent.submit(screen.getByLabelText("Export file").closest("form") as HTMLFormElement);
   await screen.findByText("Acme Corp");
-  fireEvent.input(screen.getByLabelText("Its passphrase"), { target: { value: "the passphrase" } });
+  fireEvent.input(screen.getByLabelText("Its passphrase"), { target: { value: "лошадь " } });
   fireEvent.input(screen.getByLabelText("Slug on this instance"), { target: { value: "acme-2" } });
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));
   await screen.findByText("The passphrase opens it");
@@ -469,7 +471,7 @@ test("a verdict made for another slug or passphrase does not enable the import, 
   routes["DELETE /api/v1/instance/tenant-imports/staged/s1"] = () => [204, null];
   show(<TenantImport />);
   const file = new File(["tar bytes"], "acme.tar", { type: "application/x-tar" });
-  fireEvent.input(screen.getByLabelText("Its passphrase"), { target: { value: "the passphrase" } });
+  fireEvent.input(screen.getByLabelText("Its passphrase"), { target: { value: "лошадь " } });
   fireEvent.change(screen.getByLabelText("Export file"), { target: { files: [file] } });
   fireEvent.submit(screen.getByLabelText("Export file").closest("form") as HTMLFormElement);
   await screen.findByText("Acme Corp");
@@ -717,7 +719,7 @@ async function importWith(
   fireEvent.change(screen.getByLabelText("Export file"), { target: { files: [file] } });
   fireEvent.submit(screen.getByLabelText("Export file").closest("form") as HTMLFormElement);
   await screen.findByText("Acme Corp");
-  fireEvent.input(screen.getByLabelText("Its passphrase"), { target: { value: "the passphrase" } });
+  fireEvent.input(screen.getByLabelText("Its passphrase"), { target: { value: "лошадь " } });
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));
   await screen.findByText("The passphrase opens it");
   const box = screen.getByRole("checkbox", {
