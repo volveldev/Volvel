@@ -358,6 +358,25 @@ describe("a string's box", () => {
     cleanup();
     expect(field({ type: "string", maxLength: 1001 })).toBe("TEXTAREA");
   });
+
+  test("is several lines for a default that has them, and what is sent keeps them", async () => {
+    const sent = vi.fn();
+    const { container } = render(
+      <SchemaForm
+        schema={{
+          type: "object",
+          properties: { it: { type: "string", title: "It", default: "Line one\nLine two" } },
+        }}
+        onSubmit={sent}
+      />,
+    );
+    const box = screen.getByLabelText("It") as HTMLTextAreaElement;
+    expect(box.value).toBe("Line one\nLine two");
+    fireEvent.input(box, { target: { value: "Line one\nLine two!" } });
+    fireEvent.submit(container.querySelector("form") as HTMLFormElement);
+    await vi.waitFor(() => expect(sent).toHaveBeenCalled());
+    expect(sent.mock.calls[0]?.[0]).toEqual({ it: "Line one\nLine two!" });
+  });
 });
 
 /** Each string a schema draws as a field of its own, by the title it is labelled with. */

@@ -4,6 +4,7 @@ import { ChevronDown } from "lucide-react";
 import type {
   ChangeEvent,
   ClipboardEvent,
+  ComponentProps,
   DragEvent,
   FormEvent,
   KeyboardEvent,
@@ -18,6 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { hasBreaks, withItsBreaks } from "./breaks.ts";
 import { DateInput } from "./DateInput.tsx";
 import { HALF_TYPED } from "./halfTyped.ts";
 import { TermText } from "./Term.tsx";
@@ -256,6 +258,13 @@ export interface TextFieldProps extends Common {
   onDrop?: (event: DragEvent<HTMLInputElement>) => void;
 }
 
+/**
+ * A text of one line. A value that has several lines is shown in a box of several lines, with its
+ * lines: a one-line box drops the breaks, and the next letter typed would save them joined. Enter
+ * is then a new line. The box stays while the person types, also when they take the last break
+ * out, so that the focus is not lost. An email, a number, a day, a password, and a field whose
+ * Enter does something of its own are always one line.
+ */
 export function TextField({
   label,
   hint,
@@ -269,7 +278,47 @@ export function TextField({
 }: TextFieldProps) {
   const limit = lengthLimit(input.value, maxLength, showCount);
   error = error ?? limit.error;
+  const { type, value, onKeyDown, onPaste, onDrop, ...shared } = input;
+  // What came from outside, and what was last typed here. Any other value is a new one from outside.
+  const text = useRef<{ given: string | undefined; typed: string | undefined; lines: boolean }>({
+    given: undefined,
+    typed: undefined,
+    lines: false,
+  });
+  if ((value ?? "") !== (text.current.typed ?? "")) {
+    text.current = { given: value, typed: value, lines: hasBreaks(value) };
+  }
+  const plain = (type ?? "text") === "text" && !onKeyDown && !onPaste && !onDrop;
   if (labelHidden && input.placeholder === undefined) input.placeholder = label;
+  if (plain && text.current.lines) {
+    return (
+      <FieldFrame
+        label={label}
+        {...(hint ? { hint } : {})}
+        error={error}
+        required={input.required}
+        labelHidden={labelHidden}
+      >
+        <LinesBox
+          {...shared}
+          {...(input.placeholder === undefined ? {} : { placeholder: input.placeholder })}
+          value={value?.replace(/\r\n?/g, "\n")}
+          rows={2}
+          maxRows={TEXT_AREA_MAX_ROWS}
+          onChange={(next) => {
+            const typed = withItsBreaks(next, text.current.given);
+            text.current.typed = typed;
+            onChange?.(typed);
+          }}
+        />
+        {limit.count ? (
+          <span data-field-count="" className={countClass}>
+            {limit.count}
+          </span>
+        ) : null}
+      </FieldFrame>
+    );
+  }
   if (inline) {
     return (
       <InlineFrame label={label} hint={hint} error={error}>
@@ -449,6 +498,35 @@ export function useGrowing(value: string | undefined, maxRows: number) {
   return { area, fit };
 }
 
+/** The box of a text of several lines, inside its frame. */
+function LinesBox({
+  rows,
+  maxRows,
+  onChange,
+  ...area
+}: Omit<ComponentProps<"textarea">, "onChange" | "value" | "ref"> & {
+  rows: number;
+  maxRows: number;
+  value: string | undefined;
+  onChange: ((value: string) => void) | undefined;
+}) {
+  const growing = useGrowing(area.value, Math.max(rows, maxRows));
+  return (
+    <Field.Control
+      render={
+        <textarea
+          {...area}
+          ref={growing.area}
+          rows={rows}
+          className={`${control} h-auto resize-y py-1.5`}
+          onInput={growing.fit}
+          onChange={(event) => onChange?.(event.currentTarget.value)}
+        />
+      }
+    />
+  );
+}
+
 /** Text that runs over several lines. */
 export function TextAreaField({
   label,
@@ -462,21 +540,9 @@ export function TextAreaField({
 }: TextAreaFieldProps) {
   const limit = lengthLimit(area.value, maxLength, false);
   error = error ?? limit.error;
-  const growing = useGrowing(area.value, Math.max(rows, maxRows));
   return (
     <FieldFrame label={label} {...(hint ? { hint } : {})} error={error} required={area.required}>
-      <Field.Control
-        render={
-          <textarea
-            {...area}
-            ref={growing.area}
-            rows={rows}
-            className={`${control} h-auto resize-y py-1.5`}
-            onInput={growing.fit}
-            onChange={(event) => onChange?.(event.currentTarget.value)}
-          />
-        }
-      />
+      <LinesBox {...area} value={area.value} rows={rows} maxRows={maxRows} onChange={onChange} />
       {limit.count ? (
         <span data-field-count="" className={countClass}>
           {limit.count}
