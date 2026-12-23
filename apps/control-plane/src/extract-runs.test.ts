@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { sweepTasks } from "./kernel/execution/tasks.js";
 import { seeWorker } from "./kernel/execution/workers.js";
 import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
-import { type Client, startTestApp, type TestApp } from "./testing.js";
+import { type Client, poolGone, startTestApp, type TestApp } from "./testing.js";
 
 /**
  * An extract's run (#521, decisions 0016, 0018, 0019): the tenant's worker reads one table of a
@@ -607,27 +607,12 @@ describe("an extract's run on the worker", () => {
     await stopWorker();
     // The worker just stopped reads SQL Server: it is taken as gone, so the pool's only worker
     // online is the old one below.
-    await t.db
-      .updateTable("worker")
-      .set({ last_seen_at: new Date(Date.now() - 86_400_000) })
-      .where("tenant_id", "=", tenant)
-      .execute();
+    const gone = await poolGone(t, { tenantId: tenant, pool: null }, 86_400_000);
     // The source as a definition naming SQL Server will (#587), and a worker of the pool that
     // says nothing of what it reads, as one older than 0.12: it reads Postgres only.
     await sql`update resource set body = jsonb_set(body, '{connector}', '"sqlserver"')
       where workspace_id = ${dev} and kind = 'data_source' and path = 'old-records'`.execute(t.db);
-    const credential = await t.db
-      .selectFrom("worker_credential")
-      .select("id")
-      .where("tenant_id", "=", tenant)
-      .where("name", "=", "reader")
-      .executeTakeFirstOrThrow();
-    await seeWorker(
-      t.kernel,
-      { credentialId: credential.id, tenantId: tenant, workspaceId: null, pool: null },
-      newId(),
-      "0.11.0",
-    );
+    await seeWorker(t.kernel, gone.scope, newId(), "0.11.0");
     try {
       const started = await alice.post(`${ws()}/models/run`, { model: "old_records_reader" });
       const id = started.body.pipelineRun.id as string;
@@ -661,9 +646,7 @@ describe("an extract's run on the worker", () => {
         where workspace_id = ${dev} and kind = 'data_source' and path = 'old-records'`.execute(
         t.db,
       );
-      await sql`update worker set last_seen_at = now() - interval '1 hour' where version = '0.11.0'`.execute(
-        t.db,
-      );
+      await gone.back();
       startWorker();
     }
   }, 60_000);
