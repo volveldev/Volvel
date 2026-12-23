@@ -357,6 +357,32 @@ describe("after a save, a form compares with what it saved", () => {
     },
   );
 
+  test("a field that the record did not take, typed on in, blames nobody", async () => {
+    // Its action gives the text to a flow only, or somebody put the old value back.
+    const act = saves();
+    const view = render(edit(columns, { name: "Ann", notes: "a" }, act));
+    type(/Notes/, "b");
+    await sent(act);
+    type(/Notes/, "b and more");
+    view.rerender(edit(columns, { name: "Ann", notes: "a" }, act));
+    expect(shown(/Notes/)).toBe("b and more");
+    expect(conflict()).toBe(false);
+    expect(
+      screen.getByText("Notes does not hold what you saved. What you typed is kept."),
+    ).toBeTruthy();
+  });
+
+  test("a third value that is read after a save is still someone else's", async () => {
+    const act = saves();
+    const view = render(edit(columns, { name: "Ann", notes: "a" }, act));
+    type(/Notes/, "b");
+    await sent(act);
+    type(/Notes/, "b and more");
+    view.rerender(edit(columns, { name: "Ann", notes: "z" }, act));
+    expect(conflict()).toBe(true);
+    expect(screen.queryByText(/does not hold what you saved/)).toBeNull();
+  });
+
   test("a second save before the first is read back does not send it again", async () => {
     const act = saves();
     render(edit(columns, { name: "Ann", notes: "a" }, act));

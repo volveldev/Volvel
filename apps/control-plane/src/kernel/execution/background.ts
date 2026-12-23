@@ -21,7 +21,7 @@ import { removeExpiredImports } from "../tenancy/staging.js";
 import { removeOldPreviews } from "./bundles.js";
 import { removeExpiredAuthorizations } from "./oauth.js";
 import { tellOwedFailures } from "./owed-alerts.js";
-import { endRunsWithoutJob, reapDeadRuns, requeueLostRuns } from "./runs.js";
+import { endRunsWithoutJob, passOnAnswers, reapDeadRuns, requeueLostRuns } from "./runs.js";
 import type { WorkerSupervisor } from "./supervisor.js";
 import { sweepTasks } from "./tasks.js";
 import { fireDueSchedules } from "./triggers.js";
@@ -99,6 +99,13 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     untaken = Date.now();
     await failUntakenModelRuns(kernel);
   };
+  let passed = 0;
+  /** Every 15 seconds: what trigger sources gave that could not be passed on at once (#1040). */
+  const answers = async () => {
+    if (Date.now() - passed < 15_000) return;
+    passed = Date.now();
+    await passOnAnswers(kernel);
+  };
   let erased = 0;
   /** Every 5 seconds: the rows a read of a source got through a worker, 30 s after it (decision 0024 §5). */
   const sourceRows = async () => {
@@ -127,6 +134,7 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["dead runs", () => reapDeadRuns(kernel)],
     ["owed alerts", owedAlerts],
     ["runs without a job", () => endRunsWithoutJob(kernel)],
+    ["source answers", answers],
     ["tasks", () => sweepTasks(kernel)],
     ["flows", () => advanceDueFlows(kernel)],
     // Each table's change log into its mark (#423): on one replica per database at a time.
