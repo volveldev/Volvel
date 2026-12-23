@@ -9,7 +9,7 @@ moved_from:
 
 The tenant list is the console's root address, `/`. A :term[tenant]{id=tenant} is one team's space on the instance. A member sees the tenants they belong to. An operator sees every tenant on the instance, and the list is then reached as **All tenants** under **Instance**; its help topic is `instance-tenants`.
 
-The root address is also where the console opens. When you open `/` and you have been in a tenant before, the console takes you back to the last workspace overview, or to the tenant, that it remembers for you. It does this only when you open the address: not on a reload, and not when the address carries a search or a filter. The list stays one click away under **Tenants** (member) or **Instance** (operator). Where you were is remembered only for tenants you are a member of, not under an operator's access grant.
+The root address is also where the console opens. When you open `/` and you have been in a tenant before, the console takes you back to the last workspace overview, or to the tenant, that it remembers for you. It does this only when you open the address: not on a reload, and not when the address carries a search or a filter. The list stays one click away under **Tenants** (member) or **Instance** (operator). Where you were is remembered only for tenants you are a member of, not under an operator's access grant. A tenant you were removed from, or are suspended in, is left out: the console opens the one you used before it.
 
 The screen is reached from the rail: **Tenants** for a member, **Instance** then **All tenants** for an operator. F1 (**Help for this page**) opens the topic `tenants`.
 

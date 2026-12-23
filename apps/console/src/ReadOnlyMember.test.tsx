@@ -34,8 +34,11 @@ const me = {
   tenants: [{ id: "t1", slug: "acme", name: "Acme" }],
 };
 let answers: Record<string, unknown>;
+/** The member as the tenant has them: suspended or not, and what lets them in. */
+let standing: { principal: object; sources: object[] };
 
 beforeEach(() => {
+  standing = { principal: {}, sources: [] };
   answers = {};
   history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (address: string) => {
@@ -44,7 +47,7 @@ beforeEach(() => {
     if (path === "/me") return body(me);
     if (path.startsWith("/readyz")) return body({ status: "ready", checks: {} });
     if (path.includes("/access/member/")) {
-      return body({ principal: {}, sources: [], permissions: [{ permission: "tenant:read" }] });
+      return body({ ...standing, permissions: [{ permission: "tenant:read" }] });
     }
     if (path.includes("/allowed?")) {
       // A grant on one script alone: asked about that script, it is held.
@@ -99,6 +102,18 @@ test("members, access, roles and groups of a tenant are read, not changed, witho
   await readOnly(<Groups base={base} />, "Create group", "group:write");
   cleanup();
   await readOnly(<EndUserGroups base={base} />, "Create group", "end_user_group:write");
+});
+
+test("a suspended member is not told to ask for a role, unless an access grant lets them in", async () => {
+  history.replaceState(null, "", "/t/t1/members");
+  standing = { principal: { suspended: true }, sources: [{ id: "b1", counts: false }] };
+  show(<MemberList base={base} />);
+  await waitFor(() => expect(off("Add member")).toBe(true));
+  expect(document.body.textContent).not.toContain("not change it");
+  expect(document.body.innerHTML).not.toContain("to give you a role");
+  cleanup();
+  standing.sources = [{ id: "g1", counts: true, scope: { type: "tenant" } }];
+  await readOnly(<MemberList base={base} />, "Add member", "member:write");
 });
 
 test("end users are read, not invited, without end_user:write (GOV-37)", async () => {

@@ -226,7 +226,7 @@ export class RequestContext {
   #refusal(decision: Decision, permission: string) {
     if (this.principal.type === "anonymous") return unauthenticated();
     if (!decision.related) return notFound("The tenant");
-    return forbidden(permission);
+    return forbidden(permission, decision.suspended);
   }
 
   /** Keeps a permission that let the request in, when a write asks it again. */

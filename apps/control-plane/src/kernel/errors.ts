@@ -43,8 +43,18 @@ export class GuidedRefusal extends HttpError {
 }
 
 export const notFound = (what: string) => new HttpError(404, "not_found", `${what} was not found.`);
-export const forbidden = (permission: string) =>
-  new HttpError(403, "forbidden", `This needs the ${permission} permission.`);
+/**
+ * A refusal for want of a permission. A member who is `suspended` in the tenant is told that
+ * instead: another role would change nothing until they are resumed.
+ */
+export const forbidden = (permission: string, suspended = false) =>
+  suspended
+    ? new HttpError(
+        403,
+        "membership_suspended",
+        "You are suspended in this tenant, so your roles here do not count. Ask an administrator of the tenant to resume you.",
+      )
+    : new HttpError(403, "forbidden", `This needs the ${permission} permission.`);
 /** A 403 whose reason is a whole sentence, for what is not one permission's name. */
 export const forbiddenBecause = (sentence: string) => new HttpError(403, "forbidden", sentence);
 /**

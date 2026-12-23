@@ -281,10 +281,11 @@ describe("checkMany answers as check does", () => {
     expect(
       (await answer("bob", "run:write", { tenantId: acme, workspaceId: ids.prod }))?.allowed,
     ).toBe(false);
-    // Suspended: holds nothing, and is still known to the tenant.
+    // Suspended: holds nothing, is still known to the tenant, and can be told why.
     expect(await answer("sue", "workspace:read", { tenantId: acme })).toEqual({
       allowed: false,
       related: true,
+      suspended: true,
     });
     // An operator with a grant, one without, and one whose grant ended with being an operator.
     expect(
