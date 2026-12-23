@@ -19,7 +19,7 @@ The rows of Volvel are in Postgres, and its files are in an object store. The st
 
 ## Consequences
 
-- New code that removes a file, or stores one before its row, uses these functions and does not call `storage.remove` itself. The places that still do are changed after this one: uploads, the clean-up of history, and the sweep of app files.
+- New code that removes a file, or stores one before its row, uses these functions and does not call `storage.remove` itself. The places that still do are changed after this one: uploads, and the sweep of app files.
 - A removal can come twice. That is right: to remove a file that is not there is not an error.
 - One case is accepted: the store carries out a removal long after Volvel gave it up. A file that was stored again under the same key would then go. Only an import uses a key twice, and only for a tenant that was deleted on this instance shortly before.
 - Files that were left in the store before this stay there, because Volvel does not list it.

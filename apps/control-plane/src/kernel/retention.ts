@@ -5,6 +5,7 @@ import type { RetentionDays } from "../config.js";
 import { namedFiles } from "./data/files.js";
 import { pruneVersions } from "./data/source-versions.js";
 import type { Kernel } from "./kernel.js";
+import { removeObjects, removeObjectsLater } from "./object-removal.js";
 
 /** How long one tenant's history is kept, in days, each kind already resolved. */
 export type Policy = RetentionDays;
@@ -216,23 +217,25 @@ async function pruneTenant(
 ) {
   // Script runs that are not part of a flow run. A flow's runs go with their flow.
   while (Date.now() <= deadline) {
-    const gone = await sql<{ input_ref: string | null; output_ref: string | null }>`
-      delete from run where id in (
-        select id from run
-        where tenant_id = ${tenantId} and flow_run_id is null
-          and finished_at < now() - make_interval(days => ${policy.runsDays})
-          and status in (${sql.join(TERMINAL)})
-        order by finished_at
-        limit ${batch}
-      )
-      returning input_ref, output_ref
-    `.execute(kernel.db);
-    pruned.runs += gone.rows.length;
-    pruned.payloads += await removeObjects(
-      kernel,
-      gone.rows.flatMap((row) => [row.input_ref, row.output_ref]),
-    );
-    if (gone.rows.length < batch) break;
+    const { runs, refs } = await kernel.db.transaction().execute(async (trx) => {
+      const gone = await sql<{ input_ref: string | null; output_ref: string | null }>`
+        delete from run where id in (
+          select id from run
+          where tenant_id = ${tenantId} and flow_run_id is null
+            and finished_at < now() - make_interval(days => ${policy.runsDays})
+            and status in (${sql.join(TERMINAL)})
+          order by finished_at
+          limit ${batch}
+        )
+        returning input_ref, output_ref
+      `.execute(trx);
+      const refs = keysOf(gone.rows.flatMap((row) => [row.input_ref, row.output_ref]));
+      await removeObjectsLater(trx, refs);
+      return { runs: gone.rows.length, refs };
+    });
+    pruned.runs += runs;
+    pruned.payloads += await removeObjects(kernel, refs);
+    if (runs < batch) break;
   }
 
   // Flow runs, each with everything it started, once the whole of it has finished. A tree
@@ -387,16 +390,18 @@ async function pruneFileHistory(
     );
     const gone =
       free.length === 0
-        ? { rows: [] as { storage_key: string }[] }
-        : await sql<{ storage_key: string }>`
-      delete from file where id in (${sql.join(free)})
-        and not exists (select 1 from row_file_history h where h.file_id = file.id)
-      returning storage_key
-    `.execute(kernel.db);
-    removed += await removeObjects(
-      kernel,
-      gone.rows.map((row) => row.storage_key),
-    );
+        ? []
+        : await kernel.db.transaction().execute(async (trx) => {
+            const files = await sql<{ storage_key: string }>`
+              delete from file where id in (${sql.join(free)})
+                and not exists (select 1 from row_file_history h where h.file_id = file.id)
+              returning storage_key
+            `.execute(trx);
+            const keys = files.rows.map((row) => row.storage_key);
+            await removeObjectsLater(trx, keys);
+            return keys;
+          });
+    removed += await removeObjects(kernel, gone);
     if (notes.rows.length < batch) break;
   }
   return removed;
@@ -421,7 +426,7 @@ async function removeFlowTrees(kernel: Kernel, roots: string[]) {
       select id from tree where root not in (select root from unfinished)
     `.execute(trx);
     const ids = tree.rows.map((row) => row.id);
-    if (ids.length === 0) return { refs: [] as (string | null)[], flowRuns: 0, runs: 0 };
+    if (ids.length === 0) return { refs: [] as string[], flowRuns: 0, runs: 0 };
     const list = sql.join(ids);
     const stepRefs = await sql<{ ref: string | null }>`
       select output_ref as ref from step_run where flow_run_id in (${list}) and output_ref is not null
@@ -434,34 +439,24 @@ async function removeFlowTrees(kernel: Kernel, roots: string[]) {
     const goneFlows = await sql<{ input_ref: string | null }>`
       delete from flow_run where id in (${list}) returning input_ref
     `.execute(trx);
+    const refs = keysOf([
+      ...stepRefs.rows.map((row) => row.ref),
+      ...goneRuns.rows.flatMap((row) => [row.input_ref, row.output_ref]),
+      ...goneFlows.rows.map((row) => row.input_ref),
+    ]);
+    await removeObjectsLater(trx, refs);
     return {
-      refs: [
-        ...stepRefs.rows.map((row) => row.ref),
-        ...goneRuns.rows.flatMap((row) => [row.input_ref, row.output_ref]),
-        ...goneFlows.rows.map((row) => row.input_ref),
-      ],
+      refs,
       flowRuns: goneFlows.rows.length,
       runs: goneRuns.rows.length,
     };
   });
-  // Stored payloads go once the rows that point at them are gone: at worst one is left
-  // behind, never a row pointing at nothing.
+  // Stored payloads go once the rows that point at them are gone, never before: a row that points
+  // at nothing is worse than a file that goes later.
   return { flowRuns, runs, payloads: await removeObjects(kernel, refs) };
 }
 
-async function removeObjects(kernel: Kernel, refs: (string | null)[]): Promise<number> {
-  let removed = 0;
-  for (const ref of refs) {
-    if (!ref) continue;
-    try {
-      await kernel.storage.remove(ref);
-      removed += 1;
-    } catch (error) {
-      kernel.log.warn({ err: error, ref }, "a pruned run's stored payload could not be removed");
-    }
-  }
-  return removed;
-}
+const keysOf = (refs: (string | null)[]) => refs.filter((ref) => ref !== null);
 
 /** The object-store folder of one month of the audit log. */
 export const auditExportFolder = (year: number, month: number) =>

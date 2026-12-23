@@ -27,6 +27,7 @@ import { ExpressionError } from "../flows/expressions.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { modelIssue, workspaceTablePaths } from "../models.js";
+import { removeObjects, removeObjectsLater } from "../object-removal.js";
 
 /** The largest bundle the control plane accepts. */
 export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
@@ -355,18 +356,23 @@ export async function removeOldPreviews(kernel: Kernel, olderThanDays = PREVIEW_
           .where("bundle_id", "=", bundle.id)
           .returning(["input_ref", "output_ref"])
           .execute();
-        await trx
+        const gone = await trx
           .deleteFrom("bundle")
           .where("id", "=", bundle.id)
           .where("origin", "=", "preview")
-          .execute();
-        return runs.flatMap((run) => [run.input_ref, run.output_ref]);
+          .returning("storage_key")
+          .executeTakeFirst();
+        // One that was deployed meanwhile is no preview any more: it keeps its file and its runs.
+        if (!gone) throw new Error("The bundle is no longer a preview.");
+        const keys = [
+          gone.storage_key,
+          ...runs.flatMap((run) => [run.input_ref, run.output_ref]),
+        ].filter((key) => key !== null);
+        await removeObjectsLater(trx, keys);
+        return keys;
       });
-      // What was kept in the object store goes last: a row that names a missing object is worse
-      // than an object nothing names.
-      for (const key of [bundle.storage_key, ...stored]) {
-        if (key) await kernel.storage.remove(key).catch(() => {});
-      }
+      // The files go last: a row that names a missing one is worse than one that nothing names.
+      await removeObjects(kernel, stored);
       removed += 1;
     } catch (error) {
       // Something else came to refer to it, such as a flow run. It is left for a person to see.

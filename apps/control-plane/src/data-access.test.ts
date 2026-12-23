@@ -14,7 +14,13 @@ import {
 import { endTask } from "./kernel/execution/tasks.js";
 import { checkWorkspaceModel } from "./kernel/models.js";
 import { pruneOnce } from "./kernel/retention.js";
-import { type Client, startTestApp, type TestApp } from "./testing.js";
+import {
+  type Client,
+  removeWhatIsLeft,
+  startTestApp,
+  type TestApp,
+  whileStorageRefuses,
+} from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
 /** The whole file runs twice: `*-dedicated.test.ts` runs it with the tables in a database of their own. */
@@ -1194,6 +1200,20 @@ describe("files", () => {
         .where("file_id", "=", second)
         .execute(),
     ).toEqual([]);
+
+    // Its history runs out while the storage does not answer: the file goes later.
+    expect((await alice.patch(at, { attachment: null })).body.attachment).toBeNull();
+    const secondKey = await keyOf(second);
+    await t.db
+      .updateTable("row_file_history")
+      .set({ replaced_at: new Date(Date.now() - 500 * 86_400_000) })
+      .where("file_id", "=", second)
+      .execute();
+    await whileStorageRefuses(t, () => pruneOnce(t.kernel));
+    expect((await alice.get(`${ws()}/files/${second}`)).status).toBe(404);
+    expect(await t.kernel.storage.find(secondKey)).toBeDefined();
+    await removeWhatIsLeft(t);
+    expect(await t.kernel.storage.find(secondKey)).toBeUndefined();
   });
 
   test("a file a script's update replaces is kept and removed the same way", async () => {

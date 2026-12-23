@@ -19,6 +19,7 @@ import { check, checkMany } from "./kernel/authorize.js";
 import { bootstrapAdmin } from "./kernel/bootstrap.js";
 import { convertPipelineFiles } from "./kernel/folder-files.js";
 import type { WorkspaceRef } from "./kernel/http.js";
+import { removeDueObjects } from "./kernel/object-removal.js";
 import { TELEMETRY_OFF } from "./kernel/telemetry.js";
 import { type Caller, workspaceTools } from "./kernel/tools/workspace-tools.js";
 import { MemoryObjectStore, type ObjectStore } from "./storage.js";
@@ -538,4 +539,27 @@ export function standInForAnthropic(onCall: (call: AssistantCall) => void, text 
       else Reflect.deleteProperty(PROVIDER_ADAPTERS, "anthropic");
     },
   };
+}
+
+/** Does something while the file storage refuses each removal. */
+export async function whileStorageRefuses<T>(t: TestApp, act: () => Promise<T>): Promise<T> {
+  const { storage } = t.kernel;
+  const remove = storage.remove;
+  storage.remove = async () => {
+    throw new Error("The store does not answer.");
+  };
+  try {
+    return await act();
+  } finally {
+    storage.remove = remove;
+  }
+}
+
+/** Runs the background step on every file that is still to be removed, without its wait. */
+export async function removeWhatIsLeft(t: TestApp) {
+  await t.db
+    .updateTable("object_removal")
+    .set({ not_before: new Date(0) })
+    .execute();
+  await removeDueObjects(t.kernel);
 }
