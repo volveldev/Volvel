@@ -334,7 +334,9 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               "the people the provider covers, and ends their open sessions at once, except the caller's; " +
               "the people who run the instance keep their passwords and sessions. Turning a " +
               "provider off does not stop a directory pushing people to it. " +
-              "Turning a paused provider on, or changing its settings, turns it back on; a rename does not.",
+              "Turning a paused provider on, or changing its settings, turns it back on; a rename does not. " +
+              "It is then not required, unless the same request sets `enforce`. " +
+              "While it stays paused it cannot be required.",
             tags,
             params: Params,
             body: Type.Object(Settings),

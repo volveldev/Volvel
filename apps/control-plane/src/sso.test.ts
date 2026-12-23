@@ -1763,6 +1763,12 @@ describe("a tenant with providers, exported and imported", () => {
   test("its providers arrive paused and its domains unproved, until someone confirms them", async () => {
     // Earlier tests tied alice to a provider again after her link was removed: that ended her sessions.
     alice = await t.signIn("alice@acme.example", PASSWORD);
+    // Both are required where the tenant comes from.
+    const here = (await alice.get(providers())).body.items as Any[];
+    for (const { id } of here) {
+      const required = await alice.patch(`${providers()}/${id}`, { enabled: true, enforce: true });
+      expect(required.status, JSON.stringify(required.body)).toBe(200);
+    }
     const passphrase = "a long passphrase for the export";
     const exported = await alice.post(`/tenants/${tenant}/exports`, { passphrase });
     expect(exported.status).toBe(200);
@@ -1811,12 +1817,94 @@ describe("a tenant with providers, exported and imported", () => {
       expect(stillOff.body.paused).toBe(true);
       // The key it was sealed with came too: turning it on works, and for a provider of members
       // only once its domain is proved to this instance.
+      // Requiring it is chosen here once it is on: while it is paused that is refused, not dropped later.
+      const early = await there.patch(`${providers()}/${customers.id}`, { enforce: true });
+      expect([early.status, early.body.detail]).toEqual([
+        400,
+        "This provider is paused. Turn it on first, then require it.",
+      ]);
+      const lifted = await there.patch(`${providers()}/${customers.id}`, { enforce: false });
+      expect(lifted.status, JSON.stringify(lifted.body)).toBe(200);
+      expect(lifted.body).toMatchObject({ enforce: false, paused: true });
+      // As it came, for what follows.
+      await b.db
+        .updateTable("identity_provider")
+        .set({ enforce: true })
+        .where("id", "=", customers.id)
+        .execute();
+      // An end user signed in with a password while it was paused.
+      const guest = await there.post(`/tenants/${tenant}/end-users`, {
+        email: "paused@guest.example",
+        name: "Guest",
+      });
+      await b.db
+        .insertInto("app_session")
+        .values({
+          id: newId(),
+          token_hash: "signed in while paused",
+          tenant_id: tenant,
+          principal_type: "end_user",
+          principal_id: guest.body.endUser.id,
+          host: MAIN,
+          expires_at: new Date(Date.now() + 3_600_000),
+        })
+        .execute();
+      const signedIn = async () =>
+        (
+          await b.db
+            .selectFrom("app_session")
+            .select("id")
+            .where("principal_id", "=", guest.body.endUser.id)
+            .execute()
+        ).length;
       const saved = await there.patch(`${providers()}/${customers.id}`, { enabled: true });
       expect(saved.status, JSON.stringify(saved.body)).toBe(200);
       expect(saved.body.paused).toBe(false);
+      // It was required where it came from. Here nobody has chosen that yet, and with no proved
+      // domain it would be required of every end user.
+      expect(saved.body.enforce).toBe(false);
+      const trail = async (id: string) =>
+        (
+          await b.db
+            .selectFrom("audit_entry")
+            .select(["action", "details"])
+            .where("target_id", "=", id)
+            .where("action", "in", [
+              "identity_provider.enforced",
+              "identity_provider.enforcement_lifted",
+            ])
+            .orderBy("id")
+            .execute()
+        ).slice(-1);
+      expect(await trail(customers.id)).toMatchObject([
+        {
+          action: "identity_provider.enforcement_lifted",
+          details: { because: "it came with an imported tenant" },
+        },
+      ]);
+      expect(await signedIn()).toBe(1);
+      const chosen = await there.patch(`${providers()}/${customers.id}`, { enforce: true });
+      expect(chosen.body.enforce).toBe(true);
+      expect(await trail(customers.id)).toMatchObject([{ action: "identity_provider.enforced" }]);
+      expect(await signedIn()).toBe(0);
       const resumed = await there.patch(`${providers()}/${members.id}`, { enabled: true });
       expect(resumed.status).toBe(409);
       expect(resumed.body.code).toBe("domain_needed");
+      // Turned on and required in one request, it is required from now: that ends sessions, and is
+      // an entry too.
+      await b.db
+        .updateTable("identity_domain")
+        .set({ verified_at: new Date() })
+        .where("provider_id", "=", members.id)
+        .execute();
+      const both = await there.patch(`${providers()}/${members.id}`, {
+        enabled: true,
+        enforce: true,
+      });
+      expect(both.body).toMatchObject({ enforce: true, paused: false });
+      expect(await trail(members.id)).toMatchObject([
+        { action: "identity_provider.enforced", details: { sessionsEnded: expect.any(Number) } },
+      ]);
       const metadata = await b.app.inject({
         method: "GET",
         url: `/portal/acme/sso/${customers.id}/metadata`,
