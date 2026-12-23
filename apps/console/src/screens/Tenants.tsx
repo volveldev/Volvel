@@ -143,7 +143,7 @@ export function Tenants({ me }: { me: Me }) {
                 { label: "ID", value: row.id, mono: true },
               ]}
             />
-            {operator ? <TenantPowers tenant={row} /> : null}
+            {operator ? <TenantPowers key={row.id} tenant={row} /> : null}
           </div>
         ),
         footer: (row, reload, close) => (

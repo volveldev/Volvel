@@ -1,7 +1,7 @@
 import { Button, Closing, JsonView, Notice } from "@volvel/ui";
 import { FileCode2, ListChecks } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, api, useLoad } from "../api.ts";
+import { ApiError, api, useLoad, useLoadOf } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
 import { CodeEditor } from "../editor/CodeEditor.tsx";
 import { AttachedPages, workspaceOf } from "../help/glossary.tsx";
@@ -615,10 +615,10 @@ interface SourceAtVersion {
  */
 function SourceAt({ root, link, path }: { root: string; link: string; path: string }) {
   const [run] = useUrlParam("run");
-  const source = useLoad<SourceAtVersion>(
+  const source = useLoadOf<SourceAtVersion>(
     `${root}/script-source/${path}${run ? `?run=${encodeURIComponent(run)}` : ""}`,
   );
-  const insight = useLoad<{ location?: { file: string; line: number } | null }>(
+  const insight = useLoadOf<{ location?: { file: string; line: number } | null }>(
     run ? `${root}/runs/${run}/insight` : null,
   );
   if (source.error) return <ErrorState error={source.error} onRetry={source.reload} />;

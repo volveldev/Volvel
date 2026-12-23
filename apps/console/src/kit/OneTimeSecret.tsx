@@ -10,6 +10,7 @@ import { CopyButton } from "../ListScreen.tsx";
 export function OneTimeSecret({
   value,
   noun,
+  of,
   onDone,
   focusCopy = false,
   children,
@@ -17,6 +18,8 @@ export function OneTimeSecret({
   value: string;
   /** What it is, in the sentence: "key", "credential", "token". */
   noun: string;
+  /** Whose it is, or where it works: said in the box, since it can stay while a person looks around. */
+  of?: string | undefined;
   /** Takes it away. Without it, the value stays until the page is left. */
   onDone?: (() => void) | undefined;
   /** Takes the focus on Copy, for a value shown in a dialog that opens on it. */
@@ -39,7 +42,10 @@ export function OneTimeSecret({
   };
   return (
     <div className="flex flex-col gap-2">
-      <p className="m-0">Copy this {noun} now. It is shown only once, and cannot be read again.</p>
+      <p className="m-0">
+        Copy {of ? `the ${noun} of ${of}` : `this ${noun}`} now. It is shown only once, and cannot
+        be read again.
+      </p>
       <CopyableValue
         value={value}
         label={`Copy the ${noun}`}

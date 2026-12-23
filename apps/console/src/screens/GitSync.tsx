@@ -16,7 +16,7 @@ import {
 } from "../kit/layout.tsx";
 import { Junction, Wire } from "../kit/motifs.tsx";
 import { Mono, Tag } from "../kit/status.tsx";
-import { Link } from "../router.tsx";
+import { Link, useNavigationGuard } from "../router.tsx";
 import { GitPanel } from "./Git.tsx";
 import { askToDelete } from "./PromotionConfirm.tsx";
 
@@ -93,6 +93,12 @@ export function GitSync({
   const [choices, setChoices] = useState<Record<string, "mine" | "theirs">>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(DEFAULT_MESSAGE);
+  /** The message that the last push used: it is not lost any more. */
+  const [used, setUsed] = useState(DEFAULT_MESSAGE);
+  useNavigationGuard(
+    Object.keys(choices).length > 0 || (message !== used && message !== DEFAULT_MESSAGE),
+    "Your commit message and your choices for the conflicts are not used yet.",
+  );
   const [said, setSaid] = useState<{ tone: "success" | "danger" | "attention"; text: string }>();
   // Paths a pull stopped at because it took their deletion for a rename.
   const [suspected, setSuspected] = useState<string[]>([]);
@@ -126,6 +132,7 @@ export function GitSync({
             },
       );
       setChoices({});
+      setUsed(message);
       compare.reload();
       status.reload();
       operations.reload();

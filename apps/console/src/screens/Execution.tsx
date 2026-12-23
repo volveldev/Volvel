@@ -408,6 +408,7 @@ export function Scripts({
                 </Button>
                 <fieldset disabled={!may("run:write")} className="contents">
                   <RunButton
+                    key={open.path}
                     root={root}
                     script={open.path}
                     schema={open.inputSchema}
@@ -860,6 +861,7 @@ const askToOverwrite = (
     text: parts.join(" "),
     action: back ? "Roll back anyway" : "Deploy anyway",
     danger: true,
+    elsewhere: true,
   });
 };
 
@@ -2181,13 +2183,18 @@ export function Workers({ base }: { base: string }) {
                 ...(workspaceId ? { workspaceId } : {}),
               });
               pools.reload();
-              return result;
+              return { ...(result as object), pool };
             },
             afterCreate: (result, dismiss) => {
-              const token = (result as { token: string }).token;
+              const { token, pool } = result as { token: string; pool?: string };
               const command = workerCommand({ token, url: instanceUrl, image: workerImage });
               return (
-                <OneTimeSecret value={token} noun="credential" onDone={dismiss}>
+                <OneTimeSecret
+                  value={token}
+                  noun="credential"
+                  of={pool ? `the pool ${pool}` : "the default pool"}
+                  onDone={dismiss}
+                >
                   <p className="m-0">Start a worker with it, on a machine with Docker:</p>
                   <CopyableValue value={command} label="Copy the command" />
                   <p className="m-0 text-meta text-ink-muted">

@@ -22,7 +22,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, isOperator, type Me, useLoad } from "./api.ts";
+import { api, isOperator, type Me, useLoad, useLoadOf } from "./api.ts";
 import { useAssistantAccess } from "./assistant/access.ts";
 import { useAssistantInAddress } from "./assistant/address.ts";
 import { pendingReplies, replyWords, useReplies } from "./assistant/attention.ts";
@@ -850,10 +850,10 @@ export function Shell({
   const [openedFolder] = useQueryValue("folder");
   const opened = openedAt(path, openedQuery);
   useRecordRecent(tenantId ?? undefined, workspaceId ?? undefined, opened?.kind, opened?.ref);
-  const wsCounts = useLoad<WorkspaceCounts>(
+  const wsCounts = useLoadOf<WorkspaceCounts>(
     tenantId && workspaceId ? `/tenants/${tenantId}/workspaces/${workspaceId}/summary` : null,
   );
-  const tenantCounts = useLoad<TenantCounts>(tenantId ? `/tenants/${tenantId}/summary` : null);
+  const tenantCounts = useLoadOf<TenantCounts>(tenantId ? `/tenants/${tenantId}/summary` : null);
   // A section that needs a permission the person does not hold at the tenant is not offered.
   const mayAtTenant = useCanAtTenant(tenantId ? `/tenants/${tenantId}` : null);
   const hiddenSections = TENANT_SECTIONS.filter(

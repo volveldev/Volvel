@@ -140,6 +140,7 @@ export function ViewsMenu({
       text: "Links to it still open the same list: the view is in the link.",
       action: "Delete",
       danger: true,
+      elsewhere: true,
     });
     if (!sure) return;
     await api.delete(`/me/views/${view.id}`).then(views.reload, notify.error);

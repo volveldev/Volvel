@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { navigate } from "./router.tsx";
 import { GitPanel, RepositorySettings } from "./screens/Git.tsx";
 import { GitSync } from "./screens/GitSync.tsx";
 import { answer, show } from "./testing.tsx";
@@ -196,6 +197,13 @@ test("Git sync is where a push takes its message, and a followed branch brings n
   fireEvent.click(screen.getByRole("button", { name: /^Push 1 change/ }));
   await screen.findByText("Committed what is deployed here to the branch.");
   expect(sent("POST")[0]?.body).toEqual({ message: "Send large orders for approval" });
+  // The message is used now. Another one, typed and not used, is asked about before it is lost.
+  await navigate("/after-the-push");
+  expect(location.pathname).toBe("/after-the-push");
+  fireEvent.change(message, { target: { value: "Something else" } });
+  void navigate("/elsewhere");
+  expect(await answer("Stay")).toContain("Your commit message");
+  expect(location.pathname).toBe("/after-the-push");
 });
 
 test("a pull stays disabled until every conflict is chosen, and none is chosen for you", async () => {

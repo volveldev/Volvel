@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { isErrorCode } from "@volvel/manifest";
 import {
   CodeInputHost,
+  type ConfirmOptions,
   type Dialogs,
   DialogsProvider,
   setFailureExplainer,
@@ -13,11 +14,18 @@ import {
   useToast,
 } from "@volvel/ui";
 import { type ReactNode, useState } from "react";
-import { ApiError, codeOfWords, makeQueryClient, setActiveClient, withCode } from "./api.ts";
+import {
+  ApiError,
+  codeOfWords,
+  lastRead,
+  makeQueryClient,
+  setActiveClient,
+  withCode,
+} from "./api.ts";
 import { ErrorMeans, errorDocsHref } from "./help/ErrorMeans.tsx";
 import { openHelp } from "./help/store.ts";
 import { ConsoleCodeInput } from "./kit/CodeInput.tsx";
-import { navigate, setLeaveQuestion } from "./router.tsx";
+import { match, navigate, setLeaveQuestion } from "./router.tsx";
 
 let dialogs: Dialogs | undefined;
 let toasts: Toasts | undefined;
@@ -70,11 +78,45 @@ function need<T>(value: T | undefined): T {
   return value;
 }
 
+/**
+ * Set on a question that is not about the workspace on the screen: one that names another
+ * workspace, or is about something of the person's own, such as a chat.
+ */
+type Asked<T> = T & { elsewhere?: true };
+
+/**
+ * A question that deletes, replaces or stops something in a workspace says which workspace, and
+ * whether it is production: the same names are in dev and in production.
+ */
+function inWorkspace<T extends ConfirmOptions>({ elsewhere, ...asked }: Asked<T>): T {
+  const options = asked as unknown as T;
+  const at = match("/t/:t/workspaces/:w/*", location.pathname);
+  const workspace = at
+    ? lastRead<{ name: string; type: string }>(`/tenants/${at.t}/workspaces/${at.w}`)
+    : undefined;
+  if (!options.danger || elsewhere || !workspace) return options;
+  return {
+    ...options,
+    text: (
+      <>
+        {options.text}
+        <span className={options.text ? "mt-2 block" : "block"}>
+          Workspace: <strong>{workspace.name}</strong>{" "}
+          {workspace.type === "production" ? "(production)" : "(dev)"}
+        </span>
+      </>
+    ),
+  };
+}
+
+type OptionsOf<K extends keyof Dialogs> = Parameters<Dialogs[K]>[0];
+
 /** Asks before acting. Each resolves when the person answers. */
-export const ask: Dialogs = {
-  confirm: (options) => need(dialogs).confirm(options),
-  prompt: (options) => need(dialogs).prompt(options),
-  typeToConfirm: (options) => need(dialogs).typeToConfirm(options),
+export const ask = {
+  confirm: (options: Asked<OptionsOf<"confirm">>) => need(dialogs).confirm(inWorkspace(options)),
+  prompt: (options: Asked<OptionsOf<"prompt">>) => need(dialogs).prompt(inWorkspace(options)),
+  typeToConfirm: (options: Asked<OptionsOf<"typeToConfirm">>) =>
+    need(dialogs).typeToConfirm(inWorkspace(options)),
 };
 
 /**

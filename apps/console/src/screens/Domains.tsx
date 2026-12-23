@@ -11,7 +11,7 @@ import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { Code, StatePill } from "../kit/status.tsx";
 import { Breakable } from "../kit/Truncate.tsx";
 import { useOpenRow } from "../kit/useOpenRow.ts";
-import { CopyButton, Page, when } from "../ListScreen.tsx";
+import { Page, when } from "../ListScreen.tsx";
 import { useUrlParam } from "../router.tsx";
 import type { AppSummary } from "./Apps.tsx";
 
@@ -269,20 +269,22 @@ function DetailsDialog({
   onChanged: (domain: Domain) => void;
   onRemoved: () => void;
 }) {
-  const [problem, setProblem] = useState<string>();
+  const [failure, setFailure] = useState<{ of: string | undefined; text: string }>();
+  // Of this hostname: Back can close one and open another.
+  const problem = failure?.of === domain?.id ? failure?.text : undefined;
   const [busy, setBusy] = useState(false);
   const can = useCan(base, "domain:write");
   const close = () => {
-    setProblem(undefined);
+    setFailure(undefined);
     onClose();
   };
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
-    setProblem(undefined);
+    setFailure(undefined);
     try {
       await action();
     } catch (error) {
-      setProblem(failed(error));
+      setFailure({ of: domain?.id, text: failed(error) });
     } finally {
       setBusy(false);
     }

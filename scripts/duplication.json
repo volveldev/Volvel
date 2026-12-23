@@ -1,6 +1,6 @@
 {
-  "clones": 393,
-  "lines": 3904,
+  "clones": 392,
+  "lines": 3889,
   "pairs": {
     "apps/console/src/assistant/chat.ts apps/control-plane/src/kernel/conversations.ts": 6,
     "apps/console/src/flowCanvas.ts apps/console/src/flowCanvas.ts": 8,
@@ -45,7 +45,6 @@
     "apps/console/src/pipelines/PipelinePage.tsx apps/console/src/screens/Pipelines.tsx": 12,
     "apps/console/src/pipelines/PipelineRunPage.tsx apps/console/src/screens/RunPage.tsx": 36,
     "apps/console/src/pipelines/runs.ts packages/cli/src/model-run.ts": 23,
-    "apps/console/src/screens/Account.tsx apps/console/src/screens/InstanceAccounts.tsx": 11,
     "apps/console/src/screens/Account.tsx apps/console/src/screens/ResetPassword.tsx": 6,
     "apps/console/src/screens/Apps.tsx apps/console/src/screens/Interfaces.tsx": 8,
     "apps/console/src/screens/AssistantSettings.tsx apps/console/src/screens/GiveAccess.tsx": 5,
@@ -79,7 +78,7 @@
     "apps/console/src/screens/Flows.tsx apps/console/src/screens/Operate.tsx": 10,
     "apps/console/src/screens/Groups.tsx apps/console/src/screens/docs/Docs.tsx": 5,
     "apps/console/src/screens/Groups.tsx apps/console/src/screens/Groups.tsx": 70,
-    "apps/console/src/screens/InstanceAccounts.tsx apps/console/src/screens/Tenant.tsx": 29,
+    "apps/console/src/screens/InstanceAccounts.tsx apps/console/src/screens/Tenant.tsx": 25,
     "apps/console/src/screens/Operate.tsx apps/console/src/screens/Operate.tsx": 50,
     "apps/console/src/screens/Release.tsx apps/console/src/screens/Release.tsx": 6,
     "apps/console/src/screens/ResetPassword.tsx apps/console/src/screens/SignIn.tsx": 11,
