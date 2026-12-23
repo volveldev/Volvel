@@ -552,9 +552,9 @@ export function FlowEditor({
     const wanted = testing ? testRunId : undefined;
     if (wanted !== runParam) setRunParam(wanted);
   }, [testing, testRunId, runParam, setRunParam]);
-  /** The steps added here from the palette: a schedule among them takes the workspace's zone. */
   // What a press leads to a moment later: it ends with the editor.
   const { after, onFrame } = useLater();
+  /** The steps added here from the palette: a schedule among them takes the workspace's zone. */
   const addedIds = useRef(new Set<string>());
   const shelves = useRef(new Map<string, Map<string, StartSettings>>());
   const [testTrigger, setTestTrigger] = useState<string>();
