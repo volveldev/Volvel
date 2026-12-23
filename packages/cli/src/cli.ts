@@ -38,7 +38,7 @@ import { isAnswer, isProxys } from "./patience.js";
 import { pull, pulledFile, readPulled } from "./pull.js";
 import { SCHEMA_FOLDER, writeEditorSchemas } from "./schemas.js";
 import { sources } from "./sources.js";
-import { tenantExport, tenantImport } from "./tenant-move.js";
+import { sendStream, tenantExport, tenantImport } from "./tenant-move.js";
 import { writeEnvTypes } from "./types.js";
 import { describeUpgrade, upgradeRepository } from "./upgrade.js";
 import { widgetCommand } from "./widget.js";
@@ -143,6 +143,8 @@ export interface RequestOptions {
   /** For one that changes something: how to see whether it was done, when no answer came. */
   look?: string;
   signal?: AbortSignal;
+  /** A POST with no body that is waited for while the connection holds: Node's fetch ends it after 5 minutes (#1153). */
+  long?: true;
 }
 
 /** The connection was not made, so nothing was sent. Any other failure can come after the instance read it. */
@@ -172,21 +174,25 @@ export async function request(
   let response: Response;
   let text: string;
   try {
-    response = await fetch(`${trimTrailingSlashes(url)}/api/v1${path}`, {
-      method: send?.method ?? "GET",
-      headers: {
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-        // A run the instance starts for this request records that it came from the CLI.
-        "x-volvel-client": "cli",
-        ...(send?.body !== undefined ? { "content-type": "application/json" } : {}),
-        ...send?.headers,
-      },
-      ...(send?.body !== undefined ? { body: JSON.stringify(send.body) } : {}),
-      ...(send?.signal ? { signal: send.signal } : {}),
-    });
+    const to = `${trimTrailingSlashes(url)}/api/v1${path}`;
+    const headers = {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      // A run the instance starts for this request records that it came from the CLI.
+      "x-volvel-client": "cli",
+      ...(send?.body !== undefined ? { "content-type": "application/json" } : {}),
+      ...send?.headers,
+    };
+    response = send?.long
+      ? await sendStream(to, headers, Readable.from([]))
+      : await fetch(to, {
+          method: send?.method ?? "GET",
+          headers,
+          ...(send?.body !== undefined ? { body: JSON.stringify(send.body) } : {}),
+          ...(send?.signal ? { signal: send.signal } : {}),
+        });
     text = await response.text();
   } catch (error) {
-    const code = ((error as Error).cause as { code?: string } | undefined)?.code;
+    const { code } = ((error as Error).cause ?? error) as { code?: string };
     if (changes && !NOT_SENT.has(code ?? "")) {
       throw unknown(`The connection to ${url} ended before it answered`);
     }

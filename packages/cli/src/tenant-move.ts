@@ -462,6 +462,7 @@ export async function tenantImport(
     {
       method: "POST",
       headers: { "x-export-passphrase": secret },
+      long: true,
       look: "The import can still go on, and it is all or nothing: when the tenant is under All tenants in the console, it is done. Look there before you import it again.",
     },
   );
