@@ -1149,10 +1149,9 @@ describe("a tenant's end users signing in over SAML", () => {
       let last = await ask();
       expect(last.statusCode).toBe(404);
       for (let i = 0; i < 61 && last.statusCode === 404; i++) last = await ask();
-      expect([step, last.statusCode, last.headers["content-type"], last.headers.location]).toEqual([
+      expect([step, last.statusCode, last.headers.location]).toEqual([
         step,
         302,
-        undefined,
         "/?sso_error=too_many_tries",
       ]);
       expect(last.headers["cache-control"]).toBe("no-store");
@@ -1554,6 +1553,18 @@ describe("a tenant's end users signing in over SAML", () => {
     expect((await shop.get(`/api/v1/tenants/${tenant}/session`)).body.principal.email).toBe(
       "pat@customer.example",
     );
+    // The console is not at the hostname: past a member's limit there is no screen to go back to.
+    const member = () =>
+      t.app.inject({
+        method: "GET",
+        url: "/api/v1/sso/00000000-0000-7000-8000-000000000000/start",
+        remoteAddress: "203.0.113.79",
+        headers: { host: SHOP },
+      });
+    let last = await member();
+    for (let i = 0; i < 61 && last.statusCode === 404; i++) last = await member();
+    expect(last.statusCode).toBe(429);
+
     // The provider does not answer at the hostname.
     expect(
       (await shop.form(`/_/sso/${provider}/acs`, { SAMLResponse: "x" }, "https://idp.acme.test"))

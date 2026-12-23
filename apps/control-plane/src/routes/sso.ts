@@ -3,7 +3,7 @@ import type {
   TypeBoxTypeProvider,
 } from "@fastify/type-provider-typebox";
 import { newId } from "@volvel/db";
-import type { FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { challengeOf, challengeProblem } from "../kernel/apps/challenge.js";
 import { actorOf } from "../kernel/apps/sessions.js";
@@ -41,6 +41,7 @@ import {
 } from "../kernel/sso/providers.js";
 import { samlMetadata } from "../kernel/sso/saml.js";
 import { listOf, PageQuery, pageOf } from "../pagination.js";
+import { errorHandler } from "../problem.js";
 import {
   AnyObject,
   Id,
@@ -862,6 +863,19 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         .header("location", `/?sso_error=${encodeURIComponent(reason)}`)
         .header("cache-control", "no-store")
         .send(null);
+    /**
+     * For the addresses a browser opens: past the limit, the person is back at the sign-in screen,
+     * which says why. The console is at the instance's own address only.
+     */
+    const limitInBrowser = async (
+      error: FastifyError,
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ) => {
+      if (error.statusCode === 429 && (await kernel.hosts.place(request)).kind === "main")
+        return toConsole(reply, "too_many_tries");
+      return errorHandler(error, request, reply);
+    };
 
     app.get(
       "/sso/providers",
@@ -939,6 +953,7 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     app.get(
       "/sso/:p/start",
       {
+        errorHandler: limitInBrowser,
         config: { access: access.public, rateLimit: SSO_LIMIT },
         schema: {
           summary: "Begin a member's single sign-on",
@@ -1016,6 +1031,7 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     app.get(
       "/sso/:p/callback",
       {
+        errorHandler: limitInBrowser,
         config: {
           access: access.publicWith(
             "Needs the `state` of a sign-in that this instance began, which the provider sends back.",
@@ -1082,6 +1098,7 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       posted.post(
         "/sso/:p/acs",
         {
+          errorHandler: limitInBrowser,
           config: {
             access: access.publicWith(
               "Needs a SAML response from the provider for a sign-in that this instance began.",

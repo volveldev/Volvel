@@ -26,6 +26,7 @@ The words in the **The person sees** column are the same on both screens a perso
 | `not_in_tenant` | "Your account has not been added here yet. Ask your administrator to add you." | The member exists on the instance and not in this tenant, and the provider does not add people. |
 | `disabled` | "Your account has been turned off." | The account was disabled, or the member is suspended in this tenant. |
 | `runs_instance` | "Your account runs this instance, and this sign-in does not open it. Use your password, or the instance sign-in." | A tenant's provider does not sign in a person who holds any binding at the instance. |
+| `too_many_tries` | "Single sign-on was used too many times from your network in one minute. Wait one minute, then try again." | A member came past the limit for sign-in routes (see [Rate limits](#rate-limits)). It is not in the audit log. |
 | `wrong_browser` | "You could not be signed in. Try again." | The sign-in was finished in a browser that did not begin it. It is recorded with that reason and message. |
 
 A reason the screen has no words for shows "You could not be signed in. Try again."
@@ -42,7 +43,7 @@ A reason the screen has no words for shows "You could not be signed in. Try agai
 
 ## Rate limits
 
-Members' sign-in routes accept 60 requests a minute. For end users, a tenant's apps address accepts 30 starts and 300 answers every 60 seconds.
+Members' sign-in routes accept 60 requests a minute from one address. Past that, the browser is sent back to the sign-in screen with the reason `too_many_tries`. For end users, a tenant's apps address accepts 30 starts and 300 answers every 60 seconds.
 
 ## Related
 
