@@ -16,7 +16,7 @@ import {
   takeCanceled,
 } from "./execution/runs.js";
 import { failureLocation } from "./execution/sourcemap.js";
-import { workerHeardSince } from "./execution/workers.js";
+import { busyWords, noTaker, workerHeardSince } from "./execution/workers.js";
 import type { Kernel } from "./kernel.js";
 import { traceFor } from "./trace.js";
 
@@ -336,14 +336,15 @@ export const PREVIEW_SECONDS = 60;
 
 /**
  * The background step `waiting for workers`: a code model's run that no worker has taken in ten
- * minutes, with no worker of its pool heard from in that time, is canceled, and its model run fails, saying so (decision 0017 §4); its downstream
- * models are then Blocked, as for any failure. A preview no worker took in thirty seconds is
+ * minutes, with no worker that takes such work heard from in that time, is canceled, and its model
+ * run fails, saying so (decision 0017 §4); its downstream models are then Blocked, as for any
+ * failure. A preview no worker took in thirty seconds is
  * canceled, saying so (§8).
  */
 export async function failUntakenModelRuns(kernel: Kernel, now = new Date()): Promise<number> {
   const due = await kernel.db
     .selectFrom("run")
-    .select(["id", "workspace_id", "pool", "model_run_id", "trigger_type"])
+    .select(["id", "tenant_id", "workspace_id", "pool", "model_run_id", "trigger_type"])
     .select(workerHeardSince("run", new Date(now.getTime() - PREVIEW_NO_WORKER_MS)).as("heard"))
     .where("status", "=", "queued")
     .where("started_at", "is", null)
@@ -367,8 +368,9 @@ export async function failUntakenModelRuns(kernel: Kernel, now = new Date()): Pr
   let ended = 0;
   for (const one of due) {
     const preview = one.trigger_type === PREVIEW_TRIGGER;
+    const at = { tenantId: one.tenant_id, workspaceId: one.workspace_id, pool: one.pool };
     const said = !preview
-      ? noWorkerWords(one.pool)
+      ? ((await noTaker(kernel.db, at, "run")) ?? noWorkerWords(one.pool))
       : one.heard
         ? previewBusyWords(one.pool)
         : previewNoWorkerWords(one.pool);
@@ -399,6 +401,42 @@ export async function failUntakenModelRuns(kernel: Kernel, now = new Date()): Pr
     });
   }
   return ended;
+}
+
+/** How long a model waits for a worker that is there before a person is told (#1206). */
+const WAIT_TOLD_MS = 30 * 60_000;
+
+/**
+ * Tells a person, once for each pipeline run, that a model of it still waits for a worker: workers
+ * of the pool are there, so the run does not fail, and its table gets old. A run that nobody will
+ * take fails instead, with its own alert.
+ */
+export async function tellOfWaits(kernel: Kernel, now = new Date()): Promise<number> {
+  const since = new Date(now.getTime() - WAIT_TOLD_MS);
+  const told = await sql<{ id: string; model_path: string; pool: string | null }>`
+    with waits as (
+      select distinct on (m.pipeline_run_id) m.pipeline_run_id, m.model_path, w.pool
+      from (
+        select model_run_id, pool from run
+        where status = 'queued' and started_at is null and model_run_id is not null
+          and created_at <= ${since}
+        union all
+        select subject::uuid, pool from task
+        where status = 'queued' and kind = 'extract' and subject is not null
+          and created_at <= ${since}
+      ) w join model_run m on m.id = w.model_run_id
+      order by m.pipeline_run_id, m.position
+    )
+    update pipeline_run p set wait_told = true from waits
+    where p.id = waits.pipeline_run_id and p.status = 'running' and not p.wait_told
+    returning p.id, waits.model_path, waits.pool
+  `.execute(kernel.db);
+  const { alertPipelineRunGoing } = await import("./execution/alerts.js");
+  for (const one of told.rows) {
+    const message = `"${one.model_path}" has waited ${WAIT_TOLD_MS / 60_000} minutes for a worker. ${busyWords(one.pool)} It starts when one of them can take it. If this happens often, start another worker.`;
+    await alertPipelineRunGoing(kernel, one.id, message, "waiting");
+  }
+  return told.rows.length;
 }
 
 /** What a code model's run says when no worker took it (decision 0017 §4). */

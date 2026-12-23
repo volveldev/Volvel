@@ -17,6 +17,7 @@ import {
   type ScheduleConfig,
   scheduleSeed,
 } from "../kernel/execution/triggers.js";
+import { type ModelWork, waitsForWorker } from "../kernel/execution/workers.js";
 import { access, findWorkspace, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { workspaceModelGraph, workspacePipelines } from "../kernel/models.js";
@@ -355,6 +356,12 @@ export const ModelRunSchema = Type.Object({
   waitingFor: Type.Union([Id, Type.Null()], {
     description: "Another run of the same model it waits behind.",
   }),
+  waitsForWorker: Type.Optional(
+    Type.String({
+      description:
+        "On one run, while the model waits for a worker to read its data source or run its code: why none has taken it yet, in words.",
+    }),
+  ),
   writeMode: WriteMode,
   reads: Type.Union(
     [
@@ -641,6 +648,41 @@ const toModelRun =
     startedAt: isoOrNull(row.started_at),
     finishedAt: isoOrNull(row.finished_at),
   });
+
+/** The model runs of a pipeline run that wait for a worker, each with why none has taken it. */
+async function workerWaits(db: Kernel["db"], pipelineRunId: string): Promise<Map<string, string>> {
+  const waiting = await sql<{
+    id: string;
+    tenant_id: string;
+    workspace_id: string;
+    pool: string | null;
+    connector: string | null;
+    work: ModelWork;
+  }>`
+    select m.id, m.tenant_id, m.workspace_id, r.pool, null as connector, 'run' as work
+    from model_run m join run r on r.model_run_id = m.id
+    where m.pipeline_run_id = ${pipelineRunId} and r.status = 'queued' and r.started_at is null
+    union all
+    select m.id, m.tenant_id, m.workspace_id, t.pool, t.connector, 'extract'
+    from model_run m join task t on t.subject = m.id::text and t.kind = 'extract'
+    where m.pipeline_run_id = ${pipelineRunId} and t.status = 'queued'
+  `.execute(db);
+  // Many models of a run wait for the same: each question is asked once.
+  const said = new Map<string, Promise<string>>();
+  const words = waiting.rows.map(async (one) => {
+    const key = JSON.stringify([one.pool, one.connector, one.work]);
+    const at = {
+      tenantId: one.tenant_id,
+      workspaceId: one.workspace_id,
+      pool: one.pool,
+      connector: one.connector,
+    };
+    const asked = said.get(key) ?? waitsForWorker(db, at, one.work);
+    said.set(key, asked);
+    return [one.id, await asked] as const;
+  });
+  return new Map(await Promise.all(words));
+}
 
 /** Model runs, each with the worker run a code model's code runs in (decision 0017 §4). */
 const modelRunRows = (db: Kernel["db"]) =>
@@ -1009,7 +1051,15 @@ export const pipelineRoutes =
           .execute();
         const range = pipelineRun.range;
         const slices = range ? slicesOf(range) : [];
-        return { pipelineRun, modelRuns: models.map(toModelRun(slices)) };
+        const waits = await workerWaits(kernel.db, params.id);
+        const shown = models.map(toModelRun(slices));
+        return {
+          pipelineRun,
+          modelRuns: shown.map((one) => {
+            const waitsForWorker = waits.get(one.id);
+            return waitsForWorker ? { ...one, waitsForWorker } : one;
+          }),
+        };
       },
     );
 

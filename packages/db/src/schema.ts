@@ -845,6 +845,8 @@ export interface PipelineRunTable {
   error: ErrorColumn;
   error_summary: Generated<string | null>;
   alert: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
+  /** Whether a person was told that it still waits for a worker (#1206). */
+  wait_told: Generated<boolean>;
   trace_id: string | null;
   created_at: Generated<Date>;
   finished_at: Date | null;
@@ -1191,6 +1193,8 @@ export interface WorkerTable {
    * it said nothing, as a worker older than 0.12 does: it reads Postgres only.
    */
   connectors: Generated<string[] | null>;
+  /** The kinds of job its claims named, together (`run`, `extract`, …). Null when not known yet. */
+  kinds: Generated<string[] | null>;
   started_at: Generated<Date>;
   last_seen_at: Timestamp;
 }

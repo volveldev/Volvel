@@ -144,6 +144,6 @@ The run's page shows what the code logged and how many rows it gave, and, when i
 - **A text with the character `\u0000` in it.** Postgres cannot keep it in a `json` column, so the run fails and nothing is written: `A value the run gave does not fit its column (chunk 1, line 1): unsupported Unicode escape sequence.` Take it out of the item in the code, before the item is yielded.
 - **An item that is not an object, or has no `id`.** The run fails, naming the item's number and the field, and nothing is written.
 - **`id` as a column of the flattened model.** A derived table has an `id` of its own, so a SELECT that names a column `id` is refused. Name it `order_id`.
-- **The run waits.** A code model's run says **Waiting for a worker** until one takes its code. It fails after 10 minutes with no worker connected.
+- **The run waits.** A code model's run says **Waiting for a worker** until one takes its code. It fails after 10 minutes with no connected worker that runs code. After 30 minutes behind busy workers, the workspace's failure alert is sent once, and the page of the run says why it waits.
 
 See [Models in detail](../../reference/pipelines/models-in-detail#code-models) for what a code model's run does, and [the model kind](../../reference/kinds/model) for its fields.
