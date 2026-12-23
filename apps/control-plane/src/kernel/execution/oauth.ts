@@ -15,6 +15,7 @@ import { forgetHealth, recordHealth } from "../data/health.js";
 import { guardedFetch } from "../egress.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
+import { storableJson } from "../storable.js";
 import { type BindingName, decryptFor, encryptFor } from "./bindings.js";
 import { BUILTIN_CONFIG_SCHEMAS } from "./connectors.js";
 import { openRow, sealRow } from "./sealed.js";
@@ -509,7 +510,7 @@ export async function accessToken(
   await mutate(kernel.db, { principal: SYSTEM }, async (trx, audit) => {
     await trx
       .updateTable("connection_binding")
-      .set({ oauth: JSON.stringify({ ...oauth, status: "needs_reconnect", problem }) })
+      .set({ oauth: storableJson({ ...oauth, status: "needs_reconnect", problem }) })
       .where("id", "=", bindingId)
       .execute();
     await audit({

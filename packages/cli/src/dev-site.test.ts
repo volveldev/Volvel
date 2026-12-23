@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APP_POLICY } from "@volvel/manifest";
+import { gzipSync } from "node:zlib";
+import { APP_POLICY, WIDGET_POLICY } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { run } from "./cli.js";
 import { startDevServer } from "./dev.js";
@@ -21,6 +22,10 @@ const asked: { path: string; authorization?: string | undefined }[] = [];
 /** The cookie header of each call the instance was asked, in order. */
 const cookies: (string | undefined)[] = [];
 let address = "";
+/** The apps address the instance says it has, and where it sends a widget's file on to, if it does. */
+let appsUrl: string | null = null;
+let sentOnTo: (path: string) => string | undefined = () => undefined;
+let widgetCalls = 0;
 beforeAll(async () => {
   instance = createServer((request, response) => {
     asked.push({ path: request.url ?? "", authorization: request.headers.authorization });
@@ -32,8 +37,27 @@ beforeAll(async () => {
           path: "screens/performance",
           body: { title: "Deployed title", pages: [] },
           tables: { visits: { columns: [] } },
+          groupNames: { "groups/desk": "Front desk" },
+          widgets: [{ type: "x/clinic-load", version: "1.0.0" }],
         }),
       );
+      return;
+    }
+    if (request.url === "/api/v1/instance") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ appsUrl }));
+      return;
+    }
+    if (request.url?.startsWith("/_widgets/")) {
+      widgetCalls += 1;
+      // It stops sending on after a few, so that a circle ends.
+      const to = widgetCalls < 10 ? sentOnTo(request.url) : undefined;
+      response.writeHead(to ? 307 : 200, {
+        "content-type": "text/html; charset=utf-8",
+        "set-cookie": "a=1",
+        ...(to ? { location: to } : {}),
+      });
+      response.end(to ? "" : "<p>frame</p>");
       return;
     }
     response.writeHead(request.url?.endsWith("/logo") ? 404 : 200, {
@@ -100,12 +124,18 @@ describe("volvel dev draws an interface and a docs app from their files", () => 
       const fields = await fetch(`${dev.url}help/fields.json`);
       expect(fields.status).toBe(200);
       expect(await fields.json()).toEqual({});
-      // The definition is the file's; the tables are the instance's.
+      // The definition is the file's; everything else the instance answers with it is kept.
       const definition = (await (
         await fetch(`${dev.url}api/v1/tenants/t1/workspaces/w1/interfaces/screens/performance`)
-      ).json()) as { body: { title: string }; tables: unknown };
+      ).json()) as { body: { title: string } };
       expect(definition.body.title).toBe("Clinic performance");
-      expect(definition.tables).toEqual({ visits: { columns: [] } });
+      expect(definition).toEqual({
+        path: "screens/performance",
+        body: definition.body,
+        tables: { visits: { columns: [] } },
+        groupNames: { "groups/desk": "Front desk" },
+        widgets: [{ type: "x/clinic-load", version: "1.0.0" }],
+      });
       // Any other call goes to the instance as the developer, when it carries the page's token.
       const token = pageTokenOf(html);
       expect(token.length).toBeGreaterThanOrEqual(32);
@@ -115,6 +145,126 @@ describe("volvel dev draws an interface and a docs app from their files", () => 
       expect(asked.at(-1)).toEqual({ path: "/api/v1/me", authorization: undefined });
     } finally {
       await dev.close();
+    }
+  }, 60_000);
+
+  test("an interface: a widget's frame comes from the instance or its apps address, and nowhere else", async () => {
+    const own = { ...options(example("fernhill"), "performance", await runtime()), strict: false };
+    const dev = await startDevServer(own);
+    /** A server that keeps what it was asked, and answers with a frame or sends the call on. */
+    const other = async (next?: string) => {
+      const got: {
+        path: string;
+        authorization?: string | undefined;
+        cookie?: string | undefined;
+      }[] = [];
+      const server = createServer((request, response) => {
+        const { authorization, cookie } = request.headers;
+        got.push({ path: request.url ?? "", authorization, cookie });
+        const to = got.length < 10 ? next : undefined;
+        response.writeHead(to ? 307 : 200, {
+          "content-type": "text/html; charset=utf-8",
+          ...(to ? { location: to } : {}),
+        });
+        response.end(to ? "" : "<p>from the apps address</p>");
+      });
+      await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      return { url, got, close: () => new Promise<void>((done) => server.close(() => done())) };
+    };
+    const apps = await other();
+    const elsewhere = await other();
+    const onward = await other(`${elsewhere.url}/_widgets/next`);
+    const path = "/_widgets/fernhill/x/clinic-load@1.0.0/frame.html";
+    const token = pageTokenOf(await (await fetch(dev.url)).text());
+    const frame = async (says: string | null, to: typeof sentOnTo, method = "GET") => {
+      appsUrl = says;
+      sentOnTo = to;
+      widgetCalls = 0;
+      const answer = await fetch(new URL(path, dev.url), {
+        method,
+        headers: { authorization: `Bearer ${token}`, cookie: "session=1" },
+      });
+      expect(answer.headers.get("set-cookie")).toBeNull();
+      if (method === "GET") {
+        expect.soft(answer.headers.get("content-security-policy")).toBe(WIDGET_POLICY);
+      }
+      return { status: answer.status, body: await answer.text() };
+    };
+    const refused = {
+      status: 502,
+      body: "A widget's frame comes from the instance or its apps address, and nowhere else.",
+    };
+    try {
+      // From the instance itself, asked for as no one.
+      const before = asked.length;
+      expect(await frame(null, () => undefined)).toEqual({ status: 200, body: "<p>frame</p>" });
+      expect(asked.slice(before)).toEqual([{ path, authorization: undefined }]);
+      expect(cookies.slice(before)).toEqual([undefined]);
+      expect((await frame(null, () => undefined, "POST")).status).toBe(405);
+
+      // From the apps address the instance says it has, at the same path, also as no one.
+      expect(await frame(apps.url, (asked) => `${apps.url}${asked}`)).toEqual({
+        status: 200,
+        body: "<p>from the apps address</p>",
+      });
+      expect(apps.got.splice(0)).toEqual([{ path, authorization: undefined, cookie: undefined }]);
+
+      // Another path there, or no apps address said.
+      expect.soft(await frame(apps.url, () => `${apps.url}/other`)).toEqual(refused);
+      expect.soft(await frame(apps.url, () => "/other"), "on the instance").toEqual(refused);
+      expect.soft(await frame(null, (asked) => `${apps.url}${asked}`)).toEqual(refused);
+      expect.soft(await frame(apps.url, (asked) => `ftp://127.0.0.1${asked}`)).toEqual(refused);
+      expect.soft(apps.got).toEqual([]);
+      // Another port of this computer.
+      expect.soft(await frame(apps.url, (asked) => `${elsewhere.url}${asked}`)).toEqual(refused);
+      // One call on, and no more.
+      expect.soft(await frame(onward.url, (asked) => `${onward.url}${asked}`)).toEqual(refused);
+      expect.soft(onward.got.length).toBe(1);
+      expect.soft(elsewhere.got).toEqual([]);
+      // The dev server itself, by each name it answers to.
+      const { port } = new URL(dev.url);
+      for (const name of ["localhost", "127.0.0.1", "[::1]"]) {
+        const self = `http://${name}:${port}`;
+        expect.soft(await frame(self, (asked) => `${self}${asked}`), name).toEqual(refused);
+        expect.soft(widgetCalls, name).toBe(1);
+      }
+    } finally {
+      appsUrl = null;
+      sentOnTo = () => undefined;
+      await Promise.all([apps.close(), elsewhere.close(), onward.close()]);
+      await dev.close();
+    }
+  }, 60_000);
+
+  test("an interface: its definition is asked for uncompressed, as it is read here", async () => {
+    // A proxy in front of an instance, which compresses for a caller that takes it.
+    const proxy = createServer((request, response) => {
+      const answer = JSON.stringify({ body: { pages: [] }, widgets: [{ type: "x/clinic-load" }] });
+      const zipped = String(request.headers["accept-encoding"] ?? "").includes("gzip");
+      response.writeHead(200, {
+        "content-type": "application/json",
+        ...(zipped ? { "content-encoding": "gzip" } : {}),
+      });
+      response.end(zipped ? gzipSync(answer) : answer);
+    });
+    await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+    const dev = await startDevServer({
+      ...options(example("fernhill"), "performance", await runtime()),
+      instance: { url, token: "key-1" },
+    });
+    try {
+      const definition = await fetch(
+        `${dev.url}api/v1/tenants/t1/workspaces/w1/interfaces/screens/performance`,
+        { headers: { "accept-encoding": "gzip" } },
+      );
+      expect(((await definition.json()) as { widgets?: unknown }).widgets).toEqual([
+        { type: "x/clinic-load" },
+      ]);
+    } finally {
+      await dev.close();
+      await new Promise<void>((done) => proxy.close(() => done()));
     }
   }, 60_000);
 

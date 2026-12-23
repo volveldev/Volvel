@@ -13,7 +13,7 @@ import { access, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { effectivePolicy } from "../kernel/retention.js";
 import { rowsInWords } from "../kernel/tools/row-words.js";
-import { valueWords } from "../kernel/tools/words.js";
+import { inSentenceOrder, valueWords } from "../kernel/tools/words.js";
 import { workspaceTools } from "../kernel/tools/workspace-tools.js";
 import { listOf, PageQuery, pageOf } from "../pagination.js";
 import {
@@ -640,9 +640,13 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
                   : redactKnown(action.diff, known),
               status: action.status,
               callId: action.call_id,
-              inputs: Object.entries(shown.get(action.id) ?? givenOf(action) ?? {}).map(
-                ([name, value]) => ({ name, value: redactText(valueWords(name, value), known) }),
-              ),
+              inputs: inSentenceOrder(
+                Object.entries(shown.get(action.id) ?? givenOf(action) ?? {}),
+                action.summary,
+              ).map(([name, value]) => ({
+                name,
+                value: redactText(valueWords(name, value), known),
+              })),
               workspace:
                 action.workspace_id && action.workspace_slug && action.workspace_name
                   ? {

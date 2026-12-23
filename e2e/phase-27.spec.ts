@@ -488,6 +488,8 @@ test("POLISH-006: Visits is a Section of stats and Tabs; the open tab is in the 
   await expectNoAxeViolations(owner, "Visits with its tabs");
 });
 
+type Box = { x: number; y: number; width: number; height: number };
+
 test("POLISH-005: on a phone Visits' tabs and what its Section holds are laid out in the phone's two columns, and nothing scrolls sideways @fernhill @builder", async () => {
   await owner.setViewportSize({ width: 390, height: 844 });
   await openApp(owner, "visits");
@@ -500,12 +502,13 @@ test("POLISH-005: on a phone Visits' tabs and what its Section holds are laid ou
   // every one is inside the screen.
   const inside = clinics.getByRole("region");
   expect(await inside.count()).toBe(4);
-  const box = async (at: number) => {
-    const found = await inside.nth(at).boundingBox();
-    if (!found) throw new Error(`Stat ${at + 1} of the section has no box`);
-    return found;
-  };
-  const [one, two, three, four] = [await box(0), await box(1), await box(2), await box(3)];
+  // All four at one moment: their data arrives while the page is measured, and moves them a little.
+  const [one, two, three, four] = (await inside.evaluateAll((stats) =>
+    stats.map((stat) => {
+      const { x, y, width, height } = stat.getBoundingClientRect();
+      return { x, y, width, height };
+    }),
+  )) as [Box, Box, Box, Box];
   for (const each of [one, two, three, four]) {
     expect(each.x).toBeGreaterThanOrEqual(0);
     expect(each.x + each.width).toBeLessThanOrEqual(390);

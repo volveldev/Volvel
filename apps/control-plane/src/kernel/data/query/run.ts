@@ -8,6 +8,7 @@ import {
 } from "@volvel/sql";
 import { badRequest, HttpError } from "../../errors.js";
 import type { Kernel } from "../../kernel.js";
+import type { AnyDb } from "../dialect.js";
 import { type DataScope, withData } from "../rows.js";
 import { viewName } from "./view-name.js";
 import { ensureQueryViews, type QueryTables, queryTables } from "./views.js";
@@ -178,7 +179,11 @@ export async function checkFor(
   };
 }
 
-export async function runQuery(kernel: Kernel, request: QueryRequest): Promise<QueryResult> {
+/**
+ * Checks a query for whoever asks: that it may be run, that they may read each table it names, and
+ * that it is given the parameters it takes. Makes the views it reads.
+ */
+async function ready(kernel: Kernel, request: QueryRequest) {
   let checked: Awaited<ReturnType<typeof checkFor>>;
   try {
     checked = await checkFor(kernel, request.tenantId, request.workspaceId, request.text);
@@ -208,8 +213,63 @@ export async function runQuery(kernel: Kernel, request: QueryRequest): Promise<Q
     checked.views,
     checked.tables.map(viewName),
   );
+  return { checked, given };
+}
+
+/** Runs a read as the caller, where nothing can write and a name means Postgres's own. */
+const readOnly = <T>(kernel: Kernel, request: QueryRequest, read: (trx: AnyDb) => Promise<T>) =>
+  reading(() =>
+    withData(
+      kernel,
+      { tenantId: request.tenantId, workspaceId: request.workspaceId },
+      request.scope,
+      async (trx) => {
+        // Nothing here can write, whatever got this far; and a name means Postgres's own, nobody else's.
+        await sql`set transaction read only`.execute(trx);
+        await sql`select set_config('search_path', 'pg_catalog', true)`.execute(trx);
+        return read(trx);
+      },
+      { timeoutMs: kernel.config.limits.sqlStatementTimeoutMs },
+    ),
+  );
+
+/** A checked query held whole in another (`holdQuery`), refused as a bad request when it cannot be. */
+const held = (checked: { sql: string }, around: (query: string) => string) =>
+  holdQuery(checked.sql, around).catch((error) => {
+    throw error instanceof QueryRefused ? refusal(error) : error;
+  });
+
+/** One row of nothing with a query's columns (`vx_q`), and no row of the query read. */
+const NO_ROW = (query: string) => `(select 1) as vx_one left join (${query}) as vx_q on false`;
+
+/**
+ * Which of a query's columns hold moments (`timestamptz`), of those named: only there does a day
+ * begin at a different moment for each reader. A date, or a time with no zone, is as it is
+ * written. Postgres says what each column is, and reads no row for it.
+ */
+export async function momentColumns(
+  kernel: Kernel,
+  request: QueryRequest,
+  names: readonly string[],
+): Promise<Set<string>> {
+  if (names.length === 0) return new Set();
+  const { checked, given } = await ready(kernel, request);
+  const types = names.map(
+    (name) => `pg_typeof(vx_q."${name.replaceAll('"', '""')}") = 'timestamptz'::regtype`,
+  );
+  const text = await held(
+    checked,
+    (query) => `select array[${types.join(", ")}] as moments from ${NO_ROW(query)}`,
+  );
+  const found = await readOnly(kernel, request, (trx) =>
+    trx.executeQuery<{ moments: boolean[] }>(CompiledQuery.raw(text, given)),
+  );
+  return new Set(names.filter((_, at) => found.rows[0]?.moments[at]));
+}
+
+export async function runQuery(kernel: Kernel, request: QueryRequest): Promise<QueryResult> {
+  const { checked, given } = await ready(kernel, request);
   const limit = Math.min(Math.max(request.limit ?? QUERY_ROWS.default, 1), QUERY_ROWS.most);
-  const timeoutMs = kernel.config.limits.sqlStatementTimeoutMs;
   const offset = Math.max(Math.trunc(request.offset ?? 0), 0);
   // Each row comes back as JSON text written by Postgres, which keeps the columns in order (and
   // those of one name), and says a number as a number and a date as text. The text is read here,
@@ -219,58 +279,38 @@ export async function runQuery(kernel: Kernel, request: QueryRequest): Promise<Q
   // weigh (QUERY_BYTES), so the control plane never holds more than that of one result. With no
   // rows there is still a result with columns: one row of nothing (`shape`) says which. Each is
   // read again before it runs, to hold the checked query whole in its place (`holdQuery`).
-  let rowsText: string;
-  let shapeText: string;
-  try {
-    rowsText = await holdQuery(
-      checked.sql,
-      (query) =>
-        `select case when vx_c <= ${QUERY_BYTES} then vx_t end as r, vx_c > ${QUERY_BYTES} as over from (select vx_t, vx_n, sum(octet_length(vx_t)) over (order by vx_n rows between unbounded preceding and current row) as vx_c from (select row_to_json(vx_q)::text as vx_t, row_number() over () as vx_n from (${query}) as vx_q offset ${offset} limit ${limit + 1}) as vx_a) as vx_b order by vx_n`,
-    );
-    shapeText = await holdQuery(
-      checked.sql,
-      (query) =>
-        `select row_to_json(vx_a)::text as r from (select vx_q.* from (select 1) as vx_one left join (${query}) as vx_q on false) as vx_a limit 1`,
-    );
-  } catch (error) {
-    if (error instanceof QueryRefused) throw refusal(error);
-    throw error;
-  }
-
-  const found = await reading(() =>
-    withData(
-      kernel,
-      { tenantId: request.tenantId, workspaceId: request.workspaceId },
-      request.scope,
-      async (trx) => {
-        // Nothing here can write, whatever got this far; and a name means Postgres's own, nobody else's.
-        await sql`set transaction read only`.execute(trx);
-        await sql`select set_config('search_path', 'pg_catalog', true)`.execute(trx);
-        const fetched = await trx.executeQuery<{ r: string | null; over: boolean }>(
-          CompiledQuery.raw(rowsText, given),
-        );
-        if (fetched.rows[0]?.over) {
-          throw new HttpError(
-            422,
-            "validation_failed",
-            `A single row of this result is over ${QUERY_BYTES / 1024 / 1024} MB, which is too large to return. Select fewer or shorter columns, or cut long values with left() or substr().`,
-          );
-        }
-        const cut = fetched.rows.some((row) => row.over);
-        const rows = fetched.rows
-          .filter((row) => !row.over)
-          .map((row) => readColumns(row.r as string));
-        if (rows.length > 0) return { rows, names: undefined, cut };
-        const shape = await trx.executeQuery<{ r: string }>(CompiledQuery.raw(shapeText, given));
-        return {
-          rows,
-          cut,
-          names: shape.rows[0] ? readColumns(shape.rows[0].r).map(([name]) => name) : [],
-        };
-      },
-      { timeoutMs },
-    ),
+  const rowsText = await held(
+    checked,
+    (query) =>
+      `select case when vx_c <= ${QUERY_BYTES} then vx_t end as r, vx_c > ${QUERY_BYTES} as over from (select vx_t, vx_n, sum(octet_length(vx_t)) over (order by vx_n rows between unbounded preceding and current row) as vx_c from (select row_to_json(vx_q)::text as vx_t, row_number() over () as vx_n from (${query}) as vx_q offset ${offset} limit ${limit + 1}) as vx_a) as vx_b order by vx_n`,
   );
+  const shapeText = await held(
+    checked,
+    (query) =>
+      `select row_to_json(vx_a)::text as r from (select vx_q.* from ${NO_ROW(query)}) as vx_a limit 1`,
+  );
+
+  const found = await readOnly(kernel, request, async (trx) => {
+    const fetched = await trx.executeQuery<{ r: string | null; over: boolean }>(
+      CompiledQuery.raw(rowsText, given),
+    );
+    if (fetched.rows[0]?.over) {
+      throw new HttpError(
+        422,
+        "validation_failed",
+        `A single row of this result is over ${QUERY_BYTES / 1024 / 1024} MB, which is too large to return. Select fewer or shorter columns, or cut long values with left() or substr().`,
+      );
+    }
+    const cut = fetched.rows.some((row) => row.over);
+    const rows = fetched.rows.filter((row) => !row.over).map((row) => readColumns(row.r as string));
+    if (rows.length > 0) return { rows, names: undefined, cut };
+    const shape = await trx.executeQuery<{ r: string }>(CompiledQuery.raw(shapeText, given));
+    return {
+      rows,
+      cut,
+      names: shape.rows[0] ? readColumns(shape.rows[0].r).map(([name]) => name) : [],
+    };
+  });
 
   const truncatedByCount = found.rows.length > limit;
   const kept = truncatedByCount ? found.rows.slice(0, limit) : found.rows;

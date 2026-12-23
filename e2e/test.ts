@@ -1,4 +1,10 @@
-import { type Browser, type BrowserContext, test as base } from "@playwright/test";
+import {
+  type Browser,
+  type BrowserContext,
+  test as base,
+  expect,
+  type Page,
+} from "@playwright/test";
 
 export * from "@playwright/test";
 
@@ -7,6 +13,14 @@ export * from "@playwright/test";
  * in a code editor too, above the code.
  */
 export const CODE_EDITOR = ".monaco-editor:not([data-field-root] *)";
+
+/**
+ * Waits until the script editor says "Saved …": the server has answered, and holds what was typed.
+ * That "Unsaved changes" is gone does not say so: it reads "Saving…" while a save is on its way,
+ * and a draft read then, or a page opened then, has the one before.
+ */
+export const scriptSaved = (page: Page) =>
+  expect(page.locator("[data-saved]")).toHaveText(/^Saved /, { timeout: 15_000 });
 
 /**
  * Every journey is also a test of motion (phase 19, M1). Whatever a spec

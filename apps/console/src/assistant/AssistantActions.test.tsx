@@ -391,6 +391,59 @@ describe("what a card lists", () => {
   });
 });
 
+describe("Show all is offered only while part is hidden (#931)", () => {
+  /** What the browser would measure: how tall the content is, and how much of it is in view. */
+  const measured = (whole: number, inView: number) => {
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(whole);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(inView);
+  };
+  afterEach(() => vi.restoreAllMocks());
+  const draft = () =>
+    waiting({
+      tool: "draft_flow",
+      summary: "Save a draft of the flow `inventory/reorder` (new). Nothing is deployed.",
+      diff: {
+        kind: "flow",
+        path: "inventory/reorder",
+        before: "",
+        after: "nodes:\n  start: {}\n",
+        beforeLabel: "Nothing yet",
+        afterLabel: "The assistant's draft",
+        base: { revision: null, create: true },
+        parts: ["nodes"],
+        body: { before: null, after: { nodes: { start: {} }, edges: [] } },
+        link: "/t/t1/workspaces/w1/flows/edit/inventory/reorder",
+      },
+    });
+  const longValue = () =>
+    waiting({
+      tool: "send_note",
+      summary: "Use `send_note` with note …",
+      inputs: [{ name: "note", value: "word ".repeat(200) }],
+    });
+
+  test.each([
+    ["a diff", draft],
+    ["a value", longValue],
+  ])("%s that is all in view has none, and one with a part hidden has it", async (_what, put) => {
+    put();
+    measured(80, 80);
+    await opened();
+    await waitFor(() =>
+      expect(within(card()).queryByRole("button", { name: "Show all" })).toBeNull(),
+    );
+    cleanup();
+    measured(900, 192);
+    await opened();
+    const all = await within(card()).findByRole("button", { name: "Show all" });
+    expect(all.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(all);
+    expect(
+      within(card()).getByRole("button", { name: "Show less" }).getAttribute("aria-expanded"),
+    ).toBe("true");
+  });
+});
+
 describe("where a model's rows come from", () => {
   test("each name is drawn whole as code, and draws no formatting", () => {
     const names = ["a`b **c**", "[d](https://elsewhere.example)"];

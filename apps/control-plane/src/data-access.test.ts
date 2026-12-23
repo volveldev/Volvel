@@ -4,7 +4,7 @@ import { Database, newId, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type Bundle, type BundleManifest, bundleDigest, type ModelBody } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import {
   DESCRIBE_WAIT_MS,
   describeWait,
@@ -17,6 +17,8 @@ import { pruneOnce } from "./kernel/retention.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
+/** The whole file runs twice: `*-dedicated.test.ts` runs it with the tables in a database of their own. */
+const OWN_DATABASE = process.env.VX_DATA_MODE === "dedicated";
 
 let t: TestApp;
 let url: string;
@@ -171,7 +173,7 @@ async function ran(scriptPath: string, input: object = {}): Promise<Any> {
 }
 
 beforeAll(async () => {
-  t = await startTestApp();
+  t = await startTestApp({ tablesInOwnDatabase: OWN_DATABASE });
   url = await t.app.listen({ host: "127.0.0.1", port: 0 });
   const roles = Object.fromEntries(
     (
@@ -405,7 +407,7 @@ describe("an external Postgres database as a data source", () => {
           task_id: expect.any(String),
         }),
       ]);
-      const table = await t.db
+      const table = await t.tables
         .selectFrom("data_table")
         .select(["id", "built_by"])
         .where("workspace_id", "=", dev)
@@ -413,7 +415,7 @@ describe("an external Postgres database as a data source", () => {
         .where("status", "=", "active")
         .executeTakeFirstOrThrow();
       expect(table.built_by).toBe("old/visits");
-      const columns = await t.db
+      const columns = await t.tables
         .selectFrom("data_column")
         .select(["name", "type"])
         .where("table_id", "=", table.id)
@@ -1507,6 +1509,27 @@ describe("files follow the rows that name them (D22)", () => {
     await pruneOnce(t.kernel);
     expect(await exists(shared)).toBe(true);
     expect(await exists(first)).toBe(true);
+  });
+
+  test("while the tables' database does not answer, the retention pass keeps every note and file, and ends", async () => {
+    const id = await upload(alice, "unasked.txt");
+    const row = (await alice.post(`${ws()}/rows/tasks`, { title: "Unasked", attachment: id })).body
+      .items[0];
+    await alice.patch(`${ws()}/row/${row.id}/tasks`, { attachment: null });
+    await age(id);
+    const down = vi
+      .spyOn(t.kernel.data, "forTenant")
+      .mockRejectedValue(new Error("could not be reached"));
+    try {
+      expect(await pruneOnce(t.kernel)).toMatchObject({ files: 0 });
+    } finally {
+      down.mockRestore();
+    }
+    expect(await exists(id)).toBe(true);
+    expect(await notesOf(id)).toHaveLength(1);
+    // It answers again: the next pass does what this one left.
+    await pruneOnce(t.kernel);
+    expect(await exists(id)).toBe(false);
   });
 
   test("TAB-02: a row names only a file of its workspace, and another tenant's note is left alone", async () => {

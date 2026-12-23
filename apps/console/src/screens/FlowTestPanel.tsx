@@ -4,6 +4,7 @@ import { InputForm } from "../InputDialog.tsx";
 import { between } from "../kit/format.ts";
 import { StatePill } from "../kit/status.tsx";
 import type { FlowRunDetail, StepRow } from "./Flows.tsx";
+import { TEST_RUN_DOES } from "./flow/RunBanner.tsx";
 import type { FlowSample } from "./flow/samples.ts";
 
 /** How long a step took, said briefly. */
@@ -109,7 +110,9 @@ export function FlowTestPanel({
         </IconButton>
       </div>
       <p className="m-0 text-meta text-ink-muted">
-        Runs {path} as it is saved now, as a test run in this workspace. Nothing is deployed.
+        Runs {path} as it is saved now, in this workspace.
+        {/* The banner over the canvas says it once there is a run. */}
+        {run ? null : ` ${TEST_RUN_DOES}`}
       </p>
       <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
         <div className="min-w-0" data-test-form="">

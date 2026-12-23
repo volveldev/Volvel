@@ -116,6 +116,7 @@ beforeAll(async () => {
         total,
         figures({}),
         { ...figures({ scope: "tenant", by: "workspace", every: "day" }), id: "by_workspace" },
+        { ...figures({ every: "day" }), id: "daily" },
         filterWidget,
       ]),
     ],
@@ -134,6 +135,8 @@ beforeAll(async () => {
   counted.add(tenant, workspace, "runs.failed", 1, now);
   counted.add(tenant, other, "runs.started", 10, now);
   counted.add(tenant, workspace, "runs.started", 99, now - 3 * 86_400_000);
+  // The evening of 8 March in Boise, the day its clocks go forward; the 9th in UTC.
+  counted.add(tenant, workspace, "runs.started", 7, Date.parse("2026-03-09T03:00:00Z"));
   await counted.flush();
 
   admin = await person("figwidget-admin@example.com", "tenant_admin");
@@ -168,6 +171,26 @@ describe("a dashboard reads figures", () => {
     const filters = encodeURIComponent(JSON.stringify({ when: { from: day(-4), to: day(0) } }));
     const summary = (await read(admin, "runs", `&filters=${filters}`)).body.inputs.value as Any;
     expect(summary.rows).toEqual([{ runs_started: 103 }]);
+  });
+
+  test("a day is the reader's: its span, its periods and what is counted in each", async () => {
+    const filters = encodeURIComponent(
+      JSON.stringify({ when: { from: "2026-03-07", to: "2026-03-09" } }),
+    );
+    const daily = (await read(admin, "daily", `&zone=America/Boise&filters=${filters}`)).body.inputs
+      .rows as Any;
+    expect(daily.rows.map((row: Any) => [row.at, row.runs_started])).toEqual([
+      ["2026-03-07T07:00:00.000Z", 0],
+      ["2026-03-08T07:00:00.000Z", 7],
+      ["2026-03-09T06:00:00.000Z", 0],
+    ]);
+    const on = async (day: string) => {
+      const range = encodeURIComponent(JSON.stringify({ when: { from: day, to: day } }));
+      const read_ = await read(admin, "runs", `&zone=America/Boise&filters=${range}`);
+      return (read_.body.inputs.value as Any).rows;
+    };
+    expect(await on("2026-03-08")).toEqual([{ runs_started: 7 }]);
+    expect(await on("2026-03-09")).not.toEqual([{ runs_started: 7 }]);
   });
 
   test("the whole tenant's, broken down by workspace", async () => {
