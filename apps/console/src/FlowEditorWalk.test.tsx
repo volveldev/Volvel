@@ -43,6 +43,8 @@ let removed = false;
 /** What `GET resources` lists, and who owns the flow being opened. */
 let listed: unknown[] = [];
 let owner: "ui" | "code" = "ui";
+/** Whether the read of the newer arranged positions fails. */
+let flowFails = false;
 
 interface FlowBody {
   direction?: "vertical" | "horizontal";
@@ -89,6 +91,7 @@ beforeEach(() => {
   removed = false;
   listed = [];
   owner = "ui";
+  flowFails = false;
   history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -107,7 +110,10 @@ beforeEach(() => {
     if (path === `${api}/drafts/orders/sync` && removed)
       return send(200, { deleted: true, revision: 1, body: { nodes: {}, edges: [] } });
     if (path === `${api}/drafts/orders/sync`) return send(404, { code: "not_found", detail: "" });
-    if (path === `${api}/flows/orders/sync`) return send(200, { layout: arranged });
+    if (path === `${api}/flows/orders/sync`)
+      return flowFails
+        ? send(500, { detail: "The layout read failed." })
+        : send(200, { layout: arranged });
     if (path === `${api}/resources/orders/sync`)
       return send(200, { ownership: owner, body: deployed });
     if (path === `${api}/resources`) return send(200, { items: listed });
@@ -159,6 +165,15 @@ const rename = (label: string, index: number, to: string) => {
 };
 
 describe("the flow editor, as a person uses it", () => {
+  test("a layout that cannot be read is said, not shown as old positions (#1273)", async () => {
+    deployed = { nodes: {}, edges: [] };
+    flowFails = true;
+    show(<FlowEditor root={root} link={link} path="orders/sync" />);
+    // The editor says the newer positions could not be read, instead of quietly opening with the
+    // body's old ones (which the person could then save over the newer arrangement).
+    await screen.findByText("The layout read failed.");
+  });
+
   test("renaming a schedule that came with the flow leaves its time zone alone (FLW-03)", async () => {
     zone = "America/New_York";
     await openAt(

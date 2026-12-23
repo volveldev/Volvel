@@ -866,7 +866,13 @@ export function FlowEditor({
         const arranged = await api
           .get<{ layout?: FlowBody["layout"] }>(`${root}/flows/${opened}`)
           .then((page) => page.layout)
-          .catch(() => undefined);
+          .catch((error) => {
+            // No newer positions were ever saved (a flow in the repository that is not deployed):
+            // fall back to the positions in the body. Any other failure is surfaced below, so the
+            // editor does not quietly show old positions the person could save over the newer ones.
+            if ((error as ApiError).status === 404) return undefined;
+            throw error;
+          });
         if (!current) return;
         open(arranged ? { ...resource.body, layout: arranged } : resource.body);
         setState(resource.ownership === "ui" ? "deployed" : "repository");
