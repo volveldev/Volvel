@@ -58,7 +58,7 @@ Program against `status` and `code`. Do not match on `detail`: it is for a perso
 
 :::steps
 1. Look at `status`. A 4xx answer is about the request, so sending the same request again gives the same answer, with the exceptions below. A 5xx answer is about the instance.
-2. For 400, read `errors`. Each `path` says which part was wrong (`/body/...`, `/querystring/...`, `/filter`). Nothing was changed. Some fields take a value or `null`, and `null` clears the field. For such a field, a `0`, an empty text or `false` that is not one of its values is refused. To clear the field, send `null`.
+2. For 400, read `errors`. Each `path` says which part was wrong (`/body/...`, `/querystring/...`, `/filter`). Nothing was changed. Some fields take a value or `null`, and `null` clears the field. For such a field, a `0`, an empty text or `false` that is not one of its values is refused. To clear the field, send `null`. The other fields do not take `null`. Send a value, or leave the field out.
 3. For 401, send a valid key. For 403, the `detail` names the permission, and a person who manages access gives it by binding a role. A 404 may mean the thing is there and you may not know it: the two answer the same way on purpose.
 4. For 409, read the `code`. `conflict` means something changed since you read it: read again and retry. `draft_changed` and `path_taken` are in the next section.
 5. For 429, wait for the number of seconds in the `retry-after` header, then send the request again. The `x-ratelimit-limit`, `x-ratelimit-remaining` and `x-ratelimit-reset` headers come with it. See [how rate limits work](../../explanation/api/how-rate-limits-work).
