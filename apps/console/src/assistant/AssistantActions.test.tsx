@@ -330,6 +330,30 @@ describe("a card to start a flow (#269)", () => {
   });
 });
 
+test("a change whose end nobody knows says so and where to look, and cannot be pressed again (#1385)", async () => {
+  waiting({ ...START, tool: "start" });
+  Object.assign(kept.actions[0] as Action, {
+    status: "failed",
+    result: {
+      isError: true,
+      content: {
+        unknown: true,
+        error:
+          "Volvel stopped while it did this, so it is not known whether it was done. Look at the workspace's runs before you ask for it again.",
+      },
+    },
+  });
+  await opened();
+  const region = card();
+  expect(region.getAttribute("data-confirmation")).toBe("unknown");
+  expect(region.textContent).toContain("it is not known whether it was done");
+  expect(region.textContent).not.toMatch(/Refused|Being done/);
+  expect(within(region).getByRole("link", { name: "Open the runs" }).getAttribute("href")).toBe(
+    "/t/t1/workspaces/w1/runs",
+  );
+  expect(within(region).queryByRole("button", { name: "Do it" })).toBeNull();
+});
+
 describe("reload and expiry", () => {
   test("a waiting card is read back as waiting, and Do it still works", async () => {
     waiting(START);

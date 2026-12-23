@@ -140,6 +140,7 @@ Once decided, the card stays in the conversation as the record, and the buttons 
 | "You declined · <time>" | **Don't** was pressed. |
 | "Declined: you wrote again" | It waited and you sent another message instead. |
 | "Refused: <words>" | The server refused it, or it was tried and failed with no run to show. The words are the refusal's own. In red. |
+| "Volvel stopped while it did this, so it is not known whether it was done. Look at <where> before you ask for it again." | Volvel stopped after you pressed **Do it**, and before the change ended. The card says this about half a minute later. It links to the screen where you can see whether the change was made. The change is not made again by itself. In amber. |
 | "Expired: ask again", with **Ask again** | It waited 30 minutes. **Ask again** sends the request again. |
 
 A card that is still waiting is kept: reload the page, or come back to the chat, and it waits there. While one waits, a marker, **Waiting for you**, sits above the message box. Pressing it scrolls to the card and puts focus on it. The marker is not shown while a reply is being written or a change is being done.
@@ -206,7 +207,7 @@ Each thing Auto did by itself is a quiet line under the reply, with no buttons t
 
 | Part | What it shows |
 | --- | --- |
-| The words | What was done, in the past tense: "Saved a draft of the flow `inventory/large-orders` (new)." A mark says its state, for a screen reader: "Doing it", "Done by itself", "Undone" or "Did not work". |
+| The words | What was done, in the past tense: "Saved a draft of the flow `inventory/large-orders` (new)." A mark says its state, for a screen reader: "Doing it", "Done by itself", "Undone", "Did not work" or "Not known whether it was done". |
 | The result | As on a [done card](#what-a-done-card-links-to): "Saved as a draft. Nothing is deployed.", a run's state, with **Open the draft** or "Open the run". |
 | **Undo** | For a draft it saved. Puts the draft back as it was before, or sets it aside when there was none. Not shown while a reply is being written, or to someone who cannot send. |
 | After **Undo** | "You undid this · <time>. The flow is back as it was." ("script" or "table"). |

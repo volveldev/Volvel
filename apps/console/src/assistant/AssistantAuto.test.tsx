@@ -283,6 +283,31 @@ describe("what Auto did by itself (#288)", () => {
     });
   });
 
+  test("one whose end nobody knows says so, with the way to see it, and offers no Undo (#1385)", async () => {
+    const words =
+      "Volvel stopped while it did this, so it is not known whether it was done. Look at the draft before you ask for it again.";
+    const action = autoDraft();
+    conversation([
+      {
+        ...action,
+        status: "failed",
+        result: { isError: true, content: { unknown: true, error: words } },
+      },
+    ]);
+    await opened();
+    const line = await waitFor(() => {
+      const found = panel().querySelector('[data-auto-action="unknown"]') as HTMLElement | null;
+      if (!found) throw new Error("no line");
+      return found;
+    });
+    expect(line.textContent).toContain(words);
+    expect(line.textContent).not.toContain("It did not work");
+    // Only what was done is said in the past.
+    expect(line.textContent).not.toContain("Saved a draft");
+    expect(within(line).getByRole("link", { name: "Open the draft" })).toBeTruthy();
+    expect(within(line).queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
   test("a refused Undo says why on that line", async () => {
     refusal = {
       status: 409,

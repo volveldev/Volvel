@@ -11,9 +11,11 @@ import { createContext, type ReactNode, useContext } from "react";
  * - `working`: Do it was pressed and is being done (`approval-responded`);
  * - `done`: it was done (`output-available`);
  * - `declined`, `refused` and `expired`: it was not done (`output-denied`), by the person, by the
- *   server, or by the time limit.
+ *   server, or by the time limit;
+ * - `unknown`: it was begun, and the instance stopped before it could say whether it was done.
  */
-export type ConfirmationState = "waiting" | "working" | "done" | "declined" | "refused" | "expired";
+export type ConfirmationState =
+  "waiting" | "working" | "done" | "declined" | "refused" | "expired" | "unknown";
 
 const StateContext = createContext<ConfirmationState>("waiting");
 
@@ -24,6 +26,7 @@ const TONE: Record<ConfirmationState, string> = {
   declined: "border-line",
   refused: "border-danger/40",
   expired: "border-line",
+  unknown: "border-attention/50",
 };
 
 /** The card: what it is for, then its parts. */
@@ -78,10 +81,10 @@ export function ConfirmationAccepted({ children }: { children: ReactNode }) {
   return useConfirmationState() === "done" ? children : null;
 }
 
-/** Shown once it was not done: declined, refused, or expired. */
+/** Shown once it was not done (declined, refused or expired), or nobody knows whether it was. */
 export function ConfirmationRejected({ children }: { children: ReactNode }) {
   const state = useConfirmationState();
-  return state === "declined" || state === "refused" || state === "expired" ? children : null;
+  return ["declined", "refused", "expired", "unknown"].includes(state) ? children : null;
 }
 
 /**

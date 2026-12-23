@@ -146,14 +146,6 @@ export const answerNotShown = (isError: boolean) =>
     ? "It did not work. Its answer is not shown, because Volvel could not read the secret values to hide in it."
     : "It was done, but its answer is not shown, because Volvel could not read the secret values to hide in it. See what it did in the console.";
 
-/** What the model is told of a change that was made, when the reply broke off before it was kept. */
-export const DONE_NOT_KEPT =
-  "This was done, but the reply broke off before its answer was kept. Do not do it again. Read what it changed.";
-
-/** What the model is told of a change that the reply broke off in. */
-export const BEGUN_NOT_KNOWN =
-  "This had begun when the reply broke off, so it is not known whether it was done. Read what it changed before you do it again.";
-
 /**
  * The result kept of a change that failed on the instance. It may have failed after what it did was
  * committed, as its answer was made. Only a refusal says that a change was not done.
@@ -171,6 +163,41 @@ export const WROTE_AGAIN = "wrote again";
 /** What the model is told of a change left waiting when the person sent a new message. */
 export const WROTE_AGAIN_RESULT =
   "The person wrote a new message instead of confirming this, so it was declined and not done. Do not say it was done; propose it again only if they still ask for it.";
+
+/** Where a person sees whether a change was made, by the tool that makes it. */
+const WHERE_TO_LOOK: Record<string, string> = {
+  run: "Look at the workspace's runs",
+  start: "Look at the workspace's runs",
+  cancel_run: "Look at the run",
+  cancel_flow_run: "Look at the run",
+  decide_approval: "Look at the run",
+  draft_resource: "Look at the draft",
+  delete_resource: "Look at the Deploy screen",
+  discard_draft: "Look at the Deploy screen",
+  pause_trigger: "Look at the Triggers screen",
+  resume_trigger: "Look at the Triggers screen",
+  save_my_dashboard: "Look at your dashboards",
+  share_my_dashboard: "Look at your dashboards",
+  delete_my_dashboard: "Look at your dashboards",
+};
+
+/**
+ * The result of a change that was begun and has no end: the instance stopped, or could not keep
+ * it. `error` is for the person and the model, `guidance` for the model alone.
+ */
+export const unknownResult = (tool: string) => ({
+  unknown: true,
+  error: `Volvel stopped while it did this, so it is not known whether it was done. ${WHERE_TO_LOOK[tool] ?? "Look at what it changes"} before you ask for it again.`,
+  guidance:
+    "This may have been done. Before you propose it again, use your tools to see whether it was. If you cannot see it, ask the person.",
+});
+
+/** Whether the result kept of a failed change says that it may have been made. */
+export const isNotKnown = (result: unknown): boolean =>
+  result === FAILED_ON_INSTANCE ||
+  (typeof result === "object" &&
+    result !== null &&
+    (result as { unknown?: unknown }).unknown === true);
 
 /** What the model is told of a draft Auto saved, once the person undid it (#288). */
 export const UNDONE_RESULT =
@@ -218,7 +245,7 @@ export function failedSummary(failed: { summary: string }[]): string {
     : `These ${each.length} changes failed: ${firstFive(each)}.`;
 }
 
-/** What the stop says of the changes Auto tried and that may have been made (`FAILED_ON_INSTANCE`). */
+/** What the stop says of the changes Auto tried and that may have been made (`isNotKnown`). */
 export function notKnownSummary(notKnown: { summary: string }[]): string {
   const each = [...new Set(notKnown.map((one) => firstSentence(one.summary)))];
   if (each.length === 0) return "";

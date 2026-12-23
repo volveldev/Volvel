@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import type { Part } from "@volvel/assistant";
 import { type AssistantThinking, newId } from "@volvel/db";
 import { Type } from "typebox";
+import { actionAnswers, answerKey } from "../kernel/assistant/action-answers.js";
 import { ACTION_TTL_MS } from "../kernel/assistant/loop.js";
 import { keptBefore, maskedBefore, maskingFor, workspacesIn } from "../kernel/assistant/masking.js";
 import { assistantCaller } from "../kernel/assistant/tools.js";
@@ -235,6 +236,15 @@ const Action = Type.Object({
   undoneAt: Type.Union([Time, Type.Null()], {
     description: "When the person undid a draft Auto saved. Null while it stands.",
   }),
+  result: Type.Optional(
+    Type.Object(
+      { content: Type.Unknown(), isError: Type.Boolean() },
+      {
+        description:
+          "What came of the change, only when no message of the conversation holds its result: a later step of the reply broke, or the instance stopped. `content.unknown` is true when it is not known whether it was done.",
+      },
+    ),
+  ),
 });
 
 const Month = Type.String({
@@ -550,8 +560,30 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             ? { id: row.workspace_id, slug: row.workspace_slug }
             : undefined,
         );
+        // What came of a change whose answer no message holds, from its row.
+        const answered = new Set(
+          messages.flatMap((message) =>
+            (message.parts as Part[]).flatMap((part) =>
+              part.type === "tool_result" ? [part.callId] : [],
+            ),
+          ),
+        );
+        const unanswered = actions.filter(
+          (one) => ["done", "failed"].includes(one.status) && !answered.has(one.call_id),
+        );
+        const answers =
+          unanswered.length > 0 ? await actionAnswers(db, params.id, masking) : undefined;
+        const results = new Map(
+          unanswered.flatMap((one) => {
+            const answer = answers?.get(answerKey(one.message_id, one.call_id));
+            return answer ? [[one.id, answer] as const] : [];
+          }),
+        );
         const read = await masking.ofRead(
-          workspacesIn(messages.flatMap((message) => message.parts as Part[])),
+          workspacesIn([
+            ...messages.flatMap((message) => message.parts as Part[]),
+            ...results.values(),
+          ]),
         );
         // The messages kept before results said which workspace they read, and their actions, by
         // every workspace of the tenant. What came after, by the workspaces results name.
@@ -629,6 +661,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           })),
           actions: actions.map((action) => {
             const known = knownAt(action.message_seq);
+            const result = results.get(action.id);
             return {
               id: action.id,
               messageId: action.message_id,
@@ -666,6 +699,14 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
               decidedAt: action.decided_at ? iso(action.decided_at) : null,
               auto: action.auto,
               undoneAt: action.undone_at ? iso(action.undone_at) : null,
+              ...(result
+                ? {
+                    result: {
+                      content: redactKnown(result.content, known),
+                      isError: result.isError,
+                    },
+                  }
+                : {}),
             };
           }),
         };

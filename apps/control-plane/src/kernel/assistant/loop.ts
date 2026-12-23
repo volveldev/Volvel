@@ -40,6 +40,7 @@ import {
   redactText,
   streamMasker,
 } from "../execution/redact.js";
+import { actionAnswers, answerKey } from "./action-answers.js";
 import {
   addRead,
   isRefusal,
@@ -64,10 +65,9 @@ import {
 import {
   answerNotShown,
   autoSummary,
-  BEGUN_NOT_KNOWN,
-  DONE_NOT_KEPT,
   FAILED_ON_INSTANCE,
   failedSummary,
+  isNotKnown,
   LEFT_OUT_RESULT,
   leftOutSummary,
   notKnownSummary,
@@ -171,9 +171,9 @@ export interface ReplySetup {
 }
 
 /**
- * A conversation's messages as they are sent, in order. A tool call left with no result (a
- * change still waiting, or one left behind) is answered as its action says, and as not done where
- * nothing began, so no provider is sent a call without its result. Each of the person's messages starts with its context block: the day,
+ * A conversation's messages as they are sent, in order. A tool call left with no result is
+ * answered from its change's row, which says what became of it (`actionAnswers`), or as not done
+ * (one still waiting, or never begun), so no provider is sent a call without its result. Each of the person's messages starts with its context block: the day,
  * the screen and the mode it was sent with (#369), made from what the message keeps, so a
  * message is the same bytes each time and the provider's cache holds across pages.
  */
@@ -181,7 +181,9 @@ export async function loadHistory(
   db: Db,
   conversationId: string,
   tenantId: string,
+  masking: Pick<Masking, "idOf">,
 ): Promise<Message[]> {
+  const made = await actionAnswers(db, conversationId, masking);
   const rows = await db
     .selectFrom("assistant_message")
     .select(["id", "role", "parts", "context", "mode", "created_at"])
@@ -189,20 +191,6 @@ export async function loadHistory(
     .where("tenant_id", "=", tenantId)
     .orderBy("seq")
     .execute();
-  // What began, for a reply that broke off (its instance was killed) before its results were kept.
-  const began = new Map(
-    (
-      await db
-        .selectFrom("assistant_action")
-        .select(["message_id", "call_id", "status", "result"])
-        .where("conversation_id", "=", conversationId)
-        .where("status", "in", ["running", "done", "failed"])
-        .execute()
-    )
-      // One that was refused was not done.
-      .filter((one) => one.status !== "failed" || one.result === FAILED_ON_INSTANCE)
-      .map((one) => [`${one.message_id} ${one.call_id}`, one.status]),
-  );
   const messages: Message[] = [];
   /** Results owed to the calls of the assistant message just read. */
   let owed: ToolResultPart[] = [];
@@ -238,22 +226,17 @@ export async function loadHistory(
     if (row.role === "assistant") {
       owed = parts
         .filter((part): part is ToolCallPart => part.type === "tool_call")
-        .map((call) => {
-          const status = began.get(`${row.id} ${call.id}`);
-          return {
-            type: "tool_result",
-            callId: call.id,
-            name: call.name,
-            content:
-              status === "done"
-                ? DONE_NOT_KEPT
-                : status !== undefined
-                  ? BEGUN_NOT_KNOWN
-                  : "This was not done.",
-            isError: status !== "done",
-            workspaceId: null,
-          };
-        });
+        .map(
+          (call) =>
+            made.get(answerKey(row.id, call.id)) ?? {
+              type: "tool_result",
+              callId: call.id,
+              name: call.name,
+              content: "This was not done.",
+              isError: true,
+              workspaceId: null,
+            },
+        );
     }
   }
   if (owed.length > 0) messages.push({ role: "tool", parts: owed });
@@ -483,7 +466,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
       broke = { error };
     }
   };
-  const loaded = await loadHistory(setup.db, setup.conversationId, setup.tenantId);
+  const loaded = await loadHistory(setup.db, setup.conversationId, setup.tenantId, setup.masking);
   /** The workspaces a tool read in the conversation, by ID. */
   const read = workspacesIn(loaded.flatMap((message) => message.parts));
   /** The values of every workspace a result of the conversation names. */
@@ -658,7 +641,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
     const done = tried.filter((one) => one.status === "done");
     const made = new Set(done.map((one) => one.summary));
     const failed = tried.filter((one) => one.status === "failed" && !made.has(one.summary));
-    const maybeMade = (one: { result: unknown }) => one.result === FAILED_ON_INSTANCE;
+    const maybeMade = (one: { result: unknown }) => isNotKnown(one.result);
     return {
       done,
       failed: failed.filter((one) => !maybeMade(one)),

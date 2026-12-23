@@ -7,7 +7,9 @@ import {
   dashboardProposalOf,
   draftProposalOf,
   Made,
+  notKnown,
   outcomeWords,
+  WhereToLook,
 } from "./ActionCard.tsx";
 import {
   AFTER_WORDS,
@@ -61,6 +63,7 @@ const ICONS = {
   done: { Icon: CircleCheck, tone: "text-ink-subtle", label: "Done by itself" },
   undone: { Icon: Undo2, tone: "text-ink-subtle", label: "Undone" },
   failed: { Icon: CircleAlert, tone: "text-danger", label: "Did not work" },
+  unknown: { Icon: CircleAlert, tone: "text-attention", label: "Not known whether it was done" },
 } as const;
 
 /** What Auto did, as it is said in the list: "Save a draft" is "Saved a draft". */
@@ -72,9 +75,11 @@ const PAST: Record<string, string> = {
   Start: "Started",
   Use: "Used",
 };
-export function doneWords(summary: string): string {
+export function doneWords(summary: string, done: boolean): string {
   // The first sentence says what was done; what a deploy would change is said under it.
   const first = summary.split(/(?<=\.) /)[0] ?? summary;
+  // One still being done, failed or not known to be done is not said in the past.
+  if (!done) return first;
   const verb = first.split(" ")[0] ?? "";
   return PAST[verb] ? `${PAST[verb]}${first.slice(verb.length)}` : first;
 }
@@ -105,7 +110,9 @@ export function AutoLine({
       ? "working"
       : action.status === "done"
         ? "done"
-        : "failed";
+        : notKnown(result)
+          ? "unknown"
+          : "failed";
   const { Icon, tone, label } = ICONS[state];
   const draft = draftProposalOf(action.diff);
   // A dashboard of the person's own Auto made or saved is undone too (#380).
@@ -127,7 +134,7 @@ export function AutoLine({
         <Icon aria-hidden="true" size={14} className={`mt-0.5 shrink-0 ${tone}`} />
         <span className="sr-only">{label}: </span>
         <div className="min-w-0 flex-1 text-ink-muted [overflow-wrap:anywhere]">
-          <ReplyText text={doneWords(action.summary)} />
+          <ReplyText text={doneWords(action.summary, state === "done" || state === "undone")} />
         </div>
       </div>
       {state === "done" ? (
@@ -164,6 +171,14 @@ export function AutoLine({
           ) : null}
           . {back}
         </p>
+      ) : state === "unknown" ? (
+        <div className="flex min-w-0 flex-col gap-1 pl-[22px]">
+          <p className="m-0 text-attention">{outcomeWords("unknown", action, undefined, result)}</p>
+          <WhereToLook
+            link={action.workspace ? `/t/${tenantId}/workspaces/${action.workspace.id}` : ""}
+            action={action}
+          />
+        </div>
       ) : state === "failed" ? (
         <p className="m-0 pl-[22px] text-danger">
           {outcomeWords("refused", action, undefined, result).replace(
