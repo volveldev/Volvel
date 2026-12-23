@@ -439,6 +439,9 @@ export function Tenant({ tenantId, me, path }: { tenantId: string; me: Me; path:
     <div className="flex min-h-0 flex-1 flex-col gap-5">
       {workspace?.w ? (
         <WorkspaceDetail
+          // Another workspace begins afresh. Without this, its screens show what the last one's
+          // read gave until their own arrives, and a row deleted then is deleted in this one.
+          key={workspace.w}
           base={base}
           tenantId={tenantId}
           workspaceId={workspace.w}
@@ -1111,7 +1114,12 @@ function WorkspaceScreens({
                 placeholder: "STRIPE_API_KEY",
                 hint: "Letters, digits and underscores.",
               },
-              { name: "value", label: "Value", type: "password" },
+              {
+                name: "value",
+                label: "Value",
+                type: "secret",
+                hint: "Stored encrypted, and never shown again. If you paste several lines, such as a private key, the line breaks are kept.",
+              },
             ],
             submit: (values) =>
               api.post(`${root}/secrets`, { name: values.name, value: values.value }),

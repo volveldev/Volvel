@@ -81,7 +81,7 @@ A notice reads "NAME was imported: N rows and N stored objects. Members created:
 
 - Where the custom tables are: "the database location "NAME"" or "the instance's own database".
 - "The workspace arrived with its triggers paused. Resume it when the instance it came from has stopped." or "All N workspaces arrived with their triggers paused. Resume each one when the instance it came from has stopped." or, when the tenant had none, "The tenant had no workspaces, so there are no triggers to resume."
-- "N runs and N flow runs were unfinished in the export, and are recorded as canceled." when there were some.
+- "Not finished in the export, and recorded here as canceled: N runs, N flow runs and N pipeline runs." when there were some. It names only the kinds that had any.
 - "Not carried: …" for each item above.
 
 The buttons are **Open the tenant** and **Import another**.

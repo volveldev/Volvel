@@ -22,6 +22,11 @@ export interface Reading {
     input: string,
     cursor: string,
   ) => Promise<{ rows: Record<string, unknown>[]; next?: string } | undefined>;
+  /**
+   * The read failed under the reader's filters by column, and `data` still has the columns: the
+   * view is drawn under the message, with no rows, so that the filters can be taken off.
+   */
+  keepsView?: boolean;
   /** Reads again. */
   retry: () => void;
   /** Each input as it was read: for the frame's Download, and its notices. */
@@ -43,6 +48,19 @@ const sentence = (error: unknown): { forbidden: boolean; message: string } => {
   const message = error instanceof Error && error.message ? error.message : "It could not be read.";
   return { forbidden: status === 403, message };
 };
+
+const hasRows = (inputs: Record<string, WireData> | undefined) =>
+  Object.values(inputs ?? {}).some((one) => one.shape === "rows");
+
+/**
+ * The same rows read again are the ones that are drawn: nothing on the page changes for them. A
+ * record is handed on every time: a form that saved must hear that someone put the old value back,
+ * which reads the same as before the save.
+ */
+function sameOr(before: Record<string, WireData> | undefined, read: Record<string, WireData>) {
+  if (!before || Object.values(read).some((one) => one.shape === "record")) return read;
+  return JSON.stringify(before) === JSON.stringify(read) ? before : read;
+}
 
 /**
  * Reads what a widget draws: when it mounts, when the page's filters or its
@@ -97,6 +115,8 @@ export function useWidgetData({
     const had = kept?.get(widget.id);
     return reads && had?.of === of ? had.inputs : undefined;
   });
+  const held = useRef(inputs);
+  held.current = inputs;
   // The filters by column the rows held now were read under: an old answer is never the new one.
   const [readUnder, setReadUnder] = useState<string | undefined>(() =>
     kept?.get(widget.id)?.of === of ? filterOf : undefined,
@@ -145,10 +165,7 @@ export function useWidgetData({
       .then(
         (read) => {
           if (controller.signal.aborted) return;
-          // The same rows read again are the ones that are drawn: nothing on the page changes for them.
-          setInputs((before) =>
-            before && JSON.stringify(before) === JSON.stringify(read.inputs) ? before : read.inputs,
-          );
+          setInputs((before) => sameOr(before, read.inputs));
           setReadUnder(filterOf);
           // Rows that come a page at a time are filtered on the server from now on.
           if (
@@ -158,8 +175,22 @@ export function useWidgetData({
           kept?.set(widget.id, { of, inputs: read.inputs });
           setLoading(false);
         },
-        (error: unknown) => {
+        async (error: unknown) => {
           if (controller.signal.aborted) return;
+          // Nothing read yet, as after a reload: the filters are in the address and the columns are
+          // not. They are read without the filters, so that the table can be drawn to take one off.
+          const bare =
+            filterOf && !hasRows(held.current)
+              ? await client
+                  .read(widget.id, filterValues, {
+                    signal: controller.signal,
+                    ...(chosen ? { chosen } : {}),
+                    ...(zone ? { zone } : {}),
+                  })
+                  .catch(() => undefined)
+              : undefined;
+          if (controller.signal.aborted) return;
+          if (bare) setInputs(bare.inputs);
           setFailure(sentence(error));
           setLoading(false);
         },
@@ -227,6 +258,9 @@ export function useWidgetData({
     [client, widget.id, asked],
   );
 
+  const keepsView =
+    failure !== undefined && !failure.forbidden && filterOf !== undefined && hasRows(inputs);
+  const problem = keepsView ? failure?.message : undefined;
   const data = useMemo(() => {
     const drawn: Record<string, WidgetData> = {};
     for (const [name, wire] of Object.entries(inputs ?? {})) {
@@ -239,6 +273,18 @@ export function useWidgetData({
         shown.shape === "rows" && (next !== undefined || sorting)
           ? { ...shown, sortBy: setSorting, ...(sorting ? { sorted: sorting } : {}) }
           : shown;
+      if (sorted.shape === "rows" && onColumnFilters && problem !== undefined) {
+        // The rows held are from before the filters: none of them is an answer to what was asked.
+        const { more: _more, total: _total, groups: _groups, ...columnsOnly } = sorted;
+        drawn[name] = {
+          ...columnsOnly,
+          rows: [],
+          filterBy: onColumnFilters,
+          filtered: filters,
+          filterProblem: problem,
+        };
+        continue;
+      }
       drawn[name] =
         sorted.shape === "rows" && onColumnFilters
           ? {
@@ -253,7 +299,18 @@ export function useWidgetData({
           : sorted;
     }
     return drawn;
-  }, [inputs, more.loading, page, sorting, onColumnFilters, filters, filterOf, readUnder, paged]);
+  }, [
+    inputs,
+    more.loading,
+    page,
+    sorting,
+    onColumnFilters,
+    filters,
+    filterOf,
+    readUnder,
+    paged,
+    problem,
+  ]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` stands for the filters, order and widget
   const all = useCallback(async () => {
@@ -318,12 +375,12 @@ export function useWidgetData({
       page(more.input, wire.next);
   };
 
-  const held = inputs !== undefined;
+  const read = inputs !== undefined;
   const state: WidgetState = !reads
     ? { status: "ready" }
     : failure
       ? { status: failure.forbidden ? "forbidden" : "failed", message: failure.message }
-      : !held || (loading && !held)
+      : !read
         ? { status: "loading" }
         : // With filters by column set, the view says that nothing matches them, and offers Clear.
           inputs && isEmpty(inputs) && !(onColumnFilters && filters.length > 0)
@@ -332,11 +389,12 @@ export function useWidgetData({
   return {
     state,
     data,
-    stale: reads && held && loading,
+    stale: reads && read && loading,
     more:
       reads && (more.loading || more.error)
         ? { loading: more.loading, ...(more.error ? { error: more.error } : {}), retry: retryMore }
         : undefined,
+    keepsView,
     retry,
     all,
     readAfter,

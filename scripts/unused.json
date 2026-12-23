@@ -879,7 +879,6 @@
       "RoleTable",
       "RowFileHistoryTable",
       "RunLogTable",
-      "RunTable",
       "ScimGroupMemberTable",
       "ScimGroupTable",
       "ScimRefusalTable",
