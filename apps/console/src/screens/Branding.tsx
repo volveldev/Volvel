@@ -373,7 +373,6 @@ function ThemeEditor({
               onChange={(token, value) => setDark((current) => ({ ...current, [token]: value }))}
             />
           </div>
-          {error ? <Notice tone="danger">{error.message}</Notice> : null}
           <Button
             className="w-fit"
             onClick={async () => {
@@ -591,6 +590,7 @@ function BrandingForm({ base, data, reload }: { base: string; data: Portal; relo
           onSave={() => void save()}
           onDiscard={discard}
           what="this tenant's branding"
+          problem={error?.message}
         />
       </Can>
     </Page>
