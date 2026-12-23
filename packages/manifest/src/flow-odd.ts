@@ -32,7 +32,7 @@ interface Kept {
 }
 
 /** Where an object keeps what was set aside from it. JSON does not write it; a spread copies it. */
-const ASIDE = Symbol("set aside");
+const ASIDE = Symbol("wrong values");
 /** Where the place of a whole step that is not one keeps what is there. */
 const WHOLE = Symbol("not a step");
 
