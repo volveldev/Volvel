@@ -175,6 +175,38 @@ describe("a lander", () => {
     expect(taken.size).toBe(3);
   });
 
+  it("opens again when the answer was lost, as it commits again, and stops at a refusal", async () => {
+    const { transport, calls } = fake();
+    const answers = [new LandingError("socket hang up"), new LandingError("unavailable", 503)];
+    const losing: LandingTransport = {
+      ...transport,
+      async open() {
+        const session = await transport.open();
+        const lost = answers.shift();
+        if (lost) throw lost;
+        return session;
+      },
+    };
+    expect(await landRows(losing, [{ id: 1 }], { backoffMs: 1 })).toEqual({ chunks: 1, rows: 1 });
+    expect(calls).toEqual(["open", "open", "open", "commit 1 1"]);
+
+    let asked = 0;
+    const refusing = (status?: number): LandingTransport => ({
+      ...transport,
+      async open() {
+        asked += 1;
+        throw new LandingError("no", status);
+      },
+    });
+    await expect(landRows(refusing(409), [], { backoffMs: 1 })).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(asked).toBe(1);
+    asked = 0;
+    await expect(landRows(refusing(), [], { backoffMs: 1 })).rejects.toThrow("no");
+    expect(asked).toBe(6);
+  });
+
   it("stops at a refusal, aborts the session with the reason, and keeps nothing it held", async () => {
     const { transport, calls } = fake({
       refuse: (sequence) =>

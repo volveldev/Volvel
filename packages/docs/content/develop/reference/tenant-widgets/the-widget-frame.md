@@ -75,7 +75,7 @@ An event's `payload` is a JSON Schema. The page reads `type`, `enum`, `const`, `
 | No `ready` in 10 seconds | "This widget did not load" and "Its page did not answer. Reload to try again." |
 | A flood | "This widget was stopped: it sent too many messages" and "Reload the page to try again." |
 
-The widget's own loading, empty, failed and forbidden states are in `state`, as the page reads them, and the view draws them. The scaffold draws `Loading` and `Nothing to show`.
+The widget's own loading, empty, failed and forbidden states are in `state`, as the page reads them, and the view draws them. The scaffold has words for each: `Loading`, `Nothing to show`, `This could not be read` and `You may not see this`. [What a view is given](what-a-view-is-given) shows the code.
 
 ## Theme variables
 

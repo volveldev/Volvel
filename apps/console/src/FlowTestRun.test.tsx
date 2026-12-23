@@ -247,7 +247,7 @@ test("a refusal by the server is shown in the banner as a notice that stays", as
   fireEvent.click(screen.getByRole("button", { name: "Approve as me" }));
   await answer("Approve as me");
   expect(await screen.findByText(/Only the person who started this test run/)).toBeTruthy();
-  expect(screen.getByText(/with the input you gave/)).toBeTruthy();
+  expect(screen.getByText(/with the input it was given/)).toBeTruthy();
 });
 
 test("Stop cancels the run without asking, says Stopping until it is over, and Run again follows", async () => {
