@@ -219,25 +219,39 @@ test("a flow run and a pipeline run are told of too", async () => {
   expect(await sent(pipeline?.id as string)).toEqual({ handlers: 1, posts: 1, events: 0 });
 });
 
-test("a pipeline run that was told of for no answer, and then fails, is told of again as a failure", async () => {
+/** A pipeline run of a model that goes on, and what ends it: the failure of its one model run. */
+async function going(model: string) {
   const id = newId();
   await sql`insert into pipeline_run (id, tenant_id, workspace_id, model_path, models, started_from, trigger_type, started_by_type, status)
-    values (${id}, ${tenant}, ${workspace}, 'sales/asked', '{sales/asked}', 'api', 'manual', 'system', 'running')`.execute(
+    values (${id}, ${tenant}, ${workspace}, ${model}, ${sql.val([model])}, 'api', 'manual', 'system', 'running')`.execute(
     t.db,
   );
   const read = () =>
     t.db.selectFrom("pipeline_run").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
-  const message = "Its database does not answer.";
-  await alertPipelineFailure(t.kernel, { ...(await read()), error: { message } }, true);
+  const unanswered = async () =>
+    alertPipelineFailure(
+      t.kernel,
+      { ...(await read()), error: { message: "Its database does not answer." } },
+      true,
+    );
+  const fail = async () => {
+    await sql`insert into model_run (id, tenant_id, workspace_id, pipeline_run_id, model_path, model_key, table_path, write_mode, status, error, finished_at)
+      values (${newId()}, ${tenant}, ${workspace}, ${id}, ${model}, ${model}, ${model}, 'append', 'failed', '{"code": "not_known", "message": "boom"}', now())`.execute(
+      t.db,
+    );
+    await advancePipelineRun(t.kernel, id);
+  };
+  return { id, read, unanswered, fail };
+}
+
+test("a pipeline run that was told of for no answer, and then fails, is told of again as a failure", async () => {
+  const { id, read, unanswered, fail } = await going("sales/asked");
+  await unanswered();
   expect(await sent(id)).toMatchObject({ handlers: 1, posts: 1 });
   const before = (await read()).alert as Any;
   expect(before).toMatchObject({ handlerRunId: expect.any(String), notified: null });
 
-  await sql`insert into model_run (id, tenant_id, workspace_id, pipeline_run_id, model_path, model_key, table_path, write_mode, status, error, finished_at)
-    values (${newId()}, ${tenant}, ${workspace}, ${id}, 'sales/asked', 'sales/asked', 'sales/asked', 'append', 'failed', '{"code": "not_known", "message": "boom"}', now())`.execute(
-    t.db,
-  );
-  await advancePipelineRun(t.kernel, id);
+  await fail();
   expect(await sent(id)).toMatchObject({ handlers: 2, posts: 2 });
   const after = await read();
   expect(after.status).toBe("failed");
@@ -254,4 +268,18 @@ test("a pipeline run that was told of for no answer, and then fails, is told of 
   expect((await read()).alert).toMatchObject({ notified: null });
   await endTask(t.kernel, undefined, posts[1]?.id as string, { result: null });
   expect((await read()).alert).toMatchObject({ notified: true });
+});
+
+test("a failure is not counted on the message that another run of its model has no answer", async () => {
+  const waits = await going("sales/two");
+  await waits.unanswered();
+  const first = await going("sales/two");
+  await first.fail();
+  expect(await sent(first.id)).toMatchObject({ handlers: 1, posts: 1 });
+  expect((await first.read()).alert).not.toHaveProperty("suppressed");
+  expect((await waits.read()).alert).not.toHaveProperty("repeats");
+  // The next one is counted on that failure, as before.
+  const second = await going("sales/two");
+  await second.fail();
+  expect((await second.read()).alert).toEqual({ suppressed: true, sameAs: first.id });
 });

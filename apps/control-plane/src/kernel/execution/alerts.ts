@@ -406,12 +406,14 @@ async function gate(
     await sql`select pg_advisory_xact_lock(hashtext(${`alert:${failure.workspaceId}:${table}:${failure.name}`}))`.execute(
       trx,
     );
+    // A pipeline run that has not failed was told of for no answer: no failure is counted on that.
     const last = await sql<{ id: string; alert: Record<string, unknown>; recent: boolean }>`
       select id, alert,
         (alert->>'alertedAt')::timestamptz > now() - make_interval(secs => ${ALERT_WINDOW_MS / 1000}) as recent
       from ${sql.table(table)}
       where workspace_id = ${failure.workspaceId} and ${column} = ${failure.name}
         and id <> ${failure.id} and alert ? 'alertedAt'
+        ${table === "pipeline_run" ? sql`and status = 'failed'` : sql``}
       order by (alert->>'alertedAt')::timestamptz desc
       limit 1
     `.execute(trx);
