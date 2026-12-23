@@ -359,7 +359,9 @@ test("a pull that would delete what the branch still holds asks in words of its 
   fireEvent.click(await screen.findByRole("button", { name: /^Pull 1 change/ }));
   await screen.findByText("Still there.");
   fireEvent.click(await screen.findByRole("button", { name: "Delete them anyway" }));
-  expect(await answer("Delete them and pull")).toContain("Their files stay on the branch.");
+  const asked = await answer("Delete and pull");
+  expect(asked).toContain("Delete 1 resource in this workspace?");
+  expect(asked).toContain("This deletes orders/limit. The files stay on the branch.");
   await screen.findByText("It has runs.");
   fireEvent.click(await screen.findByRole("button", { name: "Delete them anyway" }));
   expect(await answer("Delete them and look again")).toContain("Delete orders/old");

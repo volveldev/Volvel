@@ -1501,7 +1501,7 @@ export async function pull(
       const had = new Map(active.map((manifest) => [keyOf(manifest), manifest]));
       // A file that is still on the branch, in a folder `volvel.yaml` now leaves unread, was not
       // deleted by anyone: what it holds is deleted here only when whoever pulls says so (#1113).
-      const stays = new Set(parsed.manifests.flatMap((one) => [keyOf(one), one.path]));
+      const stays = new Set(parsed.manifests.map(keyOf));
       const leaves = active.filter(
         (one) =>
           !stays.has(keyOf(one)) &&
