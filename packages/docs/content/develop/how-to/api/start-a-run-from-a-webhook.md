@@ -132,7 +132,7 @@ The webhook answers 202 and a `runId`. The run is queued and starts on a worker.
 - **401 `signature_invalid`, with a `detail` that says why.** "The X-Signature header is missing."; "The X-Timestamp header is missing or is not a time."; "The request's timestamp is too far from now."; or "The signature does not match." Check the secret, the prefix, the encoding, the signed text and that the clock of the sender is right.
 - **404 "The webhook was not found."** The token is wrong, or the trigger was removed or renamed without a `key`. A renamed trigger takes a new address unless it has a `key`.
 - **503 `trigger_paused`.** This webhook is paused, or every trigger in the instance is. Resume it. A sender that retries gets through then.
-- **503 `webhook_changing`.** A deploy was changing the workspace when the request came, and it took longer than 5 seconds. The request started nothing. The sender must send it again.
+- **503 `webhook_changing`.** Deploys changed this webhook again and again at the moment it was called. The request started nothing. The sender must send it again after the time in `Retry-After`.
 - **503 `workspace_paused`.** The workspace's triggers are paused. A dev workspace starts that way.
 - **400.** The body could not be read, for example JSON that does not parse.
 - **413 `payload_too_large`.** The body is more than 1 MiB (1,048,576 bytes).

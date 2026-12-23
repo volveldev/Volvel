@@ -310,8 +310,8 @@ export const ERROR_CODES = {
   ),
   webhook_changing: code(
     503,
-    "A deploy is changing the webhook",
-    "The webhook started nothing. Send the request again when the deploy has ended.",
+    "Deploys are changing the webhook",
+    "It started nothing, because deploys changed it again and again at the moment it was called. Send the request again after the time in `Retry-After`.",
   ),
   signature_invalid: code(
     401,

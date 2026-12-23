@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { startTestApp, type TestApp } from "./testing.js";
 import { manifest, place, script, until } from "./testing-flows.js";
@@ -10,6 +11,7 @@ import { holdsOf } from "./testing-holds.js";
  * When more than the name changes, the call is checked against the start that it runs.
  */
 let t: TestApp;
+let own: TestDatabase | undefined;
 const holds = holdsOf(() => t);
 beforeAll(async () => {
   t = await startTestApp();
@@ -17,28 +19,45 @@ beforeAll(async () => {
 afterEach(() => holds.restore());
 afterAll(async () => {
   await t?.stop();
+  await own?.drop();
 });
 
-/** Resolves when a call has met a deploy that holds the workspace. */
-function meetsDeploy() {
-  // biome-ignore lint/suspicious/noExplicitAny: a stand-in that looks at how a start ends
+/**
+ * Does `change` at a moment of the next call: after the call was checked and before the transaction
+ * that starts its run, or in that transaction, between the two times that the start is read.
+ */
+const MOMENTS = ["before its run starts", "while its run starts"] as const;
+type Plugin = Parameters<TestApp["db"]["withPlugin"]>[0];
+function changesAt(moment: (typeof MOMENTS)[number], change: () => Promise<unknown>, times = 1) {
+  // biome-ignore lint/suspicious/noExplicitAny: a stand-in for a slow start
   const db = t.kernel.db as any;
   const transaction = db.transaction;
-  return new Promise<void>((met) => {
-    db.transaction = () => ({
-      execute: (work: unknown) =>
-        transaction
-          .call(db)
-          .execute(work)
-          .catch((error: { code?: string }) => {
-            if (error.code === "55P03") {
-              db.transaction = transaction;
-              met();
-            }
-            throw error;
-          }),
-    });
-  });
+  let left = times;
+  const execute = async (work: (trx: TestApp["db"]) => unknown) => {
+    // The change has transactions of its own.
+    db.transaction = transaction;
+    left -= 1;
+    if (moment === MOMENTS[0]) await change();
+    let first = moment === MOMENTS[1];
+    const afterFirstRead: Plugin = {
+      transformQuery: ({ node }) => node,
+      transformResult: async ({ result }) => {
+        if (first) {
+          first = false;
+          await change();
+        }
+        return result;
+      },
+    };
+    try {
+      return await transaction
+        .call(db)
+        .execute((trx: TestApp["db"]) => work(trx.withPlugin(afterFirstRead)));
+    } finally {
+      if (left > 0) db.transaction = () => ({ execute });
+    }
+  };
+  db.transaction = () => ({ execute });
 }
 
 type Kind = "webhook" | "source" | "form";
@@ -67,8 +86,8 @@ const letters = (kind: Kind, step?: string, more: object = {}) => [
 ];
 
 /** The flow with its start step `intake`, and what calls it. */
-async function called(kind: Kind) {
-  const p = await place(t, letters(kind, "intake"));
+async function called(kind: Kind, tenant: object = {}) {
+  const p = await place(t, letters(kind, "intake"), "production", tenant);
   const listed = (await t.admin.get(`${p.ws}/triggers`)).body.items as { url?: string }[];
   const url = new URL(listed.find((one) => one.url)?.url as string);
   const call = (headers: Record<string, string> = {}, letter = "a") =>
@@ -111,43 +130,28 @@ async function called(kind: Kind) {
         .execute()
     ).map((one) => `${one.node_id}: ${one.reason}`),
   });
-  const renamed = (trx: TestApp["db"]) =>
-    trx
-      .selectFrom("trigger_state")
-      .select("node_id")
-      .where("workspace_id", "=", p.workspace)
-      .where("node_id", "=", "arrived")
-      .executeTakeFirst();
-  /** The call comes when the deploy of `next` has done its work and is about to commit. */
-  const during = async (next: ReturnType<typeof letters>, done = renamed, letter = "a") => {
-    const deploy = holds.beforeCommit(done);
-    const deployed = p.deploy(next);
-    await deploy.reached;
-    const met = meetsDeploy();
-    const answered = call({}, letter);
-    await Promise.race([met, answered]);
-    deploy.open();
-    await deployed;
-    return answered;
-  };
-  return { p, call, rows, during };
+  return { p, call, rows };
 }
 
 describe.each(["webhook", "form"] as const)("a %s", (kind) => {
   const ok = kind === "form" ? 200 : 202;
 
-  test("that is called while a deploy renames its step starts the flow from the new name", async () => {
-    const at = await called(kind);
-    const answer = await at.during(letters(kind, "arrived"));
-    expect(answer.statusCode, answer.body).toBe(ok);
-    expect(await at.rows()).toMatchObject({
-      flows: ["arrived"],
-      starts: [{ node_id: "arrived", last_fired_at: expect.any(Date) }],
-      refusals: [],
-    });
-  });
+  test.each(MOMENTS)(
+    "whose step is renamed %s starts the flow from the new name",
+    async (moment) => {
+      const at = await called(kind);
+      changesAt(moment, () => at.p.deploy(letters(kind, "arrived")));
+      const answer = await at.call();
+      expect(answer.statusCode, answer.body).toBe(ok);
+      expect(await at.rows()).toMatchObject({
+        flows: ["arrived"],
+        starts: [{ node_id: "arrived", last_fired_at: expect.any(Date) }],
+        refusals: [],
+      });
+    },
+  );
 
-  test("whose step is renamed as its run starts keeps when it was last fired", async () => {
+  test("whose step is renamed once its run has started keeps when it was last fired", async () => {
     const at = await called(kind);
     const start = holds.beforeCommit((trx) =>
       trx
@@ -158,60 +162,146 @@ describe.each(["webhook", "form"] as const)("a %s", (kind) => {
     );
     const answered = at.call();
     await start.reached;
-    const deployed = at.p.deploy(letters(kind, "arrived"));
-    await holds.waiting();
+    await at.p.deploy(letters(kind, "arrived"));
     start.open();
     expect((await answered).statusCode).toBe(ok);
-    await deployed;
-    await until(async () => (await at.rows()).starts[0]?.last_fired_at);
-    expect(await at.rows()).toMatchObject({ flows: ["intake"], starts: [{ node_id: "arrived" }] });
+    expect(await at.rows()).toMatchObject({
+      flows: ["intake"],
+      starts: [{ node_id: "arrived", last_fired_at: expect.any(Date) }],
+    });
   });
 
-  test("that a deploy takes away as it is called starts nothing", async () => {
+  test.each(MOMENTS)("that a deploy takes away %s starts nothing", async (moment) => {
     const at = await called(kind);
-    const gone = async (trx: TestApp["db"]) =>
-      !(await trx
-        .selectFrom("trigger_state")
-        .select("node_id")
-        .where("workspace_id", "=", at.p.workspace)
-        .where("enabled", "=", true)
-        .executeTakeFirst());
-    const answer = await at.during(letters(kind), gone as never);
-    expect(answer.statusCode).toBe(kind === "form" ? 409 : 404);
+    changesAt(moment, () => at.p.deploy(letters(kind)));
+    expect((await at.call()).statusCode).toBe(kind === "form" ? 409 : 404);
+    expect((await at.rows()).flows).toEqual([]);
+  });
+
+  test.each(["has not come to the step", "has renamed the step and not ended"])(
+    "does not wait for a deploy that %s",
+    async (state) => {
+      const at = await called(kind);
+      const renamed = (trx: TestApp["db"]) =>
+        trx
+          .selectFrom("trigger_state")
+          .select("node_id")
+          .where("workspace_id", "=", at.p.workspace)
+          .where("node_id", "=", "arrived")
+          .executeTakeFirst();
+      const deploy = state.startsWith("has not")
+        ? holds.beforeStarts()
+        : holds.beforeCommit(renamed);
+      const deployed = at.p.deploy(letters(kind, "arrived"));
+      await deploy.reached;
+      const began = Date.now();
+      // More than the pool has connections, and fewer than a form takes in a minute.
+      const answers = Promise.all(Array.from({ length: 7 }, () => at.call()));
+      const late = new Promise<"late">((resolve) => setTimeout(() => resolve("late"), 4_000));
+      const first = await Promise.race([answers, late]);
+      const took = Date.now() - began;
+      deploy.open();
+      await deployed;
+      expect(first).not.toBe("late");
+      expect(took).toBeLessThan(2_000);
+      expect((await answers).map((answer) => answer.statusCode)).toEqual(Array(7).fill(ok));
+      expect((await at.rows()).flows).toEqual(Array(7).fill("intake"));
+      await until(async () => (await at.rows()).starts[0]?.last_fired_at);
+    },
+  );
+});
+
+test.each(MOMENTS)(
+  "a webhook with a source hands it the new name of a step renamed %s",
+  async (moment) => {
+    const at = await called("source");
+    changesAt(moment, () => at.p.deploy(letters("source", "arrived")));
+    const answer = await at.call();
+    expect(answer.statusCode, answer.body).toBe(202);
+    expect((await at.rows()).runs).toMatchObject([
+      { trigger: "letters#arrived", relay: { node: "arrived", mode: "webhook" } },
+    ]);
+  },
+);
+
+test.each(MOMENTS)(
+  "a refused call is kept under the new name of a step renamed %s",
+  async (moment) => {
+    const at = await called("webhook");
+    changesAt(moment, () => at.p.deploy(letters("webhook", "arrived")));
+    // The database cannot hold a null character.
+    const answer = await at.call({}, "\u0000");
+    expect(answer.statusCode, answer.body).toBe(400);
+    expect(await at.rows()).toMatchObject({ flows: [], refusals: ["arrived: input"] });
+  },
+);
+
+test("each call beside deploys that rename the step starts one run, whole of one version", async () => {
+  const at = await called("webhook");
+  let deploying = true;
+  const answers: number[] = [];
+  const sender = async () => {
+    // Fewer in all than a webhook takes in a minute.
+    while (deploying && answers.length < 60) answers.push((await at.call()).statusCode);
+  };
+  const senders = [sender(), sender(), sender()];
+  for (const name of ["arrived", "intake", "arrived", "intake", "arrived"]) {
+    await at.p.deploy(letters("webhook", name));
+  }
+  deploying = false;
+  await Promise.all(senders);
+  expect(new Set(answers)).toEqual(new Set([202]));
+  const runs = await t.db
+    .selectFrom("flow_run")
+    .select(["bundle_id", "trigger_node"])
+    .where("workspace_id", "=", at.p.workspace)
+    .execute();
+  expect(runs).toHaveLength(answers.length);
+  // Two bundles were deployed in turn, and each has one name for the step.
+  const names = new Set(runs.map((run) => `${run.bundle_id} ${run.trigger_node}`));
+  expect(names.size).toBe(new Set(runs.map((run) => run.bundle_id)).size);
+});
+
+describe("deploys that change the start at each try", () => {
+  const always = async (kind: Kind) => {
+    const at = await called(kind);
+    const names = ["arrived", "intake", "arrived", "intake", "arrived"];
+    changesAt(MOMENTS[1], () => at.p.deploy(letters(kind, names.shift())), names.length);
+    return at;
+  };
+
+  test("a webhook asks its sender to send the request again", async () => {
+    const at = await always("webhook");
+    const answer = await at.call();
+    expect(answer.statusCode).toBe(503);
+    expect(answer.json().code).toBe("webhook_changing");
+    expect(answer.headers["retry-after"]).toBe("1");
+    expect((await at.rows()).flows).toEqual([]);
+    expect((await at.call()).statusCode).toBe(202);
+  });
+
+  test("a form says so, and keeps what the person wrote", async () => {
+    const at = await always("form");
+    const answer = await at.call();
+    expect(answer.statusCode).toBe(503);
+    expect(answer.body).toContain("The app is being updated. Send the form again in a moment.");
+    expect(answer.body).toContain('value="a"');
     expect((await at.rows()).flows).toEqual([]);
   });
 });
 
-test("a webhook with a source hands its source the step's new name", async () => {
-  const at = await called("source");
-  const answer = await at.during(letters("source", "arrived"));
-  expect(answer.statusCode, answer.body).toBe(202);
-  expect((await at.rows()).runs).toMatchObject([
-    { trigger: "letters#arrived", relay: { node: "arrived", mode: "webhook" } },
-  ]);
-});
-
-test("a call that is refused as it starts is kept under the step's new name", async () => {
-  const at = await called("webhook");
-  // The database cannot hold a null character.
-  const answer = await at.during(letters("webhook", "arrived"), undefined, "\u0000");
-  expect(answer.statusCode, answer.body).toBe(400);
-  expect(await at.rows()).toMatchObject({ flows: [], refusals: ["arrived: input"] });
-});
-
-/** Does `change` after a call was checked, before the transaction that starts its run. */
-function betweenCheckAndStart(change: () => Promise<unknown>) {
-  // biome-ignore lint/suspicious/noExplicitAny: a stand-in for a slow start
-  const db = t.kernel.db as any;
-  const transaction = db.transaction;
-  db.transaction = () => ({
-    execute: async (work: unknown) => {
-      db.transaction = transaction;
-      await change();
-      return transaction.call(db).execute(work);
-    },
+test("a tenant with a database of its own: a step renamed as it is called starts the flow", async () => {
+  own = await createTestDatabase();
+  const registered = await t.admin.put("/instance/database-locations/letters-db", {
+    connectionString: own.connectionString,
+    description: "Letters' own database",
   });
-}
+  expect(registered.status, JSON.stringify(registered.body)).toBe(204);
+  const at = await called("webhook", { dataLocation: "letters-db" });
+  changesAt(MOMENTS[1], () => at.p.deploy(letters("webhook", "arrived")));
+  expect((await at.call()).statusCode).toBe(202);
+  expect((await at.rows()).flows).toEqual(["arrived"]);
+});
 
 describe("a call is checked against the start that it runs", () => {
   const verify = { scheme: "hmac-sha256", header: "x-signed", secret: "LETTERS_KEY" };
@@ -229,24 +319,25 @@ describe("a call is checked against the start that it runs", () => {
     const at = await called("webhook");
     await setSecret(at, "old");
     await at.p.deploy(letters("webhook", "intake", { verify }));
-    betweenCheckAndStart(() => setSecret(at, "new"));
+    changesAt(MOMENTS[0], () => setSecret(at, "new"));
     expect((await at.call(signedWith("old"))).statusCode).toBe(401);
     expect(await at.rows()).toMatchObject({ flows: [], refusals: ["intake: signature"] });
     expect((await at.call(signedWith("new"))).statusCode).toBe(202);
     expect((await at.rows()).flows).toEqual(["intake"]);
   });
 
-  test("a webhook that a deploy gives a signature in that moment needs it", async () => {
+  test.each(MOMENTS)("a webhook that a deploy gives a signature %s needs it", async (moment) => {
     const at = await called("webhook");
     await setSecret(at, "new");
-    const answer = await at.during(letters("webhook", "arrived", { verify }));
+    changesAt(moment, () => at.p.deploy(letters("webhook", "arrived", { verify })));
+    const answer = await at.call();
     expect(answer.statusCode).toBe(401);
     expect(await at.rows()).toMatchObject({ flows: [], refusals: ["arrived: signature"] });
   });
 
   test("a webhook that is paused in that moment starts nothing", async () => {
     const at = await called("webhook");
-    betweenCheckAndStart(() =>
+    changesAt(MOMENTS[0], () =>
       t.db
         .updateTable("workspace")
         .set({ triggers_paused: true })
@@ -257,68 +348,17 @@ describe("a call is checked against the start that it runs", () => {
     expect((await at.rows()).flows).toEqual([]);
   });
 
-  test("a form that asks for a sign-in from that moment is not sent without one", async () => {
-    const at = await called("form");
-    const answer = await at.during(letters("form", "arrived", { access: "signed_in" }));
-    expect(answer.statusCode).toBe(409);
-    expect(answer.body).toContain("The form changed while it was sent. Send it again.");
-    // What the person wrote is still in it.
-    expect(answer.body).toContain('value="a"');
-    expect((await at.rows()).flows).toEqual([]);
-  });
-
-  test("a webhook waits a few seconds for a deploy, and then asks its sender to try again", async () => {
-    const at = await called("webhook");
-    const deploy = holds.beforeStarts();
-    const deployed = at.p.deploy(letters("webhook", "arrived"));
-    await deploy.reached;
-    const began = Date.now();
-    const answer = await at.call();
-    expect(answer.statusCode).toBe(503);
-    expect(answer.json().code).toBe("webhook_changing");
-    expect(Date.now() - began).toBeLessThan(8_000);
-    deploy.open();
-    await deployed;
-    expect((await at.call()).statusCode).toBe(202);
-    expect((await at.rows()).flows).toEqual(["arrived"]);
-  });
-
-  test("a form waits a few seconds for a deploy, and then keeps what the person wrote", async () => {
-    const at = await called("form");
-    const deploy = holds.beforeStarts();
-    const deployed = at.p.deploy(letters("form", "arrived"));
-    await deploy.reached;
-    const answer = await at.call();
-    expect(answer.statusCode).toBe(503);
-    expect(answer.body).toContain("The app is being updated. Send the form again in a moment.");
-    expect(answer.body).toContain('value="a"');
-    deploy.open();
-    await deployed;
-    expect((await at.call()).statusCode).toBe(200);
-    expect((await at.rows()).flows).toEqual(["arrived"]);
-  });
-
-  test.each(["webhook", "form"] as const)(
-    "a %s that waits holds no connection, so others are answered",
-    async (kind) => {
-      const at = await called(kind);
-      const other = await called(kind);
-      const deploy = holds.beforeStarts();
-      const deployed = at.p.deploy(letters(kind, "arrived"));
-      await deploy.reached;
-      // More than the pool has connections, and fewer than a form takes in a minute.
-      const met = meetsDeploy();
-      const waiting = Array.from({ length: 10 }, () => at.call());
-      await met;
-      const began = Date.now();
-      const ok = kind === "form" ? 200 : 202;
-      expect((await other.call()).statusCode).toBe(ok);
-      expect((await t.admin.get(`${other.p.ws}/triggers`)).status).toBe(200);
-      expect(Date.now() - began).toBeLessThan(2_000);
-      deploy.open();
-      await deployed;
-      for (const answer of await Promise.all(waiting)) expect(answer.statusCode).toBe(ok);
-      expect((await at.rows()).flows).toEqual(Array(10).fill("arrived"));
+  test.each(MOMENTS)(
+    "a form that a deploy gives a sign-in %s is not sent without one",
+    async (moment) => {
+      const at = await called("form");
+      changesAt(moment, () => at.p.deploy(letters("form", "arrived", { access: "signed_in" })));
+      const answer = await at.call();
+      expect(answer.statusCode).toBe(409);
+      expect(answer.body).toContain("The form changed while it was sent. Send it again.");
+      // What the person wrote is still in it.
+      expect(answer.body).toContain('value="a"');
+      expect((await at.rows()).flows).toEqual([]);
     },
   );
 });

@@ -46,9 +46,11 @@ export async function place(
   t: TestApp,
   manifests: BundleManifest[],
   type: "production" | "dev" = "production",
+  /** More of the tenant, such as where its tables are. */
+  more: object = {},
 ) {
   const slug = `h${randomUUID().slice(0, 8)}`;
-  const tenant = (await t.admin.post("/tenants", { slug, name: slug })).body.id as string;
+  const tenant = (await t.admin.post("/tenants", { slug, name: slug, ...more })).body.id as string;
   const role = await t.db
     .selectFrom("role")
     .select("id")
