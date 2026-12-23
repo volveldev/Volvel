@@ -11,12 +11,14 @@ import {
   clock,
   dayRange,
   Loading,
+  NotRead,
   nextMoves,
   type Pet,
   Pets,
   StatusBadge,
   todayIso,
   useEvery,
+  useQueryOf,
 } from "./shared.tsx";
 
 /** The columns of the board, in the order a visit moves through them. */
@@ -40,14 +42,12 @@ export function Board({
   onOpenClient: (code: string) => void;
 }) {
   const [date, setDate] = useState(todayIso);
-  const visits = useQuery(
-    () =>
-      Appointments().find({
-        filter: { and: [{ column: "clinic", value: clinic }, dayRange(date)] },
-        sort: ["starts_at"],
-        limit: 500,
-      }),
-    [clinic, date],
+  const visits = useQueryOf(`${clinic} ${date}`, () =>
+    Appointments().find({
+      filter: { and: [{ column: "clinic", value: clinic }, dayRange(date)] },
+      sort: ["starts_at"],
+      limit: 500,
+    }),
   );
   const items = visits.data ?? [];
   const petIds = useMemo(() => [...new Set(items.map((visit) => visit.pet))].sort(), [items]);
@@ -92,13 +92,21 @@ export function Board({
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <DateStepper value={date} onChange={setDate} label="The day shown" locale="en-US" />
-        <Summary items={items} late={late.length} />
+        {/* Nothing is counted for a day that was not read. */}
+        {visits.data ? <Summary items={items} late={late.length} /> : null}
       </div>
 
       {visits.error ? (
-        <Notice tone="danger" action={<Button onClick={visits.reload}>Try again</Button>}>
-          {visits.error.message}
-        </Notice>
+        <NotRead what="The day's visits" error={visits.error} again={visits.reload} />
+      ) : null}
+      {/* Without this, a pet with an alert looks like a pet without one. */}
+      {pets.error ? (
+        <NotRead
+          what="The pets"
+          but="Their names and alerts are missing here."
+          error={pets.error}
+          again={pets.reload}
+        />
       ) : null}
       {late.length > 0 && isToday ? (
         <Notice tone="attention">
@@ -113,8 +121,10 @@ export function Board({
         </Notice>
       ) : null}
 
-      {!visits.data && visits.loading ? (
-        <Loading what="the day's visits" />
+      {!visits.data ? (
+        visits.error ? null : (
+          <Loading what="the day's visits" />
+        )
       ) : items.length === 0 ? (
         <EmptyState title="No visits this day">Book one from the Book tab.</EmptyState>
       ) : (

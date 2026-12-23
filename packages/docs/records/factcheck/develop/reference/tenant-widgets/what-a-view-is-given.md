@@ -14,6 +14,8 @@ Lines are current at commit `aabf96af` (branch p34-b6) plus the docs of this lan
 | `state` values; the page's read gives loading, empty, failed, forbidden or ready, and the view stays in its cell for each, with Try again under a failed or forbidden one. | `packages/widget-sdk/src/index.ts:625-630`; `TenantWidgetHost.tsx:118`; `Frame.tsx` (tenant widget branch); `PageView.tsx` (`state`) | b7 | holds |
 | Not given: only the props are posted. | `TenantWidgetHost.tsx:109-126` (b4r) | writer, b7 | holds |
 | The server reads each input for the viewer under the table's rules. | `apps/control-plane/src/kernel/data/query/inputs.ts` (`readWidget`); `apps/control-plane/src/tenant-widgets.test.ts` | writer | holds |
+| Each state gets words of its own, `failed` and `forbidden` with the page's `message`. | `examples/fernhill/src/widgets/clinic-load/view.tsx`; `packages/app/src/example-clinic-load.test.ts` | writer, test and code, 2026-12-23 | holds |
+| No state says that the data is old; a view keeps its state and data while the page reads again. | `packages/screens/src/useWidgetData.ts` (`state`, `stale`) | writer, read in code, not run, 2026-12-23 | holds |
 
 ## Decision 0008 (apps isolation), 2026-11-28
 

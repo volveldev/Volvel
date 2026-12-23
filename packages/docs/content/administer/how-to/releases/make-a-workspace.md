@@ -48,7 +48,7 @@ A common shape is a dev workspace that promotes to a production workspace. A sec
 
 With **Safety** on, the sheet adds that the copy has no connections, data sources, group members or secrets, and cannot reach a real system until you set it up. With **Safety** off and something to copy, it says the connections, data sources, group members and secrets were copied and the copy can reach the same systems as the original.
 
-The copy is a dev workspace that promotes to the workspace it was made from, and its triggers start paused. A connection that signs in with OAuth is not signed in, even with Safety off: connect it again.
+The copy is a dev workspace that promotes to the workspace it was made from, and its triggers start paused. It has the same time zone and run limits as that workspace. A trigger, model or pipeline that was paused by itself is also paused in the copy, and stays paused when you resume the triggers. The copy has no failure alert. A connection that signs in with OAuth is not signed in, even with Safety off: connect it again.
 
 ## Delete a workspace
 

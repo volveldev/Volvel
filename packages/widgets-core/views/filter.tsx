@@ -1,6 +1,14 @@
-import { Button, DateInput, Popover } from "@volvel/ui";
+import { Button, DateInput, Popover, symbolOf } from "@volvel/ui";
 import { ChevronDown, ListFilter, Search, X } from "@volvel/ui/icons";
-import { type Choice, type FilterHost, formatNumber, type WidgetViewProps } from "@volvel/widgets";
+import {
+  amountText,
+  type Choice,
+  type FilterHost,
+  formatNumber,
+  readAmount,
+  type ValueFormat,
+  type WidgetViewProps,
+} from "@volvel/widgets";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
   type DateRange,
@@ -38,13 +46,17 @@ const isRange = (value: unknown): value is DateRange =>
 
 // A control is the width of its cell on a phone, and its own width where there is room.
 const FIELD = "min-w-0 flex-[1_1_9rem] @md/cell:flex-none";
-/** The one bordered bar the search and the filters sit in, side by side, wrapping where there is no room. */
-const BAR = "flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface p-2.5";
+/** The one bordered bar the search and the filters sit in, side by side, wrapping where there is no room. They keep one line when one of them says a problem under its box. */
+const BAR = "flex flex-wrap items-start gap-2 rounded-panel border border-line bg-surface p-2.5";
 const SEARCH_FIELD = "min-w-0 flex-[1_1_100%] @md/cell:flex-[1_1_14rem]";
 
 /** The one box a compact control is drawn in: its label, or a magnifier, inside the edge. */
 const BOX =
   "relative flex h-[34px] w-full min-w-0 items-center gap-2 rounded-control border border-line-control bg-sunken px-2.5 text-body-sm focus-within:outline-2 focus-within:outline-action";
+
+/** The cross at the end of a box, which empties it. */
+const CLEAR_BUTTON =
+  "-mr-1.5 flex size-6 shrink-0 items-center justify-center rounded-inner text-ink-muted hover:bg-sunken hover:text-ink focus-visible:outline-2 focus-visible:outline-action";
 
 /**
  * A select with its label inside the box ("Clinic  All"), as the filter bar draws every choice. The
@@ -92,6 +104,22 @@ function CompactSelect({
         className="pointer-events-none absolute right-2 text-ink-muted"
       />
     </label>
+  );
+}
+
+/**
+ * What is wrong, under the box of a filter. It wraps in the width that the filter has without it:
+ * long words never make the filter wider, nor move the filters beside it.
+ */
+function Problem({ id, children }: { id?: string; children: ReactNode }) {
+  return (
+    <div
+      id={id}
+      role="alert"
+      className="flex w-0 min-w-full flex-wrap items-center gap-x-2 pt-1 text-meta text-danger [overflow-wrap:anywhere]"
+    >
+      {children}
+    </div>
   );
 }
 
@@ -165,11 +193,7 @@ function DateRangeControl({ filter, label, value, onChange }: Control) {
               onChange={(to) => set({ from: days?.from ?? "", to })}
             />
           </div>
-          {problem ? (
-            <p role="alert" className="m-0 basis-full text-meta text-danger">
-              {problem}
-            </p>
-          ) : null}
+          {problem ? <Problem>{problem}</Problem> : null}
         </>
       ) : null}
     </div>
@@ -181,36 +205,52 @@ const inField = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
+/** A filter's value as its box shows it. */
+const shownAs = (value: unknown) => (value === null || value === undefined ? "" : String(value));
+
 /**
  * Typed text, handed on a moment after the typing rests, or at once on Enter. A search box
  * is the same with a clear button, Esc to clear, and `/` to reach the first one on the page.
  */
 function TypedControl({ filter, label, value, onChange }: Control) {
   const search = filter.type === "search";
-  const shown = value === null || value === undefined ? "" : String(value);
+  const shown = shownAs(value);
   const [typed, setTyped] = useState(shown);
   const handing = useRef(onChange);
   handing.current = onChange;
   const box = useRef<HTMLDivElement>(null);
-  // A value that comes in from outside, such as Clear, replaces what was typed.
-  useEffect(() => setTyped(shown), [shown]);
+  // What this box last handed on, as the page then shows it.
+  const handed = useRef(shown);
+  // A value that comes in from outside, such as Clear, replaces what was typed. One that came from
+  // here does not: "1.0" on the way to 1.05 is 1, and is not rewritten as it.
+  useEffect(() => {
+    if (shown !== handed.current) setTyped(shown);
+    handed.current = shown;
+  }, [shown]);
   const numeric = filter.type === "number";
   // With nothing typed a search goes back to how it starts, a text filter says "no narrowing".
   const empty = filter.default === undefined && search ? undefined : null;
-  const hand = useCallback(
+  const read = useCallback(
     (text: string) => {
-      const number = Number(text);
-      if (text.trim() === "") handing.current(empty);
-      else if (numeric) handing.current(Number.isFinite(number) ? number : null);
-      else handing.current(text);
+      if (text.trim() === "") return empty;
+      if (!numeric) return text;
+      return Number.isFinite(Number(text)) ? Number(text) : null;
     },
     [numeric, empty],
   );
+  const hand = useCallback(
+    (text: string) => {
+      const value = read(text);
+      handed.current = shownAs(value);
+      handing.current(value);
+    },
+    [read],
+  );
   useEffect(() => {
-    if (typed === shown) return;
+    if (shownAs(read(typed)) === shown) return;
     const wait = setTimeout(() => hand(typed), TYPING_PAUSE);
     return () => clearTimeout(wait);
-  }, [typed, shown, hand]);
+  }, [typed, shown, read, hand]);
   // `/` reaches the first search box on the page, as it does a list's search box in the console.
   useEffect(() => {
     if (!search) return;
@@ -275,13 +315,164 @@ function TypedControl({ filter, label, value, onChange }: Control) {
             type="button"
             aria-label={`Clear ${label}`}
             onClick={clear}
-            className="-mr-1.5 flex size-6 shrink-0 items-center justify-center rounded-inner text-ink-muted hover:bg-sunken hover:text-ink focus-visible:outline-2 focus-visible:outline-action"
+            className={CLEAR_BUTTON}
           >
             <X aria-hidden="true" size={14} />
           </button>
         ) : null}
       </div>
     </form>
+  );
+}
+
+/** What a filter holds, as its box shows it: an amount, or what a link says that is no number. */
+const shownAmount = (value: unknown, format: ValueFormat): string => {
+  if (value === undefined || value === null || value === "") return "";
+  const number = Number(value);
+  return Number.isFinite(number) ? amountText(number, format) : String(value);
+};
+
+/**
+ * A number filter over a column that shows another number than it keeps: typed as the column is
+ * shown, with its sign, and handed on as it is kept, so the address and a saved link hold the same
+ * number as ever.
+ */
+function AmountControl({
+  filter,
+  label,
+  value,
+  onChange,
+  format,
+}: Control & { format: ValueFormat }) {
+  // What a person typed here. Until they do, the box shows the value and hands nothing on: its text
+  // can hold less than the value, such as half a cent.
+  const [typed, setTyped] = useState<string>();
+  const shown = shownAmount(value, format);
+  // What this box last handed on. A value from anywhere else replaces what was typed.
+  const handed = useRef(value ?? null);
+  const handing = useRef(onChange);
+  handing.current = onChange;
+  useEffect(() => {
+    if ((value ?? null) !== handed.current) setTyped(undefined);
+    handed.current = value ?? null;
+  }, [value]);
+  // Typed back to what is shown is no change either.
+  const read = typed === undefined || typed === shown ? undefined : readAmount(typed, format);
+  const next = read && "value" in read ? read.value : undefined;
+  const hand = useCallback((to: number | null) => {
+    handed.current = to;
+    handing.current(to);
+  }, []);
+  useEffect(() => {
+    if (next === undefined || next === handed.current) return;
+    const wait = setTimeout(() => hand(next), TYPING_PAUSE);
+    return () => clearTimeout(wait);
+  }, [next, hand]);
+  const wrong = read && "wrong" in read ? read.wrong : undefined;
+  const says = `filter-${filter.name}-wrong`;
+  const sign = "shrink-0 text-ink-muted";
+  return (
+    <form
+      className={FIELD}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (next !== undefined) hand(next);
+      }}
+    >
+      <div className={BOX}>
+        <span aria-hidden="true" className={sign}>
+          {label}
+        </span>
+        {format.style === "currency" ? (
+          <span aria-hidden="true" className={sign}>
+            {symbolOf(format.currency ?? "USD")}
+          </span>
+        ) : null}
+        <input
+          name={`filter-${filter.name}`}
+          aria-label={format.style === "percent" ? `${label} (%)` : label}
+          aria-invalid={wrong ? true : undefined}
+          aria-describedby={wrong ? says : undefined}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          value={typed ?? shown}
+          onChange={(event) => setTyped(event.currentTarget.value)}
+          className="h-full min-w-0 flex-1 bg-transparent text-ink outline-none!"
+        />
+        {format.style === "percent" ? (
+          <span aria-hidden="true" className={sign}>
+            %
+          </span>
+        ) : null}
+      </div>
+      {wrong ? <Problem id={says}>{wrong}</Problem> : null}
+    </form>
+  );
+}
+
+/**
+ * A number filter while it is not known how its column is shown: closed, so nothing is misread. It
+ * still says that it narrows the page, and can be cleared.
+ */
+function WaitingNumber({
+  filter,
+  label,
+  value,
+  onChange,
+  failed,
+  retry,
+}: Control & { failed: boolean; retry: (() => void) | undefined }) {
+  const set = value !== undefined && value !== null && value !== "";
+  const says = `filter-${filter.name}-wrong`;
+  // A press on either button takes it away: the keyboard goes to the box, not to the page's start.
+  const box = useRef<HTMLInputElement>(null);
+  return (
+    <div className={FIELD}>
+      <div className={BOX} aria-busy={failed ? undefined : true}>
+        <span aria-hidden="true" className="shrink-0 text-ink-muted">
+          {label}
+        </span>
+        <input
+          name={`filter-${filter.name}`}
+          aria-label={label}
+          aria-describedby={failed ? says : undefined}
+          ref={box}
+          readOnly
+          aria-disabled="true"
+          value={failed && set ? "A number is set" : ""}
+          className="h-full min-w-0 flex-1 bg-transparent text-ink-muted outline-none!"
+        />
+        {failed && set ? (
+          <button
+            type="button"
+            aria-label={`Clear ${label}`}
+            onClick={() => {
+              box.current?.focus();
+              onChange(null);
+            }}
+            className={CLEAR_BUTTON}
+          >
+            <X aria-hidden="true" size={14} />
+          </button>
+        ) : null}
+      </div>
+      {failed ? (
+        <Problem id={says}>
+          <span>The format of this number could not be read.</span>
+          <Button
+            variant="quiet"
+            size="small"
+            onClick={() => {
+              box.current?.focus();
+              retry?.();
+            }}
+          >
+            Try again
+          </Button>
+        </Problem>
+      ) : null}
+    </div>
   );
 }
 
@@ -385,6 +576,18 @@ export function FilterView({ config, filters: host }: WidgetViewProps<FilterConf
         value: valueFor(filter, values),
         onChange: (next) => host?.set(filter.name, next),
       };
+      const format = filter.type === "number" ? host?.formats?.[filter.name] : undefined;
+      if (format === "reading" || format === "failed") {
+        return (
+          <WaitingNumber
+            key={filter.name}
+            {...control}
+            failed={format === "failed"}
+            retry={host?.retryFormats}
+          />
+        );
+      }
+      if (format) return <AmountControl key={filter.name} {...control} format={format} />;
       return filter.type === "date_range" ? (
         <DateRangeControl key={filter.name} {...control} />
       ) : filter.type === "choice" ? (

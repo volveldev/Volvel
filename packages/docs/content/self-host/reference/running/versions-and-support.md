@@ -41,21 +41,21 @@ Issues and questions are answered as time allows. No answer time is promised for
 From 0.6.0, the first public release, the packages are on npm under the tag `latest` and the image is on Docker Hub: `volvel/volvel`. A release is made by pushing a tag `v*`. The job `release.yml` then:
 
 - stages the packages `@volvel/widgets`, `@volvel/widget-frame`, `@volvel/markup`, `@volvel/docs-engine`, `@volvel/docs-site`, `@volvel/docs`, `@volvel/ui`, `@volvel/app`, `@volvel/sdk` and `@volvel/cli` under `latest`, which the maintainer then approves on npm;
-- pushes the image `volvel/volvel:<version>` and `volvel/volvel:latest`.
+- pushes the image `volvel/volvel:<version>` and `volvel/volvel:latest`, and the image of the standalone worker, `volvel/worker`, with the same two tags.
 
 The job runs for a tag only. A push to `main` is tested by CI, and the release pull request rehearses the release (every package packed and checked as npm would), so a fault only a release would meet is found before the tag. A maintainer can start the job by hand on `main` to build `<base>-next.<commit>` under `next`; it stages its packages only when the repository variable `PUBLISH_NEXT` is `true`. Nothing is published unless the repository variable `RELEASE_ENABLED` is `true`.
 
-To run a release, pull it: `docker pull volvel/volvel:0.6.0` ([Install with Compose](../../how-to/running/install-with-compose)). To run other code, build an image: [Build the image from source](../../how-to/running/build-the-image).
+To run the newest release, pull it: `docker pull volvel/volvel:0.14.0` ([Install with Compose](../../how-to/running/install-with-compose)). To run other code, build an image: [Build the image from source](../../how-to/running/build-the-image).
 
 ## Upgrading between versions
 
-Migrations run on start and move forward only. You can upgrade from any earlier version straight to the newest. There is no downgrade: go back by restoring a backup. A database that is newer than the image refuses to start with it.
+Migrations run on start and move forward only. You can upgrade from any earlier version straight to the newest. There is no downgrade: go back by restoring a backup. A database that is newer than the image refuses to start with it. For the upgrade to 0.15.0, stop all old replicas and the worker host before the new version starts: see [Upgrade an instance](../../how-to/running/upgrade-an-instance).
 
 | Rule | Value |
 | --- | --- |
 | Upgrading an instance | From any earlier version straight to the newest. |
 | A bundle built with an older SDK | Keeps running on an instance at least three minor versions newer. Today an instance runs bundles built for cores back to 0.2.0, and refuses older ones with a message that says to rebuild. |
-| Standalone workers | A worker keeps working with an instance up to three minor versions newer. Upgrade the instance first, then the workers. The Workers page marks a worker that needs an update. |
+| Standalone workers | A worker keeps working with an instance up to three minor versions newer. Upgrade the instance first, then the workers soon after it. The Workers page marks a worker that needs an update. |
 | A tenant import needs | An equal migration level on both instances. |
 
 See [Upgrade an instance](../../how-to/running/upgrade-an-instance).

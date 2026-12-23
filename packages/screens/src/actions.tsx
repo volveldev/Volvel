@@ -21,7 +21,7 @@ import {
   SchemaForm,
   SideSheet,
   Skeleton,
-  useToast,
+  useToastIfAny,
 } from "@volvel/ui";
 import type { ActOutcome, EventPayload } from "@volvel/widgets";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -238,18 +238,6 @@ export function askedSchema(ask: readonly AskedField[]) {
   };
 }
 
-/** A toast, or where there is no toast to show, nothing: the host that has none shows nothing, and a failure is still returned. */
-function useSay() {
-  let toast: ReturnType<typeof useToast> | undefined;
-  try {
-    // biome-ignore lint/correctness/useHookAtTopLevel: whether a provider is above never changes for a mounted page
-    toast = useToast();
-  } catch {
-    toast = undefined;
-  }
-  return toast;
-}
-
 export interface Request {
   widget: PageWidget;
   at: string;
@@ -321,7 +309,7 @@ export function useActions(host: ActionsHost): {
   run(request: Request): Promise<ActOutcome>;
   node: ReactNode;
 } {
-  const toast = useSay();
+  const toast = useToastIfAny();
   const [asking, setAsking] = useState<Asking>();
   // Whether a question is open now, read by an event that arrives before the page has drawn again.
   const openNow = useRef(false);

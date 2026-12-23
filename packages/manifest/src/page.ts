@@ -395,7 +395,10 @@ export const pageFilterSchema = {
       enum: [...PAGE_FILTER_TYPES],
       description: "What is chosen: a stretch of days, a choice, a number or text.",
     },
-    default: { description: "What the filter holds until the reader changes it." },
+    default: {
+      description:
+        "What the filter holds until the reader changes it. A number is as the column keeps it: 10000 for $100.00 in cents, 0.25 for 25%.",
+    },
     choices: {
       description: "The values a choice filter offers, when they are listed here.",
       type: "array",

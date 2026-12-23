@@ -30,7 +30,7 @@ import {
   type FilterKind,
   filteredRows,
   filterKind,
-  moneyFormat,
+  shownFormat,
 } from "./columnFilters.tsx";
 import { GroupHeading, type GroupRows, groupsOf, type RowGroup, underItsDay } from "./groups.tsx";
 import {
@@ -611,7 +611,7 @@ export function TableView(props: WithSelected<TableConfig>) {
       headingOf={headingFor}
       infoOf={infoFor}
       formatOf={(column) =>
-        moneyFormat(authored.find(({ spec }) => spec.column === column)?.spec, infoFor(column))
+        shownFormat(authored.find(({ spec }) => spec.column === column)?.spec, infoFor(column))
       }
       onRemove={(column) => setFilter(column, undefined)}
       onClear={() => setFilters([])}

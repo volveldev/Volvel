@@ -264,6 +264,9 @@ export function ToastProvider({
   );
 }
 
+/** The same where there may be no `ToastProvider` above: nothing then, and nothing is shown. */
+export const useToastIfAny = (): Toasts | undefined => useContext(ToastContext);
+
 /** The way to show a toast from anywhere under a `ToastProvider`. */
 export function useToast(): Toasts {
   const toasts = useContext(ToastContext);
