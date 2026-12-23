@@ -189,7 +189,12 @@ export function BottomSheet({
           <X aria-hidden="true" size={16} />
         </button>
       </div>
-      <div ref={body} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div
+        ref={body}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a region that scrolls is reached by the keyboard to scroll it
+        tabIndex={0}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:-outline-offset-2!"
+      >
         {children}
       </div>
     </section>

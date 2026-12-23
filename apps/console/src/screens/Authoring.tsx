@@ -875,7 +875,7 @@ export function ScriptEditor({
       ) : (
         <>
           <section aria-label="Input" className="flex flex-col gap-2">
-            <h3 className="m-0 text-label text-ink-subtle uppercase">Input</h3>
+            <h2 className="m-0 text-label text-ink-subtle uppercase">Input</h2>
             {testProblem ? <Notice tone="danger">{testProblem}</Notice> : null}
             {/* The Fields / JSON switch is as wide as its words, not the panel. */}
             <div className="min-w-0 [&>div>fieldset]:self-start">
