@@ -1,6 +1,6 @@
 {
   "clones": 393,
-  "lines": 3904,
+  "lines": 3903,
   "pairs": {
     "apps/console/src/assistant/chat.ts apps/control-plane/src/kernel/conversations.ts": 6,
     "apps/console/src/flowCanvas.ts apps/console/src/flowCanvas.ts": 8,
@@ -55,7 +55,7 @@
     "apps/console/src/screens/Authoring.tsx apps/console/src/screens/FlowEditor.tsx": 7,
     "apps/console/src/screens/Authoring.tsx apps/console/src/screens/ModelEditor.tsx": 10,
     "apps/console/src/screens/Authoring.tsx apps/console/src/screens/ResourceEditor.tsx": 47,
-    "apps/console/src/screens/Branding.tsx apps/console/src/screens/InstanceBranding.tsx": 34,
+    "apps/console/src/screens/Branding.tsx apps/console/src/screens/InstanceBranding.tsx": 33,
     "apps/console/src/screens/builder/records.ts apps/console/src/screens/builder/sheetActions.ts": 6,
     "apps/console/src/screens/builder/suggest.ts apps/console/src/screens/builder/suggest.ts": 10,
     "apps/console/src/screens/CaseSentenceEditor.tsx apps/console/src/screens/CaseSentenceEditor.tsx": 8,

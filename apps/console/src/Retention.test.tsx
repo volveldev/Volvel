@@ -205,3 +205,14 @@ test("a member who may not change retention sees it, told so, and cannot edit it
   const runs = screen.getByLabelText(/Runs \(days\)/) as HTMLInputElement;
   expect((runs.closest("fieldset") as HTMLFieldSetElement).disabled).toBe(true);
 });
+
+test("Save with a number of days that is not allowed goes to that field", async () => {
+  show(<RetentionSettings base={base} />);
+  const field = await screen.findByRole("textbox", { name: "Assistant conversations (days)" });
+  fireEvent.change(field, { target: { value: "0" } });
+  const press = screen.getByRole("button", { name: "Save" });
+  press.focus();
+  fireEvent.click(press);
+  await waitFor(() => expect(document.activeElement).toBe(field));
+  expect(sent).toEqual([]);
+});
