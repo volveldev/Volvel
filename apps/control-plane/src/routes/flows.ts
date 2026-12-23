@@ -923,16 +923,22 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         .where("step_run.flow_run_id", "=", id)
         .execute();
       const target = await retryTarget(workspaceId, row, version);
-      const plan = retryPlan({
+      const { start, ...plan } = retryPlan({
         ranOn: body,
         runsOn: target.body,
         steps,
         triggerNode: row.trigger_node,
       });
+      if (start === undefined) {
+        throw conflict(
+          `Version ${target.version} does not have the start "${row.trigger_node}" of this run.`,
+        );
+      }
       const kept = new Set(plan.kept);
       return {
         row,
         target,
+        start,
         // The files that a retry copies, and the step that each is of.
         files: steps
           .filter((step) => kept.has(step.node_id))
@@ -1217,7 +1223,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, body, raw }, reply) => {
         await authorizeRun(ctx, params, "flow_run:write");
-        const { row, target, plan } = await retryPlanOf(
+        const { row, target, start, plan } = await retryPlanOf(
           params.w,
           params.id,
           body.bundleId ?? body.bundle,
@@ -1267,7 +1273,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             workspaceId: params.w,
             // The flow that ran, by the path it has in the version the retry runs on.
             flow: target.path,
-            triggerNode: row.trigger_node,
+            triggerNode: start,
             input,
             trigger: {
               type: "retry",

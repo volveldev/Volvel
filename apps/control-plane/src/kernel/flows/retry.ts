@@ -12,6 +12,8 @@ export interface RanStep {
 }
 
 export interface RetryPlan {
+  /** The start it goes from, by its name in the version it runs on. Undefined where it is gone. */
+  start: string | undefined;
   /** The nodes whose steps are copied, without the start: it is always as it was. */
   kept: string[];
   /** The nodes of the version it runs on that run again, or for the first time. */
@@ -28,6 +30,8 @@ export interface RetryPlan {
  * first says what came before a step. A step has no name but its own, so one that was renamed is a
  * new step. A new step was not run, and neither was what comes after it. A kept step must have the
  * same definition and the same edges into it in the new version. If not, it is in `changed`.
+ *
+ * A start is known by its key, so one that was renamed is still the same start.
  *
  * `testFrom` is a step of the new version that runs again with everything after it, also where it
  * was done.
@@ -47,18 +51,46 @@ export function retryPlan({
 }): RetryPlan {
   const done = keptNodes(ranOn, runsOn, steps, triggerNode);
   if (testFrom !== undefined) for (const node of downstreamOf(runsOn, testFrom)) done.delete(node);
+  // Its name can be the name of a step in the new version.
+  done.delete(triggerNode);
+  const start = startIn(runsOn, ranOn, triggerNode);
   const work = (body: FlowBody) =>
-    Object.keys(body.nodes).filter(
-      (node) => node !== triggerNode && body.nodes[node]?.type !== "trigger",
-    );
-  const drawn = (body: FlowBody, node: string) =>
-    stableJson([body.nodes[node] ?? null, body.edges.filter((edge) => edge.to === node)]);
+    Object.keys(body.nodes).filter((node) => body.nodes[node]?.type !== "trigger");
+  /** A step as a version has it, with the start by one name in both. */
+  const drawn = (body: FlowBody, node: string, startsAt: string | undefined) =>
+    stableJson([
+      body.nodes[node] ?? null,
+      body.edges
+        .filter((edge) => edge.to === node)
+        .map((edge) => (edge.from === startsAt ? { ...edge, from: { start: true } } : edge)),
+    ]);
   const kept = work(ranOn).filter((node) => done.has(node));
   return {
+    start,
     kept,
     again: work(runsOn).filter((node) => !done.has(node)),
-    changed: kept.filter((node) => drawn(ranOn, node) !== drawn(runsOn, node)),
+    changed: kept.filter((node) => drawn(ranOn, node, triggerNode) !== drawn(runsOn, node, start)),
   };
+}
+
+/**
+ * The start of a flow run in the version its retry runs on: the one with the same key. A start
+ * without a key goes by its step's name. So where one version gives it a key and the other does
+ * not, it is found by that name.
+ * In the version that ran, it is the step it was, whatever that version says of it.
+ */
+function startIn(body: FlowBody, ranOn: FlowBody, triggerNode: string): string | undefined {
+  const keyOf = (from: FlowBody, node: string) => {
+    const one = from.nodes[node];
+    return one?.type === "trigger" ? (one.key ?? node) : undefined;
+  };
+  const key = keyOf(ranOn, triggerNode);
+  if (keyOf(body, triggerNode) === key) return triggerNode;
+  const same = Object.keys(body.nodes).find((node) => keyOf(body, node) === key);
+  if (same !== undefined && key !== undefined) return same;
+  const [ran, now] = [ranOn.nodes[triggerNode], body.nodes[triggerNode]];
+  if (ran?.type !== "trigger" || now?.type !== "trigger") return undefined;
+  return ran.key === undefined || now.key === undefined ? triggerNode : undefined;
 }
 
 /**
