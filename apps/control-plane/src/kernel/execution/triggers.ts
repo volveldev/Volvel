@@ -19,6 +19,7 @@ import type { AppliedResource, KindHook } from "../kinds.js";
 import { observe } from "../metrics.js";
 import { revealSecret } from "../secrets.js";
 import { storable } from "../storable.js";
+import { holdNow } from "../workspace-lock.js";
 import { decryptFor, encryptFor } from "./bindings.js";
 import { instanceTriggersPaused } from "./control.js";
 import { isTimeZone, nextCronTime, zoneOffset } from "./cron-times.js";
@@ -1645,26 +1646,20 @@ const labelOf = (start: { node_id: string; path: string }) =>
 
 /** How long a call waits in all for a deploy to end, before its sender is asked to try again. */
 const CALL_WAIT_MS = 5_000;
+/** How long it waits between two tries, and up to half as long again, so that not all come at once. */
+const CALL_AGAIN_MS = 200;
 
 /** Undoes the start of a call whose start is not the one that the call was checked against. */
 class StartChanged extends Error {}
 
 /**
  * The start that was called, as it is now, for the transaction that starts its run. The workspace
- * is held, as a deploy holds it, so a deploy comes whole before this or whole after the
- * transaction. Only the step's name can differ from what was read when the call was checked:
- * throws `StartChanged` for anything else, and lock_not_available when a deploy goes on past `ends`.
+ * is held against a deploy, so a deploy comes whole before this or whole after the transaction.
+ * Only the step's name can differ from what was read when the call was checked: throws
+ * `StartChanged` for anything else, and lock_not_available while a deploy goes on.
  */
-async function calledStart<T extends Called>(trx: Trx, called: T, ends: number): Promise<T> {
-  const wait = `${Math.max(1, ends - Date.now())}ms`;
-  await sql`select set_config('lock_timeout', ${wait}, true)`.execute(trx);
-  await trx
-    .selectFrom("workspace")
-    .select("id")
-    .where("id", "=", called.workspace_id)
-    .forKeyShare()
-    .execute();
-  await sql`set local lock_timeout to default`.execute(trx);
+async function calledStart<T extends Called>(trx: Trx, called: T): Promise<T> {
+  await holdNow(trx, called.workspace_id);
   const now = await trx
     .selectFrom("trigger_state")
     .innerJoin("resource", "resource.id", "trigger_state.resource_id")
@@ -1687,9 +1682,25 @@ async function calledStart<T extends Called>(trx: Trx, called: T, ends: number):
   return { ...called, node_id: now.node_id, path: now.path };
 }
 
-/** Whether a call started nothing because its start changed, or a deploy held it for too long. */
-const overtaken = (error: unknown) =>
-  error instanceof StartChanged || (error as { code?: string }).code === "55P03";
+const heldByDeploy = (error: unknown) => (error as { code?: string }).code === "55P03";
+
+/**
+ * Starts what was called, and tries again while `again` says so of what stopped it, for a few
+ * seconds. Between two tries it holds no connection: calls that wait for a deploy would use up the
+ * pool, and nothing else on this replica would be answered.
+ */
+async function startCalled<T>(start: () => Promise<T>, again: (error: unknown) => boolean) {
+  const ends = Date.now() + CALL_WAIT_MS;
+  for (;;) {
+    try {
+      return await start();
+    } catch (error) {
+      const wait = CALL_AGAIN_MS * (1 + Math.random() / 2);
+      if (!again(error) || Date.now() + wait > ends) throw error;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
 
 /** A form that started nothing because of a deploy. The message is for the person who sent it. */
 export class SendAgain extends Error {
@@ -1742,8 +1753,8 @@ export async function submitForm(
   by: { type: string; id: string } | undefined,
   key: string | undefined,
 ) {
-  const starting = kernel.db.transaction().execute(async (trx) => {
-    const state = await calledStart(trx, found.state, Date.now() + CALL_WAIT_MS);
+  const start = async (trx: Trx) => {
+    const state = await calledStart(trx, found.state);
     return startTarget(kernel, trx, state, {
       input,
       trigger: {
@@ -1752,13 +1763,14 @@ export async function submitForm(
       },
       idempotencyKey: key ? `form:${state.resource_id}:${state.node_id}:${key}` : undefined,
     });
-  });
+  };
+  const starting = startCalled(() => kernel.db.transaction().execute(start), heldByDeploy);
   const started = await starting.catch((error) => {
     // Who may send the form, and what it asks, was checked before: the person sends it again.
     if (error instanceof StartChanged) {
       throw new SendAgain(409, "The form changed while it was sent. Send it again.");
     }
-    if (overtaken(error)) {
+    if (heldByDeploy(error)) {
       throw new SendAgain(503, "The app is being updated. Send the form again in a moment.");
     }
     throw error;
@@ -1780,15 +1792,12 @@ export async function fireWebhook(
   request: WebhookRequest,
   idempotencyKey?: string,
 ) {
-  const ends = Date.now() + CALL_WAIT_MS;
-  do {
-    try {
-      return await callWebhook(kernel, token, request, idempotencyKey, ends);
-    } catch (error) {
-      if (!overtaken(error)) throw error;
-    }
-  } while (Date.now() < ends);
-  return { refused: "busy" as const };
+  const overtaken = (error: unknown) => error instanceof StartChanged || heldByDeploy(error);
+  const call = () => callWebhook(kernel, token, request, idempotencyKey);
+  return startCalled(call, overtaken).catch((error) => {
+    if (overtaken(error)) return { refused: "busy" as const };
+    throw error;
+  });
 }
 
 async function callWebhook(
@@ -1796,7 +1805,6 @@ async function callWebhook(
   token: string,
   request: WebhookRequest,
   idempotencyKey: string | undefined,
-  ends: number,
 ) {
   if (!token.startsWith(WEBHOOK_TOKEN_PREFIX)) return undefined;
   const state = await kernel.db
@@ -1864,7 +1872,7 @@ async function callWebhook(
     callerKey("hook", `${start.resource_id}:${start.node_id}`, idempotencyKey);
   /** The start to run, once what this call was checked against still stands. */
   const checked = async (trx: Trx) => {
-    const now = await calledStart(trx, state, ends);
+    const now = await calledStart(trx, state);
     if ((await revealed(trx)) !== secret) throw new StartChanged();
     return now;
   };

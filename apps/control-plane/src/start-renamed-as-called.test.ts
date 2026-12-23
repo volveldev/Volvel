@@ -19,6 +19,28 @@ afterAll(async () => {
   await t?.stop();
 });
 
+/** Resolves when a call has met a deploy that holds the workspace. */
+function meetsDeploy() {
+  // biome-ignore lint/suspicious/noExplicitAny: a stand-in that looks at how a start ends
+  const db = t.kernel.db as any;
+  const transaction = db.transaction;
+  return new Promise<void>((met) => {
+    db.transaction = () => ({
+      execute: (work: unknown) =>
+        transaction
+          .call(db)
+          .execute(work)
+          .catch((error: { code?: string }) => {
+            if (error.code === "55P03") {
+              db.transaction = transaction;
+              met();
+            }
+            throw error;
+          }),
+    });
+  });
+}
+
 type Kind = "webhook" | "source" | "form";
 const TRIGGER = {
   webhook: { type: "webhook" },
@@ -101,8 +123,9 @@ async function called(kind: Kind) {
     const deploy = holds.beforeCommit(done);
     const deployed = p.deploy(next);
     await deploy.reached;
+    const met = meetsDeploy();
     const answered = call({}, letter);
-    await holds.waiting();
+    await Promise.race([met, answered]);
     deploy.open();
     await deployed;
     return answered;
@@ -274,4 +297,28 @@ describe("a call is checked against the start that it runs", () => {
     expect((await at.call()).statusCode).toBe(200);
     expect((await at.rows()).flows).toEqual(["arrived"]);
   });
+
+  test.each(["webhook", "form"] as const)(
+    "a %s that waits holds no connection, so others are answered",
+    async (kind) => {
+      const at = await called(kind);
+      const other = await called(kind);
+      const deploy = holds.beforeStarts();
+      const deployed = at.p.deploy(letters(kind, "arrived"));
+      await deploy.reached;
+      // More than the pool has connections, and fewer than a form takes in a minute.
+      const met = meetsDeploy();
+      const waiting = Array.from({ length: 10 }, () => at.call());
+      await met;
+      const began = Date.now();
+      const ok = kind === "form" ? 200 : 202;
+      expect((await other.call()).statusCode).toBe(ok);
+      expect((await t.admin.get(`${other.p.ws}/triggers`)).status).toBe(200);
+      expect(Date.now() - began).toBeLessThan(2_000);
+      deploy.open();
+      await deployed;
+      for (const answer of await Promise.all(waiting)) expect(answer.statusCode).toBe(ok);
+      expect((await at.rows()).flows).toEqual(Array(10).fill("arrived"));
+    },
+  );
 });
