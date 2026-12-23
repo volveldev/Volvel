@@ -350,7 +350,7 @@ test("steps are duplicated, copied into another flow, and a renamed case keeps i
   await expect(page.getByText("2 steps copied.")).toBeVisible();
   await page.goto(`${link}/flows/edit/orders/other`);
   await canvas.getByText("size", { exact: true }).waitFor({ timeout: 30_000 });
-  await canvas.click({ position: { x: 40, y: 40 } });
+  await canvas.click({ position: { x: 40, y: 80 } });
   await page.keyboard.press("ControlOrMeta+v");
   await expect(canvas.getByText("check", { exact: true })).toBeVisible();
   await saved("orders/other", (flow) => "totals" in flow.nodes && "check" in flow.nodes);
@@ -423,9 +423,6 @@ test("a name a step does not give is underlined, says why on hover, and nothing 
   await page.keyboard.type("quote.price");
   await page.keyboard.press("Escape");
   await expect(page.locator(".squiggly-error")).toHaveCount(1, { timeout: 10_000 });
-  // The draft saves itself, and its first save gives the header a second line, which moves the
-  // editor down: the word would leave the pointer, and what the pointer shows would close.
-  await expect(page.getByText(/^Draft saved/)).toBeVisible();
   await page.locator("[data-cel-editor] .view-line span", { hasText: "price" }).last().hover();
   const hover = page.locator(".monaco-hover:not(.hidden)").first();
   await expect(hover).toContainText('it has no "price"', { timeout: 10_000 });

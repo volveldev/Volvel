@@ -49,6 +49,7 @@ import { SchemaReading } from "../kit/SchemaReading.tsx";
 import {
   insertAtCursor,
   LimitChip,
+  ROWS_NOTE_ROOM,
   RowsTabs,
   SqlAndRows,
   TableBrowser,
@@ -1039,8 +1040,14 @@ function OpenModel({
               may={mayRun}
               full={(deployed?.body as ModelBody | undefined)?.writeMode === "append" && "adds"}
             />
-            {tablet && draft && maySave ? (
-              <Button size="small" variant="primary" onClick={() => void deploy()}>
+            {/* There before the first change too: a draft that saves itself moves nothing beside it. */}
+            {tablet && maySave && (draft || !readOnly) ? (
+              <Button
+                size="small"
+                variant="primary"
+                disabled={!draft}
+                onClick={() => void deploy()}
+              >
                 Deploy draft
               </Button>
             ) : null}
@@ -1582,13 +1589,14 @@ function OpenModel({
         {
           id: "preview",
           label: "Preview",
+          noteRoom: ROWS_NOTE_ROOM,
           ...(previewNote(preview) ? { note: previewNote(preview) as string } : {}),
           content: previewTab,
         },
         {
           id: "columns",
           label: "Columns",
-          ...(knownColumns ? { count: knownColumns.length } : {}),
+          count: knownColumns ? knownColumns.length : null,
           content: columnsTab.content,
         },
         {

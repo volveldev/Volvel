@@ -72,6 +72,29 @@ describe("the widget selector (board 7)", () => {
     expect(dialog.getByText("Suggested for this page")).toBeTruthy();
   });
 
+  test("suggestions that come while it is open are below the widgets, so that none moves under the pointer", () => {
+    const props = { onClose: vi.fn(), surface: "app" as const, onAdd: vi.fn(), catalog };
+    const view = render(<AddToPage open {...props} />);
+    const late = () => screen.queryByRole("button", { name: /^Mark paid button/ });
+    view.rerender(<AddToPage open {...props} suggestions={suggestions} />);
+    const widget = document.querySelector("[data-add-item]:not([data-add-item^=suggest])") as Node;
+    const after = () =>
+      (widget.compareDocumentPosition(late() as Node) & Node.DOCUMENT_POSITION_FOLLOWING) > 0;
+    expect(after()).toBe(true);
+    // Typed for, they are found.
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "mark paid" } });
+    expect(late()).toBeTruthy();
+    // Opened again, they are at the top.
+    view.rerender(<AddToPage open={false} {...props} suggestions={suggestions} />);
+    view.rerender(<AddToPage open {...props} suggestions={suggestions} />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
+    expect(
+      (document.querySelector("[data-add-item]") as HTMLElement).dataset.addItem?.startsWith(
+        "suggest:",
+      ),
+    ).toBe(true);
+  });
+
   test("a dashboard is not offered an Action group, a Button or a Form", () => {
     const { dialog } = open({ surface: "dashboard" });
     expect(dialog.queryByRole("button", { name: /^Button/ })).toBeNull();

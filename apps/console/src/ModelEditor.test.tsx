@@ -474,6 +474,12 @@ test("a problem that suggests a name offers it, and Use puts it in the SQL", asy
   await waitFor(() => expect(box.value).toBe("select day from orders"));
 });
 
+test("Deploy draft has its place before there is a draft to deploy", async () => {
+  open();
+  const deploy = await screen.findByRole("button", { name: "Deploy draft" });
+  expect((deploy as HTMLButtonElement).disabled).toBe(true);
+});
+
 test("a model owned in code is read-only: the thin bar says so, and nothing is saved", async () => {
   resource = { ...resource, ownership: "code" };
   open();

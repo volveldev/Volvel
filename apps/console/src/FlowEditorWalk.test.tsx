@@ -321,6 +321,20 @@ describe("the flow editor, as a person uses it", () => {
     expect(screen.getAllByText("Deployed")).toHaveLength(1);
   });
 
+  test("Deploy has its place in the header before there is a draft to deploy", async () => {
+    await openAt({ nodes: { start: manual }, edges: [] }, "start", DRAWER);
+    const deploy = await screen.findByRole("button", { name: "Deploy" });
+    expect((deploy as HTMLButtonElement).disabled).toBe(true);
+    rename("Name", 0, "begin");
+    await lastSaved();
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Deploy" }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Deploy" })).toBe(deploy);
+  });
+
   test("WLK-15: a deployed flow opens where it was last arranged on its page", async () => {
     arranged = { start: { x: 777, y: 40 } };
     await openAt({ nodes: { start: manual }, edges: [] }, "start", DRAWER);

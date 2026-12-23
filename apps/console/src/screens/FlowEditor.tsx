@@ -3152,35 +3152,40 @@ export function FlowEditor({
                   }
                 />
               )}
-              {found.length > 0 ? (
-                <button
-                  type="button"
-                  aria-label={problemCount(found.length).label}
-                  onClick={goToNextProblem}
-                  className="border border-attention flex cursor-pointer items-center gap-1 rounded-inner bg-transparent px-1 text-meta text-attention hover:bg-attention-soft"
+              {/* What comes and goes as the draft saves itself, or as someone opens it, has a line of
+                  its own, kept from the start: nothing under the header moves when it does.
+                  A phone gives a second line to what does not fit in one, such as who else is here. */}
+              <div className="flex min-h-7 min-w-0 basis-full items-center gap-x-3 max-sm:flex-wrap sm:h-7 sm:whitespace-nowrap">
+                {found.length > 0 ? (
+                  <button
+                    type="button"
+                    aria-label={problemCount(found.length).label}
+                    onClick={goToNextProblem}
+                    className="flex shrink-0 cursor-pointer items-center gap-1 rounded-inner border border-attention bg-transparent px-1 text-meta text-attention hover:bg-attention-soft"
+                  >
+                    <TriangleAlert aria-hidden="true" size={14} /> {problemCount(found.length).text}
+                  </button>
+                ) : null}
+                <span
+                  role="status"
+                  className={`text-meta ${gaveUp || draft.clashed || failures.current > 0 ? "text-danger" : "text-ink-subtle"}`}
                 >
-                  <TriangleAlert aria-hidden="true" size={14} /> {problemCount(found.length).text}
-                </button>
-              ) : null}
-              <span
-                role="status"
-                className={`text-meta ${gaveUp || draft.clashed || failures.current > 0 ? "text-danger" : "text-ink-subtle"}`}
-              >
-                {saveState}
-              </span>
-              <DraftPresence root={root} path={opened} editing={!readOnly} noun="flow" />
-              {gaveUp ? (
-                <Button
-                  size="small"
-                  variant="quiet"
-                  onClick={() => {
-                    failures.current = 0;
-                    setGaveUp(false);
-                  }}
-                >
-                  Retry
-                </Button>
-              ) : null}
+                  {saveState}
+                </span>
+                {gaveUp ? (
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    onClick={() => {
+                      failures.current = 0;
+                      setGaveUp(false);
+                    }}
+                  >
+                    Retry
+                  </Button>
+                ) : null}
+                <DraftPresence root={root} path={opened} editing={!readOnly} noun="flow" oneLine />
+              </div>
             </>
           }
           actions={
@@ -3277,12 +3282,15 @@ export function FlowEditor({
                   size="small"
                   variant={state === "draft" && !dirty ? "secondary" : "primary"}
                   disabled={busy || state === "removed" || (!dirty && state !== "new")}
+                  className="min-w-[5.75rem]"
                   onClick={() => void save()}
                 >
                   Save draft
                 </Button>
               )}
-              {state === "draft" && !dirty && path ? (
+              {/* Shown before it can be used, where there is room: the header keeps its width as a draft saves. */}
+              {(state === "draft" && !dirty && path) ||
+              (roomy && opened && !readOnly && state !== "new") ? (
                 <DeployMenu
                   root={root}
                   link={link}
@@ -3291,7 +3299,7 @@ export function FlowEditor({
                   onRefused={takeRefusal}
                   onDeployed={() => setState("deployed")}
                   unfinished={namesToFinish}
-                  disabled={busy}
+                  disabled={busy || dirty || state !== "draft"}
                 />
               ) : null}
             </>

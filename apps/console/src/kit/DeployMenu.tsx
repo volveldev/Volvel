@@ -204,6 +204,7 @@ export function DeployMenu({
       }
       ariaLabel="Deploy"
       align="end"
+      disabled={disabled || busy}
       triggerClassName={`${
         primary
           ? classesOf("primary", "regular")

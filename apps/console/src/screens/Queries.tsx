@@ -32,6 +32,7 @@ import { ReferenceList } from "../kit/references.tsx";
 import {
   insertAtCursor,
   LimitChip,
+  ROWS_NOTE_ROOM,
   type RowsState,
   RowsTabs,
   RowsView,
@@ -965,6 +966,7 @@ export function Queries({
         {
           id: "rows",
           label: "Rows",
+          noteRoom: ROWS_NOTE_ROOM,
           ...(rowsNote(rowsState) ? { note: rowsNote(rowsState) as string } : {}),
           content: (
             <RowsView
@@ -985,7 +987,7 @@ export function Queries({
         {
           id: "columns",
           label: "Columns",
-          ...(result ? { count: columns.length } : {}),
+          count: result ? columns.length : null,
           content: result ? (
             <ul className="m-0 flex list-none flex-col p-0">
               {columns.map((column) => (
