@@ -1052,21 +1052,27 @@ export const pipelineRoutes =
       },
       async ({ ctx, params }) => {
         await onePipelineRun(params.w, params.id);
-        // The cancel commits in its own transaction. One that had ended is left as it was:
-        // nothing changed and nothing is recorded. Inside the one write path, that was a change
-        // with no entry, refused with a 500 (#786).
-        const cancelled = await cancelPipelineRun(kernel, params.id);
-        if (!cancelled) ctx.mutated = true;
-        else
-          await ctx.mutate((_trx, audit) =>
-            audit({
+        // The entry is written with the cancel, before anything is waited for. One that had ended is
+        // left as it was: nothing changed and nothing is recorded, which the one write path refuses
+        // as a change with no entry (#786), so that transaction is given up.
+        const hadEnded = new Error("The pipeline run had ended.");
+        await cancelPipelineRun(kernel, params.id, (change) =>
+          ctx.mutate(async (trx, audit) => {
+            const done = await change(trx);
+            if (done === undefined) throw hadEnded;
+            await audit({
               action: "pipeline_run.cancelled",
               targetType: "pipeline_run",
               targetId: params.id,
               tenantId: params.t,
               workspaceId: params.w,
-            }),
-          );
+            });
+            return done;
+          }),
+        ).catch((error) => {
+          if (error !== hadEnded) throw error;
+          ctx.mutated = true;
+        });
         return { pipelineRun: await onePipelineRun(params.w, params.id) };
       },
     );

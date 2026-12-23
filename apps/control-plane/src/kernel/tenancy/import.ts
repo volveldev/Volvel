@@ -16,7 +16,7 @@ import type { PassphraseWrappedKey } from "../crypto.js";
 import { restoreRules, restoreStructure, type TableKey, workspaceSchema } from "../data/apply.js";
 import { modelIndexes, modelKey } from "../data/derived.js";
 import { changeMarks } from "../data/marks.js";
-import { ASKING, NOT_KNOWN } from "../data/model-run.js";
+import { ASKING, LOOK_FIRST, NOT_KNOWN } from "../data/model-run.js";
 import { cleanEmail } from "../endusers.js";
 import { badRequest, conflict, HttpError } from "../errors.js";
 import { upgradeBundle } from "../execution/bundles.js";
@@ -1118,7 +1118,7 @@ export async function importTenant(
         update model_run set status = 'cancelled', finished_at = now(), backend_pid = null,
           error = ${JSON.stringify({
             code: NOT_KNOWN.code,
-            message: `${UNFINISHED} Volvel does not know if its rows were saved. Look at the table before you run the model again.`,
+            message: `${UNFINISHED} Volvel does not know if its rows were saved. ${LOOK_FIRST}`,
           })}::jsonb
         where tenant_id = ${tenantId} and status in ('queued', 'running')
           and error->>'code' = ${ASKING}

@@ -1842,6 +1842,10 @@ async function write(
   }
 }
 
+/** What to do when it is not known if a run's rows were saved: more than a person starts a model. */
+export const LOOK_FIRST =
+  "Look at the table before the model runs again. A person can start it, and so can its schedule or a new change in its inputs.";
+
 /** The code of a run whose database has not said yet if it kept the rows. */
 export const ASKING = "asking";
 
@@ -1859,8 +1863,7 @@ export interface Asking {
 
 export const asking = (why: Asking["why"], now = new Date()): Asking => ({
   code: ASKING,
-  message:
-    "Volvel lost the connection to the database, or stopped, while the rows were being saved. It does not know if they were saved. It asks the database until it answers, and this model does not run again before that. If the database will not come back, cancel the run. Then look at the table before you run the model again.",
+  message: `Volvel lost the connection to the database, or stopped, while the rows were being saved. It does not know if they were saved. It asks the database until it answers, and this model does not run again before that. If the database will not come back, cancel the run. ${LOOK_FIRST}`,
   why,
   since: now.toISOString(),
   asks: 0,
@@ -1870,8 +1873,7 @@ export const asking = (why: Asking["why"], now = new Date()): Asking => ({
 /** How such a run ends when a person does not wait for the answer. It counts as tried. */
 export const NOT_KNOWN = {
   code: "not_known",
-  message:
-    "The run was canceled. Volvel does not know if the rows were saved, because the database gave no answer. Look at the table before you run the model again.",
+  message: `The run was canceled. Volvel does not know if the rows were saved, because the database gave no answer. ${LOOK_FIRST}`,
 };
 
 /** Whether an error of a commit leaves open if the write was kept: any that is no refusal. */

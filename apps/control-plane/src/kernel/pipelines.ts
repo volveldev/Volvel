@@ -1085,8 +1085,14 @@ export async function afterModelRun(
  * Cancels a pipeline run: its model runs that wait or are queued now, and the statement of one
  * that is running, whose transaction then rolls back. Returns false for one that had ended.
  */
-export async function cancelPipelineRun(kernel: Kernel, id: string): Promise<boolean> {
-  const running = await kernel.db.transaction().execute(async (trx) => {
+export async function cancelPipelineRun(
+  kernel: Kernel,
+  id: string,
+  /** Runs the change in a transaction: a route's writes its audit entry with it. */
+  write: <T>(change: (trx: Trx) => Promise<T>) => Promise<T> = (change) =>
+    kernel.db.transaction().execute(change),
+): Promise<boolean> {
+  const running = await write(async (trx) => {
     await sql`select pg_advisory_xact_lock(hashtextextended(${`vx_pipeline:${id}`}, 0))`.execute(
       trx,
     );
@@ -1260,7 +1266,7 @@ export async function cancelPipelineRun(kernel: Kernel, id: string): Promise<boo
   await announceCanceled(kernel, running.canceled);
   // One whose database has not said if it kept the rows ends now: as the database says, or, when it
   // gives no answer this time either, as not known. A person need not wait.
-  for (const one of running.asked) await finishLostModelRun(kernel, one);
+  await endCanceledAsking(kernel, running.tenantId, id, running.asked);
   if (running.pids.some((pid) => pid !== null)) {
     const store = await kernel.data.forTenant(running.tenantId);
     for (const pid of running.pids) {
@@ -1554,12 +1560,12 @@ export async function takeDeadJob<Data extends { modelRunId?: string }>(
 /** How long an answer is waited for: a connection that was dropped in silence gives none for hours. */
 const ANSWER_MS = 10_000;
 
-async function inTime<T>(ask: () => Promise<T>): Promise<T> {
+async function inTime<T>(until: number, ask: () => Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(
       () => reject(Object.assign(new Error("The database gave no answer."), { code: "ETIMEDOUT" })),
-      ANSWER_MS,
+      Math.max(until - Date.now(), 0),
     );
   });
   try {
@@ -1583,6 +1589,7 @@ export async function finishLostModelRun(
   kernel: Kernel,
   modelRunId: string,
   now = new Date(),
+  until = Date.now() + ANSWER_MS,
 ): Promise<boolean> {
   const run = await kernel.db
     .selectFrom("model_run")
@@ -1594,22 +1601,13 @@ export async function finishLostModelRun(
     run.error?.code === ASKING ? (run.error as unknown as Asking) : asking("stopped", now);
   let kept: boolean;
   try {
-    kept = await inTime(async () =>
+    kept = await inTime(until, async () =>
       writeKept(await kernel.data.forTenant(run.tenant_id), modelRunId),
     );
   } catch (error) {
     // Never guessed: a run said to have written nothing would be run again, and add its rows twice.
     kernel.log.warn({ err: error, modelRun: modelRunId }, "if a model run wrote is not known yet");
-    const pipeline = run.pipeline_run_id
-      ? await kernel.db
-          .selectFrom("pipeline_run")
-          .select("status")
-          .where("id", "=", run.pipeline_run_id)
-          .executeTakeFirst()
-      : undefined;
-    if (pipeline?.status === "cancelled") {
-      await endAsked(kernel, run, "cancelled", NOT_KNOWN);
-    } else {
+    if (!(await endAsked(kernel, run, (canceled) => (canceled ? NOT_KNOWN_END : undefined)))) {
       const wait = Math.min(ASK_AGAIN_MS * 2 ** open.asks, ASK_AGAIN_MOST_MS);
       const next = new Date(now.getTime() + wait).toISOString();
       // What another replica wrote meanwhile (that it was told of) is kept.
@@ -1626,45 +1624,113 @@ export async function finishLostModelRun(
     }
     return !isDatabaseAway(error) && !(error instanceof HttpError);
   }
-  if (kept) {
-    await endAsked(kernel, run, "succeeded", {
-      code: "record_lost",
-      message:
-        "Its rows were written and kept, but Volvel lost its connection, or stopped, before it recorded how many.",
-    });
-  } else if (open.why === "connection") {
-    await endAsked(kernel, run, "failed", {
-      code: "interrupted",
-      message: `${CONNECTION_LOST} Nothing was written. ${TRY_AGAIN}`,
-    });
-  } else {
-    await endAsked(kernel, run, "failed", {
-      code: "lost",
-      message:
-        "The replica running it stopped, or stopped answering, before it ended. Nothing was written. Run it again.",
-    });
-  }
+  const lost =
+    open.why === "connection"
+      ? { code: "interrupted", message: `${CONNECTION_LOST} Nothing was written. ${TRY_AGAIN}` }
+      : {
+          code: "lost",
+          message:
+            "The replica running it stopped, or stopped answering, before it ended. Nothing was written. Run it again.",
+        };
+  await endAsked(kernel, run, (canceled) =>
+    kept
+      ? {
+          status: "succeeded",
+          error: {
+            code: "record_lost",
+            message:
+              "Its rows were written and kept, but Volvel lost its connection, or stopped, before it recorded how many.",
+          },
+        }
+      : canceled
+        ? // A person stopped it: it counts as tried, so that its trigger does not start it again.
+          {
+            status: "cancelled",
+            error: { code: "cancelled", message: "The run was canceled. Nothing was written." },
+          }
+        : { status: "failed", error: lost },
+  );
   return true;
 }
 
-/** Records how such a run ended, unless something ended it first, and moves on what waits for it. */
+interface AskedEnd {
+  status: "succeeded" | "failed" | "cancelled";
+  error: { code: string; message: string };
+}
+const NOT_KNOWN_END: AskedEnd = { status: "cancelled", error: NOT_KNOWN };
+
+/**
+ * Records how such a run ended, unless something ended it first, and moves on what waits for it.
+ * Decided under the pipeline run's lock, which a cancel takes too: a run ends either before its
+ * cancel or as one that was canceled. Returns whether it has ended.
+ */
 async function endAsked(
   kernel: Kernel,
   run: { id: string; tenant_id: string; pipeline_run_id: string | null },
-  status: "succeeded" | "failed" | "cancelled",
-  error: { code: string; message: string },
-) {
-  const ended = await kernel.db
-    .updateTable("model_run")
-    .set({ status, finished_at: new Date(), backend_pid: null, error: JSON.stringify(error) })
-    .where("id", "=", run.id)
-    .where("status", "in", GOING)
-    .returning("id")
-    .executeTakeFirst();
-  if (!ended) return;
+  as: (canceled: boolean) => AskedEnd | undefined,
+): Promise<boolean> {
+  const ended = await kernel.db.transaction().execute(async (trx) => {
+    if (run.pipeline_run_id) {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${`vx_pipeline:${run.pipeline_run_id}`}, 0))`.execute(
+        trx,
+      );
+    }
+    const pipeline = run.pipeline_run_id
+      ? await trx
+          .selectFrom("pipeline_run")
+          .select("status")
+          .where("id", "=", run.pipeline_run_id)
+          .executeTakeFirst()
+      : undefined;
+    const end = as(pipeline?.status === "cancelled");
+    if (!end) return undefined;
+    await trx
+      .updateTable("model_run")
+      .set({
+        status: end.status,
+        finished_at: new Date(),
+        backend_pid: null,
+        error: JSON.stringify(end.error),
+      })
+      .where("id", "=", run.id)
+      .where("status", "in", GOING)
+      .execute();
+    return end;
+  });
+  if (!ended) return false;
   // Not known: the database is away, and is not waited for a second time.
-  if (status !== "cancelled") await forgetWrite(kernel, run).catch(() => undefined);
+  if (ended !== NOT_KNOWN_END) await forgetWrite(kernel, run).catch(() => undefined);
   await afterModelRun(kernel, run);
+  return true;
+}
+
+/**
+ * Ends the runs of one pipeline run that a person canceled while their database had not said if it
+ * kept the rows: as it says now, or as not known when it gives no answer this time either. They are
+ * all in one database, so one of them asks if it is there, and the rest then ask side by side, all
+ * within the one wait: a person waits for the answer.
+ */
+async function endCanceledAsking(
+  kernel: Kernel,
+  tenantId: string,
+  pipeline: string,
+  ids: string[],
+) {
+  const until = Date.now() + ANSWER_MS;
+  const [first, ...rest] = ids;
+  if (!first) return;
+  const there = await finishLostModelRun(kernel, first, new Date(), until);
+  await Promise.all(
+    rest.map((id) =>
+      there
+        ? finishLostModelRun(kernel, id, new Date(), until)
+        : endAsked(
+            kernel,
+            { id, tenant_id: tenantId, pipeline_run_id: pipeline },
+            () => NOT_KNOWN_END,
+          ),
+    ),
+  );
 }
 
 /** Databases asked at once, and runs of one tenant looked at in a pass. */
@@ -1753,13 +1819,21 @@ async function forgetWrite(kernel: Kernel, run: { id: string; tenant_id: string 
   await store.owner.deleteFrom("data_model_write").where("model_run_id", "=", run.id).execute();
 }
 
+/**
+ * Whether a time a table went stale is a model's: by its resource, or by its path for one that a
+ * replica of the version before wrote while the instance was upgraded, which names no resource.
+ */
+const staleTimeOf = (id: ReturnType<typeof sql>) => sql<boolean>`(f.resource_id = ${id}
+  or (f.resource_id is null and exists (select 1 from resource o
+    where o.id = ${id} and o.workspace_id = f.workspace_id and o.path = f.model_path)))`;
+
 /** Marks a model fresh again when its run succeeded: a slice of a backfill reads only its days. */
 async function refreshFreshness(kernel: Kernel, modelRunId: string) {
   await sql`
     update model_freshness f set fresh_at = now()
     from model_run m
     where m.id = ${modelRunId} and m.status = 'succeeded' and m.slice is null
-      and f.resource_id = m.resource_id and f.fresh_at is null
+      and ${staleTimeOf(sql`m.resource_id`)} and f.fresh_at is null
   `.execute(kernel.db);
 }
 
@@ -2068,7 +2142,7 @@ export async function checkFreshness(kernel: Kernel, now = new Date()): Promise<
     select r.id, r.tenant_id, r.workspace_id, r.path, (r.body->'freshness'->>'withinSeconds')::int as within,
       ${lastGoodRun(sql`r.id`)} as last,
       (select f.id from model_freshness f
-        where f.resource_id = r.id and f.fresh_at is null limit 1) as open
+        where ${staleTimeOf(sql`r.id`)} and f.fresh_at is null limit 1) as open
     from resource r
     where r.kind = ${MODEL_KIND} and r.body ? 'freshness'
   `.execute(kernel.db);

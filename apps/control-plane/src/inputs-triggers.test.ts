@@ -722,6 +722,38 @@ describe("a model that was renamed", () => {
       .executeTakeFirstOrThrow();
     expect(row.resource_id).toBe(id);
   });
+
+  test("a stale time that a replica of the version before writes is the model's, and its next run ends it", async () => {
+    await deploy([
+      manifest("model", "up/mixed", {
+        sql: "select ref from events where note = 'mixed'",
+        freshness: { withinSeconds: 60 },
+      }),
+    ]);
+    await start(["up/mixed"]);
+    const stale = () =>
+      t.db
+        .selectFrom("model_freshness")
+        .select("fresh_at")
+        .where("model_path", "=", "up/mixed")
+        .execute();
+    await t.db
+      .insertInto("model_freshness")
+      .values({
+        id: randomUUID(),
+        tenant_id: tenant,
+        workspace_id: dev,
+        model_path: "up/mixed",
+        resource_id: null,
+        stale_since: new Date(),
+      })
+      .execute();
+    // It is known to be stale already: no second row, and no second alert.
+    await checkFreshness(t.kernel, new Date(Date.now() + 3_600_000));
+    expect(await stale()).toEqual([{ fresh_at: null }]);
+    await start(["up/mixed"]);
+    expect((await stale())[0]?.fresh_at).not.toBeNull();
+  });
 });
 
 describe("a write whose answer to its commit was lost", () => {
@@ -923,6 +955,61 @@ describe("a write whose answer to its commit was lost", () => {
     ]);
     expect((await pipelineOf(path)).finished_at).not.toBeNull();
   });
+
+  test("a canceled run that wrote nothing is canceled, and its trigger does not start it again", async () => {
+    const back = away();
+    let path: string;
+    try {
+      path = await lost("undone", MODES.append, false);
+    } finally {
+      back();
+    }
+    await cancelPipelineRun(t.kernel, (await pipelineOf(path)).id);
+    expect(await runsOf(path)).toMatchObject([
+      { status: "cancelled", error: { code: "cancelled" } },
+    ]);
+    expect((await errorOf(path)).message).toContain("Nothing was written");
+    expect((await pipelineOf(path)).status).toBe("cancelled");
+    expect(await startChangedModels(t.kernel, later())).toBe(0);
+    expect(await rowsOf(path, "ref")).toHaveLength(0);
+  });
+
+  test("a cancel of three models with no answer waits once, and is in the audit log before that", async () => {
+    const back = away();
+    let path: string;
+    try {
+      path = await lost("three", MODES.append, true);
+    } finally {
+      back();
+    }
+    const { id } = await pipelineOf(path);
+    for (const n of [1, 2]) {
+      await sql`insert into model_run select (jsonb_populate_record(null::model_run,
+        to_jsonb(x) || ${JSON.stringify({ id: newId(), position: n, job_id: null })}::jsonb)).*
+        from model_run x where x.pipeline_run_id = ${id} and x.position = 0`.execute(t.db);
+    }
+    const real = t.kernel.data.forTenant;
+    t.kernel.data.forTenant = (() => new Promise(() => {})) as unknown as typeof real;
+    try {
+      const from = Date.now();
+      const asked = alice.post(`${ws()}/pipeline-runs/${id}/cancel`, {});
+      await sleep(3000);
+      const entries = await t.db
+        .selectFrom("audit_entry")
+        .select("id")
+        .where("action", "=", "pipeline_run.cancelled")
+        .where("target_id", "=", id)
+        .execute();
+      expect((await asked).status).toBe(200);
+      expect(Date.now() - from).toBeLessThan(15_000);
+      expect(entries).toHaveLength(1);
+    } finally {
+      t.kernel.data.forTenant = real;
+    }
+    expect((await runsOf(path)).map((one) => (one.error as Any).code)).toEqual(
+      Array(3).fill("not_known"),
+    );
+  }, 60_000);
 
   test("a cancel does not wait for a connection that was dropped in silence", async () => {
     const back = away();
