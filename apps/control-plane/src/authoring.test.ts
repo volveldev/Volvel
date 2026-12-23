@@ -320,6 +320,37 @@ describe("drafts", () => {
     expect((await alice.delete(`${ws()}/drafts/flows/unfinished`)).status).toBe(204);
   });
 
+  test("a flow with a value where an expression belongs is refused by a deploy of its draft and as a bundle", async () => {
+    const said = {
+      path: "flows/wrong (flow)",
+      message: "/body/nodes/greet/input must be string",
+    };
+    for (const input of [{}, 5, null, ["trigger"]]) {
+      const body = {
+        nodes: {
+          start: { type: "trigger", trigger: { type: "manual" } },
+          greet: { type: "script", script: "repo/greet", input },
+        },
+        edges: [{ from: "start", to: "greet" }],
+      };
+      // A draft may be unfinished.
+      expect((await draft("flows/wrong", body, "flow")).status).toBe(200);
+      const deploy = await alice.post(`${ws()}/changes/deploy`, { paths: ["flows/wrong"] });
+      expect(deploy.status, JSON.stringify(deploy.body)).toBe(400);
+      expect(deploy.body.errors).toContainEqual(said);
+      const { digest: _digest, ...unsigned } = fromRepository(1);
+      const flow = { kind: "flow", schemaVersion: 1, path: "flows/wrong", ownership: "code", body };
+      const whole = { ...unsigned, manifests: [...unsigned.manifests, flow] } as Omit<
+        Bundle,
+        "digest"
+      >;
+      const sent = await alice.post(`${ws()}/bundles`, { ...whole, digest: bundleDigest(whole) });
+      expect(sent.status, JSON.stringify(sent.body)).toBe(400);
+      expect(sent.body.errors).toContainEqual(said);
+    }
+    expect((await alice.delete(`${ws()}/drafts/flows/wrong`)).status).toBe(204);
+  });
+
   test("a production workspace has no drafts", async () => {
     const refused = await alice.put(`${ws(prod)}/drafts/orders/hello`, {
       kind: "script",
