@@ -363,6 +363,14 @@ export function parseValue(type: string, text: string): unknown {
   return type === "text" ? text : trimmed;
 }
 
+/** Why a cell's value was not saved. It wraps: a cell keeps its value on one line, and would cut this. */
+const CellError = ({ error }: { error: string | undefined }) =>
+  error ? (
+    <span role="alert" className="text-meta whitespace-normal text-danger">
+      {error}
+    </span>
+  ) : null;
+
 function EditableCell<Row extends Record<string, unknown>>({
   row,
   column,
@@ -435,11 +443,7 @@ function EditableCell<Row extends Record<string, unknown>>({
           aria-label={column.name}
           onChange={(event) => save(event.currentTarget.checked)}
         />
-        {error ? (
-          <span role="alert" className="text-meta text-danger">
-            {error}
-          </span>
-        ) : null}
+        <CellError error={error} />
       </span>
     );
   }
@@ -470,11 +474,7 @@ function EditableCell<Row extends Record<string, unknown>>({
     return (
       <span className="flex min-w-0 flex-col gap-0.5" aria-busy={busy || undefined}>
         {control}
-        {error ? (
-          <span role="alert" className="text-meta text-danger">
-            {error}
-          </span>
-        ) : null}
+        <CellError error={error} />
       </span>
     );
   }
@@ -483,11 +483,7 @@ function EditableCell<Row extends Record<string, unknown>>({
       <span className="flex min-w-0 flex-col gap-0.5">
         {/* Cut short with its cell, which ends a long value in an ellipsis. */}
         <span className="block truncate">{shown}</span>
-        {error ? (
-          <span role="alert" className="text-meta text-danger">
-            {error}
-          </span>
-        ) : null}
+        <CellError error={error} />
       </span>
     );
   }
@@ -550,11 +546,7 @@ function EditableCell<Row extends Record<string, unknown>>({
           }
         }}
       />
-      {error ? (
-        <span role="alert" className="text-meta text-danger">
-          {error}
-        </span>
-      ) : null}
+      <CellError error={error} />
     </span>
   );
 }

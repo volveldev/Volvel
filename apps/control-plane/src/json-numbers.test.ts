@@ -1,10 +1,11 @@
-import { Database, sql } from "@volvel/db";
+import { Database, openExternalPostgres, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import {
   createTestMysql,
   sourceEngineMissing,
   type TestSourceDatabase,
 } from "@volvel/db/testing-sources";
+import { readJsonValue, roundedOf } from "@volvel/widgets/json";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import { type Boards, manifest, startBoards } from "./testing-board.js";
@@ -159,6 +160,74 @@ describe("an answer says which numbers it rounded", () => {
         { row: of("bare"), column: "extra", numbers: [{ path: "", number: ID }] },
       ]),
     );
+  });
+
+  test("numbers deep in lists and objects, each by where it is", async () => {
+    const other = "0.12345678901234567891";
+    const doc = `{"a":[1,{"b/c":[[${ID}],2]}],"d":{"e":{"f":-${ID}}},"g":["${ID}",${other}]}`;
+    await sql`
+      insert into ${sql.id(workspaceSchema(workspace), "t_notes")} (id, title, extra)
+      values (gen_random_uuid(), 'deep', ${doc}::jsonb)
+    `.execute(on.t.db);
+    const filter = encodeURIComponent('{"column":"title","op":"eq","value":"deep"}');
+    const { body } = await on.alice.get(`${on.ws}/rows/notes?filter=${filter}`);
+    expect(body.items[0].extra).toEqual(JSON.parse(doc));
+    expect(body.rounded).toEqual([
+      {
+        row: 0,
+        column: "extra",
+        numbers: [
+          { path: "/a/1/b~1c/0/0", number: ID },
+          { path: "/d/e/f", number: `-${ID}` },
+          { path: "/g/1", number: other },
+        ],
+      },
+    ]);
+  });
+
+  test("reads at the same moment each say their own", async () => {
+    const reads = Array.from({ length: 60 }, async (_, n) => {
+      const title = ["sql", "exact", "bare"][n % 3] as string;
+      const filter = encodeURIComponent(
+        JSON.stringify({ column: "title", op: "eq", value: title }),
+      );
+      return { title, body: (await on.alice.get(`${on.ws}/rows/notes?filter=${filter}`)).body };
+    });
+    for (const { title, body } of await Promise.all(reads)) {
+      expect(body.items).toHaveLength(1);
+      expect(body.rounded?.[0].numbers).toEqual(
+        title === "exact" ? undefined : [{ path: title === "sql" ? "/id" : "", number: ID }],
+      );
+    }
+  });
+
+  test("a read that fails or is canceled half way leaves nothing for the next on its connection", async () => {
+    const url = new URL(sourceDb.connectionString);
+    const db = openExternalPostgres({
+      host: url.hostname,
+      port: Number(url.port),
+      database: url.pathname.slice(1),
+      user: decodeURIComponent(url.username),
+      password: decodeURIComponent(url.password),
+      readJson: readJsonValue,
+    });
+    try {
+      await db.connection().execute(async (one) => {
+        const long = sql`select ${`{"id":${ID}}`}::jsonb as doc, 1 / (900 - n) as n from generate_series(1, 1000) n`;
+        await expect(long.execute(one)).rejects.toThrow("division by zero");
+        await sql`set statement_timeout = 50`.execute(one);
+        const slow = sql`select ${`{"id":${ID}}`}::jsonb as doc, pg_sleep(0.01) from generate_series(1, 1000)`;
+        await expect(slow.execute(one)).rejects.toThrow("statement timeout");
+        await sql`set statement_timeout = 0`.execute(one);
+        const next = await sql<{ doc: object; same: object }>`
+          select '{"id": 1}'::jsonb as doc, ${`{"id":${ID}}`}::jsonb as same
+        `.execute(one);
+        expect(roundedOf(next.rows[0]?.doc)).toEqual([]);
+        expect(roundedOf(next.rows[0]?.same)).toEqual(NUMBERS);
+      });
+    } finally {
+      await db.destroy();
+    }
   });
 
   test("nothing is added when no number was rounded", async () => {
