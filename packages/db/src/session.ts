@@ -1,4 +1,5 @@
 import pg from "pg";
+import { inUtc } from "./utc.js";
 
 /** One connection of its own, outside every pool, for what is held as long as it is there. */
 export interface Session {
@@ -24,6 +25,7 @@ export async function openSession(connectionString: string, onLost: () => void):
   client.on("end", lost);
   try {
     await client.connect();
+    await inUtc.onConnect(client);
   } catch (error) {
     end();
     throw error;
