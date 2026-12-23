@@ -503,9 +503,7 @@ export {
   enumColor,
   enumValues,
   hasNul,
-  isCalendarDate,
   isEnumType,
-  isIsoTime,
   isUuid,
   MAX_ROW_RULES,
   type OnDelete,
@@ -541,4 +539,5 @@ export {
   tenantOrder,
 } from "./tenant.js";
 export { splitAs, withoutRange } from "./text-parts.js";
+export { isCalendarDate, isIsoTime } from "./times.js";
 export { checkWidget, type WidgetBody } from "./widget.js";

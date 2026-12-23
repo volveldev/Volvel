@@ -46,7 +46,7 @@ The **Rules** tab is the same for every widget.
 
 | Group | What it does |
 | --- | --- |
-| **Show this** widget | **Always**, or **Only when…** with a sentence of conditions joined by **And**. A condition can compare a value of the record that is open ("this record's…") or of the current user. The note says "Conditions can use the current user or the record that is open." |
+| **Show this** widget | **Always**, or **Only when…** with a sentence of conditions joined by **And**. A condition can compare a value of the record that is open ("this record's…") or of the current user. Write a time with its zone, such as `2026-03-01T09:30:00Z`: it is then compared as a moment. The note says "Conditions can use the current user or the record that is open." |
 | **Who can see it** | "Everyone who can open the app", or limited to groups with **Limit to a group**, then **Group**. A chip names each group, with a × to remove it, and shows "not found" in red when the group no longer exists. The picker lists the tenant's groups, marked **Team** or **End users**, and "This tenant has no groups yet. Make one under Groups." |
 | **Who can edit** | For a Record detail that can be edited in place: the groups that may change its fields. :kbd[Enter], or leaving the field, saves it in the record it was opened for. :kbd[Escape] puts back what was there. |
 | **Can be pressed when** | For a widget that runs an action: **Always** or **Only when…**. "Shown but grayed out otherwise, with the reason as a tooltip." |
