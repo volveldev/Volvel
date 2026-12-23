@@ -3,7 +3,7 @@ import { loseAnswers } from "@volvel/db/testing";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import { startTestApp, type TestApp } from "./testing.js";
-import { manifest, place } from "./testing-flows.js";
+import { bundle, manifest, place } from "./testing-flows.js";
 
 type Reference = { references: string; onDelete?: string };
 const table = (path: string, columns: Record<string, Reference> = {}, key?: string) =>
@@ -85,6 +85,36 @@ describe.each([
     ];
     await p.deploy(back);
     expect(await keys(p.workspace)).toEqual(["a.to -> renamed a", "renamed.up -> m a"]);
+  });
+
+  test("are read when every table has its name, not while another takes the name of one that goes", async () => {
+    const p = await place(t, [
+      table("a", {}, "first"),
+      table("b", {}, "second"),
+      table("z", { to: { references: "b" } }),
+    ]);
+    const names = await t.tables
+      .selectFrom("data_table")
+      .select(["name", "physical_name"])
+      .where("workspace_id", "=", p.workspace)
+      .execute();
+    const at = (name: string) =>
+      sql.id(
+        workspaceSchema(p.workspace),
+        names.find((one) => one.name === name)?.physical_name as string,
+      );
+    await sql`with one as (insert into ${at("b")} (id) values (gen_random_uuid()) returning id)
+      insert into ${at("z")} (id, "to") select gen_random_uuid(), id from one`.execute(t.tables);
+
+    // "b" goes, "a" takes its name, and "z", which comes after both, refers to neither any more.
+    const sent = bundle([table("b", {}, "first"), table("z")]);
+    const uploaded = await t.admin.post(`${p.ws}/bundles`, sent);
+    const deployed = await t.admin.post(`${p.ws}/deployments`, {
+      bundleId: uploaded.body.id,
+      allowDelete: ["b"],
+    });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    expect(await keys(p.workspace)).toEqual([]);
   });
 
   test("to a table that is not there refuse the deploy, and change nothing", async () => {
