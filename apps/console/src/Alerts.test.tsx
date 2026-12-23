@@ -292,3 +292,34 @@ test("#1207: a save keeps what someone else chose meanwhile, and says so when it
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(stored).toEqual({ notify: "chat" }));
 });
+
+test("#1046: with no script and no connection chosen, the page says no alert is sent", async () => {
+  show(<Alerts root={root} link={link} workspaceRoot={root} editable />);
+  const post = (await screen.findByLabelText("Post to a connection")) as HTMLSelectElement;
+  await waitFor(() => expect(post.value).toBe("chat"));
+  fireEvent.change(post, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.some((one) => one.method === "PATCH")).toBe(true));
+  await waitFor(() => expect(document.body.textContent).toContain("sends no alert by default now"));
+});
+
+test("#1046, #1207: None saved beside a script someone else chose does not say that no alert is sent", async () => {
+  const served = globalThis.fetch;
+  let stored: { script?: string; notify?: string } = { notify: "chat" };
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    if (address.endsWith("/alert-settings"))
+      return new Response(JSON.stringify({ default: stored, overrides: [] }));
+    if (init.method === "PATCH") stored = JSON.parse(init.body as string).failureAlert;
+    return served(address, init);
+  });
+  show(<Alerts root={root} link={link} workspaceRoot={root} editable />);
+  const post = (await screen.findByLabelText("Post to a connection")) as HTMLSelectElement;
+  await waitFor(() => expect(post.value).toBe("chat"));
+  // The other person selects a script, which this screen does not show yet.
+  stored = { script: "orders/on-failure", notify: "chat" };
+  fireEvent.change(post, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(stored).toEqual({ script: "orders/on-failure" }));
+  await waitFor(() => expect(document.body.textContent).toContain("Alerts will go there"));
+  expect(document.body.textContent).not.toContain("sends no alert by default now");
+});

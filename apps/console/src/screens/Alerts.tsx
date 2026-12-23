@@ -125,7 +125,12 @@ export function Alerts({
       await api.patch(workspaceRoot, { failureAlert: next });
       setRead(`${root}/alert-settings`, { ...read, default: next });
       setChosen({});
-      notify.success("Alerts will go there from the next failure.");
+      // What is stored now, which can hold a choice of someone else that this screen did not show.
+      notify.success(
+        next.script || next.notify
+          ? "Alerts will go there from the next failure."
+          : "This workspace sends no alert by default now. A script's own onFailure still applies.",
+      );
     } catch (error) {
       notify.error(error);
     } finally {

@@ -4,7 +4,7 @@ import { Type } from "typebox";
 import { badRequest, conflict, notFound } from "../kernel/errors.js";
 import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { runClone } from "../kernel/tenancy/clone.js";
+import { requireToCloneAccess, runClone } from "../kernel/tenancy/clone.js";
 import {
   deleteTenant,
   deleteWorkspace,
@@ -82,7 +82,7 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       {
         config: {
           access: access.custom(
-            "Needs `workspace:write` in the tenant, and `workspace:read` and `deployment:read` in the workspace copied. With data it also needs `data_all:read` and `file:read` there. With `safe` off it also needs `secret:write`, `connection:write` and `data_source:write` there, and `promotion:write` when that workspace is not a dev workspace.",
+            "Needs `workspace:write` in the tenant, and `workspace:read` and `deployment:read` in the workspace copied. With data it also needs `data_all:read` and `file:read` there. With `safe` off it also needs `secret:write`, `connection:write` and `data_source:write` there, and `promotion:write` when that workspace is not a dev workspace. When that workspace has roles or bindings of its own, it also needs `role:write` or `binding:write` in the tenant.",
           ),
         },
         schema: {
@@ -98,7 +98,8 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "Turning safety off also needs `secret:write`, `connection:write` and " +
             "`data_source:write` in the source, and `promotion:write` there when the source is not " +
             "a dev workspace: a copy of production's credentials asks what a change to production " +
-            "asks. The copying runs after this answers, and asks these permissions again when it " +
+            "asks. When the source has roles or bindings of its own, the copy gets them, so making " +
+            "it also needs `role:write` or `binding:write` in the tenant. The copying runs after this answers, and asks these permissions again when it " +
             "starts: read the clone to see how it went.",
           tags: ["tenancy"],
           params: WorkspaceParams,
@@ -168,6 +169,10 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               concurrency_limit: original.concurrency_limit,
             })
             .execute();
+          await requireToCloneAccess(kernel, trx, ctx.principal, source, {
+            id: workspaceId,
+            tenantId: params.t,
+          });
           const row = await trx
             .insertInto("workspace_clone")
             .values({

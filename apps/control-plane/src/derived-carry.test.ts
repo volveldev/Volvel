@@ -111,6 +111,20 @@ async function setUp(app: TestApp, slug: string, extra: Record<string, unknown> 
   return { id, client, workspace };
 }
 
+/**
+ * When a run wrote the rows. It is carried with them: an incremental model's next run starts from
+ * the rows whose time had come when they were written (decision 0034).
+ */
+const WRITTEN = "2026-11-30 10:00:00+00";
+async function writtenAt(app: TestApp, tenantId: string, workspace: string) {
+  const row = await derivedRow(app, tenantId, workspace);
+  const table = sql.table(`${workspaceSchema(workspace)}.${row.physical_name}`);
+  const read = await sql<{ at: Date }>`select distinct updated_at as at from ${table}`.execute(
+    await dataOf(app, tenantId),
+  );
+  return read.rows.map((one) => one.at.toISOString());
+}
+
 const dataOf = async (app: TestApp, tenantId: string): Promise<Kysely<PlatformSchema>> =>
   (await app.kernel.data.forTenant(tenantId)).owner;
 
@@ -136,7 +150,7 @@ async function fill(app: TestApp, tenantId: string, workspace: string) {
   const data = await dataOf(app, tenantId);
   const row = await derivedRow(app, tenantId, workspace);
   const table = sql.table(`${workspaceSchema(workspace)}.${row.physical_name}`);
-  await sql`insert into ${table} (id, region, total) values (gen_random_uuid(), 'north', 10), (gen_random_uuid(), 'south', 20)`.execute(
+  await sql`insert into ${table} (id, updated_at, region, total) values (gen_random_uuid(), ${WRITTEN}, 'north', 10), (gen_random_uuid(), ${WRITTEN}, 'south', 20)`.execute(
     data,
   );
   // Two versions of north, one closed, and one of south.
@@ -246,6 +260,7 @@ describe("a clone with data", () => {
       { region: "north", total: "10" },
       { region: "south", total: "20" },
     ]);
+    expect(await writtenAt(a, tenant, copy)).toEqual(["2026-11-30T10:00:00.000Z"]);
     const indexes = await uniqueIndexes(a, tenant, copy);
     expect(indexes.length).toBe(1);
     expect(indexes[0]?.indexdef).toMatch(/UNIQUE/i);
@@ -288,6 +303,7 @@ describe("an export and its import", () => {
       { region: "north", total: "10" },
       { region: "south", total: "20" },
     ]);
+    expect(await writtenAt(b, back, workspace)).toEqual(["2026-11-30T10:00:00.000Z"]);
     expect((await uniqueIndexes(b, back, workspace)).length).toBe(1);
     // Every version comes back, and the history's key index is partial again.
     expect(await historyOf(b, back, workspace)).toEqual(HISTORY_CARRIED);

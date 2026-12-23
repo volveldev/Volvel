@@ -367,7 +367,21 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     if (isPost) {
       if (!ownForm(request)) return plain(reply, 403, "This form was sent from another site.");
       if (!(await forms.allow(`${request.ip} ${tenant.id}`))) {
-        return plain(reply, 429, "Too many attempts. Wait a minute and try again.");
+        // A page that opens by its address is offered again. A mailed link's page is not: its
+        // token was in the form, so the person opens the link once more.
+        const again = ["/sign-in", "/sign-up", "/forgot"].includes(sub)
+          ? `${base}${sub}`
+          : undefined;
+        const mailed = sub === "/set-password" || sub === "/prove";
+        return html(
+          reply,
+          429,
+          messagePage(look, {
+            title: "Too many tries",
+            text: `The sign-in pages were used too many times from your network in one minute. Wait one minute, then ${mailed ? "open your link again" : "try again"}.`,
+            ...(again ? { link: { href: again, label: "Try again" } } : {}),
+          }),
+        );
       }
     }
     const form = isPost ? await readForm(request.raw) : {};

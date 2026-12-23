@@ -73,6 +73,16 @@ export interface AccessResourceChange {
   path: string;
 }
 
+/**
+ * Words a refusal for something its reader does not know as a deploy, such as a clone: `lacking` is
+ * the permission they do not hold, needed to write `change`, or given by it.
+ */
+export type SaysRefusal = (
+  change: AccessResourceChange,
+  lacking: string,
+  why: "to write" | "given by it",
+) => string;
+
 export const isAccessKind = (kind: string): kind is "role" | "binding" =>
   kind === "role" || kind === "binding";
 
@@ -89,10 +99,13 @@ export async function requireToGiveByResources(
   by: Principal,
   workspace: { id: string; tenantId: string },
   changes: readonly AccessResourceChange[],
+  says?: SaysRefusal,
 ): Promise<void> {
   if (by.type === "system") return;
   const place: Place = { workspaceId: workspace.id };
   const holds = await holdingsIn(db, by, workspace.tenantId);
+  const refuse = (change: AccessResourceChange, lacking: string) =>
+    says ? forbiddenBecause(says(change, lacking, "given by it")) : refusedToGive(lacking, place);
   const permissionsOf = (body: unknown) =>
     ((body as { permissions?: string[] } | undefined)?.permissions ?? []) as string[];
   const written = new Map<string, string[]>();
@@ -107,7 +120,7 @@ export async function requireToGiveByResources(
       const had = permissionsOf(change.before);
       const added = permissionsOf(change.body).filter((one) => !grants(had, one));
       const lacking = holds.lacking(added, place);
-      if (lacking !== undefined) throw refusedToGive(lacking, place);
+      if (lacking !== undefined) throw refuse(change, lacking);
       continue;
     }
     const name = (change.body as { role: string }).role;
@@ -131,7 +144,7 @@ export async function requireToGiveByResources(
       permissions = found?.permissions ?? [];
     }
     const lacking = holds.lacking(permissions, place);
-    if (lacking !== undefined) throw refusedToGive(lacking, place);
+    if (lacking !== undefined) throw refuse(change, lacking);
   }
 }
 
@@ -140,13 +153,15 @@ export async function requireToGiveByResources(
  * added, changed or removed, and `binding:write` for a binding, as the workspace holds them.
  * A deploy that leaves roles and bindings as they are needs neither, so code ships every day
  * by an account that may only deploy. What it adds or changes is also held to "nobody gives
- * what they do not hold". Throws 403 naming the resource and the permission.
+ * what they do not hold". Throws 403 naming the resource and the permission. `says` words the
+ * refusal for something that is not a deploy to whoever reads it, such as a clone.
  */
 export async function requireToChangeAccessByDeploy(
   db: Db | Trx,
   by: Principal,
   workspace: { id: string; tenantId: string },
   changes: readonly (AccessResourceChange & { change: "added" | "changed" | "removed" })[],
+  says?: SaysRefusal,
 ): Promise<void> {
   if (by.type === "system" || changes.length === 0) return;
   for (const kind of ["role", "binding"] as const) {
@@ -159,9 +174,10 @@ export async function requireToChangeAccessByDeploy(
     });
     if (!decision.allowed) {
       throw forbiddenBecause(
-        `This deploy ${first.change === "added" ? "adds" : first.change === "removed" ? "removes" : "changes"} the ${kind} ${first.path}, which changes who holds what in this workspace. That needs ${permission}, which you do not hold here. Deploy it as someone who may, or leave roles and bindings as they are.`,
+        says?.(first, permission, "to write") ??
+          `This deploy ${first.change === "added" ? "adds" : first.change === "removed" ? "removes" : "changes"} the ${kind} ${first.path}, which changes who holds what in this workspace. That needs ${permission}, which you do not hold here. Deploy it as someone who may, or leave roles and bindings as they are.`,
       );
     }
   }
-  await requireToGiveByResources(db, by, workspace, changes);
+  await requireToGiveByResources(db, by, workspace, changes, says);
 }
