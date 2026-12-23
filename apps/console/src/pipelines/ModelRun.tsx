@@ -71,8 +71,8 @@ function RefreshDeletes({ model }: { model: PlanModel | undefined }) {
         </>
       )}
       This run replaces all its rows with the rows that the SELECT gives now. Rows that the SELECT
-      no longer gives are deleted, and you cannot get them back. Use it for a copy of a workspace
-      that was just made, when rows are missing or are there twice.
+      no longer gives are deleted, and you cannot get them back. Use it when rows are missing or are
+      there twice, for example in a copy of a workspace.
     </Notice>
   );
 }
@@ -175,7 +175,7 @@ export function RunMenu({
         request(asked),
       );
       const plan = planOf(checks[asked]);
-      const runs = plan ? plan.models.filter((one) => !one.paused).length : 0;
+      const runs = plan?.modelRuns ?? 0;
       setAsked(undefined);
       notify.success(
         `Started a run of ${plan && (runs > 1 || asked === "pipeline") ? counted(runs, "model") : path}.`,
@@ -217,8 +217,8 @@ export function RunMenu({
   ];
   const plan = planOf(asked ? checks[asked] : undefined);
   const deletes = asked === "full" && full === "adds";
-  // What runs: a model a pause holds is skipped, so the button counts the rest.
-  const runs = plan ? plan.models.filter((one) => !one.paused).length : 0;
+  // What runs, as the server counts it: without a model that a pause holds or that is left out.
+  const runs = plan?.modelRuns ?? 0;
   const grouped =
     plan && asked === "pipeline"
       ? runGroups(plan.models, (one) => one.pipeline ?? "", plan.pipelines ?? [], path)
@@ -228,7 +228,7 @@ export function RunMenu({
       <Code>{one.path}</Code>{" "}
       <span className="text-ink-muted">
         {asked === "full" ? "Reads every row and replaces its table" : rewritesWords(one)}.
-        {one.running ? (
+        {one.running && !one.skips ? (
           <>
             {" "}
             It waits for{" "}

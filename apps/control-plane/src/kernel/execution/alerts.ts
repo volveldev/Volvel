@@ -58,6 +58,14 @@ interface FailedRun {
   pool?: string | null;
 }
 
+/** Why a run that goes on is told of. */
+export type Going = "no-answer" | "waiting";
+
+const GOING_TITLE: Record<Going, string> = {
+  "no-answer": "No answer from the database",
+  waiting: "Still waiting for a worker",
+};
+
 interface Failure {
   tenantId: string;
   workspaceId: string;
@@ -69,8 +77,8 @@ interface Failure {
   title?: string | undefined;
   attempt: number;
   error: string;
-  /** It has not ended: its database gives no answer. Its failure, if it comes, is another alert. */
-  noAnswer?: boolean;
+  /** It has not ended, and this is why a person is told. Its failure, if it comes, is another alert. */
+  going?: Going | undefined;
   /** What the failed thing asks for itself. Wins over the workspace's default. */
   own?: FailureAlert | undefined;
   /** The pool of the run that failed. A flow has none of its own. */
@@ -140,8 +148,8 @@ export async function alertFlowFailure(
 
 /**
  * The same for a pipeline run that failed (#401): the workspace's alert, as for a flow. With
- * `noAnswer`, for one that goes on, but whose database has not said for minutes if it kept a
- * model's rows (decision 0014 §3).
+ * `going`, for one that goes on: its database has not said for minutes if it kept a model's rows
+ * (decision 0014 §3), or a model of it still waits for a worker (#1206).
  */
 export async function alertPipelineFailure(
   kernel: Kernel,
@@ -154,7 +162,7 @@ export async function alertPipelineFailure(
     trigger_detail: Record<string, unknown> | null;
     error: { message: string } | null;
   },
-  noAnswer = false,
+  going?: Going,
 ): Promise<void> {
   // A run of a whole pipeline is called by the pipeline, as every place calls it (#812).
   const title = pipelineRunTitleText(run);
@@ -170,7 +178,7 @@ export async function alertPipelineFailure(
       ...(title !== run.model_path ? { title } : {}),
       attempt: 1,
       error: run.error?.message ?? "The pipeline run failed.",
-      noAnswer,
+      going,
     }),
   );
 }
@@ -262,8 +270,8 @@ async function alert(
   if (!wanted.script && !wanted.notify) return undefined;
 
   // One alert per script or flow per window: the rest are counted on it, not sent.
-  // A run with no answer is told of once by itself, and a person has to act: it is always sent.
-  const gated = failure.noAnswer
+  // A run that goes on is told of once by itself, and a person has to act: it is always sent.
+  const gated = failure.going
     ? { suppressed: false as const, missed: 0 }
     : await gate(kernel, table, failure);
   if (gated.suppressed) {
@@ -293,7 +301,7 @@ async function alert(
           input: { run: summary },
           trigger: { type: "alert", detail: { failedRunId: failure.id } },
           startedBy: { type: "system", id: null },
-          idempotencyKey: `alert:${failure.noAnswer ? "no-answer:" : ""}${failure.id}`,
+          idempotencyKey: `alert:${failure.going ? `${failure.going}:` : ""}${failure.id}`,
         });
         await audit({
           action: "run.alert_started",
@@ -331,7 +339,7 @@ async function alert(
         request: {
           connection: wanted.notify,
           payload: {
-            text: `${failure.noAnswer ? "No answer from the database" : ALERT_TITLE[table]}: ${failure.title ?? summary.script} in ${workspace.slug}. ${summary.error}`,
+            text: `${failure.going ? GOING_TITLE[failure.going] : ALERT_TITLE[table]}: ${failure.title ?? summary.script} in ${workspace.slug}. ${summary.error}`,
             run: { ...summary, workspace: workspace.slug },
           },
         },
@@ -394,4 +402,22 @@ async function gate(
     `.execute(trx);
     return { suppressed: false as const, missed: Number(previous?.alert.repeats ?? 0) };
   });
+}
+
+/** The alert of a pipeline run that goes on, by its ID. One that cannot be sent is logged. */
+export async function alertPipelineRunGoing(
+  kernel: Kernel,
+  pipelineRunId: string,
+  message: string,
+  going: Going,
+): Promise<void> {
+  const run = await kernel.db
+    .selectFrom("pipeline_run")
+    .selectAll()
+    .where("id", "=", pipelineRunId)
+    .executeTakeFirst();
+  if (!run) return;
+  await alertPipelineFailure(kernel, { ...run, error: { message } }, going).catch((error) =>
+    kernel.log.error({ err: error, pipelineRun: pipelineRunId }, "an alert could not be sent"),
+  );
 }

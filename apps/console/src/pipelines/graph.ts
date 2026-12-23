@@ -127,6 +127,8 @@ export interface ModelStatusAnswer {
   copied?: boolean;
   /** A change from before the copy does not start it by itself (#1182). */
   heldSinceCopy?: boolean;
+  heldAfterRename?: boolean;
+  heldForRows?: boolean;
   inputsChanged: boolean;
   stale: boolean;
   paused: boolean;
@@ -183,6 +185,8 @@ export function factsOf(answer: ModelStatusList | undefined): Map<string, RunFac
       last: one.last,
       copied: one.copied ?? false,
       heldSinceCopy: one.heldSinceCopy ?? false,
+      heldAfterRename: one.heldAfterRename ?? false,
+      heldForRows: one.heldForRows ?? false,
       // A model past its freshness target is as out of date as one whose input moved on.
       inputsChanged: one.inputsChanged || one.stale,
       paused: one.paused,
@@ -221,7 +225,7 @@ export function listFactsOf(answer: ModelStatusList | undefined): Record<
       one.path,
       {
         ...(facts.get(one.path) as RunFacts),
-        built: one.lastSucceededAt !== null || one.copied === true,
+        built: one.lastSucceededAt !== null || one.copied === true || one.heldForRows === true,
         cascadeAt: one.current?.startedAt ?? one.last?.startedAt ?? null,
         currentAt: one.current?.startedAt ?? null,
         nextRuns: one.nextRuns ?? (one.nextRunAt ? [one.nextRunAt] : []),

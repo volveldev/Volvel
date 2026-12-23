@@ -4,6 +4,7 @@ import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { tellOfWaits } from "./kernel/code-models.js";
 import { startBackground } from "./kernel/execution/background.js";
 import { beatTask, sweepTasks } from "./kernel/execution/tasks.js";
 import { seeWorker } from "./kernel/execution/workers.js";
@@ -762,6 +763,137 @@ describe("an extract's run on the worker", () => {
         startWorker();
       }
     });
+  });
+
+  describe("a read that no worker takes (#1206)", () => {
+    /** The pool's only worker, just heard from, with the kinds its places asked for. */
+    async function onlyWorkerTaking(...places: string[][]) {
+      const { id: credentialId } = await t.db
+        .selectFrom("worker_credential")
+        .select("id")
+        .where("tenant_id", "=", tenant)
+        .where("name", "=", "reader")
+        .executeTakeFirstOrThrow();
+      await t.db
+        .updateTable("worker")
+        .set({ last_seen_at: new Date(Date.now() - 3_600_000) })
+        .where("tenant_id", "=", tenant)
+        .execute();
+      const id = newId();
+      const scope = { credentialId, tenantId: tenant, workspaceId: null, pool: null };
+      for (const kinds of places)
+        await seeWorker(t.kernel, scope, id, "test", undefined, ["postgres"], kinds);
+      return id;
+    }
+    /** A run of the extract, whose read is queued and has waited so many minutes. */
+    async function waiting(minutes: number) {
+      const started = await alice.post(`${ws()}/models/run`, { model: "old_records_reader" });
+      const id = started.body.pipelineRun.id as string;
+      await runModelJobs(t.kernel);
+      await settleModelJobs(t.kernel);
+      const now = async () => {
+        await runModelJobs(t.kernel);
+        const { body } = await alice.get(`${ws()}/pipeline-runs/${id}`);
+        return { run: body.pipelineRun, model: runOf(body, "old_records_reader") };
+      };
+      const { model } = await now();
+      await sql`update task set created_at = now() - make_interval(mins => ${minutes}),
+        expires_at = now() - interval '1 second' where subject = ${model.id}`.execute(t.db);
+      return { id, now };
+    }
+    const end = async (id: string) => {
+      await alice.post(`${ws()}/pipeline-runs/${id}/cancel`, {});
+      startWorker();
+    };
+
+    test("fails with the reason, when the connected workers do not take such work", async () => {
+      await stopWorker();
+      const worker = await onlyWorkerTaking(["send"], ["run", "send"]);
+      expect(
+        await t.db
+          .selectFrom("worker")
+          .select("kinds")
+          .where("id", "=", worker)
+          .executeTakeFirstOrThrow(),
+      ).toEqual({ kinds: ["run", "send"] });
+      const { id, now } = await waiting(11);
+      try {
+        const why =
+          "The connected workers of the default pool do not copy tables from data sources. Upgrade them, or start another worker.";
+        expect((await now()).model.waitsForWorker).toBe(
+          `${why} If no such worker comes in 10 minutes, the run fails.`,
+        );
+        await sweepTasks(t.kernel);
+        const { run, model } = await now();
+        expect(run.status).toBe("failed");
+        expect(model.error).toEqual({
+          code: "no_worker",
+          message: `${why} Nothing was written: the table keeps the rows it had.`,
+        });
+        expect(model.waitsForWorker).toBeUndefined();
+      } finally {
+        await end(id);
+      }
+    }, 60_000);
+
+    test("waits on behind a busy worker, and a person is told once", async () => {
+      await stopWorker();
+      await onlyWorkerTaking(["run", "extract"]);
+      const { id, now } = await waiting(29);
+      const told = () =>
+        t.db
+          .selectFrom("pipeline_run")
+          .select(["wait_told", "alert"])
+          .where("id", "=", id)
+          .executeTakeFirstOrThrow();
+      const before = await t.db
+        .selectFrom("workspace")
+        .select("failure_alert")
+        .where("id", "=", dev)
+        .executeTakeFirstOrThrow();
+      // A handler that is not there: that it was asked for is kept on the run, and nothing is sent.
+      await t.db
+        .updateTable("workspace")
+        .set({ failure_alert: JSON.stringify({ script: "ops/nobody" }) })
+        .where("id", "=", dev)
+        .execute();
+      try {
+        await sweepTasks(t.kernel);
+        const { model } = await now();
+        expect(model.status).toBe("queued");
+        expect(model.waitsForWorker).toBe(
+          "The workers of the default pool are busy, their machine has little free memory, or a limit on runs is reached. It starts when one of them can take it.",
+        );
+        expect(await tellOfWaits(t.kernel)).toBe(0);
+        const later = new Date(Date.now() + 120_000);
+        expect(await tellOfWaits(t.kernel, later)).toBe(1);
+        expect(await told()).toMatchObject({
+          wait_told: true,
+          alert: { alertedAt: expect.any(String) },
+        });
+        expect(await tellOfWaits(t.kernel, later)).toBe(0);
+      } finally {
+        await t.db
+          .updateTable("workspace")
+          .set({ failure_alert: JSON.stringify(before.failure_alert) })
+          .where("id", "=", dev)
+          .execute();
+        await end(id);
+      }
+    }, 60_000);
+
+    test("says that no worker is connected, when none is", async () => {
+      await stopWorker();
+      await onlyWorkerTaking();
+      const { id, now } = await waiting(1);
+      try {
+        expect((await now()).model.waitsForWorker).toBe(
+          "No worker of the default pool is connected now. If no such worker comes in 10 minutes, the run fails.",
+        );
+      } finally {
+        await end(id);
+      }
+    }, 60_000);
   });
 
   test("with only workers that cannot read its database online, it fails saying so (#588)", async () => {

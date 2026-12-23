@@ -78,6 +78,10 @@ export interface DerivedTableFacts {
   inputsChanged: boolean;
   /** That change does not start it: it is not known if it was read before the copy was made. */
   heldSinceCopy: boolean;
+  /** The same, after an input was renamed (#1335). */
+  heldAfterRename: boolean;
+  /** Its table had rows before its first run, and a run would add them again (#1340). */
+  heldForRows: boolean;
   /** The newest runs of the model, newest first: at most `RUNS_SHOWN`. */
   runs: DerivedRun[];
 }
@@ -208,13 +212,15 @@ async function inputsSaid(
     found && inputs
       ? (
           await modelInputsChanged(kernel, workspaceId, found.tenant_id, [
-            { id: found.id, inputs },
+            { id: found.id, path, inputs, appends: body.writeMode === "append" },
           ]).catch(() => undefined)
         )?.get(found.id)
       : undefined;
   return {
     inputsChanged: (fact?.changed.length ?? 0) > 0,
     heldSinceCopy: (fact?.heldSinceCopy ?? false) && startsOnInputs(body),
+    heldAfterRename: (fact?.heldAfterRename ?? false) && startsOnInputs(body),
+    heldForRows: (fact?.heldForRows ?? false) && startsOnInputs(body),
   };
 }
 

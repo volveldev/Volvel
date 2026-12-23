@@ -48,7 +48,7 @@ import { resolveResource } from "../resolve.js";
 import { currentColumnOf, loadCatalog, workspaceSchema } from "./apply.js";
 import { rebuiltSelect, rebuiltTest } from "./derived.js";
 import { clearLanding, type LandedRows, stagingName, takeForWrite } from "./landing.js";
-import { changeMarks } from "./marks.js";
+import { type RunMarks, runMarks } from "./marks.js";
 import type { CatalogTable } from "./plan.js";
 
 /**
@@ -229,9 +229,7 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
       .set({
         statement: prepared.statement,
         // Landed rows' inputs were marked when their code was queued (decision 0017 §3).
-        ...(session
-          ? {}
-          : { input_marks: JSON.stringify(prepared.marks), model_version: prepared.version }),
+        ...(session ? {} : { ...prepared.marks, model_version: prepared.version }),
         write_mode: prepared.mode,
         reads: JSON.stringify(prepared.reads),
       })
@@ -514,7 +512,7 @@ interface Prepared {
   /** The statement the platform built, without the plan that counts what it did. */
   statement: string;
   insert: string;
-  marks: Record<string, number>;
+  marks: RunMarks;
   /** The version of the model it was prepared from. */
   version: number;
   /** For an incremental model, unless the run is a full refresh. */
@@ -863,13 +861,9 @@ async function prepare(
 
   // Each input's change mark as the run starts, before it reads any of them, for "inputs changed"
   // (decision 0014 §5): a write that commits after this starts a run, if this one read it or not.
-  const read = catalog.filter((one) => inputs.includes(one.name));
-  const marked = await changeMarks(
+  const marks = await runMarks(
     store.owner,
-    read.map((one) => one.id),
-  );
-  const marks = Object.fromEntries(
-    read.map((one) => [one.name, marked.get(one.id)?.sequence ?? 0]),
+    catalog.filter((one) => inputs.includes(one.name)),
   );
   return {
     runId: run.id,

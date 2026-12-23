@@ -1,6 +1,6 @@
 import { sweepDueAppFiles } from "../apps/assets.js";
 import { removeExpiredAppSessions } from "../apps/sessions.js";
-import { endLeftModelRuns, failUntakenModelRuns } from "../code-models.js";
+import { endLeftModelRuns, failUntakenModelRuns, tellOfWaits } from "../code-models.js";
 import { checkDueSources, HEALTH_EVERY_MS } from "../data/health.js";
 import { sweepLanding } from "../data/landing.js";
 import { foldAllChanges } from "../data/marks.js";
@@ -102,6 +102,7 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     if (Date.now() - untaken < 15_000) return;
     untaken = Date.now();
     await failUntakenModelRuns(kernel);
+    await tellOfWaits(kernel);
   };
   let ended = 0;
   /** Each minute: model runs that the end of their work on a worker did not end (#1239). */

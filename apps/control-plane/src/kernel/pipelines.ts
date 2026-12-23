@@ -22,6 +22,7 @@ import {
   type SliceGrain,
   slicesOf,
   sliceWords,
+  whatRuns,
   wholePartitions,
 } from "./backfill.js";
 import { queueCodeModelRun } from "./code-models.js";
@@ -40,6 +41,7 @@ import {
   TRY_AGAIN,
   writeKept,
 } from "./data/model-run.js";
+import type { CatalogTable } from "./data/plan.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import { instanceTriggersPaused } from "./execution/control.js";
 import { announceCanceled, cancelRun, holdKey, takeCanceled } from "./execution/runs.js";
@@ -257,7 +259,46 @@ export interface BackfillPlan {
   sliced: string[];
   /** Those a pause holds, so it skips them (#797). */
   paused: string[];
+  /** Those it leaves out, because their tables had rows before their first run (#1340). */
+  filled: string[];
 }
+
+/** The models of a planned start that do not run: those a pause holds, and those left out. */
+const notRunOf = (
+  plan: Pick<
+    Awaited<ReturnType<typeof planPipelineRun>>,
+    "paths" | "held" | "resources" | "filled"
+  >,
+) => ({
+  paused: plan.paths.filter((path) => plan.held.has(path)),
+  filled: plan.resources.filter((one) => plan.filled.has(one.id)).map((one) => one.path),
+});
+
+/** A start as the assistant's card of it plans it: by the same plan as the start itself. */
+const planForCard = <T>(
+  kernel: Kernel,
+  workspaceId: string,
+  start: Omit<PipelineStart, "workspaceId" | "trigger" | "startedBy" | "from">,
+  read: (plan: Awaited<ReturnType<typeof planPipelineRun>>) => T,
+): Promise<T> =>
+  kernel.db.transaction().execute(async (trx) =>
+    read(
+      await planPipelineRun(kernel, trx, {
+        workspaceId,
+        ...start,
+        trigger: { type: "manual" },
+        startedBy: { type: "assistant", id: null },
+        from: "assistant",
+      }),
+    ),
+  );
+
+/** The models of a start that do not run, for the assistant's card of it: see `whatRuns`. */
+export const notRunIn = (
+  kernel: Kernel,
+  workspace: { id: string },
+  start: Pick<PipelineStart, "models" | "pipeline" | "downstream" | "upstream" | "to">,
+) => planForCard(kernel, workspace.id, start, notRunOf);
 
 /**
  * A backfill's plan (decision 0019 §6), worked out by the same `planPipelineRun` a start and a
@@ -272,28 +313,18 @@ export async function backfillPlan(
     models: string[];
     /** A pipeline's backfill (#797): its models and its sub-pipelines', in place of `models`. */
     pipeline?: string | undefined;
-    downstream?: boolean | undefined;
+    downstream?: boolean;
     range: BackfillRange;
   },
 ): Promise<BackfillPlan> {
-  return await kernel.db.transaction().execute(async (trx) => {
-    const plan = await planPipelineRun(kernel, trx, {
-      workspaceId: workspace.id,
-      models: start.models,
-      ...(start.pipeline !== undefined ? { pipeline: start.pipeline } : {}),
-      ...(start.downstream ? { downstream: true } : {}),
-      range: start.range,
-      trigger: { type: "manual" },
-      startedBy: { type: "assistant", id: null },
-      from: "assistant",
-    });
-    const range = plan.range as BackfillRange;
+  return await planForCard(kernel, workspace.id, start, (plan) => {
+    const checked = plan.range as BackfillRange;
     return {
-      range,
-      slices: slicesOf(range, plan.count),
+      range: checked,
+      slices: slicesOf(checked, plan.count),
       order: plan.paths,
       sliced: plan.paths.filter((path) => plan.sliced.has(path)),
-      paused: plan.paths.filter((path) => plan.held.has(path)),
+      ...notRunOf(plan),
     };
   });
 }
@@ -426,6 +457,10 @@ export function selection(
   return [...new Set(order)].filter((one) => chosen.has(one));
 }
 
+/** Why a run leaves out an append model whose table had rows before its first run (#1340). */
+const TABLE_HAS_ROWS =
+  "The table of this model had rows before the model's first run. A run adds all the rows that the SELECT gives, also those that the table has already, so this run leaves the model out. Run a full refresh of this model to make its table again.";
+
 /**
  * What a start runs, worked out and checked before anything is made: the models in the order they
  * run, a backfill's range as it runs (a partitioned model's widened to whole partitions) and how
@@ -527,7 +562,35 @@ async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
     const chosen = start.slices?.[path] ?? Array.from({ length: count }, (_, at) => at);
     return [...new Set(chosen)].filter((at) => at >= 0 && at < count).sort((a, b) => a - b);
   };
-  return { workspace, graph, asked, paths, resources, held, range, count, sliced, slicesFor };
+  // What only follows another model does not add its rows to a table that has them (#1340). A full
+  // refresh writes the table again, so it can.
+  const following = resources
+    .filter((one) => !start.fullRefresh && !asked.includes(one.path) && !held.has(one.path))
+    .map((one) => ({
+      id: one.id,
+      path: one.path,
+      appends: (one.body as Partial<ModelBody>).writeMode === "append",
+    }));
+  const filled = following.some((one) => one.appends)
+    ? await filledBefore(
+        { db: trx, data: (await kernel.data.forTenant(workspace.tenant_id)).owner },
+        start.workspaceId,
+        following,
+      )
+    : new Set<string>();
+  return {
+    workspace,
+    graph,
+    asked,
+    paths,
+    resources,
+    held,
+    filled,
+    range,
+    count,
+    sliced,
+    slicesFor,
+  };
 }
 
 /**
@@ -565,7 +628,7 @@ export async function startPipelineRun(
     const waiting = await wholeRunsOf(trx, ids, ["waiting", "queued"]);
     if (waiting.size > 0) return { skipped: "overlap" };
   }
-  const { workspace, graph, asked, paths, resources, held, range, slicesFor } =
+  const { workspace, graph, asked, paths, resources, held, filled, range, slicesFor } =
     await planPipelineRun(kernel, trx, start);
   const id = newId();
   // A run of a whole pipeline keeps the title its folder had when it started (#812): its title
@@ -626,15 +689,21 @@ export async function startPipelineRun(
     const paused = held.has(path);
     // What reads an extract whose source is not set up here, outside this run, is not run on
     // rows it never had (#574). An extract in this run fails, and blocks what reads it.
-    const unset = paused ? undefined : unsetSourceAbove(graph, path, inRun);
+    const full = filled.has(resource.id);
+    const unset = paused || full ? undefined : unsetSourceAbove(graph, path, inRun);
     const stopped = paused
       ? {
           code: "paused",
           message: "It is paused, so it was not run. The models after it ran on the rows it had.",
         }
-      : unset
-        ? { code: "blocked", message: unsetSourceBlock(unset) }
-        : undefined;
+      : full
+        ? {
+            code: "table_has_rows",
+            message: TABLE_HAS_ROWS,
+          }
+        : unset
+          ? { code: "blocked", message: unsetSourceBlock(unset) }
+          : undefined;
     let previous: string | undefined;
     for (const [slice, runId] of mine) {
       // A slice waits for the same slice of each sliced model it reads, when this run makes it,
@@ -665,7 +734,12 @@ export async function startPipelineRun(
         table_path: path,
         position: position++,
         slice,
-        status: paused ? ("skipped" as const) : unset ? ("blocked" as const) : ("waiting" as const),
+        status:
+          paused || full
+            ? ("skipped" as const)
+            : unset
+              ? ("blocked" as const)
+              : ("waiting" as const),
         after,
         job_id: null,
         waiting_for: null,
@@ -705,7 +779,7 @@ export interface PipelinePlan {
   slices: number;
   /** The most slices one backfill may have (`BACKFILL_SLICES_MOST`). */
   most: number;
-  /** The model runs it would make, every slice of every model counted. */
+  /** The model runs it would make, every slice counted: by `whatRuns`, so no paused model. */
   modelRuns: number;
   /**
    * A backfill in words, as the assistant's card says it (`backfillWords`, #531): the console's
@@ -729,6 +803,8 @@ export interface PipelinePlan {
      * `pausedByFolder` says it. Null when no pause holds it.
      */
     heldBy: string | null;
+    /** Why the run leaves it out, for a reason other than a pause (#1340). Null when it runs. */
+    skips: string | null;
     /**
      * What a run of it now would read, which is what it rewrites (#673): the bounds of `by`, from
      * its table's highest value less the lookback (a partitioned model's widened to whole
@@ -771,7 +847,7 @@ export async function checkPipelineRun(
   start: PipelineStart,
 ): Promise<PipelinePlan> {
   return await kernel.db.transaction().execute(async (trx) => {
-    const { workspace, asked, paths, resources, held, range, count, sliced, slicesFor } =
+    const { workspace, asked, paths, resources, held, filled, range, count, sliced, slicesFor } =
       await planPipelineRun(kernel, trx, start);
     const store = await kernel.data.forTenant(workspace.tenant_id);
     const busy = await trx
@@ -843,6 +919,7 @@ export async function checkPipelineRun(
         pipeline: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "",
         paused: held.has(path),
         heldBy: held.get(path) ?? null,
+        skips: resource && filled.has(resource.id) ? TABLE_HAS_ROWS : null,
         window,
         whole: !mine && window === null && mode === "replace",
         running: other
@@ -875,12 +952,11 @@ export async function checkPipelineRun(
             slices: slicesOf(range, count),
             order: paths,
             sliced: paths.filter((path) => sliced.has(path)),
-            ...(start.pipeline !== undefined
-              ? { pipeline: true, paused: paths.filter((path) => held.has(path)) }
-              : {}),
+            ...notRunOf({ paths, held, resources, filled }),
+            ...(start.pipeline !== undefined ? { pipeline: true } : {}),
           })
         : null,
-      modelRuns: models.reduce((sum, one) => sum + (one.slices ?? 1), 0),
+      modelRuns: whatRuns(models).runs,
       models,
       running: runningOf !== undefined,
       runningRun: runningOf?.running
@@ -1876,18 +1952,10 @@ async function tellOfAsking(kernel: Kernel, now: Date) {
       and (error->>'since')::timestamptz <= ${new Date(now.getTime() - ASKING_ALERT_MS)}
     returning pipeline_run_id, model_path, error->>'message' as message
   `.execute(kernel.db);
-  const { alertPipelineFailure } = await import("./execution/alerts.js");
+  const { alertPipelineRunGoing } = await import("./execution/alerts.js");
   for (const one of told.rows) {
-    const run = await kernel.db
-      .selectFrom("pipeline_run")
-      .selectAll()
-      .where("id", "=", one.pipeline_run_id)
-      .executeTakeFirst();
-    if (!run) continue;
     const message = `"${one.model_path}": ${one.message}`;
-    await alertPipelineFailure(kernel, { ...run, error: { message } }, true).catch((error) =>
-      kernel.log.error({ err: error }, "an alert could not be sent"),
-    );
+    await alertPipelineRunGoing(kernel, one.pipeline_run_id, message, "no-answer");
   }
 }
 
@@ -1944,6 +2012,8 @@ interface InputsTrigger {
   path: string;
   config: Record<string, unknown>;
   cursor: unknown;
+  /** Whether the model adds rows. */
+  appends: boolean;
   /** As Postgres writes it, to the microsecond: whether another replica fired it since is compared. */
   fired: string | null;
 }
@@ -1951,7 +2021,11 @@ interface InputsTrigger {
 /** A model whose inputs are asked about: by its resource, which a rename keeps. */
 export interface ModelInputs {
   id: string;
+  /** Its path, which is also its table's name. */
+  path: string;
   inputs: string[];
+  /** Whether it adds rows (`writeMode: append`): a run too many adds them a second time. */
+  appends: boolean;
 }
 
 /** What changed in a model's inputs. */
@@ -1964,10 +2038,22 @@ export interface InputsFact {
   unknown: string[];
   /** It would start, if what it had read before its workspace was copied was known (#1182). */
   heldSinceCopy: boolean;
+  /**
+   * It would start, if it was known that its last good run did not read an input that was renamed
+   * since. Only for a run that has no `table_marks` (#1335).
+   */
+  heldAfterRename: boolean;
+  /**
+   * It adds rows, no run of its own is known, and its table has rows: a model that was deleted and
+   * made again gets its table back (#1340). Any run adds them a second time, so only a person or a
+   * schedule starts it, until it has a good run.
+   */
+  heldForRows: boolean;
   /** When the last of `changed` was written. */
   lastChange: Date | null;
-  /** Each input's mark now. */
+  /** Each input's mark now, by its name and by its table's ID. */
   marks: Record<string, number>;
+  tables: Record<string, number>;
 }
 
 /**
@@ -2034,6 +2120,60 @@ export async function modelInputsChanged(
   return inputFacts({ db: kernel.db, data: store.owner }, workspaceId, models);
 }
 
+/**
+ * The models, of those given, that add rows and have no good run, and whose table has rows all the
+ * same (#1340). One that came with a copy is not here: what it had read is recorded (#1182).
+ */
+async function filledBefore(
+  { db, data }: ModelStores,
+  workspaceId: string,
+  models: readonly { id: string; path: string; appends: boolean }[],
+): Promise<Set<string>> {
+  const adding = models.filter((one) => one.appends);
+  if (adding.length === 0) return new Set();
+  const ran = await sql<{ id: string }>`
+    select r.id from resource r where r.id = any(${adding.map((one) => one.id)}::uuid[]) and (
+      exists (select 1 from model_run m where m.resource_id = r.id and m.status = 'succeeded')
+      or exists (select 1 from model_copied c where c.resource_id = r.id
+        and (c.built or c.unknown is null)))
+  `.execute(db);
+  const known = new Set(ran.rows.map((one) => one.id));
+  const filled = new Set<string>();
+  for (const one of adding) {
+    if (!known.has(one.id) && (await tableHasRows(data, workspaceId, one.path))) filled.add(one.id);
+  }
+  return filled;
+}
+
+/** How far the clocks of the platform's database and of a tenant's may be apart. */
+const CLOCKS_MS = 10 * 60_000;
+
+/**
+ * The count of a table that a run recorded: undefined when the run did not read the table, and
+ * "unsure" when that cannot be told (#1335). A run records it by the table's ID. One made before
+ * that has only the names of then. A name is sure only when no other table has it or ever had it.
+ */
+function markOf(
+  run: { marks: Record<string, number> | null; tables: Record<string, number> | null },
+  table: CatalogTable,
+  catalog: readonly CatalogTable[],
+): number | undefined | "unsure" {
+  if (run.tables) return run.tables[table.id];
+  const names = [table.name, ...table.previousNames];
+  const others = catalog.filter((one) => one.id !== table.id);
+  const shared = names.some((name) =>
+    others.some((one) => one.name === name || one.previousNames.includes(name)),
+  );
+  const recorded = names.filter((name) => run.marks?.[name] !== undefined);
+  if (!shared && recorded.length === 1) return run.marks?.[recorded[0] as string];
+  // Never renamed, and its name was never another's: the run did not read it.
+  return !shared && table.previousNames.length === 0 ? undefined : "unsure";
+}
+const sureMark = (...of: Parameters<typeof markOf>) => {
+  const mark = markOf(...of);
+  return mark === "unsure" ? undefined : mark;
+};
+
 async function inputFacts(
   { db, data }: ModelStores,
   workspaceId: string,
@@ -2045,9 +2185,12 @@ async function inputFacts(
     const found = await sql<{
       id: string;
       marks: Record<string, number> | null;
+      tables: Record<string, number> | null;
+      started: Date | null;
       code: string | null;
     }>`
       select distinct on (m.resource_id) m.resource_id as id, m.input_marks as marks,
+        m.table_marks as tables, m.started_at as started,
         m.error->>'code' as code
       from model_run m join resource r on r.id = m.resource_id
       where m.resource_id = any(${of}::uuid[]) and m.slice is null
@@ -2071,37 +2214,61 @@ async function inputFacts(
     where resource_id = any(${of}::uuid[])
   `.execute(db);
   const copied = new Map(arrived.rows.map((one) => [one.id, one]));
-  const catalog = (await loadCatalog(data, workspaceId)).filter((one) => one.status === "active");
-  const idOf = new Map(catalog.map((one) => [one.name, one.id]));
+  const catalog = await loadCatalog(data, workspaceId);
+  const tableOf = new Map(
+    catalog.filter((one) => one.status === "active").map((one) => [one.name, one]),
+  );
   const ids = [...new Set(models.flatMap((one) => one.inputs))]
-    .map((name) => idOf.get(name))
+    .map((name) => tableOf.get(name)?.id)
     .filter((one): one is string => !!one);
   const marks = await changeMarks(data, ids);
+  const filled = await filledBefore({ db, data }, workspaceId, models);
   for (const model of models) {
     const fact: InputsFact = {
       changed: [],
       untried: [],
       unknown: [],
       heldSinceCopy: false,
+      heldAfterRename: false,
+      heldForRows: false,
       lastChange: null,
       marks: {},
+      tables: {},
     };
     const copy = copied.get(model.id);
     for (const input of model.inputs) {
-      const table = idOf.get(input) ?? "";
+      const found = tableOf.get(input);
+      const table = found?.id ?? "";
       const mark = marks.get(table);
-      if (!mark?.changedAt) continue;
+      if (!found || !mark?.changedAt) continue;
       fact.marks[input] = mark.sequence;
+      fact.tables[table] = mark.sequence;
       const last = tried.get(model.id);
       const isNow = (count: number | undefined) => Number(count ?? 0) === mark.sequence;
-      if (isNow(good.get(model.id)?.marks?.[input]) || isNow(copy?.read[table])) continue;
+      const before = good.get(model.id);
+      // An import takes the numbers off the runs it brings: what they read is in the copy's record.
+      const says = before?.tables || before?.marks || copy?.read[table] === undefined;
+      const read = before && says ? markOf(before, found, catalog) : undefined;
+      if ((read !== "unsure" && isNow(read)) || isNow(copy?.read[table])) continue;
+      // Nothing was written since well before that run started: it read everything.
+      const since = before?.started ? mark.changedAt.getTime() - before.started.getTime() : null;
+      if (read === "unsure" && since !== null && since < -CLOCKS_MS) continue;
       fact.changed.push(input);
+      if (filled.has(model.id)) {
+        fact.unknown.push(input);
+        fact.heldForRows = true;
+        if (!fact.lastChange || mark.changedAt > fact.lastChange) fact.lastChange = mark.changedAt;
+        continue;
+      }
       // Null: a copy older than these records, whose counts are not taken yet (`settleCopied`).
       if (copy && (copy.unknown === null || isNow(copy.unknown[table]))) {
         // Before the run that failed: it says nothing of these rows. Only a good run ends this.
         fact.unknown.push(input);
         fact.heldSinceCopy = true;
-      } else if (isNow(last?.marks?.[input])) {
+      } else if (model.appends && read === "unsure" && (since === null || since <= CLOCKS_MS)) {
+        fact.unknown.push(input);
+        fact.heldAfterRename = true;
+      } else if (last && isNow(sureMark(last, found, catalog))) {
         if (last?.code === NOT_KNOWN.code) fact.unknown.push(input);
       } else {
         fact.untried.push(input);
@@ -2109,6 +2276,7 @@ async function inputFacts(
       if (!fact.lastChange || mark.changedAt > fact.lastChange) fact.lastChange = mark.changedAt;
     }
     fact.heldSinceCopy &&= fact.untried.length === 0;
+    fact.heldAfterRename &&= fact.untried.length === 0;
     result.set(model.id, fact);
   }
   return result;
@@ -2359,7 +2527,7 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
   if (await instanceTriggersPaused(kernel)) return 0;
   const due = await sql<InputsTrigger>`
     select t.resource_id, t.node_id, t.tenant_id, t.workspace_id, r.path, t.config, t.cursor,
-      t.last_fired_at::text as fired
+      t.last_fired_at::text as fired, r.body->>'writeMode' is not distinct from 'append' as appends
     from trigger_state t
     join resource r on r.id = t.resource_id
     join workspace w on w.id = t.workspace_id
@@ -2381,6 +2549,8 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
       const graph = await workspaceModelGraph(kernel.db, workspaceId);
       const models = triggers.map((one) => ({
         id: one.resource_id,
+        path: one.path,
+        appends: one.appends,
         inputs:
           graph.models.find((node) => node.path === one.path)?.inputs.map((read) => read.name) ??
           [],
@@ -2419,6 +2589,23 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
         if (going.has(trigger.resource_id)) continue;
         if ((again.get(trigger.resource_id) ?? now) > now) continue;
         const made = await kernel.db.transaction().execute(async (trx) => {
+          // A deploy between the two reads above can give an input's name to another table (#1335),
+          // whose count then looks new. A deploy holds the workspace's row until both databases
+          // have what it changed. So the models are read again once this holds the row: where one is
+          // not as it was, or a deploy goes on, the next step looks at it again.
+          const free = await sql`
+            select 1 from workspace where id = ${workspaceId} for share skip locked
+          `.execute(trx);
+          const reread = free.rows.length > 0 ? await modelsOf(trx, workspaceId) : [];
+          const read = models.find((one) => one.id === trigger.resource_id);
+          const same = reread.some(
+            (one) =>
+              one.id === read?.id &&
+              one.path === read.path &&
+              one.appends === read.appends &&
+              JSON.stringify(one.inputs) === JSON.stringify(read.inputs),
+          );
+          if (!same) return undefined;
           // One replica fires a trigger for a change: the others looked at the same change.
           const mine = await sql`
             update trigger_state set last_fired_at = ${new Date()}, cursor = '{}'
@@ -2446,7 +2633,8 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
             // What it was started for, also when it ends before it reads anything (its SELECT is
             // refused, or a person cancels it). It is marked again as it reads.
             await sql`
-              update model_run m set input_marks = ${JSON.stringify(fact.marks)}, model_version = r.version
+              update model_run m set input_marks = ${JSON.stringify(fact.marks)},
+                table_marks = ${JSON.stringify(fact.tables)}, model_version = r.version
               from resource r
               where r.id = m.resource_id and m.pipeline_run_id = ${run.id}
                 and m.resource_id = ${trigger.resource_id}
