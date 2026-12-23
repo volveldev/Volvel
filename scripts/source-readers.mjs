@@ -115,6 +115,19 @@ export const ALWAYS = [
   "scripts/version-packages.test.mjs",
 ];
 
+/**
+ * How a resource is saved, composed, read from a file and deployed. The checks that both ways are
+ * the same reach it through the packages' builds, which `--changed` does not follow.
+ */
+const BOTH_WAYS = [
+  "apps/control-plane/src/testing-both-ways.ts",
+  "apps/control-plane/src/kernel/authoring.ts",
+  "apps/control-plane/src/kernel/drafts.ts",
+  "apps/control-plane/src/kernel/execution/deploy.ts",
+  "packages/compose/src/",
+  "packages/manifest/src/",
+];
+
 /** Readers run when a changed path starts with one of the paths they read. */
 export const WHEN = {
   // The scans of a whole tree that also hold database tests.
@@ -193,6 +206,12 @@ export const WHEN = {
   "packages/cli/src/convert.property.test.ts": ["packages/sdk/"],
   "packages/cli/src/release.test.ts": ["examples/acme/"],
   "packages/cli/src/remote.test.ts": ["examples/acme/"],
+  ...Object.fromEntries(
+    ["both-ways", "both-ways.property"].map((name) => [
+      `packages/cli/src/${name}.test.ts`,
+      BOTH_WAYS,
+    ]),
+  ),
   "packages/cli/src/types.test.ts": ["examples/acme/", "packages/sdk/"],
   // Secret values are looked for everywhere (#445): the places a value can land, and the worker
   // and the assistant's provider package, which it runs as they were built.
@@ -264,6 +283,8 @@ export const DOCS_ONLY_BUILT = new Set([
 export const NOT_READERS = {
   "apps/control-plane/src/git.test.ts":
     "names files of the repositories it makes in a temporary folder, as docs/guide.md; it reads none of this one",
+  "apps/control-plane/src/testing-both-ways.test.ts":
+    "tries the comparison on values it makes; the check itself reads only the folders it makes",
   "apps/control-plane/src/console-files.test.ts":
     "writes a console of its own into a temporary folder and serves it; console-policy.ts reads the page only from the folder it is given",
   "packages/cli/src/model-run.test.ts":
