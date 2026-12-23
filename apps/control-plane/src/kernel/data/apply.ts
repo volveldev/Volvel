@@ -5,6 +5,7 @@ import {
   conditionColumn,
   conditionOwnColumn,
   isEnumType,
+  isLooseDefaultTime,
   type OnDelete,
   ROW_RULE_ATTRIBUTE_PATTERN,
   type RowRule,
@@ -1356,6 +1357,93 @@ export async function upgradeWorkspacePolicies(trx: Trx, role: string, workspace
   const schema = workspaceSchema(workspaceId);
   for (const found of await oldPolicies(trx, role, schema)) await upgradeTable(trx, role, found);
   await dropOldRuleFunctions(trx, role, schema);
+}
+
+/** Less than Postgres's `deadlock_timeout` (1 s), so that a wait here never ends a deploy. */
+const BRIEF_LOCK_WAIT = "500ms";
+
+/** Changes a table if its lock is had soon. False when it is in use: the transaction goes on. */
+async function altered(trx: Trx, change: ReturnType<typeof sql>): Promise<boolean> {
+  const before = await sql<{ wait: string }>`
+    select current_setting('lock_timeout') as wait
+  `.execute(trx);
+  const wait = (value: string) =>
+    sql`select set_config('lock_timeout', ${value}, true)`.execute(trx);
+  await sql`savepoint vx_brief`.execute(trx);
+  try {
+    await wait(BRIEF_LOCK_WAIT);
+    await change.execute(trx);
+    await wait(before.rows[0]?.wait ?? "0");
+    await sql`release savepoint vx_brief`.execute(trx);
+    return true;
+  } catch (error) {
+    // Takes the setting back too.
+    await sql`rollback to savepoint vx_brief`.execute(trx);
+    if ((error as { code?: string }).code !== "55P03") throw error;
+    return false;
+  }
+}
+
+/**
+ * Sets the default of each timestamp column to what its definition means, where the database keeps
+ * another moment. A default may be written with no zone, and means UTC. Before 0.15 the zone of
+ * the database server was taken, and Postgres keeps the moment and not the text: without this,
+ * one definition gives another moment in a workspace made since. The rows a table has do not
+ * change. Answers a line for the deploy review for each default it set or left.
+ *
+ * The table may be one that the deploy does not change. So a table in use is not waited for as
+ * the deploy's own changes are: its default is left, and the next deploy sets it.
+ */
+export async function settleTimeDefaults(trx: Trx, workspaceId: string): Promise<string[]> {
+  const schema = workspaceSchema(workspaceId);
+  const { rows: columns } = await sql<{
+    table: string;
+    name: string;
+    physical_table: string;
+    physical: string;
+    written: string;
+    kept: string;
+  }>`
+    select t.name as "table", c.name, t.physical_name as physical_table,
+      c.physical_name as physical, c.default_value #>> '{}' as written,
+      pg_get_expr(d.adbin, d.adrelid) as kept
+    from data_column c
+    join data_table t on t.id = c.table_id
+    join pg_namespace n on n.nspname = ${schema}
+    join pg_class r on r.relnamespace = n.oid and r.relname = t.physical_name
+    join pg_attribute a on a.attrelid = r.oid and a.attname = c.physical_name
+    join pg_attrdef d on d.adrelid = r.oid and d.adnum = a.attnum
+    where t.workspace_id = ${workspaceId} and t.status = 'active' and c.status = 'active'
+      and c.type = 'timestamp' and jsonb_typeof(c.default_value) = 'string'
+    order by t.name, c.name
+  `.execute(trx);
+  const lines: string[] = [];
+  for (const column of columns) {
+    // One with a zone means the same moment on every server.
+    if (!isLooseDefaultTime(column.written)) continue;
+    const value = literal("timestamp", column.written);
+    const meant = await sql<{ at: string }>`select ${value}::text as at`.execute(trx);
+    const at = meant.rows[0]?.at;
+    const kept = /^'([^']+)'::timestamp with time zone$/.exec(column.kept)?.[1];
+    if (at === undefined || kept === undefined || kept === at) continue;
+    const told = `Table ${column.table}: the default of column ${column.name}`;
+    const why = "because the time zone of the database server was used";
+    if (
+      await altered(
+        trx,
+        sql`alter table ${sql.id(schema, column.physical_table)} alter column ${sql.id(column.physical)} set default ${value}`,
+      )
+    ) {
+      lines.push(
+        `${told} is now ${at}. It was ${kept}, ${why}. The rows that are there do not change.`,
+      );
+    } else {
+      lines.push(
+        `${told} is still ${kept}, ${why}. The table is in use now. The next deploy sets the default to ${at}.`,
+      );
+    }
+  }
+  return lines;
 }
 
 /**

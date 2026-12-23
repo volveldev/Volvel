@@ -506,6 +506,7 @@ export {
   isCalendarDate,
   isEnumType,
   isIsoTime,
+  isLooseDefaultTime,
   isUuid,
   MAX_ROW_RULES,
   type OnDelete,

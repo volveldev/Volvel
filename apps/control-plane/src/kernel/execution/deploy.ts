@@ -26,6 +26,7 @@ import {
   checkRulePaths,
   loadCatalog,
   reconcileReferences,
+  settleTimeDefaults,
   upgradeWorkspacePolicies,
   workspaceSchema,
 } from "../data/apply.js";
@@ -1122,8 +1123,10 @@ export async function deployBundle(
   // A table whose policy the upgrade left, because it was in use, is brought up to date now
   // (decision 0032).
   await upgradeWorkspacePolicies(data, dataStore.role, workspace.id);
+  // So is a default that the zone of the database server decided.
+  const defaults = await settleTimeDefaults(data, workspace.id);
   const dataAfter = await loadCatalog(data, workspace.id);
-  summary.data = describeChanges(dataBefore, dataAfter);
+  summary.data = [...describeChanges(dataBefore, dataAfter), ...defaults];
   summary.cautions = await retiredData(data, workspace.id, dataBefore, dataAfter);
   summary.models = await reviewModels(
     trx,

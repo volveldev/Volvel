@@ -322,7 +322,7 @@ export function isIsoTime(value: unknown): value is string {
 }
 
 /** A day, or a day and time with no zone, that exists: what a column default has always been allowed to say. */
-function isLooseDefaultTime(value: unknown): boolean {
+export function isLooseDefaultTime(value: unknown): value is string {
   if (typeof value !== "string") return false;
   if (isCalendarDate(value)) return true;
   const found = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?$/.exec(value);
