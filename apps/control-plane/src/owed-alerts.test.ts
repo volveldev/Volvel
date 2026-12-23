@@ -1,8 +1,10 @@
 import { newId, sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { sendAlerts } from "./kernel/execution/alerts.js";
+import { alertPipelineFailure, sendAlerts } from "./kernel/execution/alerts.js";
 import { tellOwedFailures } from "./kernel/execution/owed-alerts.js";
+import { endTask } from "./kernel/execution/tasks.js";
+import { advancePipelineRun } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 // A replica that stopped just after it recorded a failure told nobody of it (#1162).
@@ -123,7 +125,7 @@ async function sent(id: string) {
     handlers: await one(
       sql`select count(*) as n from run where trigger_type = 'alert' and trigger_detail->>'failedRunId' = ${id}`,
     ),
-    posts: await one(sql`select count(*) as n from task where subject like ${`%:${id}`}`),
+    posts: await one(sql`select count(*) as n from task where subject like ${`%:${id}%`}`),
     events: await one(sql`select count(*) as n from event where source_id = ${id}`),
   };
 }
@@ -215,4 +217,41 @@ test("a flow run and a pipeline run are told of too", async () => {
     )
   ).rows;
   expect(await sent(pipeline?.id as string)).toEqual({ handlers: 1, posts: 1, events: 0 });
+});
+
+test("a pipeline run that was told of for no answer, and then fails, is told of again as a failure", async () => {
+  const id = newId();
+  await sql`insert into pipeline_run (id, tenant_id, workspace_id, model_path, models, started_from, trigger_type, started_by_type, status)
+    values (${id}, ${tenant}, ${workspace}, 'sales/asked', '{sales/asked}', 'api', 'manual', 'system', 'running')`.execute(
+    t.db,
+  );
+  const read = () =>
+    t.db.selectFrom("pipeline_run").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
+  const message = "Its database does not answer.";
+  await alertPipelineFailure(t.kernel, { ...(await read()), error: { message } }, true);
+  expect(await sent(id)).toMatchObject({ handlers: 1, posts: 1 });
+  const before = (await read()).alert as Any;
+  expect(before).toMatchObject({ handlerRunId: expect.any(String), notified: null });
+
+  await sql`insert into model_run (id, tenant_id, workspace_id, pipeline_run_id, model_path, model_key, table_path, write_mode, status, error, finished_at)
+    values (${newId()}, ${tenant}, ${workspace}, ${id}, 'sales/asked', 'sales/asked', 'sales/asked', 'append', 'failed', '{"code": "not_known", "message": "boom"}', now())`.execute(
+    t.db,
+  );
+  await advancePipelineRun(t.kernel, id);
+  expect(await sent(id)).toMatchObject({ handlers: 2, posts: 2 });
+  const after = await read();
+  expect(after.status).toBe("failed");
+  expect((after.alert as Any).handlerRunId).not.toBe(before.handlerRunId);
+
+  // The first message is posted only now: it says nothing of the failure's own.
+  const posts = await t.db
+    .selectFrom("task")
+    .select("id")
+    .where("subject", "like", `%${id}%`)
+    .orderBy("id")
+    .execute();
+  await endTask(t.kernel, undefined, posts[0]?.id as string, { result: null });
+  expect((await read()).alert).toMatchObject({ notified: null });
+  await endTask(t.kernel, undefined, posts[1]?.id as string, { result: null });
+  expect((await read()).alert).toMatchObject({ notified: true });
 });

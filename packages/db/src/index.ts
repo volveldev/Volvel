@@ -1,5 +1,6 @@
 export type { Kysely, Selectable, Transaction } from "kysely";
 export { CompiledQuery, sql } from "kysely";
+export { isDatabaseAway } from "./away.js";
 export { Database, type DatabaseOptions } from "./database.js";
 export {
   CHANGE_TRIGGER,

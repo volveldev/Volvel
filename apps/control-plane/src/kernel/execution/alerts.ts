@@ -13,7 +13,7 @@ import { onTaskEnded, poolOfConnection, queueTask } from "./tasks.js";
  * plane (decision 0001): the alert says `notified` once the worker has.
  */
 onTaskEnded("deliver", async (kernel, task, outcome, db) => {
-  const [table, id] = (task.subject ?? "").split(":") as [string, string | undefined];
+  const [table, id, about] = (task.subject ?? "").split(":") as [string, string?, string?];
   if (!id || !(ALERTED as readonly string[]).includes(table)) return;
   const result =
     "result" in outcome
@@ -22,9 +22,15 @@ onTaskEnded("deliver", async (kernel, task, outcome, db) => {
   observe.alert(kernel.metrics, "result" in outcome ? "delivered" : "failed");
   await sql`
     update ${sql.table(table)} set alert = coalesce(alert, '{}'::jsonb) || ${JSON.stringify(result)}::jsonb
-    where id = ${id} and tenant_id = ${task.tenant_id}
+    where id = ${id} and tenant_id = ${task.tenant_id} and ${stillItsAlert(about === NO_ANSWER)}
   `.execute(db);
 });
+
+/** Marks the message about a run with no answer: the one about its failure, if it comes, is another. */
+const NO_ANSWER = "no-answer";
+
+/** What became of an alert for no answer is not kept on a run that has failed: its failure's is. */
+const stillItsAlert = (noAnswer: boolean) => (noAnswer ? sql`status <> 'failed'` : sql`true`);
 
 /** The records an alert is kept on: each says, in its `alert`, what was sent. */
 const ALERTED = [
@@ -93,6 +99,8 @@ interface Failure {
   title?: string | undefined;
   attempt: number;
   error: string;
+  /** It has not ended: its database gives no answer. Its failure, if it comes, is another alert. */
+  noAnswer?: boolean;
   /** What the failed thing asks for itself. Wins over the workspace's default. */
   own?: FailureAlert | undefined;
   /** The pool of the run that failed. A flow has none of its own. */
@@ -146,7 +154,11 @@ export async function alertFlowFailure(
   await keep(kernel, "flow_run", flowRun.id, outcome);
 }
 
-/** The same for a pipeline run that failed (#401): the workspace's alert, as for a flow. */
+/**
+ * The same for a pipeline run that failed (#401): the workspace's alert, as for a flow. With
+ * `noAnswer`, for one that goes on, but whose database has not said for minutes if it kept a
+ * model's rows (decision 0014 §3).
+ */
 export async function alertPipelineFailure(
   kernel: Kernel,
   run: {
@@ -158,6 +170,7 @@ export async function alertPipelineFailure(
     trigger_detail: Record<string, unknown> | null;
     error: { message: string } | null;
   },
+  noAnswer = false,
 ): Promise<void> {
   // A run of a whole pipeline is called by the pipeline, as every place calls it (#812).
   const title = pipelineRunTitleText(run);
@@ -173,7 +186,9 @@ export async function alertPipelineFailure(
       ...(title !== run.model_path ? { title } : {}),
       attempt: 1,
       error: run.error?.message ?? "The pipeline run failed.",
+      noAnswer,
     }),
+    noAnswer,
   );
 }
 
@@ -237,16 +252,17 @@ async function keep(
   table: Alerted,
   id: string,
   outcome: Record<string, unknown> | undefined,
+  noAnswer = false,
 ) {
   if (!outcome) {
     if (table === "model_freshness" || table === "data_source_finding") return;
-    await sql`update ${sql.table(table)} set alert = ${JSON.stringify(NOT_ASKED)}::jsonb where id = ${id} and alert is null`.execute(
+    await sql`update ${sql.table(table)} set alert = ${JSON.stringify(NOT_ASKED)}::jsonb where id = ${id} and alert is null and ${stillItsAlert(noAnswer)}`.execute(
       kernel.db,
     );
     return;
   }
   // A worker may have delivered already; what it said stands.
-  await sql`update ${sql.table(table)} set alert = ${JSON.stringify(outcome)}::jsonb || coalesce(alert, '{}'::jsonb) where id = ${id}`.execute(
+  await sql`update ${sql.table(table)} set alert = ${JSON.stringify(outcome)}::jsonb || coalesce(alert, '{}'::jsonb) where id = ${id} and ${stillItsAlert(noAnswer)}`.execute(
     kernel.db,
   );
 }
@@ -270,7 +286,10 @@ async function alert(
   if (!wanted.script && !wanted.notify) return undefined;
 
   // One alert per script or flow per window: the rest are counted on it, not sent.
-  const gated = await gate(kernel, table, failure);
+  // A run with no answer is told of once by itself, and a person has to act: it is always sent.
+  const gated = failure.noAnswer
+    ? { suppressed: false as const, missed: 0 }
+    : await gate(kernel, table, failure);
   if (gated.suppressed) {
     observe.alert(kernel.metrics, "suppressed");
     return { suppressed: true, sameAs: gated.sameAs };
@@ -299,7 +318,7 @@ async function alert(
           input: { run: summary },
           trigger: { type: "alert", detail: { failedRunId: failure.id } },
           startedBy: { type: "system", id: null },
-          idempotencyKey: `alert:${failure.id}`,
+          idempotencyKey: `alert:${failure.noAnswer ? `${NO_ANSWER}:` : ""}${failure.id}`,
         });
         if (!started.created) throw new AlreadyStarted(started.run.id);
         await audit({
@@ -328,7 +347,7 @@ async function alert(
       });
       if (!connection)
         throw new Error(`The connection "${wanted.notify}" is not set up in this workspace.`);
-      const subject = `${table}:${failure.id}`;
+      const subject = `${table}:${failure.id}${failure.noAnswer ? `:${NO_ANSWER}` : ""}`;
       const task: Parameters<typeof queueTask>[1] = {
         tenantId: failure.tenantId,
         workspaceId: failure.workspaceId,
@@ -340,7 +359,7 @@ async function alert(
         request: {
           connection: wanted.notify,
           payload: {
-            text: `${ALERT_TITLE[table]}: ${failure.title ?? summary.script} in ${workspace.slug}. ${summary.error}`,
+            text: `${failure.noAnswer ? "No answer from the database" : ALERT_TITLE[table]}: ${failure.title ?? summary.script} in ${workspace.slug}. ${summary.error}`,
             run: { ...summary, workspace: workspace.slug },
           },
         },
