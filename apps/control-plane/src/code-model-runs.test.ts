@@ -406,6 +406,12 @@ describe("before any worker runs", () => {
       await runModelJobs(t.kernel);
       await settleModelJobs(t.kernel);
       const job = await claim();
+      // What its code read is counted as it reads.
+      await t.db
+        .updateTable("model_run")
+        .set({ rows_read: JSON.stringify({ orders: 3 }) })
+        .where("id", "=", byPath((await pipelineRun(asked.id)).modelRuns)["shop/again"].id)
+        .execute();
       await land(job, () => [{ region: "first", amount: 1 }]);
       if (written) {
         await runModelJobs(t.kernel);
@@ -443,7 +449,7 @@ describe("before any worker runs", () => {
       expect(ended.pipelineRun.status).toBe("succeeded");
       expect(byPath(ended.modelRuns)["shop/again"]).toMatchObject({
         status: "succeeded",
-        rows: { given: 1, inserted: 1 },
+        rows: { given: 1, inserted: 1, read: { orders: 3 } },
         work: { status: "succeeded", attempt: 2 },
       });
       expect(await tableRows("shop/again")).toEqual([...before, { region: "first", amount: 1 }]);
