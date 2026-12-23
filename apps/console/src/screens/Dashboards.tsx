@@ -842,6 +842,15 @@ export function DashboardView({
             history.record(label, key);
             keep({ ...body, widgets: next.widgets });
           }}
+          onFill={(fill) => {
+            const filled = (one: DashboardBody): DashboardBody => {
+              const widgets = fill(one.widgets);
+              return widgets === one.widgets ? one : { ...one, widgets };
+            };
+            history.amend((one) => one && filled(one));
+            const next = filled(body);
+            if (next !== body) keep(next);
+          }}
           shell={{
             bleed: true,
             title: loaded.title,

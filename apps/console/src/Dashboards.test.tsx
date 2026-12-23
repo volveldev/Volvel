@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Dashboards, DashboardView } from "./screens/Dashboards.tsx";
 import { answer, show } from "./testing.tsx";
@@ -200,6 +200,12 @@ test("its maker adds a widget from Add to page, changes it in its settings, remo
   expect(screen.queryByRole("button", { name: /^Add to page/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 
+  // The columns are read first: a widget added before gets its own a moment later, in a second save.
+  await waitFor(() =>
+    expect(calls.map((call) => call.url)).toContainEqual(`${api}/queries/schema`),
+  );
+  await act(() => new Promise((done) => setTimeout(done, 0)));
+
   // What can be added is what the registry offers a dashboard, by what it is for.
   fireEvent.click(screen.getAllByRole("button", { name: /^Add to page/ })[0] as HTMLElement);
   const dialog = within(await screen.findByRole("dialog", { name: "Add to page" }));
@@ -224,6 +230,7 @@ test("its maker adds a widget from Add to page, changes it in its settings, remo
   expect(added.data.rows.source.visual).toMatchObject({
     table: "stock",
     measures: [{ fn: "count", as: "count" }],
+    groupBy: [{ column: "created_at", bucket: "week" }],
   });
   // The dashboard's date filter follows it, since the table has the column.
   expect(added.data.rows.filters).toEqual([{ filter: "created_at", column: "created_at" }]);
