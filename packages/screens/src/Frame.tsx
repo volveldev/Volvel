@@ -246,9 +246,16 @@ export function Frame({
     0,
   );
   const capped = total > DOWNLOAD_ROWS ? ` (the first ${countText(DOWNLOAD_ROWS)} rows)` : "";
+  // A download that failed: why, and what it was to save. No file comes, so it is said.
+  const [undone, setUndone] = useState<{ why: string; save: (result: Result) => void }>();
   const keep = async (save: (result: Result) => void) => {
-    const whole = resultOf(await reading.all(), widget) ?? kept;
-    if (whole) save(whole);
+    setUndone(undefined);
+    try {
+      const whole = resultOf(await reading.all(), widget) ?? kept;
+      if (whole) save(whole);
+    } catch (error) {
+      setUndone({ why: error instanceof Error ? error.message : "", save });
+    }
   };
   // More groups than a read gives: the widget draws a part of them, and that is said.
   const cut = Object.values(reading.read ?? {}).some(
@@ -290,9 +297,10 @@ export function Frame({
       return <Notice tone="danger">There is no widget called "{widget.type}".</Notice>;
     }
     // A widget of the tenant's own is told the state and draws it in its own frame, so it stays
-    // mounted (a frame that is taken down and made again would start over). A failed read still
-    // has its way to try again.
-    if (definition.type.startsWith("x/") && state.status !== "ready") {
+    // mounted: a frame that is taken down and made again starts over, without what a person typed
+    // in it. So this is the one shape it has in every state, ready too. A failed read still has its
+    // way to try again.
+    if (definition.type.startsWith("x/")) {
       return (
         <>
           {children}
@@ -457,11 +465,13 @@ export function Frame({
         </header>
       ) : null}
       <HeadingSlot.Provider value={slot}>
+        {/* It cuts what stands outside it, so a widget with no card gets room for the focus ring of
+            what it draws (4 px), taken from around it: nothing moves. */}
         <div
           ref={watch}
           tabIndex={tabbable && !container && scrolls ? 0 : undefined}
           aria-busy={reading.stale ? true : undefined}
-          className={`flex min-h-0 flex-1 flex-col ${container ? "" : flat ? "gap-2" : "gap-2 overflow-auto"} ${bare ? "justify-center" : container || flat ? "" : "px-[14px] pb-[14px]"} outline-none! focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset ${
+          className={`flex min-h-0 flex-1 flex-col ${container ? "" : flat ? "gap-2" : "gap-2 overflow-auto"} ${bare ? "-m-1 justify-center p-1" : container || flat ? "" : "px-[14px] pb-[14px]"} outline-none! focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset ${
             bare || container || flat ? "" : heading ? "pt-[10px]" : "pt-[14px]"
           } transition-opacity motion-base ${
             // A read that answers at once changes nothing but its rows: only one that takes a while is faded.
@@ -477,6 +487,18 @@ export function Frame({
             <Notice tone="attention">
               Names <code>{followed.names}</code>, now <code>{followed.now}</code>: change it in the
               repository.
+            </Notice>
+          ) : null}
+          {undone && !building ? (
+            <Notice
+              tone="danger"
+              action={
+                <Button size="small" onClick={() => void keep(undone.save)}>
+                  Try again
+                </Button>
+              }
+            >
+              {`The file was not downloaded. ${undone.why}`.trim()}
             </Notice>
           ) : null}
           {cut && state.status === "ready" ? (

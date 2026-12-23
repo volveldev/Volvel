@@ -32,6 +32,8 @@ export interface AnyDescribedColumn extends DescribedSourceColumn {
   maxLength?: number | undefined;
   precision?: number | undefined;
   scale?: number | undefined;
+  /** SQL Server: the rules a text is compared by. It is no part of what changed in a column. */
+  collation?: string | undefined;
 }
 
 /** A described table, with the connector it was read from. */

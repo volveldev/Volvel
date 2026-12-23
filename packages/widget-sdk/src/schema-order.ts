@@ -74,17 +74,19 @@ export function withoutFieldOrder<T>(value: T): T {
   if (Array.isArray(value)) return value.map(withoutFieldOrder) as T;
   if (!isObject(value)) return value;
   const schema = isObject(value.properties) && FIELD_ORDER in value;
-  const out: Json = {};
-  for (const [key, inner] of Object.entries(value)) {
-    if (schema && key === FIELD_ORDER) continue;
-    out[key] =
-      schema && key === "properties"
-        ? Object.fromEntries(
-            orderedProperties(value).map(([name, one]) => [name, withoutFieldOrder(one)]),
-          )
-        : withoutFieldOrder(inner);
-  }
-  return out as T;
+  // `fromEntries` sets each key as the copy's own, one named `__proto__` too (#994).
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !(schema && key === FIELD_ORDER))
+      .map(([key, inner]) => [
+        key,
+        schema && key === "properties"
+          ? Object.fromEntries(
+              orderedProperties(value).map(([name, one]) => [name, withoutFieldOrder(one)]),
+            )
+          : withoutFieldOrder(inner),
+      ]),
+  ) as T;
 }
 
 /** What is wrong with one `x-order`: where it is, as a JSON pointer, and why. */

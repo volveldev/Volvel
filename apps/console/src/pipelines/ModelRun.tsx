@@ -59,6 +59,24 @@ function wayWords(way: RunWay, plan: RunPlan, path: string): string {
   }
 }
 
+/** What a full refresh of a model that adds rows deletes: its table can hold what its inputs no longer do. */
+function RefreshDeletes({ model }: { model: PlanModel | undefined }) {
+  const rows = model?.rowsReplaced;
+  return (
+    <Notice tone="danger">
+      {rows == null ? null : (
+        <>
+          The table of {model?.path} has {rows >= 10_000 ? "about " : ""}
+          {counted(rows, "row")} now.{" "}
+        </>
+      )}
+      This run replaces all its rows with the rows that the SELECT gives now. Rows that the SELECT
+      no longer gives are deleted, and you cannot get them back. Use it when rows are missing or are
+      there twice, for example in a copy of a workspace.
+    </Notice>
+  );
+}
+
 /**
  * Run ▾. A run runs what is deployed: a model only a draft makes is not offered one, and a draft
  * over a deployed model is said in the plan. `pipeline` makes it the pipeline's, with `path` its
@@ -87,8 +105,11 @@ export function RunMenu({
   /** `model_run:write`. */
   may: boolean;
   extra?: MenuItem[];
-  /** Offer a full refresh: a model that reads only new rows (decision 0019 §5). */
-  full?: boolean;
+  /**
+   * Offer a full refresh: for a model that reads only new rows (decision 0019 §5), and for one that
+   * adds rows on each run (`adds`), where only this takes out rows that are there twice (#1182).
+   */
+  full?: boolean | "adds";
   /** `regular` in a page's heading, `small` in an editor's bar or a panel's foot. */
   size?: "small" | "regular";
 }) {
@@ -154,7 +175,7 @@ export function RunMenu({
         request(asked),
       );
       const plan = planOf(checks[asked]);
-      const runs = plan ? plan.models.filter((one) => !one.paused).length : 0;
+      const runs = plan?.modelRuns ?? 0;
       setAsked(undefined);
       notify.success(
         `Started a run of ${plan && (runs > 1 || asked === "pipeline") ? counted(runs, "model") : path}.`,
@@ -195,8 +216,9 @@ export function RunMenu({
     ...extra,
   ];
   const plan = planOf(asked ? checks[asked] : undefined);
-  // What runs: a model a pause holds is skipped, so the button counts the rest.
-  const runs = plan ? plan.models.filter((one) => !one.paused).length : 0;
+  const deletes = asked === "full" && full === "adds";
+  // What runs, as the server counts it: without a model that a pause holds or that is left out.
+  const runs = plan?.modelRuns ?? 0;
   const grouped =
     plan && asked === "pipeline"
       ? runGroups(plan.models, (one) => one.pipeline ?? "", plan.pipelines ?? [], path)
@@ -206,7 +228,7 @@ export function RunMenu({
       <Code>{one.path}</Code>{" "}
       <span className="text-ink-muted">
         {asked === "full" ? "Reads every row and replaces its table" : rewritesWords(one)}.
-        {one.running ? (
+        {one.running && !one.skips ? (
           <>
             {" "}
             It waits for{" "}
@@ -262,9 +284,15 @@ export function RunMenu({
         title={asked ? WAYS[asked].title : "Run"}
         footer={
           <span className="flex flex-wrap justify-end gap-2">
-            <Button onClick={() => setAsked(undefined)}>Cancel</Button>
             <Button
-              variant="primary"
+              onClick={() => setAsked(undefined)}
+              // It opens on the safe answer, as each question about what cannot be undone does.
+              {...(deletes ? { "data-autofocus": "" } : {})}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant={deletes ? "danger-solid" : "primary"}
               loading={starting}
               disabled={!plan || plan.models.length === 0 || (asked === "pipeline" && runs === 0)}
               onClick={() => void start()}
@@ -287,11 +315,12 @@ export function RunMenu({
           ) : null}
           {refused ? <Notice tone="danger">{refused}</Notice> : null}
           {!plan && !refused ? <p className="m-0 text-ink-muted">Checking the run…</p> : null}
-          {asked === "full" && plan ? (
+          {asked === "full" && plan && !deletes ? (
             <p className="m-0 text-ink-muted">
               A full refresh reads every row and replaces the table whole, whatever its write mode.
             </p>
           ) : null}
+          {deletes && plan ? <RefreshDeletes model={plan.models[0]} /> : null}
           {grouped ? (
             <PlanGroups
               groups={grouped}

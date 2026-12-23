@@ -21,7 +21,7 @@ import {
 } from "@volvel/ui";
 import type { ColumnInfo, RecordData, WidgetViewProps } from "@volvel/widgets";
 import { moneyFormatOf, mustGive } from "@volvel/widgets";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { defaultColumns } from "./cells.tsx";
 import { offeredFor } from "./format.ts";
 
@@ -378,7 +378,8 @@ function FormBody({
   /** What a field is compared with: this form's last save of it, or else the record as last read. */
   const baseOf = (name: string, record: Values | null) =>
     Object.hasOwn(saved.current, name) ? saved.current[name] : record?.[name];
-  const [failure, setFailure] = useState<string>();
+  // Each refusal is one of its own, also when it has the words of the one before.
+  const [failure, setFailure] = useState<{ why: string }>();
   const [note, setNote] = useState<string>();
   const [pending, setPending] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -387,12 +388,25 @@ function FormBody({
   // says what was typed and not saved. One that was being sent goes on, and says if it fails.
   const toast = useToastIfAny();
   const here = useRef(true);
-  useEffect(() => {
+  // Why the save was refused, until the form has drawn it.
+  const undrawn = useRef<string>(undefined);
+  const sayGone = (why: string) =>
+    toast?.danger(`What you typed for ${about} was not saved. ${why}`);
+  const goes = useRef(sayGone);
+  goes.current = sayGone;
+  // As the form goes from the page, not after. A refusal that came at once with the next record was
+  // never drawn: it is said here.
+  useLayoutEffect(() => {
     here.current = true;
     return () => {
       here.current = false;
+      if (undrawn.current !== undefined) goes.current(undrawn.current);
+      undrawn.current = undefined;
     };
   }, []);
+  useLayoutEffect(() => {
+    if (failure !== undefined) undrawn.current = undefined;
+  }, [failure]);
   const [name] = defaultColumns(columns);
   const named = name ? original?.[name.name] : undefined;
   const about =
@@ -549,6 +563,14 @@ function FormBody({
     return found;
   };
 
+  const refuse = (why: string) => {
+    if (!here.current) {
+      sayGone(why);
+      return;
+    }
+    undrawn.current = why;
+    setFailure({ why });
+  };
   const submit = async (event: { preventDefault(): void }) => {
     event.preventDefault();
     if (off || !act) return;
@@ -601,8 +623,7 @@ function FormBody({
     } catch (caught) {
       setPending(false);
       const message = caught instanceof Error ? caught.message : "It could not be sent. Try again.";
-      if (here.current) setFailure(message);
-      else toast?.danger(`What you typed for ${about} was not saved. ${message}`);
+      refuse(message);
       return;
     }
     setPending(false);
@@ -618,16 +639,13 @@ function FormBody({
       return;
     }
     if ("cancelled" in outcome) return;
-    if (!here.current) {
-      toast?.danger(`What you typed for ${about} was not saved. ${outcome.message}`);
-      return;
-    }
+    refuse(outcome.message);
+    if (!here.current) return;
     const fromServer: Record<string, string> = {};
     for (const [path, message] of Object.entries(outcome.fields ?? {})) {
       fromServer[columnOf(path)] = message;
     }
     setErrors(fromServer);
-    setFailure(outcome.message);
   };
 
   const sections: { title: string | undefined; fields: FieldConfig[] }[] = [];
@@ -837,7 +855,7 @@ function FormBody({
         onBlur={look}
         className="flex min-w-0 flex-col gap-4"
       >
-        {failure ? <Notice tone="danger">{failure}</Notice> : null}
+        {failure ? <Notice tone="danger">{failure.why}</Notice> : null}
         {note ? <Notice tone="plain">{note}</Notice> : null}
         {sections.map((section, index) => (
           <div

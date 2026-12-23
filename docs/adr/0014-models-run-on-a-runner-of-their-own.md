@@ -61,6 +61,7 @@ A model run's status is one of `waiting`, `queued`, `running`, `succeeded`, `fai
 - The write is decision 0012's: one transaction, on the model pool, with the tests inside it. When the run ends, its record is updated, the job is completed, and the pipeline run is moved on, in the platform database.
 - **A tenant with a dedicated database**: the write commits there, and the record in the platform database after it. So that a crash between the two cannot leave a run whose write is unknown, the write's transaction also inserts a row naming the model run in a small table beside the catalog, and the dead-letter path reads it to say whether the write was kept.
 - **Cancel** cancels the running statement (`pg_cancel_backend` of the connection running it, recorded on the model run), so its transaction rolls back. Waiting and queued runs are cancelled in place.
+  - *Amended 2026-12-22 (#1064).* A cancel can find no statement to stop: the connection is not recorded yet, or it is between two statements. So the run reads its pipeline run's status once its connection is recorded, and again as the last thing before the commit. After that the commit decides. A pipeline run whose model runs all succeeded ends `succeeded` even when it was canceled, and its error says that the cancel came too late.
 
 ### 4. Concurrency
 
@@ -109,6 +110,16 @@ From #1063, #1071, #1073 and #1074. These rules replace what sections 4 and 5 sa
 - **A model is its resource.** Its runs, its place in the queue and the time its table went stale are found by `resource_id`. `model_path` is the path a run had, for people.
 - **After the upgrade**, a model with this trigger whose last run read an input within a few seconds of a write runs once more: the older mark did not count that write.
 
+## Amendment: a mark belongs to a table, not to its name (2026-12-23)
+
+From #1335.
+
+- **A run records its marks by the ID of each input's table** (`model_run.table_marks`), which a rename, a rename back and a swap of two names keep. `input_marks` holds the same counts by the names of then, for people and for the API. A table that takes the name of a deleted or renamed one has another ID, so all its rows are new.
+- **A run from before this column has names alone.** A name is matched only when one table has or had it, deleted tables included, except one whose rows and record were deleted for good. When it cannot be matched, the times are compared, with 10 minutes for clocks that differ. The input was last written well before the run started: the run read it all. It was written well after: that is a change. Between the two, nothing is known: an append model does not start by itself and says so (`heldAfterRename`), because a run too many adds its rows twice. The other modes run once more.
+- **The trigger reads the models again before it starts one**, in the transaction that starts it, with the workspace's row held (`for share skip locked`). A deploy holds that row until both databases have its changes. So a name that a deploy gives to another table between the two reads starts nothing. The next step looks at the model again.
+- **Two versions must not run side by side.** A replica of the version before writes `input_marks` alone, also for a run that a new replica started. Then `table_marks` is too low, and the model can run once more.
+- **An append model with no good run whose table has rows is held** (`heldForRows`, #1340). A model that is deleted and made again is a new resource with no runs, and it gets its old table back. No count says what is in the table, so no change of an input starts it, and a run of what it reads leaves it out (`skipped`, code `table_has_rows`). A person, a schedule or a run of its pipeline still runs it, and a full refresh makes its table again. The other write modes run.
+
 ## Consequences
 
 - Two new platform tables, one queue, two background steps (models; fold and inputs), and one trigger and one log per workspace table in every data store, added to existing tables by a migration and to a dedicated database's catalog.
@@ -137,3 +148,17 @@ From #1063, #1071, #1073 and #1074. These rules replace what sections 4 and 5 sa
 3. **Overlap.** Recommended as in section 4: automatic starts skip when a run of the model is already waiting, and starts by people always run.
 4. **Defaults.** Recommended: 2 model runs at a time per workspace, which a workspace admin can change in the workspace's settings; 2 per replica; an inputs wait of 60 seconds and at most 10 minutes, which a model may change.
 5. **Permissions.** Recommended: `model_run:read` and `model_run:write`, given where `flow_run:read` and `flow_run:write` are.
+
+## Amendment: what a copy knows of what was read (2026-12-23)
+
+From #1182. A copy of a workspace, by an import or a clone with data, counts the writes of its tables from the start again, so no count of the original is compared in it.
+
+- **What was read travels as names, not as counts.** `inputsReadIn` says, for each model, which inputs its last good run had read in full. An export carries it in its list (`modelInputs`), and a clone asks its source. `markCopied` writes it as counts of the copy, once the copy has its rows, into `model_copied`. `modelInputsChanged` reads those beside the counts of the runs. The runs that an import brings have no counts.
+- **Not known starts no append.** An append model that was running as the copy was made may have saved its rows or not, and so may one whose run ended as `not_known`. A clone copies table after table, and the export of a tenant with a database of its own has two snapshots, a moment apart. So a model whose table or, in a clone, whose input was written in between is not known either. The counts of the tables say so (`writtenBetween`): what the model says of itself can be the same before and after. An append model whose table has no rows waits for nothing. Such an append model does not start for that change. Every other model does: a run too many leaves the same rows. A run that failed wrote nothing, so its change is tried once more in the copy.
+- **Who ends it.** The next write to that input, because the count then differs. A good run that a person or a schedule starts, or one of a model it reads that goes downstream; one that fails does not. A new version of the model does not end it, and nor does a rollback: neither says anything of the rows. Until then its status is Stale, and the model, its pipeline and its table say why (`heldSinceCopy`).
+- **A person is told where the copy ends.** The report of a clone and of an import names these models (`heldModels`). A plain run adds every row that the SELECT gives, so the advice is a full refresh, which the console offers for an append model for this reason.
+- **Copies older than this record.** Its migration finds them by `workspace_clone`, and by the entry `tenant.imported` of the audit log. Their append models with no good run since start for nothing that is there at the update. The background step takes the counts (`settleCopied`), because a migration cannot read a tenant's own database. An import whose entry is deleted is not found.
+- **The counts are kept by the ID of the input's table.** A renamed input keeps its count. One that is deleted and made again counts from the start, and its count is never taken for the old one.
+- **A copy of a copy** takes over what the first one knew and did not know. Deleting the model, the workspace or the tenant deletes the record.
+- **It is a table, not a part of the trigger.** A model can get its trigger after the copy was made, and it must not repeat its rows then.
+- **Retention keeps the runs that say how a model stands.** The last good run of a model says what it read, so it is not deleted with old runs, and nor is the last run that ended.

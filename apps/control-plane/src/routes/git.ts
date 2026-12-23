@@ -6,6 +6,7 @@ import {
   compareWithBranch,
   followBranch,
   gitStatus,
+  PULL_LIMITS,
   pull,
   push,
   pushRelease,
@@ -568,10 +569,11 @@ export function gitRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ),
             allowDelete: Type.Optional(
               Type.Array(Type.String({ maxLength: 255 }), {
-                maxItems: 200,
+                maxItems: PULL_LIMITS.files,
                 description:
-                  "Paths this may delete although it also creates something of the same kind. " +
-                  "Without it, such a deletion is refused with `rename_suspected`.",
+                  "Paths this may delete although it also creates something of the same kind, or " +
+                  "although their files are still on the branch. Without it, the pull stops and " +
+                  "lists them in `suspected`.",
               }),
             ),
           }),
@@ -588,6 +590,13 @@ export function gitRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   description:
                     "Paths the pull would delete although it creates something of the same kind, " +
                     "so it stopped: ask again with `allowDelete` naming them, if they are not renames.",
+                }),
+              ),
+              unread: Type.Optional(
+                Type.Boolean({
+                  description:
+                    "Whether `suspected` lists resources whose files are still on the branch, in a " +
+                    "folder that `volvel.yaml` leaves unread. Change `volvel.yaml` to keep them.",
                 }),
               ),
             }),

@@ -257,6 +257,25 @@ const DerivedModel = Type.Object(
     keptIn: Type.Union([Type.Literal("repository"), Type.Literal("console")], {
       description: "Where the model is kept: where it was last deployed from.",
     }),
+    copied: Type.Boolean({
+      description:
+        "The model has not run in this workspace: the table's rows came with a copy of it, an import or a clone.",
+    }),
+    inputsChanged: Type.Boolean({
+      description: "An input changed after its last good run read it.",
+    }),
+    heldSinceCopy: Type.Boolean({
+      description:
+        "An input changed before this workspace was copied, and it is not known if the model had read the change. That change does not start the model by itself. A new change, a schedule or a person does.",
+    }),
+    heldAfterRename: Type.Boolean({
+      description:
+        "An input was renamed, and it is not known if the model's last good run, which is older than Volvel 0.15, had read its newest rows. They do not start the model by themselves. A new change, a schedule or a person does.",
+    }),
+    heldForRows: Type.Boolean({
+      description:
+        "It adds rows on each run, it has no successful run, and its table has rows already, as when a model was deleted and made again. A change of an input does not start it, because a run would add all its rows again. A full refresh makes the table again.",
+    }),
     runs: Type.Array(
       Type.Object({
         id: Type.String(),

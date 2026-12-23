@@ -1,7 +1,9 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { HEARTBEAT_SECONDS, sql } from "@volvel/db";
 import { Type } from "typebox";
 import { type Principal, SYSTEM, writeAudit } from "../kernel/audit.js";
+import { callerAddress } from "../kernel/caller-address.js";
 import { dialectOf } from "../kernel/data/dialect.js";
 import {
   callerOf,
@@ -47,10 +49,10 @@ import {
   PREVIEW_CAPS,
   PREVIEW_TRIGGER,
   queueName,
-  readPayload,
   runnable,
   shownKey,
   TAG_PATTERN,
+  type WorkerScope,
 } from "../kernel/execution/runs.js";
 import { servedValues, taskValues } from "../kernel/execution/served.js";
 import {
@@ -190,6 +192,44 @@ const MAX_LOG_FIELDS_BYTES = 32_000;
  * sends logs in parts of about 512 KB; the room here is for one that sends more.
  */
 const LOGS_BODY_LIMIT = 4 * 1024 * 1024;
+/** The most runs without their input that one claim ends before it answers. */
+const MAX_ENDED_BY_CLAIM = 10;
+
+/** How long a claim waits before it asks a storage that did not answer again. */
+const ASK_AGAIN_MS = [250, 1000];
+
+/**
+ * What a run that was just claimed is given. When the file of its input is gone, no attempt can
+ * run it: the run ends here, with the reason, and the claim looks for another. A storage that does
+ * not answer says nothing of the file: it is asked again, and the run is not ended for it.
+ */
+async function inputToRun(
+  kernel: Kernel,
+  worker: WorkerScope,
+  run: { id: string; attempt: number; input: unknown; input_ref: string | null },
+): Promise<{ input: unknown } | undefined> {
+  if (run.input_ref === null) return { input: run.input ?? null };
+  let content: Buffer | undefined;
+  for (let tries = 0; ; tries += 1) {
+    try {
+      content = await kernel.storage.find(run.input_ref);
+      break;
+    } catch (error) {
+      const wait = ASK_AGAIN_MS[tries];
+      if (wait === undefined) throw error;
+      await sleep(wait);
+    }
+  }
+  if (content) return { input: JSON.parse(content.toString("utf8")) };
+  const message =
+    "The script did not run: the input of this run is not in the file storage any more. Run it again with a new input.";
+  await failRun(kernel, worker, run.id, run.attempt, { message }, false).catch((error) => {
+    // Canceled at the same moment: it has ended.
+    if (!(error instanceof HttpError && error.statusCode === 409)) throw error;
+  });
+  return undefined;
+}
+
 /** The largest output a run may report, and the most rows or arguments one data call may carry. */
 export const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 /** An output sent as a JSON string, `outputJson`, is its JSON text escaped: up to twice as long. */
@@ -426,12 +466,22 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ worker, body, raw }) => {
         const machine = machineOf(worker, body.machine);
-        await seeWorker(kernel, worker, body.workerId, body.version, machine, body.connectors);
+        await seeWorker(
+          kernel,
+          worker,
+          body.workerId,
+          body.version,
+          machine,
+          body.connectors,
+          // A worker that names no kinds is given runs only.
+          body.kinds ?? ["run"],
+        );
         noteScriptsSeen(body.workerId, machine?.scripts);
         const deadline = Date.now() + (body.waitSeconds ?? 20) * 1000;
         // A worker that hung up must not be handed a job.
         const gone = () => raw.socket.destroyed;
         const takesRuns = body.kinds === undefined || body.kinds.includes("run");
+        let ended = 0;
         for (;;) {
           // A worker that hung up while this waited is handed nothing: woken by the work
           // that arrived, the claim would otherwise take it for no one.
@@ -471,6 +521,13 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           if (claimed) {
             armed.cancel();
             const { run } = claimed;
+            const given = await inputToRun(kernel, worker, run);
+            if (!given) {
+              // The worker asks again at once: after a restore without the files there can be many.
+              ended += 1;
+              if (ended === MAX_ENDED_BY_CLAIM) return { job: null };
+              continue;
+            }
             const bundle = await db
               .selectFrom("bundle")
               .select(["id", "digest", "storage_key"])
@@ -490,7 +547,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 },
                 ...(model ? { model: true as const } : {}),
                 ...(run.trigger_type === PREVIEW_TRIGGER ? { preview: PREVIEW_CAPS } : {}),
-                input: await readPayload(kernel, run.input, run.input_ref),
+                input: given.input,
                 bundle: { id: bundle.id, digest: bundle.digest },
                 timeoutSeconds: claimed.timeoutSeconds,
                 memoryMb: manifest?.memoryMb ?? DEFAULT_MEMORY_MB,
@@ -760,7 +817,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           db,
           {
             principal: { ...SYSTEM, name: "Worker" },
-            ipAddress: request.ip,
+            ipAddress: callerAddress(request.ip),
             requestId: request.id,
           },
           {

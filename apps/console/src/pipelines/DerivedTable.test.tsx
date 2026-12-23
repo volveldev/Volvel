@@ -44,6 +44,11 @@ describe("a derived table's status", () => {
     expect(derivedStatus([])).toEqual({ status: "never_built", built: false });
   });
 
+  test("a table that came with a copy of its workspace was built, and is behind when an input changed", () => {
+    expect(derivedStatus([], { copied: true })).toEqual({ status: "fresh", built: true });
+    expect(derivedStatus([run()], { inputsChanged: true }).status).toBe("stale");
+  });
+
   test("what runs now comes first, then the last run that ended", () => {
     expect(derivedStatus([run({ id: "r2", status: "running" }), run()]).status).toBe("running");
     expect(derivedStatus([run({ status: "tests_failed" }), run({ id: "r0" })])).toEqual({
@@ -78,6 +83,13 @@ describe("history", () => {
     expect(screen.getByText("Never built")).toBeTruthy();
     expect(screen.getByText(/has not run yet/)).toBeTruthy();
     expect(screen.queryByText("Open the run log")).toBeNull();
+  });
+
+  test("a model whose rows came with a copy says so, and not that it was never built (#1182)", () => {
+    render(<DerivedHistory link="/w" builtBy="sales/daily" model={facts({ copied: true })} />);
+    expect(screen.getByText("Not run here yet")).toBeTruthy();
+    expect(screen.getByText(/came with the copy of this workspace/)).toBeTruthy();
+    expect(screen.queryByText("Never built")).toBeNull();
   });
 
   test("the write sentence says what the last run that ended wrote, never Not run yet (#494)", () => {

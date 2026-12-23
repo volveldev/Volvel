@@ -143,6 +143,7 @@ describe("an extract whose data source is not set up", () => {
     expect(deployed.body.summary.warnings).toContainEqual({
       path: "/sources/old-records",
       message: UNSET,
+      notSetUp: true,
     });
     expect(await tables(dev)).toEqual([]);
     // The deploy review says why each has no table yet.
@@ -171,6 +172,7 @@ describe("an extract whose data source is not set up", () => {
     expect(again.body.summary.warnings).toContainEqual({
       path: "/sources/old-records",
       message: UNSET,
+      notSetUp: true,
     });
   });
 
