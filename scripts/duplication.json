@@ -113,7 +113,7 @@
   "apps/control-plane/src/kernel/execution/bundles.ts apps/control-plane/src/kernel/execution/promote.ts": 7,
   "apps/control-plane/src/kernel/execution/deploy.ts apps/control-plane/src/kernel/execution/deploy.ts": 21,
   "apps/control-plane/src/kernel/execution/supervisor.ts packages/worker/src/host.ts": 7,
-  "apps/control-plane/src/kernel/execution/triggers.ts apps/control-plane/src/kernel/execution/triggers.ts": 18,
+  "apps/control-plane/src/kernel/execution/triggers.ts apps/control-plane/src/kernel/execution/triggers.ts": 9,
   "apps/control-plane/src/kernel/figures-for.ts apps/control-plane/src/kernel/figures-for.ts": 9,
   "apps/control-plane/src/kernel/flows/engine.ts apps/control-plane/src/kernel/flows/engine.ts": 36,
   "apps/control-plane/src/kernel/git.ts apps/control-plane/src/kernel/git.ts": 35,

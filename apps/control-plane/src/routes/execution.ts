@@ -3977,6 +3977,13 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   : "This webhook is paused, so it started nothing. Try again later.",
               );
             }
+            if (outcome.refused === "busy") {
+              throw new HttpError(
+                503,
+                "webhook_changing",
+                "A deploy is changing this webhook, so it started nothing. Try again in a moment.",
+              );
+            }
             if (outcome.refused === "signature") {
               throw new HttpError(
                 401,

@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { newId, sql } from "@volvel/db";
 import {
   type FlowBody,
@@ -1635,6 +1636,70 @@ export function nextFireTimes(cron: string, timezone: string | undefined, count 
   return times;
 }
 
+/** A start that a webhook or a form called. Its address stays when its step is renamed. */
+type Called = TriggerRow & { token_hash: string | null; config: unknown; path: string };
+
+/** A start's name as people see it: where it is, and the step when it is in a flow. */
+const labelOf = (start: { node_id: string; path: string }) =>
+  start.node_id ? `${start.path}#${start.node_id}` : start.path;
+
+/** How long a call waits in all for a deploy to end, before its sender is asked to try again. */
+const CALL_WAIT_MS = 5_000;
+
+/** Undoes the start of a call whose start is not the one that the call was checked against. */
+class StartChanged extends Error {}
+
+/**
+ * The start that was called, as it is now, for the transaction that starts its run. The workspace
+ * is held, as a deploy holds it, so a deploy comes whole before this or whole after the
+ * transaction. Only the step's name can differ from what was read when the call was checked:
+ * throws `StartChanged` for anything else, and lock_not_available when a deploy goes on past `ends`.
+ */
+async function calledStart<T extends Called>(trx: Trx, called: T, ends: number): Promise<T> {
+  const wait = `${Math.max(1, ends - Date.now())}ms`;
+  await sql`select set_config('lock_timeout', ${wait}, true)`.execute(trx);
+  await trx
+    .selectFrom("workspace")
+    .select("id")
+    .where("id", "=", called.workspace_id)
+    .forKeyShare()
+    .execute();
+  await sql`set local lock_timeout to default`.execute(trx);
+  const now = await trx
+    .selectFrom("trigger_state")
+    .innerJoin("resource", "resource.id", "trigger_state.resource_id")
+    .innerJoin("workspace", "workspace.id", "trigger_state.workspace_id")
+    .selectAll("trigger_state")
+    .select(["resource.path", "workspace.triggers_paused", notPausedAlone.as("not_paused_alone")])
+    .where("trigger_state.token_hash", "=", called.token_hash)
+    .executeTakeFirst();
+  if (
+    !now?.enabled ||
+    now.triggers_paused ||
+    !now.not_paused_alone ||
+    now.resource_id !== called.resource_id ||
+    now.target_kind !== called.target_kind ||
+    now.target_path !== called.target_path ||
+    !isDeepStrictEqual(now.config, called.config)
+  ) {
+    throw new StartChanged();
+  }
+  return { ...called, node_id: now.node_id, path: now.path };
+}
+
+/** Whether a call started nothing because its start changed, or a deploy held it for too long. */
+const overtaken = (error: unknown) =>
+  error instanceof StartChanged || (error as { code?: string }).code === "55P03";
+
+/** "Last fired" of a start that was called. By its address: its step can have a new name by now. */
+async function markCalled(kernel: Kernel, called: Called): Promise<void> {
+  await kernel.db
+    .updateTable("trigger_state")
+    .set({ last_fired_at: new Date() })
+    .where("token_hash", "=", called.token_hash)
+    .execute();
+}
+
 /** A form trigger as its page needs it. Undefined for an address that is no form of this tenant's. */
 export async function findForm(kernel: Kernel, tenantId: string, token: string) {
   if (!token.startsWith(FORM_TOKEN_PREFIX)) return undefined;
@@ -1667,21 +1732,23 @@ export async function submitForm(
   by: { type: string; id: string } | undefined,
   key: string | undefined,
 ) {
-  const { state } = found;
-  const label = state.node_id ? `${state.path}#${state.node_id}` : state.path;
-  const started = await kernel.db.transaction().execute((trx) =>
-    startTarget(kernel, trx, state, {
+  const starting = kernel.db.transaction().execute(async (trx) => {
+    const state = await calledStart(trx, found.state, Date.now() + CALL_WAIT_MS);
+    return startTarget(kernel, trx, state, {
       input,
-      trigger: { type: "form", detail: { trigger: label, ...(by ? { submittedBy: by } : {}) } },
+      trigger: {
+        type: "form",
+        detail: { trigger: labelOf(state), ...(by ? { submittedBy: by } : {}) },
+      },
       idempotencyKey: key ? `form:${state.resource_id}:${state.node_id}:${key}` : undefined,
-    }),
-  );
-  await kernel.db
-    .updateTable("trigger_state")
-    .set({ last_fired_at: new Date() })
-    .where("resource_id", "=", state.resource_id)
-    .where("node_id", "=", state.node_id)
-    .execute();
+    });
+  });
+  const started = await starting.catch((error) => {
+    // Who may send the form, and what it asks, was checked before: the person sends it again.
+    if (overtaken(error)) throw conflict("The form changed while it was sent. Send it again.");
+    throw error;
+  });
+  await markCalled(kernel, found.state);
   await kickStarted(kernel, [started]);
   return started;
 }
@@ -1689,13 +1756,32 @@ export async function submitForm(
 /**
  * Starts the run for an incoming webhook request. Returns undefined for an
  * unknown token, and says so when the workspace is paused, the signature does
- * not check, or the body cannot be read.
+ * not check, or the body cannot be read. A call is checked against the start that it runs: when
+ * the start changed in between, it is checked again, and `busy` when that goes on for too long.
  */
 export async function fireWebhook(
   kernel: Kernel,
   token: string,
   request: WebhookRequest,
   idempotencyKey?: string,
+) {
+  const ends = Date.now() + CALL_WAIT_MS;
+  do {
+    try {
+      return await callWebhook(kernel, token, request, idempotencyKey, ends);
+    } catch (error) {
+      if (!overtaken(error)) throw error;
+    }
+  } while (Date.now() < ends);
+  return { refused: "busy" as const };
+}
+
+async function callWebhook(
+  kernel: Kernel,
+  token: string,
+  request: WebhookRequest,
+  idempotencyKey: string | undefined,
+  ends: number,
 ) {
   if (!token.startsWith(WEBHOOK_TOKEN_PREFIX)) return undefined;
   const state = await kernel.db
@@ -1721,12 +1807,15 @@ export async function fireWebhook(
     return { refused: "paused" as const, heldBy };
   }
   const config = state.config as WebhookConfig;
-  if (config.verify) {
-    const secret = await revealSecret(kernel.db, kernel.vault, {
+  const revealed = async (db: Db | Trx) =>
+    config.verify &&
+    revealSecret(db, kernel.vault, {
       tenantId: state.tenant_id,
       workspaceId: state.workspace_id,
       name: config.verify.secret,
     });
+  const secret = await revealed(kernel.db);
+  if (config.verify) {
     // With no secret to check against, nothing can be let through. The sender is told what it is
     // told for a wrong signature; what is kept for the operator says which secret is missing.
     const problem =
@@ -1756,12 +1845,19 @@ export async function fireWebhook(
     Object.entries(request.headers).filter(([name]) => !NOT_PASSED_ON.has(name)),
   );
   // The sender's key, kept for this webhook alone and apart from Volvel's own keys.
-  const key = callerKey("hook", `${state.resource_id}:${state.node_id}`, idempotencyKey);
-  const label = state.node_id ? `${state.path}#${state.node_id}` : state.path;
+  const keyOf = (start: Called) =>
+    callerKey("hook", `${start.resource_id}:${start.node_id}`, idempotencyKey);
+  /** The start to run, once what this call was checked against still stands. */
+  const checked = async (trx: Trx) => {
+    const now = await calledStart(trx, state, ends);
+    if ((await revealed(trx)) !== secret) throw new StartChanged();
+    return now;
+  };
   if (config.source) {
     // The source decides, on a worker, whether this request starts anything and with what.
     const source = config.source;
     const started = await kernel.db.transaction().execute(async (trx) => {
+      const now = await checked(trx);
       const made = await startRun(kernel, trx, {
         tenantId: state.tenant_id,
         workspaceId: state.workspace_id,
@@ -1773,10 +1869,10 @@ export async function fireWebhook(
           body,
           rawBody: request.raw.toString("utf8"),
         },
-        trigger: { type: "webhook", detail: { trigger: label } },
+        trigger: { type: "webhook", detail: { trigger: labelOf(now) } },
         startedBy: { type: "trigger", id: null },
-        idempotencyKey: key,
-        relay: { resourceId: state.resource_id, node: state.node_id, mode: "webhook" },
+        idempotencyKey: keyOf(now),
+        relay: { resourceId: now.resource_id, node: now.node_id, mode: "webhook" },
       });
       return { kind: "script" as const, id: made.run.id };
     });
@@ -1793,36 +1889,30 @@ export async function fireWebhook(
         }
       : webhookSource.toInput?.(undefined, { headers, body });
   // Not audited: the run itself records the webhook that started it.
+  let start = state;
   const started = await kernel.db
     .transaction()
-    .execute((trx) =>
-      startTarget(kernel, trx, state, {
+    .execute(async (trx) => {
+      start = await checked(trx);
+      return startTarget(kernel, trx, start, {
         input,
-        trigger: {
-          type: "webhook",
-          detail: { trigger: state.node_id ? `${state.path}#${state.node_id}` : state.path },
-        },
-        idempotencyKey: key,
-      }),
-    )
+        trigger: { type: "webhook", detail: { trigger: labelOf(start) } },
+        idempotencyKey: keyOf(start),
+      });
+    })
     .catch(async (error) => {
       // A request that does not fit what it starts is answered with why, and kept where refusals are shown.
       // What is kept says why, without a secret of the request that the message quotes.
       if (error instanceof HttpError)
         await recordRefusal(
           kernel,
-          state,
+          start,
           "input",
           redactText(error.message, maskFor(secretStrings(input))),
         );
       throw error;
     });
-  await kernel.db
-    .updateTable("trigger_state")
-    .set({ last_fired_at: new Date() })
-    .where("resource_id", "=", state.resource_id)
-    .where("node_id", "=", state.node_id)
-    .execute();
+  await markCalled(kernel, state);
   await kickStarted(kernel, [started]);
   return { started, awaits: config.respond === "flow" && started.kind === "flow" };
 }
