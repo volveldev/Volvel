@@ -16,6 +16,21 @@ afterAll(async () => {
   await t?.stop();
 });
 
+/** While `work` goes on, the expression that holds `marker` throws, as when nothing can be read. */
+async function broken(marker: string, reason: string, work: () => Promise<void>) {
+  const expressions = t.kernel.expressions;
+  const evaluate = expressions.evaluate.bind(expressions);
+  expressions.evaluate = async (...args: Parameters<typeof evaluate>) => {
+    if (String(args[0]).includes(marker)) throw new Error(reason);
+    return evaluate(...args);
+  };
+  try {
+    await work();
+  } finally {
+    expressions.evaluate = evaluate;
+  }
+}
+
 test("a flow run the sweep gives up on stops its scripts, says it failed and is alerted", async () => {
   const p = await place(t, [
     script("work"),
@@ -49,17 +64,9 @@ test("a flow run the sweep gives up on stops its scripts, says it failed and is 
   await new Promise((resolve) => setTimeout(resolve, 1100));
 
   // Three passes in a row throw, as when the bundle or the object store cannot be read.
-  const expressions = t.kernel.expressions;
-  const evaluate = expressions.evaluate.bind(expressions);
-  expressions.evaluate = async (...args: Parameters<typeof evaluate>) => {
-    if (String(args[0]).includes("marker_c")) throw new Error("the store is away");
-    return evaluate(...args);
-  };
-  try {
+  await broken("marker_c", "the store is away", async () => {
     for (let i = 0; i < 3; i += 1) await advanceDueFlows(t.kernel);
-  } finally {
-    expressions.evaluate = evaluate;
-  }
+  });
   const flow = await p.flowRun(id);
   expect(flow.status).toBe("failed");
   await new Promise((resolve) => setTimeout(resolve, 500));
@@ -152,21 +159,13 @@ test("a flow run the sweep gives up on stops its sub-flows, and keeps the step t
   const claimed = [await p.claim(), await p.claim()];
   const charge = claimed.find((run) => run.step_node === "charge") as (typeof claimed)[0];
 
-  const expressions = t.kernel.expressions;
-  const evaluate = expressions.evaluate.bind(expressions);
-  expressions.evaluate = async (...args: Parameters<typeof evaluate>) => {
-    if (String(args[0]).includes("marker_d")) throw new Error("the store is away");
-    return evaluate(...args);
-  };
-  try {
+  await broken("marker_d", "the store is away", async () => {
     await completeRun(t.kernel, p.scope, charge.id, 1, { charged: true });
     await until(async () => {
       await advanceDueFlows(t.kernel);
       return (await p.flowRun(id)).status !== "running";
     });
-  } finally {
-    expressions.evaluate = evaluate;
-  }
+  });
   expect((await p.flowRun(id)).error?.message).toBe("The flow could not go on: the store is away");
   const steps = await t.db
     .selectFrom("step_run")
@@ -221,4 +220,40 @@ test("the items a For each stops because another failed are canceled, not failed
     .orderBy("item_key")
     .execute();
   expect(items.map((one) => one.status).sort()).toEqual(["cancelled", "cancelled", "failed"]);
+});
+
+test("the reason of a flow run the sweep gives up on is cleaned and cut by the shared function", async () => {
+  const p = await place(t, [
+    script("work"),
+    manifest("flow", "one", {
+      nodes: {
+        start: manual,
+        first: { type: "script", script: "work" },
+        after: { type: "set", values: { a: "'marker_e'" } },
+      },
+      edges: [
+        { from: "start", to: "first" },
+        { from: "first", to: "after" },
+      ],
+    }),
+  ]);
+  const held = "kept-words-of-the-workspace";
+  expect((await t.admin.put(`${p.ws}/secrets/WORDS`, { value: held })).status).toBe(204);
+  const id = await p.start("one");
+  await until(() =>
+    t.db.selectFrom("run").select("id").where("flow_run_id", "=", id).executeTakeFirst(),
+  );
+  const run = await p.claim();
+  const odd = `${held.slice(0, 9)}\u0000${held.slice(9)}`;
+  await broken("marker_e", `it read ${odd} and ${held}, ${"x".repeat(600)}`, async () => {
+    await completeRun(t.kernel, p.scope, run.id, 1, {});
+    await until(async () => {
+      await advanceDueFlows(t.kernel);
+      return (await p.flowRun(id)).status !== "running";
+    });
+  });
+  const message = (await p.flowRun(id)).error?.message as string;
+  expect(message).toMatch(/^The flow could not go on: it read (\S+) and \1, x+$/);
+  expect(message).not.toContain(held);
+  expect(message).toHaveLength(500);
 });

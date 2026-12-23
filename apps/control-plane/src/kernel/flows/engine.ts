@@ -37,7 +37,7 @@ import { inputWords } from "../input-words.js";
 import type { Kernel } from "../kernel.js";
 import { observe } from "../metrics.js";
 import { type AliasUse, formerPaths, resolveResource } from "../resolve.js";
-import { storable } from "../storable.js";
+import { storable, storedText } from "../storable.js";
 import { traceFlowRun, traceFor } from "../trace.js";
 import { expireLinks, mailApprovers } from "./approval-links.js";
 import { approvalOutcomeOf, isUnroutedOutcome } from "./approval-outcome.js";
@@ -1754,9 +1754,9 @@ async function failStuck(kernel: Kernel, flowRunId: string, cause: unknown) {
   const known = await flowKnown(kernel, kernel.db, flowRunId).catch(() => undefined);
   const said = cause instanceof Error ? cause.message : String(cause);
   const message = known
-    ? `The flow could not go on: ${redactText(said, known)}`.slice(0, 500)
+    ? storedText(`The flow could not go on: ${said}`, known, 500)
     : "The flow could not go on. The reason is in the log of the control plane.";
-  const error = { message: storable(message) };
+  const error = { message };
   let canceled: ReturnType<typeof takeCanceled> = [];
   let canceledFlowRuns: Finished["flowRun"][] = [];
   const flowRun = await kernel.db.transaction().execute(async (trx) => {
