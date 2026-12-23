@@ -59,12 +59,16 @@ export const ALWAYS = [
   "packages/manifest/src/schema-safety.test.ts",
   "packages/sdk/src/pattern-examples.test.ts",
   "scripts/boundaries.test.mjs",
+  "scripts/baseline.test.mjs",
   "scripts/duplication.test.mjs",
   "scripts/unused.test.mjs",
   "scripts/mutation.test.mjs",
   "scripts/security-policy.test.mjs",
   "scripts/workflows.test.mjs",
   // They read a file of another package, the examples, deploy/, the docs or their fixtures.
+  "packages/app/src/example-acme-portal.test.ts",
+  "packages/app/src/example-clinic-load.test.ts",
+  "packages/app/src/example-front-desk.test.ts",
   "apps/console/src/SsoWords.test.tsx",
   "apps/console/src/help/around.test.ts",
   "apps/console/src/screens/CaseSentence.test.ts",
@@ -90,6 +94,7 @@ export const ALWAYS = [
   "packages/ui/src/contrast.test.ts",
   "packages/ui/src/docColors.test.ts",
   "packages/ui/src/forced-colors.test.tsx",
+  "packages/ui/src/layers.test.tsx",
   "packages/worker/src/confine.test.ts",
   "packages/worker/src/firewall.test.ts",
   "packages/worker/src/host-bin.test.ts",
@@ -182,6 +187,7 @@ export const WHEN = {
   ],
   "packages/cli/src/examples.test.ts": ["examples/"],
   "packages/cli/src/local.test.ts": ["examples/acme/"],
+  "packages/cli/src/lost-connection.test.ts": ["examples/acme/"],
   "packages/cli/src/operations-example.test.ts": ["examples/fernhill/"],
   // It links the SDK that examples/acme has, and builds with it.
   "packages/cli/src/convert.property.test.ts": ["packages/sdk/"],
@@ -209,6 +215,8 @@ export const WHEN = {
   "packages/assistant/src/gemini.test.ts": ["packages/assistant/"],
   "packages/assistant/src/openai.test.ts": ["packages/assistant/"],
   // The migrations: a change to them runs the full lane anyway.
+  "apps/control-plane/src/arriving-changes.test.ts": ["packages/db/migrations/"],
+  "apps/control-plane/src/inputs-triggers.test.ts": ["packages/db/migrations/"],
   "apps/control-plane/src/pipeline-file.test.ts": ["packages/db/migrations/"],
   // Fernhill's inventory and handbook, as the folder tree reads them (#761).
   "apps/control-plane/src/folders.test.ts": ["examples/fernhill/"],

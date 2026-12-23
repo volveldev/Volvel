@@ -319,7 +319,6 @@
     "apps/console/src/screens/Roles.tsx": ["PermissionPicker"],
     "apps/console/src/screens/RunPage.tsx": ["Trace"],
     "apps/console/src/screens/Runs.tsx": ["ScriptRunPanel"],
-    "apps/console/src/screens/ScheduleForm.tsx": ["zoneLabel"],
     "apps/console/src/screens/ScriptEditorParts.tsx": ["CODE_RUNTIME"],
     "apps/console/src/screens/Tenant.tsx": ["TypeBadge", "grantFor"],
     "apps/console/src/screens/VariableSheet.tsx": ["jsonShaped"],
@@ -438,7 +437,6 @@
     "apps/control-plane/src/kernel/assistant/tools.ts": ["asks", "unlistedOf"],
     "apps/control-plane/src/kernel/assistant/turns.ts": ["BEAT_MS", "unseenAfter"],
     "apps/control-plane/src/kernel/assistant/words.ts": ["MODEL_NAMES", "nextMonthStarts"],
-    "apps/control-plane/src/kernel/audit.ts": ["transact"],
     "apps/control-plane/src/kernel/auth.ts": ["SIGN_IN_ATTEMPTS_PER_MINUTE"],
     "apps/control-plane/src/kernel/authoring.ts": [
       "CONTRACT_PARTS",
@@ -486,11 +484,7 @@
     "apps/control-plane/src/kernel/data/gate.ts": ["GATE_WAIT_MS"],
     "apps/control-plane/src/kernel/data/model-review.ts": ["lookbackWords", "partitionLines"],
     "apps/control-plane/src/kernel/data/plan.ts": ["physicalTableName"],
-    "apps/control-plane/src/kernel/data/query/filters.ts": [
-      "MAX_SEARCH_WORDS",
-      "dayShifted",
-      "relativeRange"
-    ],
+    "apps/control-plane/src/kernel/data/query/filters.ts": ["dayShifted", "relativeRange"],
     "apps/control-plane/src/kernel/data/query/inputs.ts": ["ROWS_PAGE", "groupRowsOf", "pageOf"],
     "apps/control-plane/src/kernel/data/query/run.ts": ["QUERY_BYTES"],
     "apps/control-plane/src/kernel/data/query/views.ts": ["VIEWS_LOCK_TIMEOUT", "viewsBusy"],
@@ -568,8 +562,7 @@
     "apps/control-plane/src/kernel/flows/engine.ts": [
       "MAX_FOREACH_ITEMS",
       "MAX_RESPONSE_LENGTH",
-      "RESPONSE_WAIT_MS",
-      "advance"
+      "RESPONSE_WAIT_MS"
     ],
     "apps/control-plane/src/kernel/flows/events.ts": ["MAX_EVENT_DEPTH"],
     "apps/control-plane/src/kernel/folder-move.ts": ["moveTargetProblem"],

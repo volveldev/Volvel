@@ -767,6 +767,55 @@ describe("the inspector of a flow's steps", () => {
     expect(within(list).getByText(/is not a plain name/).textContent).toContain("calc['my-total']");
   });
 
+  test("Set values: an undo of a name replaced in one change puts the name back", async () => {
+    for (const typed of ["one", ""]) {
+      await openAt(
+        {
+          nodes: { start: manual, calc: { type: "set", values: { one: "1", two: "2" } } },
+          edges: [{ from: "start", to: "calc" }],
+        },
+        "calc",
+        /Later steps read these as/,
+      );
+      const names = () =>
+        screen.getAllByLabelText("Name").map((one) => (one as HTMLInputElement).value);
+      fireEvent.change(screen.getAllByLabelText("Name")[1] as HTMLElement, {
+        target: { value: typed },
+      });
+      expect(names()).toEqual(["one", typed]);
+      fireEvent.click(screen.getAllByRole("button", { name: /^Undo/ })[0] as HTMLElement);
+      await waitFor(() => expect(names()).toEqual(["one", "two"]));
+      expect(screen.queryByText(/Until then/)).toBeNull();
+      cleanup();
+    }
+  });
+
+  test("Set values: a value whose name is taken or empty is still in the draft, and a reload shows it", async () => {
+    const flow = (values: Record<string, string>): FlowBody => ({
+      nodes: { start: manual, calc: { type: "set", values } },
+      edges: [{ from: "start", to: "calc" }],
+    });
+    for (const typed of ["one", ""]) {
+      puts = [];
+      await openAt(flow({ one: "1", two: "2" }), "calc", /Later steps read these as/);
+      fireEvent.change(screen.getAllByLabelText("Name")[1] as HTMLElement, {
+        target: { value: typed },
+      });
+      // Why the name is refused, and what the value is called until then.
+      expect(await screen.findByText(/Until then, this value is saved as "two"\./)).toBeTruthy();
+      // Another change saves the draft.
+      fireEvent.click(screen.getByRole("button", { name: "Value" }));
+      const saved = await lastSaved();
+      expect(saved.nodes.calc?.values).toEqual({ one: "1", two: "2", value_3: "" });
+      cleanup();
+      await openAt(saved, "calc", /Later steps read these as/);
+      expect(
+        screen.getAllByLabelText("Name").map((one) => (one as HTMLInputElement).value),
+      ).toEqual(["one", "two", "value_3"]);
+      cleanup();
+    }
+  });
+
   test("For each: Items must give a list, and a number is marked; keep going says the list holds errors (#156)", async () => {
     await openAt(
       {

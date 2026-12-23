@@ -3,6 +3,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -19,6 +20,8 @@ export interface ObjectStore {
   get(key: string): Promise<Buffer>;
   /** Undefined if there is no such object. Throws if the store cannot say. */
   find(key: string): Promise<Buffer | undefined>;
+  /** Whether there is such an object, without reading it. Throws if the store cannot say. */
+  has(key: string): Promise<boolean>;
   remove(key: string): Promise<void>;
   close(): void;
 }
@@ -82,6 +85,16 @@ export class S3ObjectStore implements ObjectStore {
     }
   }
 
+  async has(key: string): Promise<boolean> {
+    try {
+      await this.#client.send(new HeadObjectCommand({ Bucket: this.#bucket, Key: key }));
+      return true;
+    } catch (error) {
+      if ((error as Error).name === "NotFound") return false;
+      throw error;
+    }
+  }
+
   async remove(key: string): Promise<void> {
     await this.#client.send(new DeleteObjectCommand({ Bucket: this.#bucket, Key: key }));
   }
@@ -106,6 +119,9 @@ export class MemoryObjectStore implements ObjectStore {
   }
   async find(key: string) {
     return this.objects.has(key) ? this.get(key) : undefined;
+  }
+  async has(key: string) {
+    return this.objects.has(key);
   }
   async remove(key: string) {
     this.objects.delete(key);

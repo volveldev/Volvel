@@ -1,6 +1,8 @@
 import {
   CompiledQuery,
   type DataStore,
+  isDatabaseAway,
+  isPoolTimeout,
   type LandingColumn,
   type ModelRunReads,
   type ModelRunStatus,
@@ -46,6 +48,7 @@ import { resolveResource } from "../resolve.js";
 import { currentColumnOf, loadCatalog, workspaceSchema } from "./apply.js";
 import { rebuiltSelect, rebuiltTest } from "./derived.js";
 import { clearLanding, type LandedRows, stagingName } from "./landing.js";
+import { changeMarks } from "./marks.js";
 import type { CatalogTable } from "./plan.js";
 
 /**
@@ -233,27 +236,61 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
       .set({
         statement: prepared.statement,
         // Landed rows' inputs were marked when their code was queued (decision 0017 §3).
-        ...(session ? {} : { input_marks: JSON.stringify(prepared.marks) }),
+        ...(session
+          ? {}
+          : { input_marks: JSON.stringify(prepared.marks), model_version: prepared.version }),
         write_mode: prepared.mode,
         reads: JSON.stringify(prepared.reads),
       })
       .where("id", "=", runId)
       .execute();
-    const written = await write(kernel, store, prepared, async (pid) => {
+    // A cancel reads the connection to stop. One that came before the connection was known, or
+    // between two statements, stopped nothing: the pipeline run is asked, once the connection is
+    // recorded and again last of all. After that the commit decides, and the record says what it did.
+    const holds = async (pid: number | null) => {
       await kernel.db
         .updateTable("model_run")
         .set({ backend_pid: pid })
         .where("id", "=", runId)
         .execute();
-    });
+      if (!started.pipeline_run_id) return;
+      const pipeline = await kernel.db
+        .selectFrom("pipeline_run")
+        .select("status")
+        .where("id", "=", started.pipeline_run_id)
+        .executeTakeFirst();
+      if (pipeline?.status === "cancelled") throw canceledRun();
+    };
+    const written = await write(kernel, store, prepared, holds, () => holds(null));
     outcome = { status: "succeeded", written, tests: written.tests };
   } catch (error) {
-    if (error instanceof RunStopped) {
+    if (prepared?.committing && commitUnknown(error)) {
+      // The rows may be there. The run goes on until its database has said (`finishLostModelRun`),
+      // so no other run of the model writes meanwhile. What it staged is kept as long.
+      kernel.log.warn({ err: error, modelRun: runId }, "a model run lost the answer to its commit");
+      const { ran } = prepared;
+      return kernel.db
+        .updateTable("model_run")
+        .set({
+          backend_pid: null,
+          error: JSON.stringify(asking("connection")),
+          ...(ran ? { statement: ran.statement, write_mode: ran.mode, window_by: ran.by } : {}),
+          ...(ran ? { window_from: ran.from } : {}),
+          ...(ran?.to !== undefined ? { window_to: ran.to } : {}),
+        })
+        .where("id", "=", runId)
+        .returningAll()
+        .executeTakeFirstOrThrow();
+    }
+    const known = error instanceof RunStopped ? error : interrupted(error);
+    if (known) {
+      if (known !== error)
+        kernel.log.warn({ err: error, modelRun: runId }, "a model run was interrupted");
       outcome = {
-        status: error.status,
-        error: { code: error.code, message: error.message },
-        ...(error.tests ? { tests: error.tests } : {}),
-        ...(error.counted ? { counted: error.counted } : {}),
+        status: known.status,
+        error: { code: known.code, message: known.message },
+        ...(known.tests ? { tests: known.tests } : {}),
+        ...(known.counted ? { counted: known.counted } : {}),
       };
     } else {
       kernel.log.error({ err: error, modelRun: runId }, "a model run failed unexpectedly");
@@ -364,6 +401,9 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
   return finished;
 }
 
+const canceledRun = () =>
+  new RunStopped("cancelled", "cancelled", "The run was canceled. Nothing was written.");
+
 /** A column the run writes: its name in the SELECT and the table, and its type as Postgres writes it. */
 interface WrittenColumn {
   name: string;
@@ -450,6 +490,8 @@ interface Partitioned {
 interface Prepared {
   /** The model run, named in the write's own transaction (decision 0014 §3). */
   runId: string;
+  /** Set once every statement of the write is done: only the commit is left. */
+  committing?: boolean;
   /** How it reads and writes, as the definition it runs says (#625), kept on the run. */
   reads: ModelRunReads;
   workspaceId: string;
@@ -469,12 +511,19 @@ interface Prepared {
   /** Every column of the table, a history's own three too: what a test may name. */
   every: WrittenColumn[];
   key: WrittenColumn[];
+  /**
+   * The columns the table holds one row (or one current version) for: the key, and a merge's under
+   * a full refresh too, which writes as a replace but still cannot repeat it.
+   */
+  unique: WrittenColumn[];
   history?: History;
   tests: ModelTest[];
   /** The statement the platform built, without the plan that counts what it did. */
   statement: string;
   insert: string;
   marks: Record<string, number>;
+  /** The version of the model it was prepared from. */
+  version: number;
   /** For an incremental model, unless the run is a full refresh. */
   incremental?: Incremental;
   /** The run was asked to read every row and replace the table (decision 0019 §5). */
@@ -503,6 +552,8 @@ interface Prepared {
 /** A model as deployed, its derived table, and the columns a run writes into it. */
 export interface ModelTarget {
   path: string;
+  /** The version of the model this is. */
+  version: number;
   body: ModelBody;
   catalog: CatalogTable[];
   table: CatalogTable;
@@ -526,7 +577,7 @@ export async function modelTarget(
   const resource = run.resource_id
     ? await kernel.db
         .selectFrom("resource")
-        .select(["id", "path", "body"])
+        .select(["id", "path", "version", "body"])
         .where("id", "=", run.resource_id)
         .where("workspace_id", "=", run.workspace_id)
         .where("kind", "=", MODEL_KIND)
@@ -566,7 +617,7 @@ export async function modelTarget(
   // A history's own columns are written by the platform, not given by the rows (decision 0020 §2).
   const platform = new Set<string>(body.writeMode === "history" ? HISTORY_COLUMNS : []);
   const columns = every.filter((column) => !platform.has(column.name));
-  return { path: resource.path, body, catalog, table, columns, every };
+  return { path: resource.path, version: resource.version, body, catalog, table, columns, every };
 }
 
 /** Whether two lists of columns are the same columns, in the same order, of the same types. */
@@ -599,7 +650,11 @@ async function prepare(
   },
   landed?: LandedRows,
 ): Promise<Prepared> {
-  const { path, body, catalog, table, columns, every } = await modelTarget(kernel, store, run);
+  const { path, version, body, catalog, table, columns, every } = await modelTarget(
+    kernel,
+    store,
+    run,
+  );
   let select: string;
   let inputs: string[];
   if (landed) {
@@ -656,20 +711,21 @@ async function prepare(
   // closed version (decision 0020 §6).
   const declared = body.writeMode ?? "replace";
   const mode = full && declared !== "history" ? "replace" : declared;
-  const keyed = mode === "merge" || mode === "history";
-  const key = keyed
-    ? (body.mergeKey ?? []).map((name) => {
-        const found = columns.find((column) => column.name === name);
-        if (!found) {
-          throw new RunStopped(
-            "failed",
-            "no_key",
-            `The table has no column "${name}" for the key ${mode === "merge" ? "to merge on" : "of its history"}: deploy the model again.`,
-          );
-        }
-        return found;
-      })
-    : [];
+  const unique =
+    declared === "merge" || declared === "history"
+      ? (body.mergeKey ?? []).map((name) => {
+          const found = columns.find((column) => column.name === name);
+          if (!found) {
+            throw new RunStopped(
+              "failed",
+              "no_key",
+              `The table has no column "${name}" for the key ${declared === "merge" ? "to merge on" : "of its history"}: deploy the model again.`,
+            );
+          }
+          return found;
+        })
+      : [];
+  const key = mode === declared ? unique : [];
 
   const target = `${q(schema)}.${q(table.physicalName)}`;
   const most = kernel.config.limits.modelRowsMost;
@@ -812,25 +868,15 @@ async function prepare(
     };
   }
 
-  // Each input's change mark as the run starts, for "inputs changed" (decision 0014 §5).
+  // Each input's change mark as the run starts, before it reads any of them, for "inputs changed"
+  // (decision 0014 §5): a write that commits after this starts a run, if this one read it or not.
   const read = catalog.filter((one) => inputs.includes(one.name));
-  const marked =
-    read.length === 0
-      ? []
-      : await store.owner
-          .selectFrom("data_mark")
-          .select(["table_id", "sequence"])
-          .where(
-            "table_id",
-            "in",
-            read.map((one) => one.id),
-          )
-          .execute();
+  const marked = await changeMarks(
+    store.owner,
+    read.map((one) => one.id),
+  );
   const marks = Object.fromEntries(
-    read.map((one) => [
-      one.name,
-      Number(marked.find((mark) => mark.table_id === one.id)?.sequence ?? 0),
-    ]),
+    read.map((one) => [one.name, marked.get(one.id)?.sequence ?? 0]),
   );
   return {
     runId: run.id,
@@ -849,12 +895,14 @@ async function prepare(
     columns,
     every,
     key,
+    unique,
     ...(history ? { history } : {}),
     tests: body.tests ?? [],
     // Before the write, the statement it will most likely run: its window's, for an incremental model.
     statement: incremental?.statement ?? statement,
     insert,
     marks,
+    version,
     full,
     landed: !!landed,
     ...(by ? { by } : {}),
@@ -923,9 +971,11 @@ function historyOf(
  * current versions whose tracked values changed, one changes the untracked values of the others in
  * place, one closes the keys a full read no longer gives, and the insert opens the new keys and
  * the keys just closed, as an anti-join and a join (the shape that was measured: a `not exists …
- * or key in …` scanned the table once for each row). `vx_empty`, `vx_undated` and `vx_early` are
- * counted in the plan: past zero, the run fails and rolls back, and they keep the insert from
- * opening anything meanwhile. With `given`, the SELECT is read once as `vx_all`, the write takes
+ * or key in …` scanned the table once for each row). `vx_empty`, `vx_repeated`, `vx_undated` and
+ * `vx_early` are counted in the plan: past zero, the run fails and rolls back, and they keep the
+ * insert from opening anything meanwhile. A key that comes back with an `at` before its last
+ * version ended starts where that one ended (`vx_last`), so one version is true at a time, and
+ * a change dated before that start is made in place (`vx_placed`, decision 0035). With `given`, the SELECT is read once as `vx_all`, the write takes
  * the rows of it whose time has come, and only a key in none of its rows is gone (decision 0034).
  */
 function historyStatement(
@@ -959,8 +1009,19 @@ function historyStatement(
           `vx_waits as materialized (select 1 from vx_all as vx_q where not (${given.where}))`,
         ]
       : [`vx_m as materialized (${select})`]),
-    `vx_closed as (update ${target} as vx_t set ${q(to.physical)} = ${time}, ${q(current.physical)} = false, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked)} returning ${key.map((column) => t(column)).join(", ")})`,
+    `vx_closed as (update ${target} as vx_t set ${q(to.physical)} = ${time}, ${q(current.physical)} = false, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked)}${at ? ` and ${time} > ${t(from)}` : ""} returning ${key.map((column) => t(column)).join(", ")})`,
   ];
+  // A version is dated by its row's own `at`. It can begin later than that, when its key came back
+  // (decision 0035). A change dated between the two would begin where the version does, so the
+  // version takes it in place: none is kept that lasted no time. Without a value there (the column
+  // is new to the table), or with a later one, the version is dated by its start.
+  const datedAt = at ? `least(${t(at)}::timestamp with time zone, ${t(from)})` : t(from);
+  if (at) {
+    const all = [...tracked, ...untracked, at];
+    parts.push(
+      `vx_placed as (update ${target} as vx_t set ${all.map((column) => `${q(column.physical)} = ${m(column)}`).join(", ")}, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked)} and ${time} <= ${t(from)} and ${time} > ${datedAt} returning 1)`,
+    );
+  }
   if (untracked.length > 0) {
     parts.push(
       `vx_touched as (update ${target} as vx_t set ${untracked.map((column) => `${q(column.physical)} = ${m(column)}`).join(", ")}, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked, true)} and ${differs(untracked)} returning 1)`,
@@ -973,16 +1034,31 @@ function historyStatement(
   }
   const checks = [
     `vx_empty as materialized (select 1 from vx_m where ${key.map((column) => `vx_m.${q(column.name)} is null`).join(" or ")})`,
+    // Before the write: two rows that both match the current version would each change it in
+    // place, and which one stays would be Postgres's to pick.
+    `vx_repeated as materialized (select 1 from vx_m group by ${key.map((column) => `vx_m.${q(column.name)}`).join(", ")} having count(*) > 1)`,
   ];
   if (at) {
     checks.push(
       `vx_undated as materialized (select 1 from vx_m where vx_m.${q(at.name)} is null)`,
-      `vx_early as materialized (select 1 from vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${t(from)} and ${differs(tracked)})`,
+      `vx_early as materialized (select 1 from vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${datedAt} and ${differs(tracked)})`,
     );
   }
   parts.push(...checks);
+  // When a version opens. The name is free: a history's SELECT may not give it.
+  const opens = q(from.name);
+  const isNew = `not exists (select 1 from ${target} as vx_c where ${t(current, "vx_c")} and ${sameKey("vx_c")})`;
+  if (at) {
+    parts.push(
+      `vx_new as materialized (select vx_m.* from vx_m where ${isNew})`,
+      `vx_last as materialized (select ${key.map((column) => t(column)).join(", ")}, max(${t(to)}) as ended from ${target} as vx_t join vx_new as vx_m on ${sameKey("vx_t")} group by ${key.map((column) => t(column)).join(", ")})`,
+    );
+  }
+  const fresh = at
+    ? `select vx_m.*, greatest(${time}, vx_last.ended) as ${opens} from vx_new as vx_m left join vx_last on ${sameKey("vx_last")}`
+    : `select vx_m.*, ${time} as ${opens} from vx_m where ${isNew}`;
   parts.push(
-    `vx_open as (select vx_m.* from vx_m where not exists (select 1 from ${target} as vx_c where ${t(current, "vx_c")} and ${sameKey("vx_c")}) union all select vx_m.* from vx_m join vx_closed on ${key.map((column) => `vx_closed.${q(column.physical)} = ${m(column)}`).join(" and ")})`,
+    `vx_open as (${fresh} union all select vx_m.*, ${time} as ${opens} from vx_m join vx_closed on ${sameKey("vx_closed")})`,
   );
   const held = [
     ...checks.map((check) => `(select count(*) from ${check.slice(0, check.indexOf(" "))}) = 0`),
@@ -991,8 +1067,8 @@ function historyStatement(
   ].join(" and ");
   // The changes dated at or before the version they would close, a few of them, read again once
   // the write is rolled back (decision 0020 §5).
-  const early = `select jsonb_build_array(${key.map((column) => `vx_m.${q(column.name)}`).join(", ")}) as key, ${time} as at, ${t(from)} as began, count(*) over () as n from (${select}) as vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${t(from)} and ${differs(tracked)} order by ${t(from)} - ${time} desc limit ${SAMPLE}`;
-  const insert = `with ${parts.join(",\n")}\ninsert into ${target} (id${columns.map((c) => `, ${q(c.physical)}`).join("")}, ${q(from.physical)}, ${q(to.physical)}, ${q(current.physical)}) select vx.uuid7()${columns.map((c) => `, ${m(c)}`).join("")}, ${time}, null, true from vx_open as vx_m where ${held}`;
+  const early = `select jsonb_build_array(${key.map((column) => `vx_m.${q(column.name)}`).join(", ")}) as key, ${time} as at, ${datedAt} as began, count(*) over () as n from (${select}) as vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${datedAt} and ${differs(tracked)} order by ${datedAt} - ${time} desc limit ${SAMPLE}`;
+  const insert = `with ${parts.join(",\n")}\ninsert into ${target} (id${columns.map((c) => `, ${q(c.physical)}`).join("")}, ${q(from.physical)}, ${q(to.physical)}, ${q(current.physical)}) select vx.uuid7()${columns.map((c) => `, ${m(c)}`).join("")}, vx_m.${opens}, null, true from vx_open as vx_m where ${held}`;
   return { insert, early };
 }
 
@@ -1403,8 +1479,9 @@ interface HistoryCounts {
   closed: number;
   touched: number;
   gone: number;
-  /** Rows refused: an empty key, an empty `at`, a change dated before its current version. */
+  /** Rows refused: an empty key, keys given more than once, an empty `at`, a change dated before its current version. */
   empty: number;
+  repeated: number;
   undated: number;
   early: number;
 }
@@ -1428,9 +1505,10 @@ function historyCounts(root: PlanNode): HistoryCounts {
     opened: actual(root.Plans?.find((one) => one["Parent Relationship"] === "Outer")),
     // An `update … returning` plans as many rows as it changed.
     closed: of("vx_closed"),
-    touched: of("vx_touched"),
+    touched: of("vx_touched") + of("vx_placed"),
     gone: of("vx_gone"),
     empty: of("vx_empty"),
+    repeated: of("vx_repeated"),
     undated: of("vx_undated"),
     early: of("vx_early"),
   };
@@ -1453,7 +1531,7 @@ const shownKey = (names: string[], values: unknown[]) =>
 
 /**
  * Fails a history's run for the rows its statement counted and could not place (decision 0020
- * §2, §5): an empty key, an empty `at`, a change dated at or before the version it would close.
+ * §2, §5): an empty key, a key given twice, an empty `at`, a change dated at or before the version it would close.
  * The write is rolled back first, so the changes are named against the table as it was.
  */
 async function historyRefusals(
@@ -1462,9 +1540,10 @@ async function historyRefusals(
   history: History,
   counts: HistoryCounts,
   signed: () => Promise<unknown>,
+  select: string,
   bound: unknown[],
 ) {
-  if (counts.empty + counts.undated + counts.early === 0) return;
+  if (counts.empty + counts.repeated + counts.undated + counts.early === 0) return;
   await sql`rollback to savepoint vx_write`.execute(trx);
   await signed();
   const names = plan.key.map((column) => column.name);
@@ -1476,6 +1555,7 @@ async function historyRefusals(
       `The key (${names.join(", ")}) is empty in ${rows(counts.empty)} the SELECT gives. A history's key may not be empty, so that each version is found by it. Nothing was written. Leave those rows out, as \`where ${names[0]} is not null\`, or give them a key.`,
     );
   }
+  if (counts.repeated > 0) throw await repeatedKeys(trx, plan, select, bound);
   if (counts.undated > 0 && history.at) {
     throw new RunStopped(
       "failed",
@@ -1491,7 +1571,7 @@ async function historyRefusals(
   const n = Number(found.rows[0]?.n ?? counts.early);
   const said = found.rows.map(
     (row) =>
-      `${shownKey(names, row.key)} is dated ${shownTime(row.at)}, before its current version began (${shownTime(row.began)})`,
+      `${shownKey(names, row.key)} is dated ${shownTime(row.at)}, which is not after the date of its current version (${shownTime(row.began)})`,
   );
   throw new RunStopped(
     "failed",
@@ -1528,7 +1608,8 @@ async function takeOutEarly(trx: Trx, plan: Prepared, by: WrittenColumn, ran: Ra
   if (history?.at !== by) return 0;
   const start = sql`${startOfRun(by)}::timestamptz`;
   // No index holds `valid_from`, and one holds `by`. A version dated by `by` holds the value it
-  // began at: the write never changes a history's `at` in place. Only one written while `at` was
+  // began at, or an earlier one: the write changes a history's `at` in place only for a version
+  // that has begun (decision 0035). Only one written while `at` was
   // another column can differ, and a read of every row, which scans the table anyway, finds it.
   const indexed = whole ? sql`` : sql`and ${sql.id(by.physical)} >= ${startOfRun(by)}`;
   const gone = await sql`
@@ -1554,6 +1635,8 @@ async function write(
   store: DataStore,
   plan: Prepared,
   onBackend: (pid: number) => Promise<void>,
+  /** Called last in the transaction: what it throws rolls the write back. */
+  beforeCommit: () => Promise<void>,
 ): Promise<Written> {
   const timeoutMs = kernel.config.limits.modelStatementTimeoutMs;
   const most = kernel.config.limits.modelRowsMost;
@@ -1583,6 +1666,8 @@ async function write(
         set_config('TimeZone', 'UTC', true),
         set_config('search_path', 'pg_catalog', true)`.execute(trx);
       await onBackend(pid.rows[0]?.pid as number);
+      // Held to the end of the write, so that whoever asks if it was kept waits for its commit.
+      await sql`select pg_advisory_xact_lock(${writeLock(plan.runId)})`.execute(trx);
       // Two runs of one model never write at once (decision 0012 §3): the runner keeps them
       // apart (#401), and this holds whatever it does.
       const locked = await sql<{ ok: boolean }>`
@@ -1651,8 +1736,8 @@ async function write(
         deleted += Number(gone.numAffectedRows ?? 0);
       }
       await signed();
-      const keyed = plan.mode === "merge" || plan.mode === "history";
-      if (keyed) await sql`savepoint vx_write`.execute(trx);
+      const selected = windowed ? windowed.select : plan.select;
+      if (plan.unique.length > 0) await sql`savepoint vx_write`.execute(trx);
       let root: PlanNode;
       try {
         // The plan of the write as it ran: what it inserted, what it found already there, and
@@ -1666,15 +1751,15 @@ async function write(
         root = explained.rows[0]?.["QUERY PLAN"][0]?.Plan as PlanNode;
       } catch (error) {
         const { code, constraint } = error as { code?: string; constraint?: string };
-        // A merge's `on conflict` met a key twice (`21000`); a history's insert opened two
-        // versions of one key, held off by the key's partial index (`23505`, decision 0020 §5).
+        // A merge's `on conflict` met a key twice (`21000`). A full refresh of a merge wrote it
+        // twice as a replace, which the key's unique index refused (`23505`).
         const repeated =
           (plan.mode === "merge" && code === "21000") ||
-          (plan.mode === "history" && code === "23505" && !!constraint?.startsWith("ux_"));
+          (plan.unique.length > 0 && code === "23505" && !!constraint?.startsWith("ux_"));
         if (!repeated) throw error;
         await sql`rollback to savepoint vx_write`.execute(trx);
         await signed();
-        throw await repeatedKeys(trx, plan, windowed ? windowed.select : plan.select, selectBound);
+        throw await repeatedKeys(trx, plan, selected, selectBound);
       }
       // A window keeps versions as a full read does, but closes no key it did not read.
       const keeps = windowed ? windowed.history : plan.history;
@@ -1727,13 +1812,16 @@ async function write(
         );
       }
       if (history && keeps) {
-        await historyRefusals(trx, plan, keeps, history, signed, selectBound);
+        await historyRefusals(trx, plan, keeps, history, signed, selected, selectBound);
       }
       const conflicting = root["Conflicting Tuples"] ?? 0;
       const inserted = history ? history.opened : (root["Tuples Inserted"] ?? given);
       const updated = history
         ? history.touched
-        : Math.max(conflicting - (root["Rows Removed by Conflict Filter"] ?? 0), 0);
+        : // With every column in the key there is nothing to update: `do nothing` met its rows.
+          plan.columns.length === plan.key.length
+          ? 0
+          : Math.max(conflicting - (root["Rows Removed by Conflict Filter"] ?? 0), 0);
       const byPhysical = new Map<string, number>();
       scanned(root, byPhysical);
       const read: Record<string, number> = {};
@@ -1796,6 +1884,8 @@ async function write(
         }
         ran.whole = !windowed && plan.mode === "replace";
       }
+      await beforeCommit();
+      plan.committing = true;
       return {
         given,
         inserted,
@@ -1812,6 +1902,76 @@ async function write(
   }
 }
 
+/** What to do when it is not known if a run's rows were saved: more than a person starts a model. */
+export const LOOK_FIRST =
+  "Look at the table before the model runs again. A person can start it, and so can its schedule or a new change in its inputs.";
+
+/** The code of a run whose database has not said yet if it kept the rows. */
+export const ASKING = "asking";
+
+/** What such a run's record holds: what a person reads, and the question itself (`askUnansweredModelRuns`). */
+export interface Asking {
+  code: typeof ASKING;
+  message: string;
+  /** The connection was lost, or the replica running it stopped. */
+  why: "connection" | "stopped";
+  /** Since when it is asked, how many times it was with no answer, and when it is next. */
+  since: string;
+  asks: number;
+  next: string;
+}
+
+export const asking = (why: Asking["why"], now = new Date()): Asking => ({
+  code: ASKING,
+  message: `Volvel lost the connection to the database, or stopped, while the rows were being saved. It does not know if they were saved. It asks the database until it answers, and this model does not run again before that. If the database will not come back, cancel the run. ${LOOK_FIRST}`,
+  why,
+  since: now.toISOString(),
+  asks: 0,
+  next: now.toISOString(),
+});
+
+/** How such a run ends when a person does not wait for the answer. It counts as tried. */
+export const NOT_KNOWN = {
+  code: "not_known",
+  message: `The run was canceled. Volvel does not know if the rows were saved, because the database gave no answer. ${LOOK_FIRST}`,
+};
+
+/** Whether an error of a commit leaves open if the write was kept: any that is no refusal. */
+function commitUnknown(error: unknown): boolean {
+  if (error instanceof RunStopped) return false;
+  const { code } = (error ?? {}) as { code?: string };
+  // `statement_completion_unknown`, or no answer of Postgres's at all.
+  return isDatabaseAway(error) || code === "40003" || !/^[0-9A-Z]{5}$/.test(code ?? "");
+}
+
+const writeLock = (runId: string) => sql`hashtextextended(${`vx_model_run:${runId}`}, 0)`;
+
+/**
+ * Whether a model run's write was kept, as its own database says: the write's transaction names the
+ * run beside the rows (decision 0014 §3). It waits for a write that is still going. Throws when the
+ * database gives no answer to rely on: it is away, the write has not ended, or it is a standby,
+ * which may not have the last commits yet.
+ */
+export async function writeKept(store: DataStore, runId: string): Promise<boolean> {
+  // Each statement sees what is committed as it starts, whatever the server's default: the row is
+  // looked for after the lock was waited for, and must be seen then.
+  const read = store.owner.transaction().setIsolationLevel("read committed");
+  return read.execute(async (trx) => {
+    const { rows } = await sql<{ standby: boolean }>`
+      select pg_is_in_recovery() as standby, set_config('lock_timeout', '2000', true)
+    `.execute(trx);
+    if (rows[0]?.standby)
+      throw new Error("The database is a standby: it may lack the last writes.");
+    await sql`select pg_advisory_xact_lock(${writeLock(runId)})`.execute(trx);
+    const kept = await trx
+      .selectFrom("data_model_write")
+      .select("model_run_id")
+      .where("model_run_id", "=", runId)
+      .executeTakeFirst();
+    return !!kept;
+  });
+}
+
 /** A Postgres error that ended a run, in words for a person. */
 export function stopped(error: unknown, timeoutMs: number, tempFileLimitMb: number): unknown {
   const { code, message = "" } = error as { code?: string; message?: string };
@@ -1822,7 +1982,7 @@ export function stopped(error: unknown, timeoutMs: number, tempFileLimitMb: numb
           "timeout",
           `The run took longer than ${duration(timeoutMs)}, the most one statement may take (MODEL_STATEMENT_TIMEOUT_MS), and was stopped. Nothing was written. Narrow the SELECT, or add an index on what it joins and filters by.`,
         )
-      : new RunStopped("cancelled", "cancelled", "The run was canceled. Nothing was written.");
+      : canceledRun();
   }
   // `configuration_limit_exceeded`: more temporary files than one statement may spill to.
   if (code === "53400" && message.includes("temp_file_limit")) {
@@ -1859,6 +2019,44 @@ export function stopped(error: unknown, timeoutMs: number, tempFileLimitMb: numb
   return error;
 }
 
+/** What a run that says nothing about its model tells a person to do. */
+export const TRY_AGAIN =
+  "Run it again. If the model runs when its inputs change, Volvel tries it again by itself.";
+export const CONNECTION_LOST =
+  "The connection to the database was lost while the model ran. This happens, for example, when the database restarts.";
+
+/**
+ * A run that the database ended for a reason of its own before its rows were saved, in words for a
+ * person: the database was away (`isDatabaseAway`), it lost to other work (40), or the database had no
+ * room (53). It says nothing about the model, so the change it was started for is tried again
+ * (`NOT_TRIED`). Undefined for any other error.
+ */
+export function interrupted(error: unknown): RunStopped | undefined {
+  const said = interruptedWords(error);
+  if (!said) return undefined;
+  return new RunStopped("failed", "interrupted", `${said} Nothing was written. ${TRY_AGAIN}`);
+}
+
+function interruptedWords(error: unknown): string | undefined {
+  const { code = "" } = (error ?? {}) as { code?: string };
+  if (code === "53300" || isPoolTimeout(error)) {
+    return "The database had no free connection for the run.";
+  }
+  if (code === "25006") {
+    return "The database takes no writes now. This happens, for example, while another server takes over from it.";
+  }
+  if (isDatabaseAway(error)) return CONNECTION_LOST;
+  if (/^40/.test(code)) {
+    return "The database stopped the run, because it and other work were waiting for each other.";
+  }
+  if (code === "53100") {
+    return "The database's disk is full, so the rows could not be saved. Ask the operator to make room on the disk.";
+  }
+  if (code === "53200") return "The database had no memory left for the run.";
+  if (/^53/.test(code)) return "The database reached one of its limits.";
+  return undefined;
+}
+
 const duration = (ms: number) => {
   const [count, unit] =
     ms % 60_000 === 0 ? [ms / 60_000, "minute"] : [Math.round(ms / 1000), "second"];
@@ -1866,8 +2064,8 @@ const duration = (ms: number) => {
 };
 
 /**
- * The keys a merge's SELECT gives more than once, read after Postgres refused the write for them
- * (`21000`, which names none), from the same SELECT in the same transaction (decision 0012 §3).
+ * The keys a SELECT gives more than once, read after a merge's or a history's write was refused
+ * for them, from the same SELECT in the same transaction (decision 0012 §3).
  */
 async function repeatedKeys(
   trx: Trx,
@@ -1875,7 +2073,7 @@ async function repeatedKeys(
   select: string,
   bound: unknown[],
 ): Promise<RunStopped> {
-  const names = plan.key.map((column) => column.name);
+  const names = plan.unique.map((column) => column.name);
   const keyed = names.map(q).join(", ");
   const found = await trx.executeQuery<{ keys: string; rows: string; sample: unknown[][] }>(
     CompiledQuery.raw(

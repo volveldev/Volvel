@@ -2,7 +2,7 @@ import type { Page, PageFilter, PageWidget, WidgetIn } from "@volvel/manifest";
 import { type ActingUser, type Condition, conditionWords } from "@volvel/manifest/action";
 import { own } from "@volvel/manifest/own";
 import { childrenOf, isContainer, type Roles, tabsOf, topLevel } from "@volvel/manifest/parts";
-import { EmptyState, Panel, useFlip } from "@volvel/ui";
+import { EmptyState, Panel, useFlip, useToastIfAny } from "@volvel/ui";
 import { EyeOff, GripHorizontal } from "@volvel/ui/icons";
 import type {
   ActOutcome,
@@ -34,11 +34,13 @@ import {
   holds,
   mayRun,
   type NavigateTo,
+  type RecordState,
   type Request,
   recordOf,
   seenByTag,
   seenByUser,
   useActions,
+  waitsForRecord,
   whyNotRun,
 } from "./actions.tsx";
 import type { ConfirmFacts } from "./confirmWords.ts";
@@ -294,6 +296,10 @@ interface GridContext {
   /** A reorder on the phone's drawing: the widget is read before another, or last. */
   movePhone(id: string, before: string | undefined): void;
   onRecord(row: Readonly<Record<string, unknown>>, facts?: ConfirmFacts): void;
+  /** Where the page's record is, as the widgets that read it say. */
+  recordState: RecordState;
+  /** A widget that reads the page's record says where its read is, and `undefined` when it leaves. */
+  reportRecord(widget: string, state: "loading" | "failed" | undefined): void;
   /** Closes the sheet or modal the page is shown in; absent when it is not. */
   onClose: (() => void) | undefined;
   overRecord: string | undefined;
@@ -424,6 +430,8 @@ function Cell({
     thisFacts,
     user,
     onRecord,
+    recordState,
+    reportRecord,
     onClose,
     overRecord,
   } = ctx;
@@ -567,6 +575,40 @@ function Cell({
     recordRead?.shape === "record" && recordRead.record === null
       ? follows.find((id) => ctx.chosen[id] === undefined)
       : undefined;
+  // The record the view is drawn for. Another one starts the view again, so that nothing opened,
+  // typed or chosen for the one before is still there. A frame of the tenant's own is told instead,
+  // and a form that makes a record is about none: it keeps what was typed.
+  const makes = widget.config?.mode === "create";
+  const shownRecord =
+    recordRead?.shape === "record" && !makes && !widget.type.startsWith("x/")
+      ? String(recordRead.record?.id ?? "")
+      : undefined;
+  // The next record is chosen and not read yet: what is drawn is the one before.
+  const before =
+    reading.ofAnother ||
+    (record !== undefined &&
+      recordRead?.shape === "record" &&
+      recordRead.record != null &&
+      Object.values(widget.data ?? {}).some((one) => "record" in one.source) &&
+      String(recordRead.record.id) !== record);
+  // What a view holds that was typed and not saved, in the words to say if it goes with its record.
+  const unsaved = useRef<string>(undefined);
+  const reportUnsaved = useCallback((words: string | undefined) => {
+    unsaved.current = words;
+  }, []);
+  // The record on screen may no longer be read: nobody left the field that is open on it.
+  const taken = useRef(false);
+  taken.current = reading.state.status === "forbidden" && !before && !widget.type.startsWith("x/");
+  const toast = useToastIfAny();
+  const wasShown = useRef(shownRecord);
+  const gone = before && reading.state.status !== "ready" && reading.state.status !== "loading";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: said once, as the record goes; before the new view reports its own
+  useLayoutEffect(() => {
+    if (wasShown.current === shownRecord && !gone) return;
+    wasShown.current = shownRecord;
+    if (unsaved.current) toast?.info(unsaved.current);
+    unsaved.current = undefined;
+  }, [shownRecord, gone]);
   const lookup = (id: string) =>
     rowsRead?.rows.find((row) => row.id === id) ??
     (recordRead?.shape === "record" && recordRead.record?.id === id
@@ -608,13 +650,34 @@ function Cell({
   // A widget that shows the page's record tells the page what it holds, for `when` and `{column}`.
   const seen = reading.read;
   // biome-ignore lint/correctness/useExhaustiveDependencies: told again only when something new was read
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!record) return;
     for (const wire of Object.values(seen ?? {})) {
       if (wire.shape === "record" && wire.record && String(wire.record.id) === record)
         onRecord(wire.record, factsOf(wire));
     }
   }, [seen, record]);
+  // It says where the read is too, before the page is painted: an action that needs the record waits.
+  const readsRecord =
+    record !== undefined &&
+    Object.values(widget.data ?? {}).some(
+      (one) => "record" in one.source && one.source.record === "this",
+    );
+  const { status } = reading.state;
+  const readNow =
+    status === "loading" || (status === "ready" && before)
+      ? "loading"
+      : status === "failed" || status === "forbidden" || recordRead?.record === null
+        ? "failed"
+        : undefined;
+  const reads = readsRecord ? readNow : undefined;
+  const waits = (at: string, row: unknown) =>
+    building ? undefined : waitsForRecord(actionAt(widget, at), recordState, row !== undefined);
+  useLayoutEffect(() => {
+    if (reads === undefined) return;
+    reportRecord(widget.id, reads);
+    return () => reportRecord(widget.id, undefined);
+  }, [reads, reportRecord, widget.id]);
   // What views read beyond the contract's props: how to close the sheet they are in, and which row is open.
   const chosenHere = ctx.followed.has(widget.id) ? ctx.chosen[widget.id] : undefined;
   const selectedRecord =
@@ -626,6 +689,7 @@ function Cell({
   const keptOrder = ctx.columnOrder;
   const extras = {
     ...(onClose ? { close: onClose } : {}),
+    ...(building ? {} : { unsaved: reportUnsaved }),
     ...(keptOrder && !building
       ? {
           columns: {
@@ -721,7 +785,11 @@ function Cell({
       <Frame
         widget={widget}
         definition={definition}
-        reading={reading}
+        reading={
+          recordRead
+            ? { ...reading, keepsView: makes || (reading.keepsView === true && !before) }
+            : reading
+        }
         selected={selected}
         building={building}
         onRename={
@@ -765,6 +833,7 @@ function Cell({
             }
           >
             <View
+              key={shownRecord}
               config={config}
               data={reading.data}
               {...(widget.type.startsWith("x/") ? { state: reading.state } : {})}
@@ -795,25 +864,33 @@ function Cell({
                         inputs?: Readonly<Record<string, unknown>>;
                       },
                     ) =>
-                      run({
-                        widget,
-                        at,
-                        record: given?.record,
-                        // Several rows chosen: the first stands for them in the confirmation.
-                        ...(given?.records ? { records: given.records } : {}),
-                        row:
-                          (given?.record ?? given?.records?.[0])
-                            ? lookup((given.record ?? given.records?.[0]) as string)
-                            : record
-                              ? thisRow
-                              : undefined,
-                        facts: factsOf(rowsRead ?? recordRead) ?? thisFacts,
-                        input: groupInput,
-                        inputs: given?.inputs,
-                        ...amongOf(),
-                      }),
+                      taken.current
+                        ? Promise.resolve({
+                            ok: false as const,
+                            message: "You may not see this record any more.",
+                          })
+                        : run({
+                            widget,
+                            at,
+                            record: given?.record,
+                            // Several rows chosen: the first stands for them in the confirmation.
+                            ...(given?.records ? { records: given.records } : {}),
+                            row:
+                              (given?.record ?? given?.records?.[0])
+                                ? lookup((given.record ?? given.records?.[0]) as string)
+                                : record
+                                  ? thisRow
+                                  : undefined,
+                            facts: factsOf(rowsRead ?? recordRead) ?? thisFacts,
+                            input: groupInput,
+                            inputs: given?.inputs,
+                            ...amongOf(),
+                          }),
                   })}
               can={(at, row) =>
+                // Typed for the record on screen, a field and a form are saved to it still.
+                (!before || at === "config/edit" || at === "config/submit") &&
+                !waits(at, row) &&
                 ((building && !ctx.viewing) || mayRun(actionAt(widget, at), actor)) &&
                 holds(
                   actionAt(widget, at)?.when,
@@ -832,6 +909,9 @@ function Cell({
                         at === "config/edit" ? "edit this" : "do this",
                       );
                 if (denied) return denied;
+                if (before) return "The record is loading.";
+                const wait = waits(at, row);
+                if (wait) return wait;
                 const when = actionAt(widget, at)?.when;
                 const records = { this: record ? thisRow : null, event: row };
                 const failing = (when ?? []).filter((one) => !holds([one], records, actor));
@@ -1323,12 +1403,35 @@ export function PageView({
   const [emptied, setEmptied] = useState<ReadonlySet<string>>(new Set());
   // Each action that ran makes every widget read again, on top of the host's own refresh.
   const [ran, setRan] = useState(0);
-  const [thisRow, setThisRow] = useState<Readonly<Record<string, unknown>>>();
-  const [thisFacts, setThisFacts] = useState<ConfirmFacts>();
+  // The page's record as a widget read it. It is only ever the record the page is open on: after a
+  // move to the next one, there is none until that one is read.
+  const readRef = useRef<{ row: Readonly<Record<string, unknown>>; facts?: ConfirmFacts }>(
+    undefined,
+  );
+  const recordReads = useRef(new Map<string, "loading" | "failed">());
+  const [, setRecordTick] = useState(0);
   const onRecord = useCallback((row: Readonly<Record<string, unknown>>, facts?: ConfirmFacts) => {
-    setThisRow(row);
-    setThisFacts(facts);
+    readRef.current = { row, ...(facts ? { facts } : {}) };
+    setRecordTick((count) => count + 1);
   }, []);
+  const reportRecord = useCallback((widget: string, state: "loading" | "failed" | undefined) => {
+    if (state === undefined) recordReads.current.delete(widget);
+    else recordReads.current.set(widget, state);
+    setRecordTick((count) => count + 1);
+  }, []);
+  const recordHeld = () =>
+    record !== undefined && String(readRef.current?.row.id) === record
+      ? readRef.current
+      : undefined;
+  const thisRow = recordHeld()?.row;
+  const thisFacts = recordHeld()?.facts;
+  // Read when it is asked, not as of the last draw: a widget says it before the page draws again.
+  const recordState = (): RecordState => {
+    if (record === undefined) return "none";
+    if (recordHeld()) return "ready";
+    const states = [...recordReads.current.values()];
+    return states.includes("loading") ? "loading" : states.includes("failed") ? "failed" : "none";
+  };
   // The row last chosen in each table or list another widget follows, by widget id.
   const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
   const followed = useMemo(
@@ -1347,24 +1450,31 @@ export function PageView({
     const [id = "", at = "", record = ""] = ref.split("|");
     const widget = byIdRef.current.get(id);
     if (!widget || at === "") return undefined;
-    if (record === "") return { widget, at };
+    const held = recordHeld();
+    const facts = held?.facts ? { facts: held.facts } : {};
+    if (record === "") return { widget, at, ...(held ? { row: held.row, ...facts } : {}) };
     try {
       const read = await client.read(id, filterValues);
-      const rows = Object.values(read.inputs).find((one) => one.shape === "rows");
-      const row =
-        rows?.shape === "rows"
-          ? rows.rows.find((one) => String(one.id ?? "") === record)
-          : undefined;
-      const facts = factsOf(rows);
-      return { widget, at, record, ...(row ? { row } : {}), ...(facts ? { facts } : {}) };
+      for (const one of Object.values(read.inputs)) {
+        const rows = one.shape === "rows" ? one.rows : one.shape === "record" ? [one.record] : [];
+        const row = rows.find((each) => each && String(each.id ?? "") === record);
+        const found = factsOf(one);
+        if (row) return { widget, at, record, row, ...(found ? { facts: found } : {}) };
+      }
     } catch {
-      return { widget, at, record };
+      // Not read: it is not asked, as below.
     }
+    if (held && String(held.row.id) === record)
+      return { widget, at, record, row: held.row, ...facts };
+    // The row is not among what is read: a question that cannot name it is not asked again.
+    askHost?.set(undefined);
+    return undefined;
   };
   const host: ActionsHost = {
     client,
     registry,
     record,
+    recordState,
     pages,
     filterValues,
     onFilterValues,
@@ -1848,6 +1958,8 @@ export function PageView({
     groupNames: groupNames ?? user?.groupNames,
     movePhone,
     onRecord,
+    recordState: recordState(),
+    reportRecord,
     onClose: over ? () => onNavigate?.({ close: true }) : overlay ? () => {} : undefined,
     overRecord,
     pages,

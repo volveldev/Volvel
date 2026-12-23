@@ -208,11 +208,15 @@ async function structure(db: Kysely<PlatformSchema>, workspace: string) {
           join pg_class c on c.oid = g.tgrelid join pg_namespace n on n.oid = c.relnamespace
           where n.nspname = ${schema} and not g.tgisinternal order by 1`,
     ),
+    // From the tables' own lists: `information_schema.table_privileges` reads the rights of every
+    // table again for each role of the server, which takes seconds on one with thousands of roles.
     grants: (
       await dump(
         db,
-        sql`select table_name || ' ' || grantee || ' ' || privilege_type as line
-            from information_schema.table_privileges where table_schema = ${schema} and grantee like 'vxd\\_%' order by 1`,
+        sql`select c.relname || ' ' || r.rolname || ' ' || p.privilege_type as line
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            cross join lateral aclexplode(c.relacl) p join pg_roles r on r.oid = p.grantee
+            where n.nspname = ${schema} and r.rolname like 'vxd\\_%' order by 1`,
       )
     ).map(role),
   };
@@ -2148,12 +2152,13 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
     expect(here.decided_at).not.toBeNull();
   });
 
-  // It reads the catalog of a server that other tests share, which can be slow.
   test("every custom table has the same structure and the same rows, in the tenant's own database", async () => {
+    const triggers = new Map<string, string[]>();
     for (const workspace of [main, dev]) {
-      expect(await structure(dataB, workspace), workspace).toEqual(
-        await structure(dataA, workspace),
-      );
+      const here = await structure(dataB, workspace);
+      expect(here, workspace).toEqual(await structure(dataA, workspace));
+      for (const [part, lines] of Object.entries(here)) expect(lines, part).not.toEqual([]);
+      triggers.set(workspace, here.triggers);
     }
     const tables = await dataA
       .selectFrom("data_table")
@@ -2177,11 +2182,12 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
       .where("data_table.tenant_id", "=", tenant)
       .execute();
     for (const table of tables) {
-      const triggers = (await structure(dataB, table.workspace_id)).triggers;
       expect(
-        triggers.filter((line) =>
-          line.includes(`ON ${workspaceSchema(table.workspace_id)}.${table.physical_name} `),
-        ),
+        triggers
+          .get(table.workspace_id)
+          ?.filter((line) =>
+            line.includes(`ON ${workspaceSchema(table.workspace_id)}.${table.physical_name} `),
+          ),
         table.physical_name,
       ).toHaveLength(1);
     }
@@ -2208,7 +2214,7 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
     const here =
       await sql`select 1 from pg_namespace where nspname = ${workspaceSchema(main)}`.execute(b.db);
     expect(here.rows).toEqual([]);
-  }, 120_000);
+  });
 
   test("every bundle, file and stored payload is there, byte for byte", async () => {
     let compared = 0;

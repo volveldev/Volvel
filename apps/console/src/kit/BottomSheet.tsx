@@ -1,6 +1,7 @@
 import { iconClassesOf } from "@volvel/ui";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useLater } from "./later.ts";
 
 /** How much of its frame a bottom sheet takes. */
 export type SheetSize = "closed" | "half" | "full";
@@ -66,6 +67,7 @@ export function BottomSheet({
   /** What it holds, as its buttons name it: "the settings" (a flow's step), "the details" (#506). */
   what?: string;
 }) {
+  const { onFrame } = useLater();
   const open = size !== "closed";
   const inset = useKeyboardInset(open);
   const body = useRef<HTMLDivElement>(null);
@@ -109,7 +111,7 @@ export function BottomSheet({
         // A field focused in the sheet is not left under the keyboard, nor under the sheet's edge.
         const target = event.target;
         if (target instanceof HTMLElement && target !== body.current)
-          requestAnimationFrame(() => keepInView(target));
+          onFrame(() => keepInView(target));
       }}
       onClickCapture={(event) => {
         if ((event.target as Element).closest?.("[data-wants-room]")) onSize("full");

@@ -3,6 +3,7 @@ import { sql } from "@volvel/db";
 import { changingAccess } from "../access-lock.js";
 import type { Audit, Trx } from "../audit.js";
 import { workspaceSchema } from "../data/apply.js";
+import { ASKING } from "../data/model-run.js";
 import { querySchema } from "../data/query/views.js";
 import { conflict, HttpError } from "../errors.js";
 import type { Kernel } from "../kernel.js";
@@ -68,7 +69,12 @@ export async function deletingOnce<T>(what: "tenant" | "workspace", remove: () =
 }
 
 /** Work still going on. Deleting underneath it would leave a worker holding a run that no longer exists. */
-async function refuseWhileBusy(trx: Trx, scope: { tenantId: string } | { workspaceId: string }) {
+async function refuseWhileBusy(
+  trx: Trx,
+  scope: { tenantId: string } | { workspaceId: string },
+  /** Its database is given up on: a model run that only waits for its answer holds nothing up. */
+  unanswered = false,
+) {
   const [column, id] =
     "tenantId" in scope
       ? (["tenant_id", scope.tenantId] as const)
@@ -91,6 +97,14 @@ async function refuseWhileBusy(trx: Trx, scope: { tenantId: string } | { workspa
     .select((eb) => eb.fn.countAll<string>().as("n"))
     .where(column, "=", id)
     .where("finished_at", "is", null)
+    .$if(unanswered, (query) =>
+      query.where(
+        sql<boolean>`exists (
+          select 1 from model_run m where m.pipeline_run_id = pipeline_run.id
+            and m.status in ('queued', 'running') and m.error->>'code' is distinct from ${ASKING}
+        )`,
+      ),
+    )
     .executeTakeFirstOrThrow();
   const busy = Number(runs.n) + Number(flows.n) + Number(models.n);
   if (busy > 0) {
@@ -234,7 +248,7 @@ export async function deleteTenant(
     .forUpdate()
     .executeTakeFirstOrThrow();
   await waitBriefly(trx);
-  await refuseWhileBusy(trx, { tenantId });
+  await refuseWhileBusy(trx, { tenantId }, options.tablesLeftBehind);
   const keys = await storedKeys(trx, { tenantId });
   const workspaces = await trx
     .selectFrom("workspace")

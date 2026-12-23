@@ -190,6 +190,73 @@ describe("Search and filter, drawn where the widget sits", () => {
     expect(box.value).toBe("");
   });
 
+  const text: PageFilter = { name: "note", type: "text", label: "Note" };
+  const letters = (count: number) => Array.from({ length: count }, () => "a").join(" ");
+  test.each([
+    ["a search over 10 words", search, letters(10), letters(11), "Use at most 10 words."],
+    [
+      "a search over 200 letters",
+      search,
+      "a".repeat(200),
+      "a".repeat(201),
+      "Use at most 200 letters.",
+    ],
+    [
+      "a text filter over 200 letters",
+      text,
+      "a".repeat(200),
+      "a".repeat(201),
+      "Use at most 200 letters.",
+    ],
+  ])("%s says the limit under its box, and is not read", async (_, filter, most, over, says) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const client = clientOf();
+    render(<Page client={client} widgets={[filterWidget([filter]), table]} filters={[filter]} />);
+    await screen.findByText("INV-1");
+    const box = screen.getByLabelText(filter.label as string) as HTMLInputElement;
+    const enter = async (value: string) => {
+      fireEvent.change(box, { target: { value } });
+      await act(async () => {
+        vi.advanceTimersByTime(400);
+      });
+    };
+    await enter(most);
+    await waitFor(() => expect(lastRead(client)).toEqual({ [filter.name]: most }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    const reads = client.read.mock.calls.length;
+
+    await enter(over);
+    fireEvent.submit(box.closest("form") as HTMLFormElement);
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe(says);
+    expect(box.getAttribute("aria-invalid")).toBe("true");
+    expect(box.getAttribute("aria-describedby")).toBe(alert.id);
+    expect(box.value).toBe(over);
+    // The table keeps the rows that it had.
+    expect(client.read).toHaveBeenCalledTimes(reads);
+    expect(screen.getByText("INV-1")).toBeTruthy();
+
+    await enter("ada");
+    await waitFor(() => expect(lastRead(client)).toEqual({ [filter.name]: "ada" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("a text filter takes more than 10 words", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const client = clientOf();
+    render(<Page client={client} widgets={[filterWidget([text]), table]} filters={[text]} />);
+    await screen.findByText("INV-1");
+    fireEvent.change(screen.getByLabelText("Note"), { target: { value: letters(11) } });
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    await waitFor(() => expect(lastRead(client)).toEqual({ note: letters(11) }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   test("/ focuses the first search box when the focus is not in a field", async () => {
     render(
       <Page client={clientOf()} widgets={[filterWidget([search]), table]} filters={[search]} />,

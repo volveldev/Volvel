@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { ApiError, Loaded } from "./api.ts";
 import { failureText } from "./ask.tsx";
 import { ErrorState, Loading } from "./kit/LoadState.tsx";
+import { useOnce } from "./kit/useOnce.ts";
 
 /**
  * What the server refused, by place in the input: its `/input/...` paths made
@@ -57,6 +58,13 @@ export const isStoredInput = (value: unknown): boolean =>
   Object.keys(value).length === 1 &&
   typeof (value as { stored?: unknown }).stored === "string" &&
   /^flow-runs\/.+\.json$/.test((value as { stored: string }).stored);
+
+/** The same, when its file is not in the file storage any more: nothing can start from it. */
+export const isMissingInput = (value: unknown): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as { stored?: unknown }).stored === "string" &&
+  (value as { missing?: unknown }).missing === true;
 
 /** When and how first a run starts, if the person chose: both left out start it now, at 0. */
 export interface RunTimingChoice {
@@ -213,6 +221,10 @@ function TooLarge({
   onSame: () => Promise<void>;
 }) {
   const [problem, setProblem] = useState<string>();
+  const [again, busy] = useOnce(async () => {
+    setProblem(undefined);
+    await onSame().catch((error) => setProblem(failureText(error)));
+  });
   return (
     <div className="flex flex-col gap-3">
       <Notice tone="attention">
@@ -223,12 +235,7 @@ function TooLarge({
         <Button variant="secondary" onClick={onCancel}>
           Cancel
         </Button>
-        <Button
-          onClick={() => {
-            setProblem(undefined);
-            onSame().catch((error) => setProblem(failureText(error)));
-          }}
-        >
+        <Button loading={busy} onClick={() => void again()}>
           {action} with the same input
         </Button>
       </div>
@@ -312,13 +319,21 @@ export function InputForm({
   const [problem, setProblem] = useState<string>();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const drawn = schema && Object.keys(schema).length > 0 ? (schema as JsonSchema) : {};
+  const gone = isMissingInput(initial);
   return (
     <div className="flex flex-col gap-3">
       {problem ? <Notice tone="danger">{problem}</Notice> : null}
+      {gone ? (
+        <Notice tone="attention">
+          The input of this run is not in the file storage any more. Give a new input.
+        </Notice>
+      ) : null}
       {later.fields}
       <SchemaForm
         schema={drawn}
-        value={initial ?? (drawn.type === "object" || !schema ? {} : undefined)}
+        value={
+          (gone ? undefined : initial) ?? (drawn.type === "object" || !schema ? {} : undefined)
+        }
         submitLabel={action}
         errors={errors}
         {...(onCancel ? { onCancel } : {})}

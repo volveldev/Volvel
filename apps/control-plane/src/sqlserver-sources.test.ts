@@ -317,6 +317,65 @@ describe.skipIf(missing)("a SQL Server data source with a SQL login", () => {
     expect(next.rows).toMatchObject({ given: 62, inserted: 0, updated: 1 });
   }, 120_000);
 
+  test("a copy of a varchar key and of a column of an alias type has every row and every column (#1302, #1303)", async () => {
+    // Codes that a varchar and an nvarchar put in another order, in a database whose login may only
+    // read: it does not see the type `part_code`.
+    const code = (at: number) => `${["A-B", "AB", "A'B", "CO-OP", "COOP"][at % 5]}-${at}`;
+    const rows = (from: number, to: number, day: string) =>
+      Array.from({ length: to - from }, (_, at) => from + at)
+        .map(
+          (at) =>
+            `('${code(at).replaceAll("'", "''")}', '${code(at + 1).replaceAll("'", "''")}', ${at}, '${day}')`,
+        )
+        .join(", ");
+    const inSource = async (db: TestMssqlDatabase) =>
+      (
+        await alice.get(
+          `${ws()}/source-rows/part/${db === ledger ? "ledger" : "archive"}?limit=1000&sort=n`,
+        )
+      ).body.items as Any[];
+    for (const db of [ledger, archive]) {
+      await db.query("create type part_code from varchar(20)");
+      await db.query(
+        `create table part (code part_code primary key, next_code part_code, n int, changed_at datetimeoffset not null);
+         insert into part values ${rows(0, 400, "2026-01-01T00:00:00Z")}`,
+      );
+    }
+    const copy = (source: string, path: string, how: Record<string, unknown>) =>
+      manifest("model", path, { extract: { source, table: "part" }, ...how });
+    const news = { mergeKey: ["code"], incremental: { by: "changed_at", lookback: "1 hour" } };
+    const copies = ["ledger", "archive"].flatMap((source) => [
+      copy(source, `${source}_whole`, { writeMode: "replace" }),
+      copy(source, `${source}_new`, { writeMode: "merge", ...news }),
+      copy(source, `${source}_kept`, { writeMode: "history", ...news }),
+    ]);
+    await deploy([
+      ...SOURCES,
+      // The models of the test before this one, which hold rows.
+      extract("ledger", "ledger_visits"),
+      extract("archive", "archive_visits"),
+      ...copies,
+    ]);
+    const check = async (most: number) => {
+      for (const { path } of copies) {
+        const done = await ran({ model: path });
+        expect(done.pipelineRun.status, JSON.stringify(done.modelRuns)).toBe("succeeded");
+        const page = await alice.get(`${ws()}/rows/${path}?limit=1000&sort=n`);
+        const given = (page.body.items as Any[]).map((row) => [row.code, row.next_code, row.n]);
+        const db = path.startsWith("ledger") ? ledger : archive;
+        expect(given, path).toEqual(
+          Array.from({ length: most }, (_, at) => [code(at), code(at + 1), at]),
+        );
+        expect((await inSource(db)).map((row) => [row.code, row.next_code, row.n])).toEqual(given);
+      }
+    };
+    await check(400);
+    // New rows between the old ones, in either order.
+    for (const db of [ledger, archive])
+      await db.query(`insert into part values ${rows(400, 460, "2026-01-02T00:00:00Z")}`);
+    await check(460);
+  }, 180_000);
+
   test("a schema of 1,000 tables is read in parts, each a task's result can hold (#607)", async () => {
     const columns = Array.from({ length: 12 }, (_, at) => `, c${at} nvarchar(50)`).join("");
     const names = Array.from({ length: 1000 }, (_, at) => `wide_${String(at).padStart(4, "0")}`);

@@ -21,7 +21,7 @@ import {
   SchemaForm,
   SideSheet,
   Skeleton,
-  useToast,
+  useToastIfAny,
 } from "@volvel/ui";
 import type { ActOutcome, EventPayload } from "@volvel/widgets";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -94,6 +94,44 @@ export function holds(
     (one) => "user" in one || records[one.of ?? "this"] !== undefined,
   );
   return conditionsHold(known, { this: records.this ?? null, event: records.event ?? null }, user);
+}
+
+/**
+ * Where the page's own record is: `ready` when a widget has read it, `loading` while one reads it,
+ * `failed` when it could not be read or is not there, and `none` when nothing on screen reads it.
+ */
+export type RecordState = "ready" | "loading" | "failed" | "none";
+
+/** Whether a value or a step names a column of the page's record, or the record itself. */
+const ofThis = (value: unknown): boolean => {
+  if (typeof value !== "object" || value === null) return false;
+  if ("do" in value) {
+    const step = value as Step;
+    if ("record" in step && step.record === "this") return true;
+    const given = "set" in step ? step.set : "input" in step ? step.input : undefined;
+    return Object.values(given ?? {}).some(ofThis);
+  }
+  return "record" in value && ((value as { of?: unknown }).of ?? "this") === "this";
+};
+
+/**
+ * Why an action has to wait for the page's record, in words, or nothing when it does not. One that
+ * asks first names the record in its question (unless it runs on a row, which the question then
+ * names), one with a condition on the record is judged by it, and one that changes the record or
+ * writes from it is about what the person sees. Opening, closing and saying something wait for nothing.
+ */
+export function waitsForRecord(
+  action: Action | undefined,
+  state: RecordState,
+  onRow: boolean,
+): string | undefined {
+  if (!action || state === "ready" || state === "none") return undefined;
+  const needs =
+    (action.confirm !== undefined && !onRow) ||
+    (action.when ?? []).some((one) => !("user" in one) && (one.of ?? "this") === "this") ||
+    action.steps.some((one) => STEP_EFFECT[one.do] === "write" && ofThis(one));
+  if (!needs) return undefined;
+  return state === "loading" ? "The record is loading." : "The record could not be loaded.";
 }
 
 /** A group's title from its path or key: the last segment, hyphens and underscores as spaces, first letter capital. */
@@ -238,18 +276,6 @@ export function askedSchema(ask: readonly AskedField[]) {
   };
 }
 
-/** A toast, or where there is no toast to show, nothing: the host that has none shows nothing, and a failure is still returned. */
-function useSay() {
-  let toast: ReturnType<typeof useToast> | undefined;
-  try {
-    // biome-ignore lint/correctness/useHookAtTopLevel: whether a provider is above never changes for a mounted page
-    toast = useToast();
-  } catch {
-    toast = undefined;
-  }
-  return toast;
-}
-
 export interface Request {
   widget: PageWidget;
   at: string;
@@ -292,6 +318,8 @@ export interface ActionsHost {
   registry: ViewRegistry;
   /** The page's record id. */
   record: string | undefined;
+  /** Where the page's record is now: an action that needs it does not run before it is read. */
+  recordState(): RecordState;
   pages: readonly Page[] | undefined;
   filterValues: FilterValues;
   onFilterValues(values: FilterValues): void;
@@ -321,7 +349,7 @@ export function useActions(host: ActionsHost): {
   run(request: Request): Promise<ActOutcome>;
   node: ReactNode;
 } {
-  const toast = useSay();
+  const toast = useToastIfAny();
   const [asking, setAsking] = useState<Asking>();
   // Whether a question is open now, read by an event that arrives before the page has drawn again.
   const openNow = useRef(false);
@@ -442,6 +470,16 @@ export function useActions(host: ActionsHost): {
     (request: Request): Promise<ActOutcome> => {
       const action = actionAt(request.widget, request.at);
       if (!action) return Promise.resolve({ ok: false, message: "That can't be done here." });
+      // A button is gray until then (`can`); a form, an event and a question the address names are not.
+      const wait = waitsForRecord(
+        action,
+        latest.current.recordState(),
+        request.record !== undefined || (request.records?.length ?? 0) > 0,
+      );
+      if (wait) {
+        if (!request.inputs) say(wait, "info");
+        return Promise.resolve({ ok: false, message: wait });
+      }
       // Every action a tenant widget runs comes from its frame, which can send an event with no
       // click: so its type decides, not whether the caller remembered to pass `gate`.
       const gated =
@@ -520,16 +558,19 @@ export function useActions(host: ActionsHost): {
     }
   }, [asking, asked]);
   const booted = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: asked again once, as the page opens
+  const recordState = host.recordState();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: asked again once, when the page's record is there to be named
   useEffect(() => {
     if (booted.current) return;
+    const state = latest.current.recordState();
+    if (latest.current.asked && (state === "loading" || state === "failed")) return;
     booted.current = true;
     const ref = latest.current.asked;
     if (!ref || !latest.current.find) return;
     void latest.current.find(ref).then((request) => {
       if (request) void run(request);
     });
-  }, []);
+  }, [recordState]);
 
   const node = (
     <>
