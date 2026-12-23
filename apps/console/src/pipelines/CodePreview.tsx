@@ -345,6 +345,7 @@ function PreviewFailure({
         : "danger";
   const title: Record<string, string> = {
     no_worker: "No worker",
+    busy: "Workers are busy",
     replaced: "Replaced by a newer preview",
     cancelled: "Canceled",
     timed_out: "Stopped at the time limit",

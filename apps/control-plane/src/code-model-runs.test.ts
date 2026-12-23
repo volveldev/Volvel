@@ -348,7 +348,8 @@ describe("before any worker runs", () => {
     }
   });
 
-  test("a preview with no worker is canceled after thirty seconds, in words, and audited", async () => {
+  /** Asks for a preview of the feed, as the editor does. */
+  async function preview() {
     const workspace = await t.db
       .selectFrom("workspace")
       .select(["active_bundle_id", "tenant_id"])
@@ -369,6 +370,28 @@ describe("before any worker runs", () => {
         body: { language: "typescript", entry: "feed", output: OUTPUT, reads: ["orders"] },
       }),
     );
+    return { runId, member };
+  }
+
+  test("a preview that no worker takes, though one is there, says that they are busy", async () => {
+    const { runId } = await preview();
+    const later = new Date(Date.now() + 31_000);
+    await t.db.updateTable("worker").set({ last_seen_at: later }).execute();
+    expect(await failUntakenModelRuns(t.kernel, later)).toBe(1);
+    await t.db
+      .updateTable("worker")
+      .set({ last_seen_at: new Date(0) })
+      .execute();
+    const ended = (await alice.get(`${ws()}/model-previews/${runId}`)).body;
+    expect(ended.failure).toEqual({
+      code: "busy",
+      message:
+        "The workers of the default pool did not take the preview in 30 seconds, because they are busy or a limit on runs is reached. Try again when other runs have ended.",
+    });
+  });
+
+  test("a preview with no worker is canceled after thirty seconds, in words, and audited", async () => {
+    const { runId, member } = await preview();
     expect(await failUntakenModelRuns(t.kernel)).toBe(0);
     expect(await failUntakenModelRuns(t.kernel, new Date(Date.now() + 31_000))).toBe(1);
     const run = await t.db
