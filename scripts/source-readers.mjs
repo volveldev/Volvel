@@ -60,6 +60,7 @@ export const ALWAYS = [
   "packages/sdk/src/pattern-examples.test.ts",
   "scripts/boundaries.test.mjs",
   "scripts/baseline.test.mjs",
+  "scripts/changeset-headings.test.mjs",
   "scripts/duplication.test.mjs",
   "scripts/unused.test.mjs",
   "scripts/mutation.test.mjs",
@@ -238,6 +239,7 @@ export const WHEN = {
  *   - `console-session.test.ts` and `security-policy.test.mjs` read SECURITY.md.
  *   - `generators.test.ts` reads CHANGELOG.md.
  *   - `versions.test.ts` reads README.md.
+ *   - `changeset-headings.test.mjs` reads every changeset.
  *   - `fix-test.test.mjs` reads the bug report's form and the pull request template.
  * A new reader of those paths is added here, or it is the one that missed it (#337).
  */
@@ -247,6 +249,7 @@ export const DOCS_ONLY = {
   "scripts/security-policy.test.mjs": ["SECURITY.md"],
   "packages/docs/src/generators.test.ts": ["CHANGELOG.md"],
   "packages/docs/src/versions.test.ts": ["README.md"],
+  "scripts/changeset-headings.test.mjs": [".changeset/"],
   "scripts/fix-test.test.mjs": [
     ".github/ISSUE_TEMPLATE/bug_report.yml",
     ".github/PULL_REQUEST_TEMPLATE.md",

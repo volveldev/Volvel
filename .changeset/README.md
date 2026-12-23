@@ -22,9 +22,9 @@ one. A change nobody outside notices (tests, CI, a refactor) needs none.
 - **How big.** Before 1.0, `minor` for something new or anything that breaks what worked, and
   `patch` for a fix. A breaking change says what to do about it.
 - **What to say.** Write it for the person who reads the release notes, as the CHANGELOG is
-  written: the difference they will see, and what they need to do. Group it under
-  `### For operators` or `### For tenant developers` when it is for one of them. Anything else
-  goes under "Changes".
+  written: the difference they will see, and what they need to do. Start the text with
+  `### For operators` or `### For tenant developers`. If the change is for both, use both headings.
+  CI refuses text without one (`node scripts/changeset-headings.mjs check`).
 - **How to write it.** Use the `simple-english` skill (`.claude/skills/simple-english/`), with the
   house rules in its `volvel.md`: short sentences, active voice, no "should" or "may", no
   contractions, no em-dashes. Each entry keeps its bold first sentence. Its linter counts what is

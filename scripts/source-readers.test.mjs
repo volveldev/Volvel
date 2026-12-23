@@ -38,8 +38,10 @@ describe("the tests that read the repository's files", () => {
   });
 
   test("a docs-only change runs just the readers of its paths (#337)", () => {
+    expect(docsOnlyPlan(["docs/adr/0001.md"])).toEqual(["packages/manifest/src/name.test.ts"]);
     expect(docsOnlyPlan(["docs/adr/0001.md", ".changeset/a.md"])).toEqual([
       "packages/manifest/src/name.test.ts",
+      "scripts/changeset-headings.test.mjs",
     ]);
     expect(docsOnlyPlan(["SECURITY.md"])).toEqual([
       "apps/control-plane/src/console-session.test.ts",
