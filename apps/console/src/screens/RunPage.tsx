@@ -34,6 +34,7 @@ import { Link, navigate, useUrlParam } from "../router.tsx";
 import {
   type LiveRun,
   LogWindowNote,
+  RoundedInputNote,
   startedBy,
   useLiveRun,
   wholeLogDownload,
@@ -619,7 +620,8 @@ function ScriptRunPage({ root, link, id }: { root: string; link: string; id: str
                       id: "input",
                       label: "Input",
                       content: (
-                        <div className="pt-3">
+                        <div className="flex flex-col gap-3 pt-3">
+                          <RoundedInputNote trigger={run.trigger} />
                           <JsonView label="Input" value={run.input} maxHeight="24rem" />
                         </div>
                       ),
@@ -707,7 +709,7 @@ function FlowRunHeader({
     navigate(`${link}/runs/${started.id}`);
   };
   // A newer version, such as a fix just promoted, can be retried on from the failed step
-  // when the steps kept are the same in it.
+  // when the steps kept are the same in it, and their large values are still there.
   const onFix = useLoad<RetryPlan>(
     finishedBadly ? `${root}/flow-runs/${run.id}/retry-plan?bundle=active` : null,
   );
@@ -715,7 +717,8 @@ function FlowRunHeader({
     onFix.data &&
     typeof onFix.data.bundleVersion === "number" &&
     onFix.data.bundleVersion !== run.bundleVersion &&
-    (onFix.data.changed ?? []).length === 0
+    (onFix.data.changed ?? []).length === 0 &&
+    (onFix.data.missing ?? []).length === 0
       ? onFix.data.bundleVersion
       : undefined;
   const again = {

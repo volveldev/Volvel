@@ -114,15 +114,32 @@ async function refuseWhileBusy(
   }
 }
 
-/**
- * Drops the custom tables of some workspaces, wherever the tenant keeps them. It locks them all
- * first, in the order of their names, so it does not wait for a write part way through.
- */
+/** Drops the custom tables of some workspaces, wherever the tenant keeps them. */
 async function dropTables(kernel: Kernel, trx: Trx, tenantId: string, workspaceIds: string[]) {
   if (workspaceIds.length === 0) return 0;
   const { db } = await kernel.data.within(trx, tenantId);
   // A dedicated database is a transaction of its own: it waits as briefly.
   if (db !== trx) await waitBriefly(db);
+  return dropTablesIn(db, workspaceIds);
+}
+
+/**
+ * Drops the tables of a workspace that a tenant keeps in a database of its own, in a transaction
+ * there that belongs to no other.
+ */
+export async function dropTablesAlone(kernel: Kernel, location: string, workspaceId: string) {
+  const store = await kernel.data.location(location);
+  await store.owner.transaction().execute(async (db) => {
+    await waitBriefly(db);
+    await dropTablesIn(db, [workspaceId]);
+  });
+}
+
+/**
+ * Locks all the tables first, in the order of their names, so it does not wait for a write part
+ * way through.
+ */
+async function dropTablesIn(db: Trx, workspaceIds: string[]) {
   const schemas = workspaceIds.flatMap((id) => [workspaceSchema(id), querySchema(id)]);
   const tables = await sql<{ schema: string; name: string }>`
     select n.nspname as schema, c.relname as name

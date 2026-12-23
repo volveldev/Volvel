@@ -24,6 +24,7 @@ import {
 import { QueryRefused, renameTables } from "@volvel/sql";
 import type { Audit, Db, Principal, Trx } from "./audit.js";
 import { activeBundle, keepInHistory, saveDraft } from "./authoring.js";
+import { nextRevision } from "./draft-revision.js";
 import { badRequest, HttpError } from "./errors.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
@@ -681,7 +682,10 @@ export async function saveRepositoryDraft(
     await keepInHistory(trx, existing, "replaced");
     saved = await trx
       .updateTable("resource_draft")
-      .set({ ...values, revision: existing.revision + 1 })
+      .set({
+        ...values,
+        revision: existing.path === draft.to ? existing.revision + 1 : nextRevision(workspace.id),
+      })
       .where("workspace_id", "=", workspace.id)
       .where("key", "=", draft.key)
       .returningAll()
@@ -693,6 +697,7 @@ export async function saveRepositoryDraft(
         tenant_id: workspace.tenantId,
         workspace_id: workspace.id,
         key: draft.key,
+        revision: nextRevision(workspace.id),
         ...values,
       })
       .returningAll()

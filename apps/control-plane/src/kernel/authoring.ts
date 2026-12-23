@@ -35,6 +35,7 @@ import {
   queryPathsOf,
   renamedQuery,
 } from "./dashboard-queries.js";
+import { nextRevision } from "./draft-revision.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import {
   dropPrepared,
@@ -798,7 +799,10 @@ export async function saveDraft(
   const row = existing
     ? await trx
         .updateTable("resource_draft")
-        .set({ ...values, revision: sql`revision + 1` })
+        .set({
+          ...values,
+          revision: path === input.path ? sql`revision + 1` : nextRevision(workspace.id),
+        })
         .where("workspace_id", "=", workspace.id)
         .where("path", "=", input.path)
         .returningAll()
@@ -809,6 +813,7 @@ export async function saveDraft(
           tenant_id: workspace.tenantId,
           workspace_id: workspace.id,
           key,
+          revision: nextRevision(workspace.id),
           ...values,
         })
         .returningAll()
@@ -965,7 +970,7 @@ export async function keepInHistory(trx: Trx, draft: DraftRow, reason: "replaced
     delete from resource_draft_history where id in (
       select id from resource_draft_history
       where workspace_id = ${draft.workspace_id} and key = ${draft.key}
-      order by kept_at desc offset ${DRAFT_HISTORY_KEPT}
+      order by kept_at desc, revision desc offset ${DRAFT_HISTORY_KEPT}
     )
   `.execute(trx);
 }

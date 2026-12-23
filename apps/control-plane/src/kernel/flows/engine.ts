@@ -27,6 +27,7 @@ import {
   cancelRun,
   heldKeys,
   MAX_TAGS,
+  ranBefore,
   refuseUnstorable,
   sameStart,
   startRun,
@@ -214,9 +215,10 @@ export async function startFlowRun(kernel: Kernel, trx: Trx, startRequest: Start
       .selectFrom("flow_run")
       .selectAll()
       .where("workspace_id", "=", request.workspaceId)
-      // The same request sent again after the flow was renamed finds its first run.
-      .where("flow_path", "in", [request.flow, ...formerFlows])
       .where("idempotency_key", "=", key)
+      // The same request sent again after the flow was renamed finds its first run.
+      .where(ranBefore("flow_run", key, resource?.id ?? null, [request.flow, ...formerFlows]))
+      .orderBy("id")
       .executeTakeFirst();
     if (!earlier) break;
     const same = sameStart(
@@ -502,6 +504,7 @@ interface Finished {
     flow_path: string;
     parent_flow_run_id: string | null;
     trigger_detail: Record<string, unknown>;
+    finished_at?: Date | null;
   };
   error?: { message: string } | undefined;
 }
@@ -570,6 +573,7 @@ async function publishFlowRunFinished(
     payload: { flowRunId: flowRun.id, flow: flowRun.flow_path, status },
     sourceId: flowRun.id,
     depth: Number(flowRun.trigger_detail.depth ?? 0),
+    onceSince: flowRun.finished_at,
   }).catch((error) => kernel.log.error({ err: error }, "a platform event could not be published"));
 }
 
@@ -588,7 +592,7 @@ export async function announceCanceledFlows(kernel: Kernel, flowRuns: Finished["
   for (const flowRun of flowRuns) await publishFlowRunFinished(kernel, flowRun, "cancelled");
 }
 
-async function afterFlowRun(kernel: Kernel, finished: Finished) {
+export async function afterFlowRun(kernel: Kernel, finished: Finished) {
   const { flowRun } = finished;
   if (flowRun.parent_flow_run_id) kickFlow(kernel, flowRun.parent_flow_run_id);
   await publishFlowRunFinished(kernel, flowRun, finished.status);

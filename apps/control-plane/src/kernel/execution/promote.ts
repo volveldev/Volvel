@@ -20,7 +20,11 @@ export async function adoptBundle(
   sourceBundleId: string,
   target: WorkspaceRef,
   principal: Principal,
-  options: { dryRun?: boolean } = {},
+  options: {
+    dryRun?: boolean;
+    /** Told where in the store the copy goes, before it is written. */
+    storing?: (key: string) => Promise<void>;
+  } = {},
 ) {
   const source = await trx
     .selectFrom("bundle")
@@ -48,6 +52,7 @@ export async function adoptBundle(
   let storageKey = source.storage_key;
   if (!options.dryRun) {
     storageKey = `bundles/${target.tenantId}/${target.id}/${id}.json`;
+    await options.storing?.(storageKey);
     await kernel.storage.put(
       storageKey,
       await kernel.storage.get(source.storage_key),

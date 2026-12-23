@@ -14,9 +14,12 @@ import { procProbe } from "@volvel/worker";
 import type { FastifyReply } from "fastify";
 import { Type } from "typebox";
 import { flowContracts, keepConsoleManaged, namedResources } from "../kernel/authoring.js";
+import { keepBodies } from "../kernel/data/exact-json.js";
 import { forgetHealth } from "../kernel/data/health.js";
 import { describeBundleExtracts } from "../kernel/data/source-descriptions.js";
+import { summaryAsSaid } from "../kernel/draft-revision.js";
 import { badRequest, conflict, guestStart, HttpError, notFound } from "../kernel/errors.js";
+import { shownAlert } from "../kernel/execution/alerts.js";
 import { arrivingManifests } from "../kernel/execution/arriving.js";
 import { bindGroupMember } from "../kernel/execution/bindings.js";
 import {
@@ -32,6 +35,11 @@ import {
   callbackAddress,
   finishAuthorization,
 } from "../kernel/execution/oauth.js";
+import {
+  roundedAgain,
+  roundedInRequest,
+  withShownPaths,
+} from "../kernel/execution/rounded-input.js";
 import { RequestContext } from "../kernel/http.js";
 import { resolvePrincipal } from "../kernel/principal.js";
 import { resolveResource } from "../kernel/resolve.js";
@@ -321,6 +329,17 @@ const RunTrigger = Type.Unsafe<{
         timeoutFrom: { enum: ["step", "script"] },
       },
     },
+    roundedNumbers: {
+      type: "object",
+      description:
+        "Set when the request that started the run had numbers in its input with more digits than JSON is read with here, so the run has other numbers. `paths` are JSON Pointers into the input, at most 20, and are given with the run's input only; `count` is how many there are, and `more` says that there are others that were not counted. Send such a number as text.",
+      properties: {
+        paths: { type: "array", items: { type: "string" } },
+        count: { type: "integer" },
+        more: { type: "boolean" },
+      },
+      required: ["paths", "count"],
+    },
   },
   required: ["type"],
 });
@@ -449,6 +468,7 @@ const toCredential = (row: CredentialRow) => ({
 
 export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
   return async (app) => {
+    keepBodies(app, ["/runs", "/runs/:id/rerun"]);
     const { db } = kernel;
     const base = "/tenants/:t/workspaces/:w";
     /**
@@ -662,7 +682,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             bundleVersion: row.version,
             previousBundleId: row.previous_bundle_id,
             promotedFromWorkspaceId: row.promoted_from_workspace_id,
-            summary: row.summary,
+            summary: summaryAsSaid(row.summary),
             createdByType: row.created_by_type,
             createdById: row.created_by_id,
             createdAt: iso(row.created_at),
@@ -1587,7 +1607,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 200: Run, 201: Run },
         },
       },
-      async ({ ctx, params, body }, reply) => {
+      async ({ ctx, params, body, raw }, reply) => {
         await findWorkspace(kernel, params.t, params.w);
         // By its path, or by one it had before it was renamed.
         const target = (await resolveResource(db, params.w, body.script, { kind: "script" }))
@@ -1610,7 +1630,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             workspaceId: params.w,
             script: body.script,
             input: body.input ?? {},
-            trigger: { type: "manual" },
+            trigger: { type: "manual", detail: roundedInRequest(raw) },
             startedBy: { type: ctx.principal.type, id: ctx.principal.id },
             idempotencyKey,
             priority: body.priority,
@@ -1675,7 +1695,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 201: Run },
         },
       },
-      async ({ ctx, params, body }, reply) => {
+      async ({ ctx, params, body, raw }, reply) => {
         await findWorkspace(kernel, params.t, params.w);
         const original = await findRun(params.w, params.id);
         await ctx.authorize("run:write", {
@@ -1727,7 +1747,13 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             // In its own bundle the script is where it was when it ran.
             script: bundleId === original.bundle_id ? original.script_path : script,
             input,
-            trigger: { type: "rerun", detail: { of: original.id } },
+            trigger: {
+              type: "rerun",
+              detail: {
+                of: original.id,
+                ...roundedAgain(raw, body.input, original.trigger_detail),
+              },
+            },
             startedBy: { type: ctx.principal.type, id: ctx.principal.id },
             bundleId,
             tags: original.tags,
@@ -1860,15 +1886,17 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // Values the run was given are masked wherever they turn up, as well as secret-named keys.
         // What is shown masks secret-looking values; workers and re-runs read the real ones.
         const shown = await shownPayloads(kernel, row);
+        const run = toRun(row, row.bundle_version);
         return {
-          ...toRun(row, row.bundle_version),
+          ...run,
+          trigger: withShownPaths(run.trigger, row.trigger_detail, shown.input),
           ...(shown.error ? { error: shown.error } : {}),
           scriptNow: await scriptNow(params.w, row),
           pool: row.pool,
           ...(await keyed(params.t, params.w, row)),
           input: shown.input,
           output: shown.output,
-          alert: row.alert,
+          alert: shownAlert(row.alert),
           idempotencyKey: shownKey(row.idempotency_key),
           peakMemoryMb: row.peak_memory_mb ?? null,
           reruns: (

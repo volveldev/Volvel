@@ -78,14 +78,14 @@ curl -s -X PUT -H "authorization: Bearer $VOLVEL_KEY" -H 'content-type: applicat
   -d '{"kind":"script","schemaVersion":1,"body":{...}}'
 ```
 
-The first save succeeds when nothing else is in the way, and answers a draft with `"revision": 1`. The second is refused:
+The first save succeeds when nothing else is in the way, and answers a draft with its `revision`, a number. The second is refused:
 
 ```text
 409 draft_changed
 "Someone else saved this draft after you opened it. Reload it, then make your change again."
 ```
 
-Read the draft again (`GET` on the same path), keep what you want of the newer text, and save with the `revision` you read. A save that says `"create": true` over a path that already holds a draft or a deployed resource is refused with 409 `path_taken` and saves nothing: choose another path or open that one.
+Read the draft again (`GET` on the same path), keep what you want of the newer text, and save with the `revision` you read. Do not calculate the number yourself. A new draft starts above every number that a draft of the workspace had, so it does not always start at 1. A number that you kept from a draft that was deployed or deleted is refused too. A save that says `"create": true` over a path that already holds a draft or a deployed resource is refused with 409 `path_taken` and saves nothing: choose another path or open that one.
 
 ## The result
 

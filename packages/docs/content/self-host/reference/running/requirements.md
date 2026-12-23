@@ -28,7 +28,7 @@ What an instance needs from the machine and the services around it.
 | Encoding | The database and the client encoding are UTF-8. |
 | Time zone | Any. The instance sets UTC on each connection that reads or writes your data, so a day is a day in UTC. |
 | Extensions | `pg_trgm` is optional: where it is not available, error search of runs works without its index. |
-| Connections | `DATABASE_POOL_SIZE + DATA_POOL_SIZE + 3` for each replica, and more for each dedicated database and data source. Under the server's `max_connections`. |
+| Connections | `DATABASE_POOL_SIZE + DATA_POOL_SIZE + 3` for each replica, 1 more while it clones a workspace, and more for each dedicated database and data source. Under the server's `max_connections`. |
 | Not supported | A transaction pooler between the instance and Postgres. |
 
 ## The object store
@@ -45,7 +45,7 @@ An S3-compatible store with one bucket (`S3_BUCKET`).
 
 Amazon S3 has no right with the name `HeadBucket`. The instance does not list the files in the bucket, but it needs `s3:ListBucket` for the check. Without that right, Amazon also answers 403 and not 404 for a file that does not exist. [Use your own object store](../../how-to/running/use-your-own-object-store) has a policy to copy.
 
-The bucket needs no bucket policy, versioning or lifecycle rule. Requests time out after 60 seconds, and connecting after 5.
+The bucket needs no bucket policy, versioning or lifecycle rule. Volvel gives up on a store that is silent for 60 seconds, and tries up to three times. To connect, it waits 5 seconds. A large file on a slow line is not cut off.
 
 ## What it does not need
 

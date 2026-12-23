@@ -61,6 +61,7 @@ export type {
   ExtractSnapshot,
   FailureAlert,
   FlowRunStatus,
+  FlowRunTable,
   GitState,
   LandingColumn,
   LandingSessionStatus,
@@ -71,6 +72,7 @@ export type {
   ModelRunTable,
   Ownership,
   PipelineRunStatus,
+  PipelineRunTable,
   PlatformSchema,
   PrincipalType,
   PromotionRequestTable,
@@ -84,6 +86,7 @@ export type {
   ThemeValues,
   WorkspaceType,
 } from "./schema.js";
+export type { Session } from "./session.js";
 export {
   answerRows,
   cutWords,

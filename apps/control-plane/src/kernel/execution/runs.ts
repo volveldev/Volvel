@@ -524,6 +524,30 @@ export async function* heldKeys(
   }
 }
 
+/** The sources of a key that a caller sends for a script or a flow it names itself. */
+const SENT_FOR_TARGET = /^(api|mcp|assistant):/;
+
+/**
+ * Which earlier runs count as the start asked for, by their resource and the path they ran at: a
+ * filter beside the workspace and the key (#1169). A key that a caller sent for a script belongs to
+ * that script: a run of another that had the path before does not count, and one of this script
+ * does, whatever its path was. Volvel's own keys and those of a webhook or a form name what they
+ * belong to themselves, so there a run at the path counts too. So does a run that says no resource.
+ */
+export function ranBefore(
+  table: "run" | "flow_run",
+  key: string,
+  resourceId: string | null,
+  paths: string[],
+) {
+  const owner = sql.ref(`${table}.resource_id`);
+  const path = sql.ref(table === "run" ? "run.script_path" : "flow_run.flow_path");
+  const there = sql`${path} in (${sql.join(paths)})`;
+  if (resourceId === null) return sql<boolean>`${there}`;
+  const mine = SENT_FOR_TARGET.test(key) ? sql`${there} and ${owner} is null` : there;
+  return sql<boolean>`(${owner} = ${resourceId} or (${mine}))`;
+}
+
 export async function startRun(kernel: Kernel, trx: Trx, startRequest: StartRun) {
   const { request, body, bundleId, resourceId, alias } = await checkRunStart(
     kernel,
@@ -545,9 +569,10 @@ export async function startRun(kernel: Kernel, trx: Trx, startRequest: StartRun)
       .selectFrom("run")
       .selectAll()
       .where("workspace_id", "=", request.workspaceId)
-      // The same request sent again after the script was renamed finds its first run.
-      .where("script_path", "in", [request.script, ...formerScripts])
       .where("idempotency_key", "=", key)
+      // The same request sent again after the script was renamed finds its first run.
+      .where(ranBefore("run", key, resourceId, [request.script, ...formerScripts]))
+      .orderBy("id")
       .executeTakeFirst();
     if (!earlier) break;
     const same = sameStart(
@@ -1059,6 +1084,7 @@ export interface EndedRun {
   attempt?: number;
   /** A code model's run: its end ends its model run, not a script's (decision 0017 §4). */
   model_run_id?: string | null;
+  finished_at?: Date | null;
 }
 
 /** What follows a run reaching its end: its flow moves on, and the platform says so. */
@@ -1150,6 +1176,7 @@ async function publishRunEvent(
     payload: { runId: run.id, script: run.script_path, ...more },
     sourceId: run.id,
     depth: Number(run.trigger_detail.depth ?? 0),
+    onceSince: run.finished_at,
   }).catch((error) =>
     kernel.log.error({ err: error, runId: run.id }, "a platform event could not be published"),
   );
@@ -1305,6 +1332,16 @@ async function afterFailed(
     lost ? "runs.lost" : TIME_LIMIT.test(error.message) ? "runs.timed_out" : "runs.failed",
   );
   traceRun(kernel, run, "failed", error.message);
+  await tellFailed(kernel, run, error, lost);
+}
+
+/** Tells the flow, the listeners and the people of a run that failed. What was told is not told again. */
+export async function tellFailed(
+  kernel: Kernel,
+  run: Selectable<RunTable>,
+  error: RunFailure,
+  lost = false,
+) {
   await afterRun(kernel, run, "failed", error, undefined, lost);
   // Inside a flow, the flow decides what a failed step means. A model's work is told of by its
   // pipeline run's alert.

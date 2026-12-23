@@ -103,6 +103,53 @@ describe("built-in migrations", () => {
   });
 });
 
+describe("an idempotency key of a script or flow (#1169)", () => {
+  test("the first run of a pair that is there twice keeps the key", async () => {
+    const files = await loadMigrations(join(import.meta.dirname, "../migrations"));
+    const file = files.find((one) => one.name.includes("run_key_of_resource"));
+    if (!file) throw new Error("no such migration");
+    const database = open();
+    await database.migrate(file.version - 1);
+    const db = database.router.platform();
+    const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    await db.connection().execute(async (connection) => {
+      // The rows these point to are not what is under test.
+      await sql`set session_replication_role = replica`.execute(connection);
+      // One resource that ran at three paths, another at the first of them, and none at all.
+      for (const [n, resource, path, key, day] of [
+        [3, uuid(90), "one", "today", 1],
+        [2, uuid(90), "uno", "today", 2],
+        [1, uuid(90), "eins", "today", 3],
+        [4, uuid(90), "uno", "other", 4],
+        [5, uuid(91), "two", "today", 5],
+        [6, null, "gone", "today", 6],
+        [7, null, "gone-too", "today", 7],
+      ] as const) {
+        const created = `2026-11-0${day}T00:00:00Z`;
+        await sql`insert into run (id, tenant_id, workspace_id, resource_id, script_path, bundle_id, status, max_attempts, trigger_type, started_by_type, idempotency_key, created_at)
+          values (${uuid(n)}, ${uuid(80)}, ${uuid(81)}, ${resource}, ${path}, ${uuid(82)}, 'succeeded', 1, 'manual', 'member', ${key}, ${created})`.execute(
+          connection,
+        );
+        await sql`insert into flow_run (id, tenant_id, workspace_id, resource_id, flow_path, bundle_id, trigger_node, status, trigger_type, started_by_type, idempotency_key, created_at)
+          values (${uuid(n)}, ${uuid(80)}, ${uuid(81)}, ${resource}, ${path}, ${uuid(82)}, 'start', 'succeeded', 'manual', 'member', ${key}, ${created})`.execute(
+          connection,
+        );
+      }
+    });
+    await database.migrate();
+    for (const table of ["run", "flow_run"] as const) {
+      const kept = await db.selectFrom(table).select(["id", "idempotency_key as key"]).execute();
+      const key = (n: number) => kept.find((one) => one.id === uuid(n))?.key;
+      expect(kept).toHaveLength(7);
+      expect([3, 4, 5, 6, 7].map(key)).toEqual(["today", "other", "today", "today", "today"]);
+      // The later ones have one of their own, as a run that was sent none.
+      expect(key(2)).toMatch(/^[0-9a-f-]{36}$/);
+      expect(key(1)).toMatch(/^[0-9a-f-]{36}$/);
+      expect(key(1)).not.toBe(key(2));
+    }
+  });
+});
+
 describe("runner", () => {
   test("reports level 0 before any migration exists", async () => {
     const database = open(await migrationsDir(0));

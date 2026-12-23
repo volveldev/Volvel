@@ -16,6 +16,12 @@ interface WorkspaceRef {
   linkedWorkspaceId?: string | null;
 }
 
+/** Why nothing was deployed: how many or which, and the way to the first. */
+interface Refused {
+  count: string;
+  goToFirst?: () => void;
+}
+
 /** Where a workspace promotes to, when it promotes anywhere. */
 export function usePromotesTo(root: string): WorkspaceRef | undefined {
   const tenantRoot = root.split("/workspaces/")[0] as string;
@@ -71,6 +77,7 @@ export function DeployMenu({
   primary = false,
   onDeployed,
   onRefused,
+  unfinished,
 }: {
   root: string;
   link: string;
@@ -89,12 +96,20 @@ export function DeployMenu({
    * in a step's field) into them, and says how many and how to go to the first. What it does not
    * take is shown as for any other screen.
    */
-  onRefused?: (errors: RefusalItem[]) => { count: string; goToFirst?: () => void } | undefined;
+  onRefused?: (errors: RefusalItem[]) => Refused | undefined;
+  /** What only the editor knows is not finished, as it is not in the draft: nothing is deployed. */
+  unfinished?: () => Refused | undefined;
 }) {
   const [busy, setBusy] = useState(false);
   const target = usePromotesTo(root);
   // A fix made from a failed run carries that run, so the promotion can offer to run it again.
   const [fromRun] = useUrlParam("fromRun");
+
+  const sayNotFinished = ({ count, goToFirst }: Refused) =>
+    notify.error(
+      new Error(`Not deployed: ${count}.`),
+      goToFirst ? { action: { label: "Go to the first", onClick: goToFirst } } : {},
+    );
 
   type Preview = {
     possible: boolean;
@@ -134,11 +149,7 @@ export function DeployMenu({
     if (taken) {
       const rest = splitRefusal(errors).rest;
       if (rest.length === 0) {
-        notify.error(new Error(`Not deployed: ${taken.count}.`), {
-          ...(taken.goToFirst
-            ? { action: { label: "Go to the first", onClick: taken.goToFirst } }
-            : {}),
-        });
+        sayNotFinished(taken);
         return;
       }
     }
@@ -159,6 +170,8 @@ export function DeployMenu({
   };
 
   const deployThis = async () => {
+    const held = unfinished?.();
+    if (held) return sayNotFinished(held);
     setBusy(true);
     try {
       const outcome = draft

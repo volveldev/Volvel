@@ -21,7 +21,7 @@ import { DataTable } from "../kit/DataTable.tsx";
 import { FolderCollection } from "../kit/FolderCollection.tsx";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { nameOf } from "../kit/folderTree.ts";
-import { ago, between, count, duration } from "../kit/format.ts";
+import { ago, between, count, counted, duration } from "../kit/format.ts";
 import { HealthCell } from "../kit/health.tsx";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips, Inspector, KeyValues } from "../kit/layout.tsx";
@@ -104,6 +104,40 @@ export function took(run: Pick<Run, "startedAt" | "finishedAt">) {
 }
 
 export const TRIGGER = STARTED_BY;
+
+/**
+ * Beside a run's input: the numbers in it that are not what the sender wrote. The one place that
+ * says it, for scripts and flows. Nothing when there are none.
+ */
+export function RoundedInputNote({ trigger }: { trigger: { [detail: string]: unknown } }) {
+  const note = trigger.roundedNumbers as
+    | { paths: string[]; count: number; more?: boolean }
+    | undefined;
+  if (!note) return null;
+  const { paths, more } = note;
+  const one = note.count === 1 && !more;
+  return (
+    <Notice tone="attention">
+      <div className="min-w-0 break-words">
+        {more ? "More than " : ""}
+        {counted(note.count, "number")} in this input {one ? "has" : "have"} too many digits, so the
+        run got {one ? "another number" : "other numbers"}. Send {one ? "it" : "them"} as text, for
+        example "1234567890123456789".
+        {paths.length > 0 ? (
+          <div className="mt-1">
+            {more || note.count > paths.length ? "Some of them: " : "Where: "}
+            {paths.map((path, at) => (
+              <span key={path}>
+                {at > 0 ? ", " : ""}
+                <Code>{path}</Code>
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </Notice>
+  );
+}
 
 /**
  * "Schedule reminders/hourly", with the trigger a link, and an event's run linked to its event.

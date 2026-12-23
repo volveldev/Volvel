@@ -50,7 +50,7 @@ describe("a create never overwrites", () => {
   test("a create on a free path succeeds", async () => {
     const made = await t.admin.put(`${ws()}/drafts/free/path`, { ...script(ONE), create: true });
     expect(made.status, JSON.stringify(made.body)).toBe(200);
-    expect(made.body.revision).toBe(1);
+    expect(made.body.change).toBe("create");
   });
 
   test("a create over a draft is refused as path_taken, and the draft is unchanged", async () => {

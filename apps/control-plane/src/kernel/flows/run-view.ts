@@ -3,11 +3,14 @@
  * masked in one place (POLISH-013). The flows API (`routes/flows.ts`) and the assistant's reading
  * tools (#264) both come through here.
  */
+
 import type { Db, Trx } from "../audit.js";
 import { isCaller, standsIn } from "../authorize.js";
 import { notFound } from "../errors.js";
+import { shownAlert } from "../execution/alerts.js";
 import { payloadSchemas } from "../execution/bundles.js";
 import { type Known, redact, redactText } from "../execution/redact.js";
+import { withoutPaths, withShownPaths } from "../execution/rounded-input.js";
 import { flowStateSql, type RunState, stepState } from "../execution/state.js";
 import { findWorkspace, type RequestContext } from "../http.js";
 import type { Kernel } from "../kernel.js";
@@ -50,7 +53,7 @@ export const toFlowRun = (row: FlowRunRow) => ({
   flow: row.flow_path,
   status: row.status,
   state: row.state,
-  trigger: { type: row.trigger_type, ...row.trigger_detail },
+  trigger: { type: row.trigger_type, ...withoutPaths(row.trigger_detail) },
   triggerNode: row.trigger_node,
   startedBy: { type: row.started_by_type, id: row.started_by_id },
   bundleId: row.bundle_id,
@@ -61,7 +64,7 @@ export const toFlowRun = (row: FlowRunRow) => ({
   retryOf: row.retry_of,
   parentFlowRunId: row.parent_flow_run_id,
   traceId: row.trace_id ?? null,
-  alert: row.alert ?? null,
+  alert: shownAlert(row.alert),
   createdAt: iso(row.created_at),
   finishedAt: isoOrNull(row.finished_at),
 });
@@ -216,12 +219,16 @@ export async function flowRunDetail(
   };
   if (!mayReadAll) {
     const missing = await missingFrom(kernel, [row.input_ref, row.output_ref]);
+    const input = redact(
+      row.input_ref ? { stored: row.input_ref } : (row.input ?? null),
+      undefined,
+      known,
+    );
+    const run = shownRun(row);
     return {
-      ...shownRun(row),
-      input: markMissing(
-        redact(row.input_ref ? { stored: row.input_ref } : (row.input ?? null), undefined, known),
-        missing,
-      ),
+      ...run,
+      trigger: withShownPaths(run.trigger, row.trigger_detail, input),
+      input: markMissing(input, missing),
       output: markMissing(redact(row.output ?? null, undefined, known), missing),
       steps: [],
       retries: [],
@@ -303,11 +310,16 @@ export async function flowRunDetail(
           ]),
         ]);
   const shown = (value: unknown) => markMissing(value, missing);
+  const input = redact(
+    run.input_ref ? { stored: run.input_ref } : (run.input ?? null),
+    triggerSchema,
+    known,
+  );
+  const said = shownRun(run);
   return {
-    ...shownRun(run),
-    input: shown(
-      redact(run.input_ref ? { stored: run.input_ref } : (run.input ?? null), triggerSchema, known),
-    ),
+    ...said,
+    trigger: withShownPaths(said.trigger, run.trigger_detail, input),
+    input: shown(input),
     output: shown(redact(run.output ?? null, undefined, known)),
     retries: retries.map((one) => ({
       id: one.id,

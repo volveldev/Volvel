@@ -53,6 +53,7 @@ import {
 import { outlineIcon } from "./builder/widgetIcons.ts";
 import { branchSubtitle } from "./CaseSentence.ts";
 import { KIND_ICONS, KIND_MOTION, kindFamily, kindScope } from "./flow/kindFamily.ts";
+import type { RefusedNames } from "./flow/refusedNames.ts";
 
 /**
  * The flow canvas's pieces: a step's card and a connection. The editor draws them, and the
@@ -62,7 +63,12 @@ import { KIND_ICONS, KIND_MOTION, kindFamily, kindScope } from "./flow/kindFamil
  */
 
 /** A step as the canvas holds it: its name, and what the manifest says of it. */
-export type CanvasNode = Node<{ id: string; node: GraphNode & Record<string, unknown> }>;
+export type CanvasNode = Node<{
+  id: string;
+  node: GraphNode & Record<string, unknown>;
+  /** In the editor: the names its rows ask for and cannot have. Never saved. */
+  refused?: RefusedNames | undefined;
+}>;
 
 /** Which way the flow is drawn. */
 export const CanvasDirection = createContext<FlowDirection>(DEFAULT_DIRECTION);

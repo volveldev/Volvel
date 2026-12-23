@@ -12,6 +12,7 @@ import {
   type WebhookVerify,
 } from "@volvel/manifest";
 import type { TriggerSource } from "@volvel/sdk";
+import { readJson } from "@volvel/widgets/internal/json";
 import type { Db, Trx } from "../audit.js";
 import { badRequest, conflict, HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
@@ -23,6 +24,7 @@ import { decryptFor, encryptFor } from "./bindings.js";
 import { instanceTriggersPaused } from "./control.js";
 import { isTimeZone, nextCronTime, zoneOffset } from "./cron-times.js";
 import { maskFor, redactText, secretStrings } from "./redact.js";
+import { roundedInValue } from "./rounded-input.js";
 import { callerKey, type Relay, startRun, TAG_PATTERN } from "./runs.js";
 
 export interface ScheduleConfig {
@@ -298,7 +300,7 @@ export function parseWebhookBody(request: WebhookRequest): unknown {
     }
     return fields;
   }
-  if (type === "application/json" || type.endsWith("+json") || type === "") return JSON.parse(text);
+  if (type === "application/json" || type.endsWith("+json") || type === "") return readJson(text);
   return text;
 }
 
@@ -873,8 +875,36 @@ export interface Firing {
   idempotencyKey?: string | undefined;
 }
 
+/** What a start was registered with. */
+async function startConfig(trx: Trx, state: TriggerRow): Promise<unknown> {
+  const row = await trx
+    .selectFrom("trigger_state")
+    .select("config")
+    .where("resource_id", "=", state.resource_id)
+    .where("node_id", "=", state.node_id)
+    .executeTakeFirst();
+  return row?.config;
+}
+
+/**
+ * Which start a run came from, whatever its flow, its schedule or its step is called now: the
+ * resource's ID and the start's key. A label (`<path>#<step>`) changes with a move or a rename.
+ */
+const startOf = (state: TriggerRow & { config: unknown }) =>
+  scheduleSeed(state.resource_id, keyOfRow(state));
+
+const markedStart = (state: TriggerRow & { config: unknown }, trigger: Firing["trigger"]) => ({
+  ...trigger,
+  detail: { ...trigger.detail, start: startOf(state) },
+});
+
 /** Starts what a trigger points at: a run of its script, or a run of its flow from its node. */
 export async function startTarget(kernel: Kernel, trx: Trx, state: TriggerRow, firing: Firing) {
+  const config = await startConfig(trx, state);
+  // What a schedule started says which start that was, by what stays when it is moved or renamed.
+  if (firing.trigger.type === "schedule") {
+    firing = { ...firing, trigger: markedStart({ ...state, config }, firing.trigger) };
+  }
   const common = {
     tenantId: state.tenant_id,
     workspaceId: state.workspace_id,
@@ -882,7 +912,7 @@ export async function startTarget(kernel: Kernel, trx: Trx, state: TriggerRow, f
     trigger: firing.trigger,
     startedBy: { type: "trigger", id: null },
     idempotencyKey: firing.idempotencyKey,
-    tags: await triggerTags(kernel, trx, state, firing.input),
+    tags: await triggerTags(kernel, state, config, firing.input),
   };
   if (state.target_kind === "model") {
     // A model's schedule runs what reads it too (owner's decision, 2026-12-03).
@@ -924,17 +954,11 @@ export async function startTarget(kernel: Kernel, trx: Trx, state: TriggerRow, f
  */
 async function triggerTags(
   kernel: Kernel,
-  trx: Trx,
   state: TriggerRow,
+  config: unknown,
   input: unknown,
 ): Promise<string[]> {
-  const row = await trx
-    .selectFrom("trigger_state")
-    .select("config")
-    .where("resource_id", "=", state.resource_id)
-    .where("node_id", "=", state.node_id)
-    .executeTakeFirst();
-  const expressions = (row?.config as { tags?: unknown } | undefined)?.tags;
+  const expressions = (config as { tags?: unknown } | undefined)?.tags;
   if (!Array.isArray(expressions)) return [];
   const tags: string[] = [];
   for (const expression of expressions) {
@@ -1406,7 +1430,7 @@ export async function fireDueSchedules(kernel: Kernel, now = new Date()): Promis
 async function startSourceRun(
   kernel: Kernel,
   trx: Trx,
-  state: TriggerRow & { path: string; cursor: unknown },
+  state: TriggerRow & { path: string; cursor: unknown; config: unknown },
   config: ScheduleConfig & { source?: string | undefined },
   fireTime: Date,
   manual = false,
@@ -1415,7 +1439,8 @@ async function startSourceRun(
   // another look from the same place would give the same items again.
   const of = sql`workspace_id = ${state.workspace_id}
       and trigger_detail->'relay'->>'resourceId' = ${state.resource_id}
-      and trigger_detail->'relay'->>'node' = ${state.node_id}`;
+      and (trigger_detail->>'start' = ${startOf(state)}
+        or trigger_detail->'relay'->>'node' = ${state.node_id})`;
   const busy = await sql<{ id: string }>`
     (select id from run where ${of} and status in ('queued', 'running') limit 1)
     union all
@@ -1438,14 +1463,14 @@ async function startSourceRun(
     workspaceId: state.workspace_id,
     script: config.source as string,
     input: { cursor: state.cursor ?? null, scheduledFor: fireTime.toISOString() },
-    trigger: {
+    trigger: markedStart(state, {
       type: "schedule",
       detail: {
         trigger: state.node_id ? `${state.path}#${state.node_id}` : state.path,
         scheduledFor: fireTime.toISOString(),
         ...(manual ? { manual: true } : {}),
       },
-    },
+    }),
     startedBy: { type: "trigger", id: null },
     ...(manual
       ? {}
@@ -1513,8 +1538,16 @@ async function queuedAtLeast(trx: Trx, workspaceId: string, limit: number): Prom
   return (found.rows[0]?.n ?? 0) >= limit;
 }
 
-/** Whether the last run a schedule started is still queued or going. */
-async function stillGoing(trx: Trx, state: TriggerRow, label: string): Promise<boolean> {
+/**
+ * Whether the last run a schedule started is still queued or going. Found by the start it came
+ * from, so that a move or a rename meanwhile does not hide it (#1038). A run started before that
+ * was kept is found by its label.
+ */
+async function stillGoing(
+  trx: Trx,
+  state: TriggerRow & { config: unknown },
+  label: string,
+): Promise<boolean> {
   if (state.target_kind === "model") {
     // A model's run that has not started will read the newest rows anyway (decision 0014 §4).
     // The trigger is registered under its model's resource.
@@ -1527,7 +1560,9 @@ async function stillGoing(trx: Trx, state: TriggerRow, label: string): Promise<b
   const found = await sql<{ id: string }>`
     select id from ${sql.table(table)}
     where workspace_id = ${state.workspace_id} and trigger_type = 'schedule'
-      and coalesce(trigger_detail->>'trigger', trigger_detail->>'schedule') = ${label} and ${going}
+      and case when trigger_detail ? 'start' then trigger_detail->>'start' = ${startOf(state)}
+        else coalesce(trigger_detail->>'trigger', trigger_detail->>'schedule') = ${label} end
+      and ${going}
     limit 1
   `.execute(trx);
   return found.rows.length > 0;
@@ -1967,7 +2002,10 @@ async function callWebhook(
           body,
           rawBody: request.raw.toString("utf8"),
         },
-        trigger: { type: "webhook", detail: { trigger: labelOf(now) } },
+        trigger: {
+          type: "webhook",
+          detail: { trigger: labelOf(now), ...roundedInValue(body, "/body") },
+        },
         startedBy: { type: "trigger", id: null },
         idempotencyKey: keyOf(now),
         relay: { resourceId: now.resource_id, node: now.node_id, mode: "webhook" },
@@ -1993,7 +2031,13 @@ async function callWebhook(
     (trx, start) =>
       startTarget(kernel, trx, start, {
         input,
-        trigger: { type: "webhook", detail: { trigger: labelOf(start) } },
+        trigger: {
+          type: "webhook",
+          detail: {
+            trigger: labelOf(start),
+            ...roundedInValue(body, config.input === "request" ? "/body" : ""),
+          },
+        },
         idempotencyKey: keyOf(start),
       }),
     // A request that does not fit what it starts is answered with why, and kept where refusals are shown.
