@@ -139,10 +139,18 @@ export interface Failure {
   detail?: string | undefined;
 }
 
+/** What came of Stop, while the reply still goes on: asked and on its way, or why it was not. */
+export interface StopState {
+  state: "asking" | "asked" | "failed";
+  words: string;
+}
+
 interface Chat {
   turn?: Turn | undefined;
   /** A new chat that is being made: its first message is sent, and it has no ID to send another to. */
   making?: boolean | undefined;
+  /** Gone with the reply it stops. */
+  stop?: StopState | undefined;
   failure?: Failure | undefined;
   /** What was refused on each card, by the action's id, until the conversation moves on. */
   refusals?: Record<string, Refusal> | undefined;
@@ -156,6 +164,8 @@ const chats = new Map<string, Chat>();
 const controllers = new Map<string, AbortController>();
 /** The number of the last event read of each conversation's reply, to read on from there. */
 const lastRead = new Map<string, number>();
+/** The ID of the reply each conversation reads, which its stream says first: Stop names it. */
+const replyIds = new Map<string, string>();
 const listeners = new Set<() => void>();
 /** Bumped when everything is forgotten (a test's end): a reading-again still going then stops. */
 let epoch = 0;
@@ -252,15 +262,25 @@ async function settle(
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
       await new Promise((resolve) => addEventListener("online", resolve, { once: true }));
     }
-    kept = await api.get<Conversation>(path).catch(() => undefined);
+    let unreached = false;
+    kept = await api.get<Conversation>(path).catch((error) => {
+      unreached = !(error instanceof ApiError);
+      return undefined;
+    });
     if (kept && (mode === "once" || ended(kept, before, fromSeq))) break;
-    if (mode !== "patient" && attempt >= 8) break;
+    // While the instance is out of reach, nobody knows whether the reply ended.
+    if (mode !== "patient" && attempt >= 8 && !unreached) break;
     await wait(Math.min(5000, 300 * 2 ** Math.min(attempt, 4)));
   }
   // The kept messages take the turn's place in one step, so the reply is never drawn twice or not at all.
   if (kept) setRead(path, kept);
   else invalidatePrefix(path);
-  put(key, (chat) => ({ ...chat, turn: undefined }));
+  put(key, (chat) => ({
+    ...chat,
+    turn: undefined,
+    // A Stop that was taken is still said when the reply is read again, until it ends.
+    stop: kept?.replying && chat.stop?.state === "asked" ? chat.stop : undefined,
+  }));
 }
 
 /** What happened to one stream of a reply. */
@@ -295,7 +315,9 @@ async function readStream(
           return;
         }
         if (seq !== undefined && Number.isFinite(Number(seq))) lastRead.set(key, Number(seq));
-        if (event === "text") {
+        if (event === "reply") {
+          replyIds.set(key, String(payload.id));
+        } else if (event === "text") {
           editTurn(key, (turn) => ({
             ...turn,
             phase: "streaming",
@@ -359,13 +381,9 @@ async function follow(
           undefined,
           controller,
         );
-    if (outcome === "unsent" && first) {
-      put(key, (chat) => ({ ...chat, turn: undefined }));
-      return { kind: "refused", words: "Stopped before it was sent. Your message is kept." };
-    }
     if (typeof outcome === "object" && first) {
       // Not taken: nothing was kept, and the person's words go back where they wrote them.
-      put(key, (chat) => ({ ...chat, turn: undefined }));
+      put(key, (chat) => ({ ...chat, turn: undefined, stop: undefined }));
       return failureOf(outcome.failure);
     }
     for (let attempt = 0; outcome === "dropped" || typeof outcome === "object"; attempt += 1) {
@@ -396,8 +414,8 @@ async function follow(
       );
     }
     if (outcome === "aborted" || outcome === "unsent") {
-      // Stop that the instance did not answer in time, or a stream let go: the kept conversation
-      // says how it ends.
+      // A stream let go after the instance took Stop, before it sent a word too: the instance had
+      // the message then. The kept conversation says how the reply ends.
       void settle(tenantId, id, key, "brief");
       return "accepted";
     }
@@ -417,6 +435,7 @@ async function run(
   body: unknown,
 ): Promise<"accepted" | Failure> {
   lastRead.delete(key);
+  replyIds.delete(key);
   return follow(tenantId, id, key, { path, body });
 }
 
@@ -429,8 +448,10 @@ export function attach(tenantId: string, item: Pick<ReplyItem, "id" | "turnFromS
   const key = keyOf(tenantId, item.id);
   if (controllers.has(key) || chats.get(key)?.turn) return;
   lastRead.delete(key);
+  replyIds.delete(key);
   put(key, (chat) => ({
     ...(chat.refusals ? { refusals: chat.refusals } : {}),
+    ...(chat.stop ? { stop: chat.stop } : {}),
     turn: {
       text: null,
       reply: "",
@@ -664,28 +685,64 @@ export function clearRefusal(tenantId: string, conversation: string, action: str
   });
 }
 
+/** What is said while Stop is on its way, and once the instance took it. */
+const STOPPING = "Stopping the reply. The assistant finishes a change that has begun.";
+/** What is said when the instance did not answer Stop. */
+const STOP_NOT_REACHED =
+  "Stop did not reach the instance, so the reply goes on. Press Stop to try again.";
+/** What is said when the instance has not taken the message yet: Stop finds no reply to end. */
+const STOP_TOO_EARLY =
+  "The reply has not started yet, so it was not stopped. Press Stop to try again.";
+
+/** Why the reply was not stopped, from what the request for it came to. */
+const stopFailure = (error: unknown) =>
+  error instanceof ApiError ? `The reply was not stopped. ${error.message}` : STOP_NOT_REACHED;
+
 /**
- * Stop: ends the reply being written in this conversation. The instance is told first, so the reply
- * is kept as stopped, not as cut off by a closed page (#359); it ends here whether that arrives or not.
+ * Stop: asks the instance to end the reply being written in this conversation. The instance ends it
+ * wherever it runs, and the stream says so (#725). Until then the panel says that it was asked, and
+ * when the instance did not take it, that the reply goes on, so the person can press Stop again.
+ * It names the reply, so a Stop that is delayed on its way does not end the next one.
  */
-export function stop(tenantId: string, conversation: string | undefined) {
+export async function stop(tenantId: string, conversation: string) {
   const key = keyOf(tenantId, conversation);
   const controller = controllers.get(key);
-  if (!conversation) {
-    controller?.abort();
+  const reply = replyIds.get(key);
+  /** Whether the chat still reads the reply that was to be stopped, and not one after it. */
+  const same = () =>
+    reply === undefined ? controllers.get(key) === controller : replyIds.get(key) === reply;
+  /** Said only while the reply that was to be stopped goes on. */
+  const say = (state: StopState["state"], words: string) =>
+    put(key, (chat) => (chat.turn && same() ? { ...chat, stop: { state, words } } : chat));
+  if (chats.get(key)?.stop?.state === "asking") return;
+  say("asking", STOPPING);
+  let asked: boolean;
+  try {
+    ({ asked } = await api.post<{ asked: boolean }>(
+      `${conversationPath(tenantId, conversation)}/stop`,
+      { reply },
+      AbortSignal.timeout(STOP_WAIT_MS),
+    ));
+  } catch (error) {
+    say("failed", stopFailure(error));
     return;
   }
-  // The instance ends the reply wherever it runs, and the stream says so (#725). One that does not
-  // end in time is let go, and the kept conversation says how it ended.
-  void api.post(`${conversationPath(tenantId, conversation)}/stop`, {}).catch(() => {});
-  if (controller) {
-    void wait(STOP_WAIT_MS).then(() => {
-      if (controllers.get(key) === controller) controller.abort();
-    });
+  if (!same()) return;
+  // Nothing was being written there yet: the message is still on its way.
+  if (!asked && chats.get(key)?.turn?.phase === "sending") {
+    say("failed", STOP_TOO_EARLY);
+    return;
   }
+  if (asked) say("asked", STOPPING);
+  // That reply has ended: its stream, or the kept conversation, says how.
+  else put(key, (chat) => ({ ...chat, stop: undefined }));
+  if (!controller) return;
+  // A stream that does not end in time is let go, and the kept conversation says how it ended.
+  await wait(STOP_WAIT_MS);
+  if (controllers.get(key) === controller) controller.abort();
 }
 
-/** How long Stop waits for the reply's stream to say it ended before it lets go. */
+/** How long Stop waits for the instance's answer, and then for the reply's stream to end. */
 const STOP_WAIT_MS = 5000;
 
 /** Puts away the line that said why the last message was not taken. */
@@ -700,5 +757,6 @@ export function resetChats() {
   controllers.clear();
   chats.clear();
   lastRead.clear();
+  replyIds.clear();
   for (const listener of listeners) listener();
 }

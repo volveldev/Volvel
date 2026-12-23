@@ -1,7 +1,14 @@
 import { parse, renderText } from "@volvel/markup";
 import { Button, IconButton, iconClassesOf, Notice, Skeleton } from "@volvel/ui";
 import { ArrowDown, ArrowLeft, History, SquarePen, X } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { type ApiError, useLoadOf } from "../api.ts";
 import { useKeptScroll } from "../help/scroll.ts";
 import {
@@ -55,6 +62,38 @@ const WROTE_AGAIN_HINT = "assistant-wrote-again";
 const MAKING_HINT = "assistant-making";
 const MAKING_WORDS =
   "Your first message is starting this chat. When it has started, you can send this one.";
+
+/** How long a second press on the same place is taken as part of the first. */
+const DOUBLE_PRESS_MS = 500;
+
+/**
+ * **Send** and **Stop** take each other's place under the pointer, so the second click of a
+ * double-click would do the other one: send the next message, or stop the reply just asked for.
+ * After a Stop, Send waits a moment. A double-click that began on Send does not press Stop.
+ */
+function useDoublePress(busy: boolean) {
+  const stopPressed = useRef(false);
+  const busySince = useRef(0);
+  const [justStopped, setJustStopped] = useState(false);
+  useLayoutEffect(() => {
+    if (busy) busySince.current = Date.now();
+    if (busy || !stopPressed.current) return;
+    stopPressed.current = false;
+    setJustStopped(true);
+    const timer = setTimeout(() => setJustStopped(false), DOUBLE_PRESS_MS);
+    return () => {
+      clearTimeout(timer);
+      setJustStopped(false);
+    };
+  }, [busy]);
+  /** Whether this click presses Stop. `clicks`: 2 for the second click of a double-click. */
+  const pressesStop = (clicks: number) => {
+    if (clicks > 1 && Date.now() - busySince.current < DOUBLE_PRESS_MS) return false;
+    stopPressed.current = true;
+    return true;
+  };
+  return { justStopped, pressesStop };
+}
 
 /** The composer's words for this conversation, kept in the tab's storage as they are typed. */
 function useDraft(key: string): [string, (text: string) => void] {
@@ -284,6 +323,7 @@ export function AssistantPanel({
   const chat = useChat(tenantId, conversation);
   const turn = chat.turn;
   const busy = turn !== undefined;
+  const { justStopped, pressesStop } = useDoublePress(busy);
   const making = chat.making === true;
   const shownDraft = draftKey(tenantId, conversation);
   const [draft, setDraft] = useDraft(shownDraft);
@@ -318,6 +358,11 @@ export function AssistantPanel({
       void reload();
     }
   }, [failure, reload]);
+  // A reply that the cap ended: the box gives way to the cap's line, as after a reload.
+  const cappedReply = turn?.stop?.reason === "cap_reached";
+  useEffect(() => {
+    if (cappedReply) void reload();
+  }, [cappedReply, reload]);
 
   // Opened: the composer takes focus, so the person can type at once.
   useEffect(() => {
@@ -330,13 +375,19 @@ export function AssistantPanel({
   const readOnly = access.state?.state === "no_permission" && access.state.readChats === true;
   const noPermission =
     (state === "no_permission" && !readOnly) || failure?.kind === "no_permission";
-  const capped = failure?.kind === "cap";
+  // Past the tenant's monthly cap, in the instance's words. A reply still being written keeps Stop.
+  const capWords =
+    failure?.kind === "cap"
+      ? failure.words
+      : access.state?.state === "ready" && !busy
+        ? access.state.capped
+        : undefined;
   const blocked: ReactNode = noPermission ? (
     "You don't have the assistant. A tenant admin can give it to you."
   ) : readOnly ? (
     "You can read, rename and delete your chats here. Sending needs the assistant permission, which a tenant admin gives."
-  ) : capped ? (
-    failure.words
+  ) : capWords ? (
+    capWords
   ) : state === "off" ? (
     // Who turned it off, in the instance's words when it refuses a message (#270).
     access.state?.state === "off" && access.state.offBy === "tenant" ? (
@@ -359,6 +410,9 @@ export function AssistantPanel({
       under Governance.
     </>
   ) : undefined;
+
+  // A change that waits needs nothing of the provider: it is still decided past the cap.
+  const decides = !blocked || (capWords !== undefined && !noPermission && !readOnly);
 
   // Auto is offered while a tenant admin allows it; a chat in Auto shows it, kept on the chat (#288).
   const autoAllowed = access.state?.state === "ready" && access.state.auto !== false;
@@ -456,7 +510,7 @@ export function AssistantPanel({
   const [warned, setWarned] = useState<string>();
   /** The composer's send: key-shaped text is held back until the person decides. */
   const sendDraft = () => {
-    if (busy || blocked) return;
+    if (busy || blocked || justStopped) return;
     if (secretsIn(draft).length > 0) {
       setWarned(draft);
       return;
@@ -661,11 +715,11 @@ export function AssistantPanel({
           answering={deciding === action.id}
           behind={behind.has(action.id)}
           onAnswer={
-            blocked || !conversation
+            !decides || !conversation
               ? undefined
               : (answer) => void onDecide(action.id, "answer", answer)
           }
-          onSkip={blocked || !conversation ? undefined : () => void onDecide(action.id, "decline")}
+          onSkip={!decides || !conversation ? undefined : () => void onDecide(action.id, "decline")}
         />
       ) : (
         <ActionCard
@@ -677,7 +731,7 @@ export function AssistantPanel({
           deciding={deciding === action.id}
           behind={behind.has(action.id)}
           onDecide={
-            blocked || !conversation
+            !decides || !conversation
               ? undefined
               : (decision, secret) => void onDecide(action.id, decision, undefined, secret)
           }
@@ -924,7 +978,7 @@ export function AssistantPanel({
       <div
         className={`shrink-0 border-line border-t px-4 py-3 ${view === "chats" ? "hidden" : ""}`}
       >
-        {waiting && !blocked && !busy && !deciding ? (
+        {waiting && decides && !busy && !deciding ? (
           <button
             type="button"
             data-waiting-marker=""
@@ -951,6 +1005,15 @@ export function AssistantPanel({
         ) : (
           <form onSubmit={onSubmit} className="flex flex-col gap-2">
             {failure ? <FailureLine failure={failure} /> : null}
+            {busy && chat.stop && turn?.phase !== "ending" ? (
+              <p
+                role={chat.stop.state === "failed" ? "alert" : "status"}
+                data-assistant-stop={chat.stop.state}
+                className={`m-0 text-meta ${chat.stop.state === "failed" ? "text-danger" : "text-ink-muted"}`}
+              >
+                {chat.stop.words}
+              </p>
+            ) : null}
             {warned !== undefined && warned === draft ? (
               <SecretWarning
                 onRemove={() => {
@@ -1001,15 +1064,20 @@ export function AssistantPanel({
               ) : busy ? (
                 <Button
                   type="button"
-                  onClick={() => {
-                    stop(tenantId, conversation);
+                  onClick={(event) => {
+                    if (!pressesStop(event.detail)) return;
+                    if (conversation) void stop(tenantId, conversation);
                     composer.current?.focus();
                   }}
                 >
                   Stop
                 </Button>
               ) : (
-                <Button type="submit" variant="primary" disabled={draft.trim() === ""}>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={draft.trim() === "" || justStopped}
+                >
                   Send
                 </Button>
               )}

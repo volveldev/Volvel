@@ -69,7 +69,7 @@ The browser tab keeps the panel for each tenant until it is closed: whether it i
 | Control | What it does |
 | --- | --- |
 | Title | The chat's title: the first line of its first message once it has one, **New chat** before. "Assistant" when you do not have it. |
-| **New chat**, the pencil in the header | Starts an empty chat. If a reply is being written it is stopped first. Not shown when you do not have the assistant. |
+| **New chat**, the pencil in the header | Starts an empty chat. A reply that is being written goes on in its own chat. Not shown when you do not have the assistant. |
 | **Chats**, the clock button in the header (tooltip "Your past chats") | Shows [your past chats](#the-chats-view) in place of the conversation. Not shown when you do not have the assistant. |
 | **Close the assistant**, the X beside the tabs | Closes the panel. The chat is kept, and shows again when the panel opens on the same screen, where you left it. Its name is **Close help** while the help shows. |
 | **Conversation**, the log | The messages and the reply as it is written. It follows the end of the reply until you scroll up or select text. It can be reached by keyboard to scroll it. |
@@ -87,6 +87,15 @@ The browser tab keeps the panel for each tenant until it is closed: whether it i
 | **Waiting for you** | A marker above the message box while a change waits. See below. |
 | **Try again** | On "Whether you have the assistant could not be read." and on "The conversation could not be loaded." |
 | **Start a new chat** | On "This conversation was deleted or is not yours." |
+
+After you press **Stop**, a line above the message box says what came of it:
+
+| The line | When |
+| --- | --- |
+| "Stopping the reply. The assistant finishes a change that has begun." | Until the reply ends. |
+| "Stop did not reach the instance, so the reply goes on. Press Stop to try again." | The instance did not answer. |
+| "The reply has not started yet, so it was not stopped. Press Stop to try again." | You pressed **Stop** before the instance took your message. |
+| "The reply was not stopped." and the reason | The instance refused it. |
 
 A message is sent with where you are: the address without its query, the area, the section, the workspace, the help topic, the object you have open (its kind, name, id and title) and the flow editor's selected step. Never what is in a field or the rows on screen.
 
@@ -394,11 +403,10 @@ A message that was refused before the reply began is put back in the message box
 | "The assistant is still writing two replies for you in other chats, the most it writes at once. Wait for one to end, or open it and stop it." | Two replies at once for a person, also when no page shows them. |
 | "Offline. Your message is kept." | The browser is offline. |
 | "The instance could not be reached. Your message is kept: send it again." | No answer from the instance. |
-| "Stopped before it was sent. Your message is kept." | You pressed **Stop** before the reply began. |
 
 ## Blocked
 
-When the assistant cannot be used, the message box is replaced by a line, and the buttons of a change card are gone.
+When the assistant cannot be used, the message box is replaced by a line, and the buttons of a change card are gone. Past the monthly cap the buttons stay: you can still decide a change that waits.
 
 | Line | When |
 | --- | --- |

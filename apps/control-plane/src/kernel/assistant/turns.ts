@@ -152,10 +152,13 @@ export class AssistantTurns {
     return this.#running.get(conversationId);
   }
 
-  /** Ends the turn at once, when this replica runs it: the person pressed Stop. */
-  stopHere(conversationId: string): boolean {
+  /**
+   * Ends the turn at once, when this replica runs it: the person pressed Stop. With `turnId`, only
+   * that turn: a Stop that comes late ends no later one.
+   */
+  stopHere(conversationId: string, turnId?: string): boolean {
     const turn = this.#running.get(conversationId);
-    if (!turn) return false;
+    if (!turn || (turnId !== undefined && turn.turnId !== turnId)) return false;
     turn.stop();
     return true;
   }
