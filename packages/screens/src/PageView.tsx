@@ -2,7 +2,7 @@ import type { Page, PageFilter, PageWidget, WidgetIn } from "@volvel/manifest";
 import { type ActingUser, type Condition, conditionWords } from "@volvel/manifest/action";
 import { own } from "@volvel/manifest/own";
 import { childrenOf, isContainer, type Roles, tabsOf, topLevel } from "@volvel/manifest/parts";
-import { EmptyState, Panel, useFlip } from "@volvel/ui";
+import { EmptyState, Panel, useFlip, useToastIfAny } from "@volvel/ui";
 import { EyeOff, GripHorizontal } from "@volvel/ui/icons";
 import type {
   ActOutcome,
@@ -564,6 +564,35 @@ function Cell({
     recordRead?.shape === "record" && recordRead.record === null
       ? follows.find((id) => ctx.chosen[id] === undefined)
       : undefined;
+  // The record the view is drawn for. Another one starts the view again, so that nothing opened,
+  // typed or chosen for the one before is still there. A frame of the tenant's own is told instead.
+  const shownRecord =
+    recordRead?.shape === "record" && !widget.type.startsWith("x/")
+      ? String(recordRead.record?.id ?? "")
+      : undefined;
+  // The next record is chosen and not read yet: what is drawn is the one before.
+  const before =
+    reading.ofAnother ||
+    (record !== undefined &&
+      recordRead?.shape === "record" &&
+      recordRead.record != null &&
+      Object.values(widget.data ?? {}).some((one) => "record" in one.source) &&
+      String(recordRead.record.id) !== record);
+  // What a view holds that was typed and not saved, in the words to say if it goes with its record.
+  const unsaved = useRef<string>(undefined);
+  const reportUnsaved = useCallback((words: string | undefined) => {
+    unsaved.current = words;
+  }, []);
+  const toast = useToastIfAny();
+  const wasShown = useRef(shownRecord);
+  const gone = before && reading.state.status !== "ready" && reading.state.status !== "loading";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: said once, as the record goes; before the new view reports its own
+  useLayoutEffect(() => {
+    if (wasShown.current === shownRecord && !gone) return;
+    wasShown.current = shownRecord;
+    if (unsaved.current) toast?.info(unsaved.current);
+    unsaved.current = undefined;
+  }, [shownRecord, gone]);
   const lookup = (id: string) =>
     rowsRead?.rows.find((row) => row.id === id) ??
     (recordRead?.shape === "record" && recordRead.record?.id === id
@@ -623,6 +652,7 @@ function Cell({
   const keptOrder = ctx.columnOrder;
   const extras = {
     ...(onClose ? { close: onClose } : {}),
+    ...(building ? {} : { unsaved: reportUnsaved }),
     ...(keptOrder && !building
       ? {
           columns: {
@@ -762,6 +792,7 @@ function Cell({
             }
           >
             <View
+              key={shownRecord}
               config={config}
               data={reading.data}
               {...(widget.type.startsWith("x/") ? { state: reading.state } : {})}
@@ -811,6 +842,8 @@ function Cell({
                       }),
                   })}
               can={(at, row) =>
+                // Typed for the record on screen, a field and a form are saved to it still.
+                (!before || at === "config/edit" || at === "config/submit") &&
                 ((building && !ctx.viewing) || mayRun(actionAt(widget, at), actor)) &&
                 holds(
                   actionAt(widget, at)?.when,
@@ -829,6 +862,7 @@ function Cell({
                         at === "config/edit" ? "edit this" : "do this",
                       );
                 if (denied) return denied;
+                if (before) return "The record is loading.";
                 const when = actionAt(widget, at)?.when;
                 const records = { this: record ? thisRow : null, event: row };
                 const failing = (when ?? []).filter((one) => !holds([one], records, actor));

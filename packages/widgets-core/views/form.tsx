@@ -15,10 +15,12 @@ import {
   SelectField,
   TextAreaField,
   TextField,
+  useToastIfAny,
 } from "@volvel/ui";
 import type { ColumnInfo, RecordData, WidgetViewProps } from "@volvel/widgets";
 import { moneyFormatOf, mustGive } from "@volvel/widgets";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { defaultColumns } from "./cells.tsx";
 
 /** One field of the form, as `config.fields` lists it. */
 interface FieldConfig {
@@ -277,6 +279,7 @@ function FormBody({
   choices,
   viewer,
   close: onClose,
+  unsaved,
 }: FormViewProps & { record: RecordData }) {
   const edit = config.mode === "edit";
   const columns = data.columns as readonly FormColumn[];
@@ -322,6 +325,37 @@ function FormBody({
   const [pending, setPending] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const off = building || pending;
+  // A form is sent by its own button, so another record chosen under it does not send it: the host
+  // says what was typed and not saved. One that was being sent goes on, and says if it fails.
+  const toast = useToastIfAny();
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const [name] = defaultColumns(columns);
+  const named = name ? original?.[name.name] : undefined;
+  const about =
+    typeof named === "string" || typeof named === "number" ? String(named) : "the record before";
+  // What was last sent and taken: it is saved, though the record is not read again yet.
+  const [sent, setSent] = useState<string>();
+  const dirty =
+    edit &&
+    !pending &&
+    JSON.stringify([values, typed]) !== sent &&
+    fields.some(
+      ({ column }) =>
+        column in typed ||
+        !(
+          same(values[column], original?.[column]) ||
+          (isEmpty(values[column]) && isEmpty(original?.[column]))
+        ),
+    );
+  useEffect(() => {
+    unsaved?.(dirty ? `What you typed for ${about} was not saved.` : undefined);
+  }, [unsaved, dirty, about]);
 
   // The record read again with another value for a column: a field nobody touched takes it, and
   // one that was touched keeps what was typed, said so.
@@ -463,11 +497,14 @@ function FormBody({
       });
     } catch (caught) {
       setPending(false);
-      setFailure(caught instanceof Error ? caught.message : "It could not be sent. Try again.");
+      const message = caught instanceof Error ? caught.message : "It could not be sent. Try again.";
+      if (here.current) setFailure(message);
+      else toast?.danger(`What you typed for ${about} was not saved. ${message}`);
       return;
     }
     setPending(false);
     if (outcome.ok) {
+      setSent(JSON.stringify([values, typed]));
       if (!edit) {
         setValues(begin());
         setTyped({});
@@ -477,6 +514,10 @@ function FormBody({
       return;
     }
     if ("cancelled" in outcome) return;
+    if (!here.current) {
+      toast?.danger(`What you typed for ${about} was not saved. ${outcome.message}`);
+      return;
+    }
     const fromServer: Record<string, string> = {};
     for (const [path, message] of Object.entries(outcome.fields ?? {})) {
       fromServer[columnOf(path)] = message;

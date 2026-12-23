@@ -1,4 +1,4 @@
-import { Button, Details } from "@volvel/ui";
+import { Button, Details, useToastIfAny } from "@volvel/ui";
 import type { ColumnInfo, RecordData, RowsData, WidgetViewProps } from "@volvel/widgets";
 import { formatOfColumn, moneyText, parseMoney } from "@volvel/widgets";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
@@ -127,6 +127,7 @@ function FieldEditor({
   info,
   value,
   label,
+  about,
   choices,
   money,
   save,
@@ -140,7 +141,10 @@ function FieldEditor({
   money?: { currency: string; minorUnits: boolean } | undefined;
   choices: WidgetViewProps["choices"];
   save: (value: unknown) => Promise<string | undefined>;
-  stop: () => void;
+  /** Closes it; `false` leaves the focus where the person went. */
+  stop: (back?: boolean) => void;
+  /** The record it edits, in words, for a save that fails once the editor is gone. */
+  about: string;
 }) {
   const type = info?.type ?? "text";
   const [draft, setDraft] = useState(
@@ -159,6 +163,21 @@ function FieldEditor({
 
   // Several choices: the list it holds, ticked and unticked, kept in order of the choices.
   const [ticked, setTicked] = useState<string[]>(Array.isArray(value) ? (value as string[]) : []);
+  // As in the grid, a field that is left is saved: to the record it was opened for, also when it
+  // is left by choosing another one. What cannot be saved then is said, never dropped.
+  const toast = useToastIfAny();
+  const touched = useRef(false);
+  const over = useRef(false);
+  const gone = useRef(false);
+  const byLeaving = useRef(false);
+  const fail = (message: string) => {
+    if (gone.current) toast?.danger(`${label} of ${about} was not saved. ${message}`);
+    else setProblem(message);
+  };
+  const finish = () => {
+    over.current = true;
+    if (!gone.current) stop(!byLeaving.current);
+  };
   const commit = async () => {
     if (saving) return;
     if (type === "enum_list") {
@@ -167,15 +186,15 @@ function FieldEditor({
         (info?.values ?? []).map((one) => one.value).filter((one) => ticked.includes(one)),
       );
       setSaving(false);
-      if (failed === undefined) stop();
-      else setProblem(failed || "It could not be saved.");
+      if (failed === undefined) finish();
+      else fail(failed || "It could not be saved.");
       return;
     }
     let amount: number | null | undefined;
     if (money) {
       const read = parseMoney(draft, money);
       if (!read.ok) {
-        setProblem(read.message);
+        fail(read.message);
         return;
       }
       amount = read.value ?? null;
@@ -193,18 +212,42 @@ function FieldEditor({
     setSaving(true);
     const failed = await save(parsed);
     setSaving(false);
-    if (failed === undefined) stop();
-    else setProblem(failed || "It could not be saved.");
+    if (failed === undefined) finish();
+    else fail(failed || "It could not be saved.");
   };
+  const cancel = () => {
+    over.current = true;
+    stop();
+  };
+  const leave = () => {
+    if (over.current || saving) return;
+    byLeaving.current = true;
+    if (touched.current) void commit();
+    else finish();
+  };
+  const left = useRef(leave);
+  left.current = leave;
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      if (touched.current) left.current();
+    };
+  }, []);
   const keys = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      stop();
+      cancel();
     } else if (event.key === "Enter" && !(event.shiftKey && type === "text")) {
       event.preventDefault();
+      byLeaving.current = false;
       void commit();
     }
+  };
+  const write = (text: string) => {
+    touched.current = true;
+    setDraft(text);
   };
   const common = {
     "aria-label": label,
@@ -212,6 +255,7 @@ function FieldEditor({
     "aria-busy": saving || undefined,
     disabled: saving,
     onKeyDown: keys,
+    onBlur: leave,
     className: CONTROL,
   };
   const listed =
@@ -233,8 +277,13 @@ function FieldEditor({
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
-            stop();
+            cancel();
           }
+        }}
+        onBlur={(event) => {
+          // Another box of the list, or a press on its words, is not leaving it.
+          const to = event.relatedTarget;
+          if (to && !event.currentTarget.contains(to)) leave();
         }}
       >
         {(info?.values ?? []).map((one, at) => (
@@ -245,20 +294,29 @@ function FieldEditor({
               autoFocus={at === 0}
               checked={ticked.includes(one.value)}
               disabled={saving}
-              onChange={(event) =>
+              onChange={(event) => {
+                touched.current = true;
                 setTicked((now) =>
                   event.target.checked ? [...now, one.value] : now.filter((x) => x !== one.value),
-                )
-              }
+                );
+              }}
             />
             {one.label ?? one.value}
           </label>
         ))}
         <span className="flex gap-2">
-          <Button size="small" variant="primary" loading={saving} onClick={() => void commit()}>
+          <Button
+            size="small"
+            variant="primary"
+            loading={saving}
+            onClick={() => {
+              byLeaving.current = false;
+              void commit();
+            }}
+          >
             Save
           </Button>
-          <Button size="small" onClick={stop}>
+          <Button size="small" onClick={cancel}>
             Cancel
           </Button>
         </span>
@@ -269,7 +327,7 @@ function FieldEditor({
         // biome-ignore lint/a11y/noAutofocus: opened by the person's own click, the editor takes the keys
         autoFocus
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => write(event.target.value)}
       >
         <option value="">Not set</option>
         {listed.map((one) => (
@@ -285,7 +343,7 @@ function FieldEditor({
         autoFocus
         rows={3}
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => write(event.target.value)}
       />
     ) : (
       <input
@@ -303,7 +361,7 @@ function FieldEditor({
         }
         {...(money ? { inputMode: "decimal" as const, placeholder: moneyText(0, money) } : {})}
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => write(event.target.value)}
       />
     );
   return (
@@ -372,6 +430,9 @@ export function DetailView({
   const hidden = all.filter((field) => field.hidden);
   const first = defaultColumns(input.columns)[0]?.name;
   const heading = config.heading ?? first;
+  const named = heading ? record[heading] : undefined;
+  const about =
+    typeof named === "string" || typeof named === "number" ? String(named) : "the record before";
   const status = config.status;
   // A record with a money figure reads as the boards draw it: its number small, the figure big.
   const figure =
@@ -414,8 +475,9 @@ export function DetailView({
               choices={choices}
               money={moneyOf(field, infoOf(field.column))}
               save={(value) => saveField(field.column, value)}
-              stop={() => {
-                leaving.current = field.column;
+              about={about}
+              stop={(back = true) => {
+                if (back) leaving.current = field.column;
                 setEditing(undefined);
               }}
             />

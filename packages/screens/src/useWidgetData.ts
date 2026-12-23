@@ -10,6 +10,8 @@ export interface Reading {
   data: Record<string, WidgetData>;
   /** What was drawn is from before the last change, and a newer read is on its way. */
   stale: boolean;
+  /** What was drawn is of the row chosen before, and the one chosen now is on its way. */
+  ofAnother: boolean;
   /** The next page of a rows input: on its way, or why it did not come. */
   more: { loading: boolean; error?: string; retry: () => void } | undefined;
   /**
@@ -111,6 +113,9 @@ export function useWidgetData({
   const [readUnder, setReadUnder] = useState<string | undefined>(() =>
     kept?.get(widget.id)?.of === of ? filterOf : undefined,
   );
+  // The rows chosen (`{ selected }`) that what is held was read for.
+  const chosenOf = JSON.stringify(chosen ?? {});
+  const [readFor, setReadFor] = useState(chosenOf);
   const [failure, setFailure] = useState<{ forbidden: boolean; message: string }>();
   const [loading, setLoading] = useState(reads);
   const [more, setMore] = useState<{ loading: boolean; error?: string; input?: string }>({
@@ -160,6 +165,7 @@ export function useWidgetData({
             before && JSON.stringify(before) === JSON.stringify(read.inputs) ? before : read.inputs,
           );
           setReadUnder(filterOf);
+          setReadFor(chosenOf);
           // Rows that come a page at a time are filtered on the server from now on.
           if (
             Object.values(read.inputs).some((one) => one.shape === "rows" && one.next !== undefined)
@@ -383,6 +389,7 @@ export function useWidgetData({
     state,
     data,
     stale: reads && read && loading,
+    ofAnother: reads && read && readFor !== chosenOf,
     more:
       reads && (more.loading || more.error)
         ? { loading: more.loading, ...(more.error ? { error: more.error } : {}), retry: retryMore }
