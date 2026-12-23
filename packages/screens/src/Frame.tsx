@@ -450,11 +450,13 @@ export function Frame({
         </header>
       ) : null}
       <HeadingSlot.Provider value={slot}>
+        {/* It cuts what stands outside it, so a widget with no card gets room for the focus ring of
+            what it draws (4 px), taken from around it: nothing moves. */}
         <div
           ref={watch}
           tabIndex={tabbable && !container && scrolls ? 0 : undefined}
           aria-busy={reading.stale ? true : undefined}
-          className={`flex min-h-0 flex-1 flex-col ${container ? "" : flat ? "gap-2" : "gap-2 overflow-auto"} ${bare ? "justify-center" : container || flat ? "" : "px-[14px] pb-[14px]"} outline-none! focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset ${
+          className={`flex min-h-0 flex-1 flex-col ${container ? "" : flat ? "gap-2" : "gap-2 overflow-auto"} ${bare ? "-m-1 justify-center p-1" : container || flat ? "" : "px-[14px] pb-[14px]"} outline-none! focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset ${
             bare || container || flat ? "" : heading ? "pt-[10px]" : "pt-[14px]"
           } transition-opacity motion-base ${
             // A read that answers at once changes nothing but its rows: only one that takes a while is faded.
