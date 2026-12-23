@@ -88,6 +88,7 @@ beforeEach(() => {
       return json({
         target: { id: "w2", name: "Clinics", slug: "prod", type: "production" },
         versions: { here: 14, there: 12 },
+        sameBundle: false,
         counts: { in_sync: 3, changed: 1, only_here: 1, only_there: 1 },
         items: [
           {
@@ -324,4 +325,56 @@ test("drift lists what differs, and a resource opens with what differs line by l
   expect(diff.textContent).toContain('+   "description": "How many, at the most"');
   expect(diff.textContent).toContain('    "default": "10"');
   expect(within(sheet).getByText("Changes its description.")).toBeTruthy();
+});
+
+/** The page with the comparison answering this, and one resource's sheet answering `one`. */
+function comparing(drift: object, one: object = {}) {
+  const others = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const address = String(url);
+    if (address.includes("/drift")) {
+      return new Response(JSON.stringify(address.endsWith("/drift") ? drift : one));
+    }
+    return others(url, init);
+  });
+  promoteStep();
+}
+const sides = {
+  target: { id: "w2", name: "Clinics", slug: "prod", type: "production" },
+  versions: { here: 14, there: 12 },
+};
+
+test("a script that differs only in its code is listed, and its sheet says that the definition is the same (#1229)", async () => {
+  const item = {
+    path: "orders/place",
+    kind: "script",
+    state: "changed",
+    ownership: "code",
+    about: ["Changes its code."],
+    staysOnPromote: false,
+  };
+  comparing(
+    {
+      ...sides,
+      sameBundle: false,
+      counts: { in_sync: 3, changed: 1, only_here: 0, only_there: 0 },
+      items: [item],
+    },
+    { ...item, here: { entry: "place" }, there: { entry: "place" } },
+  );
+  expect(await screen.findByText(/1 of 1 resources differ/)).toBeTruthy();
+  expect(screen.queryByText(/run the same resources/)).toBeNull();
+  fireEvent.click(screen.getByText("orders/place"));
+  const sheet = await screen.findByRole("dialog");
+  expect(await within(sheet).findByText("Its definition is the same on both sides.")).toBeTruthy();
+  expect(within(sheet).getByText("Changes its code.")).toBeTruthy();
+});
+
+test("two bundles in which no resource differs are not called the same (#1229)", async () => {
+  const none = { in_sync: 4, changed: 0, only_here: 0, only_there: 0 };
+  comparing({ ...sides, sameBundle: false, counts: none, items: [] });
+  expect(await screen.findByText(/they do not run the same bundle/)).toBeTruthy();
+  cleanup();
+  comparing({ ...sides, sameBundle: true, counts: none, items: [] });
+  expect(await screen.findByText(/run the same resources/)).toBeTruthy();
 });

@@ -24,3 +24,4 @@ Lines are current at commit `aabf96af` (branch p34-b6) plus the docs of this lan
 | Frame messages: "did not load" after 10 s; "was stopped" after over 20 a second for 2 s. | `packages/screens/src/TenantWidgetHost.tsx:47,178,182`; `frameChannel.ts:12-18` (b4r) | writer | holds |
 | The widget's page checks an event's name and payload; a name starts with a small letter, letters and digits, up to 41. | `packages/widget-sdk/src/index.ts:306`; `packages/manifest/src/widget.ts` | writer | holds |
 | Add to page lists a tenant widget in its category with "Your widget". | `apps/console/src/screens/builder/registry.ts`; run | writer, run | holds as run |
+| The scaffold's view draws loading, empty, failed and forbidden, each in its own words. | `packages/cli/src/widget.ts:80-83` | writer, read in code, not run, 2026-12-23 | holds |

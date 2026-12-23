@@ -79,7 +79,7 @@ For members, a provider signs in only people whose email is in a proved domain. 
 | --- | --- |
 | **Email domain**, **Add domain** | Adds a domain, for example `example.com`. |
 | **Check now** | Shown on a domain that has a record. Asks DNS for the record again. |
-| **Remove** | Asks first. People already tied to the provider still sign in; nobody new in the domain will. A provider for members with no proved domain left is turned off. |
+| **Remove** | Asks first. People already tied to the provider still sign in; nobody new in the domain will. With no proved domain left, a provider for members is turned off, and a provider for end users is no longer required. |
 
 Each domain shows **Proved**, **Not proved**, or "Proved <time>; record gone since <time>". A domain that is not proved shows a **Record name** and a **Record value** to publish as a TXT record, each with a copy button, and the reason the last check failed. The empty state is "No domains yet".
 

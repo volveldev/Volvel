@@ -1,10 +1,10 @@
-import { Badge, Button, SelectField } from "@volvel/ui";
+import { Badge, Button, Notice, SelectField } from "@volvel/ui";
 import { useEffect, useState } from "react";
-import { api, askForAccess, useLoad } from "../api.ts";
+import { api, askForAccess, setRead, useLoad, useLoadOf } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
 import { Can, useCan, useMay } from "../kit/Can.tsx";
 import { ago } from "../kit/format.ts";
-import { ErrorState } from "../kit/LoadState.tsx";
+import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Page } from "../ListScreen.tsx";
 import { folderOf, pipelineHref } from "../pipelines/pipelineRows.ts";
@@ -33,6 +33,13 @@ interface Settings {
   overrides: { path: string; ownership: string; script?: string; notify?: string }[];
 }
 
+type Choice = keyof Settings["default"];
+type Chosen = { to: string; from: string };
+const CHOICES: Record<Choice, string> = {
+  script: "Start a script",
+  notify: "Post to a connection",
+};
+
 /**
  * Failure alerts: who is told when a run fails for the last time, and what was
  * sent. A script's own `onFailure` replaces the workspace's default. Failures
@@ -50,13 +57,20 @@ export function Alerts({
   workspaceRoot: string;
   editable: boolean;
 }) {
-  const settings = useLoad<Settings>(`${root}/alert-settings`);
+  const settings = useLoadOf<Settings>(`${root}/alert-settings`);
   const scripts = useLoad<{ items: { path: string }[] }>(`${root}/scripts`);
   const connections = useLoad<{ items: { path: string; connector: string; bound: boolean }[] }>(
     `${root}/connection-bindings`,
   );
-  const [script, setScript] = useState("");
-  const [notifyPath, setNotifyPath] = useState("");
+  /** What this person chose, and what was stored when they did. The other choice is as stored. */
+  const [chosen, setChosen] = useState<Partial<Record<Choice, Chosen>>>({});
+  const stored = (choice: Choice) => settings.data?.default[choice] ?? "";
+  const script = chosen.script?.to ?? stored("script");
+  const notifyPath = chosen.notify?.to ?? stored("notify");
+  const choose = (choice: Choice) => (to: string) =>
+    setChosen((was) => ({ ...was, [choice]: { to, from: was[choice]?.from ?? stored(choice) } }));
+  /** Said when someone else changed the same choice meanwhile: this person decides. */
+  const [clash, setClash] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<string>();
   const [tested, setTested] = useState<{ tone: "success" | "danger"; text: string }>();
@@ -72,10 +86,6 @@ export function Alerts({
       before ? [...held.filter((one) => !page.some((p) => p.id === one.id)), ...page] : page,
     );
   }, [alerts.data, before]);
-  useEffect(() => {
-    setScript(settings.data?.default.script ?? "");
-    setNotifyPath(settings.data?.default.notify ?? "");
-  }, [settings.data]);
   const following = useTaskEnd(root, testing, (task: TaskState) => {
     setTesting(undefined);
     setTested(
@@ -85,21 +95,39 @@ export function Alerts({
     );
   });
 
-  const changed =
-    script !== (settings.data?.default.script ?? "") ||
-    notifyPath !== (settings.data?.default.notify ?? "");
+  const changed = script !== stored("script") || notifyPath !== stored("notify");
   const save = async () => {
     setSaving(true);
+    setClash(undefined);
     try {
-      await api.patch(workspaceRoot, {
-        failureAlert: {
-          ...(script ? { script } : {}),
-          ...(notifyPath ? { notify: notifyPath } : {}),
-        },
-      });
-      settings.reload();
+      // The two are stored as one value, so what someone else chose since is read and sent with it.
+      const read = await api.get<Settings>(`${root}/alert-settings`);
+      const mine = Object.entries(chosen) as [Choice, Chosen][];
+      const now = (choice: Choice) => read.default[choice] ?? "";
+      const theirs = mine.filter(([choice, { to, from }]) => ![from, to].includes(now(choice)));
+      if (theirs.length > 0) {
+        setRead(`${root}/alert-settings`, read);
+        setChosen(
+          Object.fromEntries(mine.map(([choice, { to }]) => [choice, { to, from: now(choice) }])),
+        );
+        setClash(
+          `Someone else changed this since you opened it: ${theirs
+            .map(([choice]) => `“${CHOICES[choice]}” is now ${now(choice) || "None"}`)
+            .join(", and ")}. Nothing was saved. To use your choice instead, select Save again.`,
+        );
+        return;
+      }
+      const next = { ...read.default };
+      for (const [choice, { to }] of mine) {
+        if (to) next[choice] = to;
+        else delete next[choice];
+      }
+      await api.patch(workspaceRoot, { failureAlert: next });
+      setRead(`${root}/alert-settings`, { ...read, default: next });
+      setChosen({});
+      // What is stored now, which can hold a choice of someone else that this screen did not show.
       notify.success(
-        script || notifyPath
+        next.script || next.notify
           ? "Alerts will go there from the next failure."
           : "This workspace sends no alert by default now. A script's own onFailure still applies.",
       );
@@ -146,75 +174,87 @@ export function Alerts({
             <ErrorState key={what} what={what} error={load.error} onRetry={load.reload} />
           ) : null,
         )}
-        <Can
-          base={workspaceRoot}
-          permission="workspace:write"
-          what="where this workspace's alerts go"
-        >
-          <div className="grid gap-3 sm:grid-cols-2">
-            <SelectField
-              name="handler"
-              label="Start a script"
-              value={script}
-              disabled={!editable}
-              options={[
-                { value: "", label: "None" },
-                ...(scripts.data || scripts.error
-                  ? held(script, scriptOptions, "not found")
-                  : scriptOptions),
-              ]}
-              onChange={setScript}
-            />
-            <SelectField
-              name="notify"
-              label="Post to a connection"
-              value={notifyPath}
-              disabled={!editable}
-              options={[
-                { value: "", label: "None" },
-                ...(connections.data || connections.error
-                  ? held(notifyPath, connectionOptions, "no longer set up here")
-                  : connectionOptions),
-              ]}
-              onChange={setNotifyPath}
-            />
-          </div>
-          <p className="m-0 text-body-sm text-ink-muted">
-            The script is given the failed run. The connection is posted a summary as JSON, with a
-            line of text a chat webhook shows as it is.
-          </p>
-        </Can>
-        <div className="flex flex-wrap items-center gap-2">
-          {editable ? (
-            <Button variant="primary" disabled={!changed || saving || !mayChange} onClick={save}>
-              Save
-            </Button>
-          ) : null}
-          {notifyPath ? (
-            <Button
-              disabled={following.waiting || !mayTest}
-              {...(mayTest ? {} : { tooltip: `It needs connection:write. ${askForAccess()}` })}
-              onClick={async () => {
-                setTested(undefined);
-                try {
-                  const task = await api.post<{ id: string }>(`${root}/alert-tests`, {
-                    connection: notifyPath,
-                  });
-                  setTesting(task.id);
-                } catch (error) {
-                  setTested({ tone: "danger", text: failureText(error) });
-                }
-              }}
+        {settings.data ? (
+          <>
+            <Can
+              base={workspaceRoot}
+              permission="workspace:write"
+              what="where this workspace's alerts go"
             >
-              {following.waiting
-                ? following.slow
-                  ? "Waiting for a worker…"
-                  : "Sending…"
-                : "Send a test alert"}
-            </Button>
-          ) : null}
-          {tested ? <Badge tone={tested.tone}>{tested.text}</Badge> : null}
-        </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <SelectField
+                  name="handler"
+                  label={CHOICES.script}
+                  value={script}
+                  disabled={!editable}
+                  options={[
+                    { value: "", label: "None" },
+                    ...(scripts.data || scripts.error
+                      ? held(script, scriptOptions, "not found")
+                      : scriptOptions),
+                  ]}
+                  onChange={choose("script")}
+                />
+                <SelectField
+                  name="notify"
+                  label={CHOICES.notify}
+                  value={notifyPath}
+                  disabled={!editable}
+                  options={[
+                    { value: "", label: "None" },
+                    ...(connections.data || connections.error
+                      ? held(notifyPath, connectionOptions, "no longer set up here")
+                      : connectionOptions),
+                  ]}
+                  onChange={choose("notify")}
+                />
+              </div>
+              <p className="m-0 text-body-sm text-ink-muted">
+                The script is given the failed run. The connection is posted a summary as JSON, with
+                a line of text a chat webhook shows as it is.
+              </p>
+            </Can>
+            {clash ? <Notice tone="attention">{clash}</Notice> : null}
+            <div className="flex flex-wrap items-center gap-2">
+              {editable ? (
+                <Button
+                  variant="primary"
+                  disabled={!changed || saving || !mayChange}
+                  onClick={save}
+                >
+                  Save
+                </Button>
+              ) : null}
+              {notifyPath ? (
+                <Button
+                  disabled={following.waiting || !mayTest}
+                  {...(mayTest ? {} : { tooltip: `It needs connection:write. ${askForAccess()}` })}
+                  onClick={async () => {
+                    setTested(undefined);
+                    try {
+                      const task = await api.post<{ id: string }>(`${root}/alert-tests`, {
+                        connection: notifyPath,
+                      });
+                      setTesting(task.id);
+                    } catch (error) {
+                      setTested({ tone: "danger", text: failureText(error) });
+                    }
+                  }}
+                >
+                  {following.waiting
+                    ? following.slow
+                      ? "Waiting for a worker…"
+                      : "Sending…"
+                    : "Send a test alert"}
+                </Button>
+              ) : null}
+              {tested ? <Badge tone={tested.tone}>{tested.text}</Badge> : null}
+            </div>
+          </>
+        ) : settings.error ? null : (
+          // A save replaces both choices, so neither is offered before the stored ones are known.
+          <Loading what="the alert settings" />
+        )}
       </section>
 
       {(settings.data?.overrides.length ?? 0) > 0 ? (

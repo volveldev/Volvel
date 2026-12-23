@@ -25,6 +25,7 @@ import {
 import { closeAllSources } from "./kernel/data/sources.js";
 import { helpFile } from "./kernel/docs/help-files.js";
 import { consoleDirectory } from "./kernel/docs/product.js";
+import { noteEmptyValues, refuseEmptiedValues } from "./kernel/emptied-values.js";
 import { pushTenantAccess } from "./kernel/git.js";
 import { type Access, access, installAccessControl } from "./kernel/http.js";
 import { defaultIcon, icoOf, webManifest } from "./kernel/icons.js";
@@ -40,6 +41,7 @@ import {
   withTrace,
 } from "./kernel/telemetry.js";
 import { takeReleased } from "./kernel/tenant/releases.js";
+import { trimmedKeyword } from "./kernel/trimmed.js";
 import { errorHandler, notFoundHandler, Problem, publicPath } from "./problem.js";
 import { accessRoutes } from "./routes/access.js";
 import { accessReleaseRoutes } from "./routes/access-releases.js";
@@ -155,6 +157,7 @@ export async function buildApp(options: AppOptions) {
         }
       : false,
     requestIdHeader: false,
+    ajv: { customOptions: { keywords: [trimmedKeyword] } },
     // On shutdown, do not wait for idle connections or for workers that are long-polling.
     forceCloseConnections: true,
     // Behind a proxy, the caller's address is what the proxy added to the forwarding header.
@@ -238,7 +241,9 @@ export async function buildApp(options: AppOptions) {
   app.addHook("preValidation", async (request) => {
     const { url, config } = request.routeOptions;
     if (url?.startsWith(`${API_PREFIX}/`) && !config.anyQuery) refuseOddParameters(request);
+    noteEmptyValues(request);
   });
+  app.addHook("preHandler", async (request) => refuseEmptiedValues(request));
   app.addHook("onResponse", async (request, reply) => {
     const route = request.routeOptions.url ?? "unmatched";
     const status = String(reply.statusCode);

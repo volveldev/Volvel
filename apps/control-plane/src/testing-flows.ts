@@ -42,7 +42,11 @@ function bundle(manifests: BundleManifest[]): Bundle {
 }
 
 /** A tenant with one production workspace, its bundle deployed, and hands that act as a worker. */
-export async function place(t: TestApp, manifests: BundleManifest[]) {
+export async function place(
+  t: TestApp,
+  manifests: BundleManifest[],
+  type: "production" | "dev" = "production",
+) {
   const slug = `h${randomUUID().slice(0, 8)}`;
   const tenant = (await t.admin.post("/tenants", { slug, name: slug })).body.id as string;
   const role = await t.db
@@ -56,7 +60,7 @@ export async function place(t: TestApp, manifests: BundleManifest[]) {
     await t.admin.post(`/tenants/${tenant}/workspaces`, {
       slug: "main",
       name: "Main",
-      type: "production",
+      type,
     })
   ).body.id as string;
   const ws = `/tenants/${tenant}/workspaces/${workspace}`;

@@ -79,7 +79,7 @@ A model's status is one of the words below. A pipeline shows the first of these,
 | **Never built** | It has not run yet. Readers see an empty table. |
 | **Fresh** | Up to date with its inputs. |
 
-A model's own status is worked out from its runs: a run under way (**Running** or **Queued**) first, then a failed, tests failing or blocked last run, then a pause, then **Never built** when it has not run, and last **Stale** or **Fresh**.
+A model's own status is worked out from its runs: a run under way (**Running** or **Queued**) first, then a failed, tests failing or blocked last run, then a pause, then **Never built** when it has not run, and last **Stale** or **Fresh**. A model whose rows came with a clone or an import of the workspace is not **Never built**: until its first run there, it shows **Stale** or **Fresh** by what it had read in the original.
 
 ### States of the list
 

@@ -565,11 +565,21 @@ export async function updateProvider(
   kernel: Kernel,
   trx: Trx,
   audit: Audit,
-  current: Provider,
+  read: Provider,
   input: ProviderInput,
   /** Whoever is saving it: their own sessions are not ended by requiring the provider. */
   by?: { type: string; id: string | null },
 ): Promise<Provider> {
+  // Read again and held: what this save does not name stays as another change left it. Not "for
+  // update", which would hold up the sign-ins that tie someone to the provider.
+  const held = await trx
+    .selectFrom("identity_provider")
+    .selectAll()
+    .where("id", "=", read.id)
+    .forNoKeyUpdate()
+    .executeTakeFirst();
+  if (!held) throw notFound("The identity provider");
+  const current = toProvider(held);
   const config =
     input.config === undefined
       ? current.config

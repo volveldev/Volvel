@@ -1,6 +1,6 @@
 import { sweepDueAppFiles } from "../apps/assets.js";
 import { removeExpiredAppSessions } from "../apps/sessions.js";
-import { failUntakenModelRuns } from "../code-models.js";
+import { failUntakenModelRuns, tellOfWaits } from "../code-models.js";
 import { checkDueSources, HEALTH_EVERY_MS } from "../data/health.js";
 import { sweepLanding } from "../data/landing.js";
 import { foldAllChanges } from "../data/marks.js";
@@ -11,7 +11,12 @@ import { sampleWaiting } from "../figures.js";
 import { removeOldLinks } from "../flows/approval-links.js";
 import { advanceDueFlows } from "../flows/engine.js";
 import type { Kernel } from "../kernel.js";
-import { checkFreshness, runModelJobs, startChangedModels } from "../pipelines.js";
+import {
+  askUnansweredModelRuns,
+  checkFreshness,
+  runModelJobs,
+  startChangedModels,
+} from "../pipelines.js";
 import { pruneRateLimits } from "../ratelimit.js";
 import { rekeyIfRotating } from "../rekey.js";
 import { removeExpiredAliases } from "../resolve.js";
@@ -97,6 +102,7 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     if (Date.now() - untaken < 15_000) return;
     untaken = Date.now();
     await failUntakenModelRuns(kernel);
+    await tellOfWaits(kernel);
   };
   let passed = 0;
   /** Every 15 seconds: what trigger sources gave that could not be passed on at once (#1040). */
@@ -132,6 +138,8 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["change marks", () => foldAllChanges(kernel)],
     // Model runs from the `models` queue, started without waiting for them (decision 0014 §3).
     ["models", () => runModelJobs(kernel)],
+    // Runs whose database has not said yet if it kept their rows (decision 0014 §3).
+    ["unanswered model runs", () => askUnansweredModelRuns(kernel)],
     // Models whose inputs changed and have been quiet for their wait (decision 0014 §5).
     ["inputs changed", () => startChangedModels(kernel)],
     // Landing sessions whose attempt is over, and the rows they staged (decision 0016 §7).

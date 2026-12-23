@@ -58,6 +58,8 @@ test("the documentation says how to restore, upgrade Postgres, change AUTH_SECRE
   }
   // The four things the object store is asked, and the one case that makes the bucket.
   expect(guide).toMatch(/HeadBucket/);
+  // Amazon has no right with that name: the check of the bucket needs this one.
+  expect(guide).toMatch(/s3:ListBucket/);
   expect(guide).toMatch(/CreateBucket/);
   expect(guide).toMatch(/DeleteObject/);
 });

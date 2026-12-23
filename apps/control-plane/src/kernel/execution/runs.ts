@@ -918,6 +918,10 @@ async function claimNext(
       if (outcome === "machine") return null;
       if (outcome === "stale") continue;
       if (outcome === "full" || outcome === "empty") break;
+      if (outcome.run.model_run_id) {
+        const { markTakenModelRun } = await import("../code-models.js");
+        await markTakenModelRun(kernel, outcome.run);
+      }
       return outcome;
     }
   }
@@ -1395,14 +1399,11 @@ export async function cancelRun(kernel: Kernel, trx: Trx, workspaceId: string, r
  */
 export async function reapDeadRuns(kernel: Kernel): Promise<number> {
   let closed = 0;
-  for (
-    let job = await kernel.queue.takeDead<{ runId?: string; modelRunId?: string }>();
-    job;
-    job = await kernel.queue.takeDead<{ runId?: string; modelRunId?: string }>()
-  ) {
+  const { finishLostModelRun, takeDeadJob } = await import("../pipelines.js");
+  const next = () => takeDeadJob<{ runId?: string; modelRunId?: string }>(kernel);
+  for (let job = await next(); job; job = await next()) {
     // A model's job: no worker ran it, a replica of the control plane did (decision 0014 §3).
     if (job.data.modelRunId) {
-      const { finishLostModelRun } = await import("../pipelines.js");
       await finishLostModelRun(kernel, job.data.modelRunId);
       closed += 1;
       continue;

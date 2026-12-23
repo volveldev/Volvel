@@ -6,6 +6,7 @@ import {
   DateField,
   EmptyState,
   FieldMarks,
+  halfTypedIn,
   type JsonSchema,
   MoneyField,
   MultiSelectField,
@@ -13,12 +14,15 @@ import {
   NumberField,
   type Option,
   SelectField,
+  stopAtHalfTyped,
   TextAreaField,
   TextField,
+  useToastIfAny,
 } from "@volvel/ui";
 import type { ColumnInfo, RecordData, WidgetViewProps } from "@volvel/widgets";
 import { moneyFormatOf, mustGive } from "@volvel/widgets";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { defaultColumns } from "./cells.tsx";
 import { offeredFor } from "./format.ts";
 
 /** One field of the form, as `config.fields` lists it. */
@@ -308,6 +312,7 @@ function FormBody({
   choices,
   viewer,
   close: onClose,
+  unsaved,
 }: FormViewProps & { record: RecordData }) {
   const edit = config.mode === "edit";
   const columns = data.columns as readonly FormColumn[];
@@ -373,11 +378,57 @@ function FormBody({
   /** What a field is compared with: this form's last save of it, or else the record as last read. */
   const baseOf = (name: string, record: Values | null) =>
     Object.hasOwn(saved.current, name) ? saved.current[name] : record?.[name];
-  const [failure, setFailure] = useState<string>();
+  // Each refusal is one of its own, also when it has the words of the one before.
+  const [failure, setFailure] = useState<{ why: string }>();
   const [note, setNote] = useState<string>();
   const [pending, setPending] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const off = building || pending;
+  // A form is sent by its own button, so another record chosen under it does not send it: the host
+  // says what was typed and not saved. One that was being sent goes on, and says if it fails.
+  const toast = useToastIfAny();
+  const here = useRef(true);
+  // Why the save was refused, until the form has drawn it.
+  const undrawn = useRef<string>(undefined);
+  const sayGone = (why: string) =>
+    toast?.danger(`What you typed for ${about} was not saved. ${why}`);
+  const goes = useRef(sayGone);
+  goes.current = sayGone;
+  // As the form goes from the page, not after. A refusal that came at once with the next record was
+  // never drawn: it is said here.
+  useLayoutEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+      if (undrawn.current !== undefined) goes.current(undrawn.current);
+      undrawn.current = undefined;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (failure !== undefined) undrawn.current = undefined;
+  }, [failure]);
+  const [name] = defaultColumns(columns);
+  const named = name ? original?.[name.name] : undefined;
+  const about =
+    typeof named === "string" || typeof named === "number" ? String(named) : "the record before";
+  // A field keeps half a value to itself: the form looks once the field has read what was typed.
+  const [half, setHalf] = useState(false);
+  const look = () => queueMicrotask(() => setHalf(halfTypedIn(form.current) !== undefined));
+  // What was sent and taken is saved, though the record is not read again yet: `baseOf` has it.
+  const dirty =
+    edit &&
+    !pending &&
+    (half ||
+      fields.some(({ column }) => {
+        const kind = kindOf(byName.get(column) as FormColumn);
+        const base = baseOf(column, original);
+        const text = typed[column];
+        const read = text === undefined ? { ok: true, value: values[column] } : readJson(text);
+        return problems[column] !== undefined || !read.ok || !agree(kind, read.value, base);
+      }));
+  useEffect(() => {
+    unsaved?.(dirty ? `What you typed for ${about} was not saved.` : undefined);
+  }, [unsaved, dirty, about]);
 
   // The record read again with another value for a column: a field nobody touched takes it, and
   // one that was touched keeps what was typed, said so.
@@ -512,11 +563,20 @@ function FormBody({
     return found;
   };
 
+  const refuse = (why: string) => {
+    if (!here.current) {
+      sayGone(why);
+      return;
+    }
+    undrawn.current = why;
+    setFailure({ why });
+  };
   const submit = async (event: { preventDefault(): void }) => {
     event.preventDefault();
     if (off || !act) return;
     setFailure(undefined);
     setNote(undefined);
+    if (stopAtHalfTyped(form.current)) return;
     const found = check();
     setErrors(found);
     const first = Object.keys(found)[0];
@@ -562,7 +622,8 @@ function FormBody({
       });
     } catch (caught) {
       setPending(false);
-      setFailure(caught instanceof Error ? caught.message : "It could not be sent. Try again.");
+      const message = caught instanceof Error ? caught.message : "It could not be sent. Try again.";
+      refuse(message);
       return;
     }
     setPending(false);
@@ -578,12 +639,13 @@ function FormBody({
       return;
     }
     if ("cancelled" in outcome) return;
+    refuse(outcome.message);
+    if (!here.current) return;
     const fromServer: Record<string, string> = {};
     for (const [path, message] of Object.entries(outcome.fields ?? {})) {
       fromServer[columnOf(path)] = message;
     }
     setErrors(fromServer);
-    setFailure(outcome.message);
   };
 
   const sections: { title: string | undefined; fields: FieldConfig[] }[] = [];
@@ -789,9 +851,11 @@ function FormBody({
         noValidate
         aria-busy={pending}
         onSubmit={submit}
+        onInput={look}
+        onBlur={look}
         className="flex min-w-0 flex-col gap-4"
       >
-        {failure ? <Notice tone="danger">{failure}</Notice> : null}
+        {failure ? <Notice tone="danger">{failure.why}</Notice> : null}
         {note ? <Notice tone="plain">{note}</Notice> : null}
         {sections.map((section, index) => (
           <div

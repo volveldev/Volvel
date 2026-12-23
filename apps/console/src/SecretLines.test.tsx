@@ -88,3 +88,37 @@ test("#1053: another paste replaces the lines, and Remove or Backspace empties t
   fireEvent.keyDown(box(), { key: "Backspace" });
   expect(box().value).toBe("");
 });
+
+test("lines from the clipboard of a phone's keyboard, which gives no paste, are kept too", async () => {
+  const { box, sent } = form();
+  /** As Chrome gives such text: a break is still in `data`, and a space in what it puts in the box. */
+  const keyboard = (text: string) => {
+    const event = new InputEvent("beforeinput", {
+      ...{ bubbles: true, cancelable: true, inputType: "insertText", data: text },
+    });
+    fireEvent(box(), event);
+    if (!event.defaultPrevented)
+      fireEvent.change(box(), {
+        target: { value: box().value + text.replace(/[\r\n]+$/, "").replace(/\r?\n/g, " ") },
+      });
+  };
+  keyboard("a");
+  keyboard("b\n");
+  expect(box().value).toBe("ab");
+  expect(box().type).toBe("password");
+  fireEvent.change(box(), { target: { value: "" } });
+  keyboard(KEY);
+  expect(box().value).toBe("4 lines, not shown");
+  expect(document.documentElement.outerHTML).not.toContain("line one");
+  // The browser sends this for a read-only box too: a key press or a word replaces nothing.
+  for (const typed of ["x", " ", "word", "word\n"]) {
+    fireEvent(
+      box(),
+      new InputEvent("beforeinput", {
+        ...{ bubbles: true, cancelable: true, inputType: "insertText", data: typed },
+      }),
+    );
+    expect(box().value).toBe("4 lines, not shown");
+  }
+  expect(await sent()).toBe(KEY);
+});

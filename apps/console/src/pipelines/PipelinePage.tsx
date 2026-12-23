@@ -61,6 +61,7 @@ import {
   type ImpactTable,
   ModelStatusPill,
   RunsUnknown,
+  WhyHeld,
 } from "../kit/pipelines.tsx";
 import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import { useReferences } from "../kit/references.tsx";
@@ -1954,6 +1955,7 @@ function ModelPanel({
           {failing && node.facts?.lastError ? (
             <p className="m-0 text-danger">{node.facts.lastError}</p>
           ) : null}
+          <WhyHeld of={node.facts} />
         </div>
       ) : null}
       <section aria-label="How it works" className="flex flex-col">
@@ -2094,7 +2096,7 @@ function PanelFooter({
               ]
             : []
         }
-        full={Boolean(node.incremental)}
+        full={node.writeMode === "append" ? "adds" : Boolean(node.incremental)}
       />
       {more.length > 0 ? (
         <span className="ml-auto">

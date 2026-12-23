@@ -452,7 +452,27 @@ function SetUp({
   );
 }
 
-function Domains({ root, instance }: { root: string; instance: boolean }) {
+/** What removing one of a provider's domains does, for the question asked before it. */
+function afterRemoving(provider: IdentityProvider, row: Domain, domains: Domain[]): string {
+  const stay = "People already tied to the provider still sign in.";
+  if (provider.audience === "members") {
+    return `${stay} Nobody new in this domain will be. A provider of members with no proved domain left is turned off.`;
+  }
+  if (!provider.enforce || !row.verified) return stay;
+  return domains.some((other) => other.verified && other.id !== row.id)
+    ? `${stay} End users with an email in this domain can use a password again.`
+    : `${stay} This is the provider's last proved domain, so single sign-on is no longer required: the end users it covers can use a password again.`;
+}
+
+function Domains({
+  root,
+  instance,
+  provider,
+}: {
+  root: string;
+  instance: boolean;
+  provider: IdentityProvider;
+}) {
   const list = useLoad<{ items: Domain[] }>(`${root}/domains`);
   const [domain, setDomain] = useState("");
   const [busy, setBusy] = useState(false);
@@ -538,7 +558,7 @@ function Domains({ root, instance }: { root: string; instance: boolean }) {
                 onClick={async () => {
                   const sure = await ask.confirm({
                     title: `Remove ${row.domain}?`,
-                    text: "People already tied to the provider still sign in. Nobody new in this domain will be. A provider of members with no proved domain left is turned off.",
+                    text: afterRemoving(provider, row, list.data?.items ?? []),
                     action: "Remove",
                     danger: true,
                   });
@@ -781,7 +801,7 @@ function Settings({
   const [roleId, setRoleId] = useState(provider.defaultRoleId ?? undefined);
   const [error, setError] = useState<ApiError | string>();
   // A refusal of one field is said at that field, with what was typed kept. Only what no field
-  // here shows, or that is not about a field, is said in a notice.
+  // here shows, or that is not about a field, is said in the bar with Save.
   const fieldError = (tail: string) =>
     typeof error === "string"
       ? undefined
@@ -1219,13 +1239,13 @@ function Settings({
             onChange={setRoleId}
           />
         ) : null}
-        {unplaced ? <Notice tone="danger">{unplaced}</Notice> : null}
         <SaveBar
           dirty={dirty}
           saving={busy}
           onSave={() => form.current?.requestSubmit()}
           onDiscard={discard}
           what="this provider's settings"
+          problem={unplaced}
         />
       </form>
     </div>
@@ -1528,7 +1548,7 @@ function ProviderDetail({
           {
             id: "domains",
             label: "Domains",
-            content: guarded(<Domains root={root} instance={instance} />),
+            content: guarded(<Domains root={root} instance={instance} provider={provider} />),
           },
           ...(instance
             ? []

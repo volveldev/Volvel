@@ -16,7 +16,8 @@ import { type ReactNode, useEffect, useId, useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { failureText, notify, takenText } from "../ask.tsx";
 import { FieldAbout } from "../help/FieldAbout.tsx";
-import { nextRunWords, zoneWords } from "../kit/format.ts";
+import { nextRunWords } from "../kit/format.ts";
+import { useZoneOptions, zoneLabel } from "../kit/zones.ts";
 import { Link } from "../router.tsx";
 import { TagsField } from "./FlowStepFields.tsx";
 import {
@@ -62,25 +63,6 @@ const NEXT_RUNS = 3;
 
 const SECTION_HEADING =
   "m-0 text-meta font-semibold uppercase tracking-wider text-ink-subtle [font-variant-caps:all-small-caps]";
-
-/** A time zone as a picker lists it: "Pacific · America/Los_Angeles", "UTC". */
-export function zoneLabel(zone: string): string {
-  const words = zoneWords(zone);
-  return words === zone ? zone.replace(/_/g, " ") : `${words} · ${zone}`;
-}
-
-let zones: Option[] | undefined;
-/** The time zones the browser knows, UTC first, each with its name in words. Worked out once. */
-function timeZones(): Option[] {
-  if (zones) return zones;
-  const known =
-    typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
-  zones = ["UTC", ...known.filter((zone) => zone !== "UTC")].map((zone) => ({
-    value: zone,
-    label: zoneLabel(zone),
-  }));
-  return zones;
-}
 
 /**
  * A schedule's settings: what it starts, when, in which time zone, and with
@@ -319,6 +301,7 @@ export function WhenFields({
   const workspaceZone = useWorkspaceZone(root);
   const cron = (value.cron ?? "").trim();
   const zone = value.timezone || (fresh ? (workspaceZone ?? "UTC") : "UTC");
+  const zones = useZoneOptions(zone);
   // A new schedule takes the workspace's zone as its own, once it is known.
   useEffect(() => {
     if (fresh && !readOnly && !value.timezone && workspaceZone) change({ timezone: workspaceZone });
@@ -525,7 +508,7 @@ export function WhenFields({
             <ComboboxField
               label="Time zone"
               labelHidden
-              options={timeZones()}
+              options={zones}
               value={zone}
               disabled={readOnly}
               {...(zoneHint ? { hint: zoneHint } : {})}

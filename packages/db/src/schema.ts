@@ -845,6 +845,8 @@ export interface PipelineRunTable {
   error: ErrorColumn;
   error_summary: Generated<string | null>;
   alert: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
+  /** Whether a person was told that it still waits for a worker (#1206). */
+  wait_told: Generated<boolean>;
   trace_id: string | null;
   created_at: Generated<Date>;
   finished_at: Date | null;
@@ -855,11 +857,28 @@ export interface ModelFreshnessTable {
   id: string;
   tenant_id: string;
   workspace_id: string;
+  /** The path the model had when its table went stale: it is found by `resource_id`. */
   model_path: string;
+  resource_id: string | null;
   stale_since: Date;
   fresh_at: Date | null;
   alert: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
   created_at: Generated<Date>;
+}
+
+/**
+ * What a model had read of its inputs when its workspace arrived as a copy (#1182). `read` and
+ * `unknown` hold counts of the copy's own writes, by the ID of the input's table.
+ */
+interface ModelCopiedTable {
+  resource_id: string;
+  tenant_id: string;
+  workspace_id: string;
+  built: boolean;
+  read: ColumnType<Record<string, number>, string, string>;
+  /** Null for a copy older than this table, until its counts are taken (`settleCopied`). */
+  unknown: ColumnType<Record<string, number> | null, string, string>;
+  copied_at: Generated<Date>;
 }
 
 /**
@@ -951,8 +970,12 @@ export interface ModelRunTable {
   rows_gone: ColumnType<string | null, number | null | undefined, number | null>;
   /** Rows read from each input, by its path. */
   rows_read: ColumnType<Record<string, number> | null, string | null | undefined, string | null>;
+  /** The version of the model it read. Null for a run made before 0.15. */
+  model_version: Generated<number | null>;
   /** Each input's change mark when the run started, by its path. */
   input_marks: ColumnType<Record<string, number> | null, string | null | undefined, string | null>;
+  /** The same counts by the ID of the input's table, which a rename keeps. Null before 0.15. */
+  table_marks: ColumnType<Record<string, number> | null, string | null | undefined, string | null>;
   /** Each test, whether it held, and a sample of the rows that broke it. */
   tests: NullableJson;
   /** The backend that ran the write, for a cancel. */
@@ -1172,6 +1195,8 @@ export interface WorkerTable {
    * it said nothing, as a worker older than 0.12 does: it reads Postgres only.
    */
   connectors: Generated<string[] | null>;
+  /** The kinds of job its claims named, together (`run`, `extract`, …). Null when not known yet. */
+  kinds: Generated<string[] | null>;
   started_at: Generated<Date>;
   last_seen_at: Timestamp;
 }
@@ -2028,6 +2053,7 @@ export interface PlatformSchema {
   data_source_finding: DataSourceFindingTable;
   pipeline_run: PipelineRunTable;
   model_freshness: ModelFreshnessTable;
+  model_copied: ModelCopiedTable;
   data_model_write: DataModelWriteTable;
   step_run: StepRunTable;
   flow_layout: FlowLayoutTable;

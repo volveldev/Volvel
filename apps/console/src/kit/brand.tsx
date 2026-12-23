@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo } from "react";
 import { useLoad } from "../api.ts";
 
 export interface Branding {
@@ -6,6 +6,8 @@ export interface Branding {
   /** Whether the operator named the console, or the name is the default. */
   named: boolean;
   logo: boolean;
+  /** Changes when the logo does, whoever put it there: the address of the image carries it. */
+  logoVersion?: string | null;
   theme: { tokens: Record<string, string>; dark: Record<string, string> };
   /** Where the documentation is on the web, when the operator said. */
   docsUrl?: string | null;
@@ -19,28 +21,21 @@ const DEFAULT: Branding = {
 };
 
 interface BrandState extends Branding {
-  /** Changes when the logo does, so that a new one is fetched. */
-  logoVersion: number;
   reload: () => void;
 }
 
-const BrandContext = createContext<BrandState>({ ...DEFAULT, logoVersion: 0, reload: () => {} });
+const BrandContext = createContext<BrandState>({ ...DEFAULT, reload: () => {} });
 
 /** The instance's name and logo for the console, fetched once for every screen. */
 export function BrandProvider({ children }: { children: ReactNode }) {
   const loaded = useLoad<Branding>("/instance/branding");
-  const [logoVersion, setLogoVersion] = useState(0);
   const value = useMemo<BrandState>(
     () => ({
       ...DEFAULT,
       ...loaded.data,
-      logoVersion,
-      reload: () => {
-        setLogoVersion((version) => version + 1);
-        loaded.reload();
-      },
+      reload: () => void loaded.reload(),
     }),
-    [loaded.data, loaded.reload, logoVersion],
+    [loaded.data, loaded.reload],
   );
   useEffect(() => {
     document.title = value.productName;
@@ -75,7 +70,7 @@ export function BrandMark({
   if (brand.logo) {
     return (
       <img
-        src={`/api/v1/instance/branding/logo?v=${brand.logoVersion}`}
+        src={`/api/v1/instance/branding/logo?v=${brand.logoVersion ?? ""}`}
         alt={decorative ? "" : brand.productName}
         className={`${box} shrink-0 object-contain`}
       />

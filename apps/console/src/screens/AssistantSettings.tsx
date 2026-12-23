@@ -191,8 +191,8 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
   const [tested, setTested] = useState<Tested>();
   const [testing, setTesting] = useState(false);
   const [busy, setBusy] = useState(false);
-  /** What the last save was refused for, said where it belongs. */
-  const [refused, setRefused] = useState<{ at: "key" | "form"; words: string; down?: boolean }>();
+  /** What the last save was refused for, said in the bar with Save. */
+  const [refused, setRefused] = useState<string>();
   const [giving, setGiving] = useState(false);
   const data = loaded.data;
   const killed = data ? data.offByInstance || data.blockedByOperator : false;
@@ -295,17 +295,17 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
     if (answer?.result === "ok" && !model && suggested) change({ model: suggested.id });
   };
 
+  /** Said in the bar, away from the key: so it names the key. */
+  const keyRefusal = (words: string) =>
+    `${Name} refused the key, so nothing was saved. ${here(words, "The provider refused the key.")}`.trim();
   const save = async () => {
     if (!dirty || busy || !provider) return;
     if (providerChanged && data.keySet && typed === "") {
-      setRefused({
-        at: "key",
-        words: `A key for ${name} is needed: a key is never sent to another provider.`,
-      });
+      setRefused(`A key for ${name} is needed: a key is never sent to another provider.`);
       return;
     }
     if (typed !== "" && keyRefused && check) {
-      setRefused({ at: "key", words: here(check.words) });
+      setRefused(keyRefusal(check.words));
       return;
     }
     if (capProblem || enabledProblem) return;
@@ -392,13 +392,11 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
       notify.success("The assistant's settings are saved.");
     } catch (error) {
       if (error instanceof ApiError && error.code === "assistant_key_refused") {
-        setRefused({ at: "key", words: here(error.message) });
+        setRefused(keyRefusal(error.message));
       } else if (error instanceof ApiError && error.code === "assistant_provider_unreachable") {
-        setRefused({
-          at: "key",
-          down: true,
-          words: `${Name} didn't answer, so the key could not be tested. Nothing was saved; try again. ${here(error.message)}`,
-        });
+        setRefused(
+          `${Name} didn't answer, so the key could not be tested. Nothing was saved; try again. ${here(error.message)}`,
+        );
       } else {
         notify.error(error);
       }
@@ -410,9 +408,8 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
   /** What is known of the key, in a line under it: the test just made, or the saved key's last. */
   const keyLine = (() => {
     if (!provider || draft.keyRemoved) return null;
-    if (refused?.at === "key") {
-      return <Notice tone={refused.down ? "attention" : "danger"}>{refused.words}</Notice>;
-    }
+    // The save's own refusal is said in the bar with Save.
+    if (refused) return null;
     if (testing) {
       return (
         <p role="status" className="m-0 text-body-sm text-ink-muted">
@@ -742,6 +739,7 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
             setDraft(NOTHING);
           }}
           what="the assistant's settings"
+          problem={refused}
         />
       ) : null}
       <GiveAccess

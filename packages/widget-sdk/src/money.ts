@@ -60,6 +60,48 @@ const CURRENCY_WORDS: Record<string, string> = {
   AUD: "dollars and cents",
 };
 
+/** Short names that people write and `Intl` does not know. */
+const SHORT_NAMES: Record<string, string> = { INR: "rs", CHF: "fr" };
+
+/** Whether what is typed with an amount is of its currency: "USD", "US$", "$", "euros", "kr". */
+function namesItsCurrency(text: string, options: MoneyOptions): boolean {
+  const lettersOf = (one: string) => (one.toLowerCase().match(/\p{L}+/gu) ?? []) as string[];
+  const typed = lettersOf(text).join("");
+  const signsOf = (one: string) => one.normalize("NFKC").match(/\p{Sc}/gu) ?? [];
+  const signs = signsOf(text);
+  if (text.includes("%")) return false;
+  if (typed === "" && signs.length === 0) return true;
+  const currency = options.currency ?? "USD";
+  try {
+    const written = (["code", "symbol", "narrowSymbol", "name"] as const).flatMap(
+      (currencyDisplay) => {
+        const style = { style: "currency", currency, currencyDisplay } as const;
+        const format = new Intl.NumberFormat(usableLocale(options.locale), {
+          ...style,
+          maximumFractionDigits: 0,
+        });
+        // One and several: "dollar" and "dollars".
+        return [1, 5].map(
+          (amount) =>
+            format.formatToParts(amount).find((one) => one.type === "currency")?.value ?? "",
+        );
+      },
+    );
+    const own = written.flatMap(signsOf);
+    if (!signs.every((sign) => own.includes(sign))) return false;
+    if (typed === "" || SHORT_NAMES[currency] === typed) return true;
+    // "US$" and "C$": the start of the code, with its sign.
+    if (signs.length > 0 && currency.toLowerCase().startsWith(typed)) return true;
+    return written.some((name) => {
+      const words = lettersOf(name);
+      return words.join("") === typed || words.includes(typed);
+    });
+  } catch {
+    // Not a code of a currency: nothing is known of how it is written.
+    return true;
+  }
+}
+
 const escaped = (mark: string) => mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** How many decimals a currency is written with: 2 for dollars, none for yen, 3 for dinars. */
@@ -166,11 +208,15 @@ export function parseMoney(
   text: string,
   options: MoneyOptions = {},
 ): { ok: true; value: number | undefined } | { ok: false; message: string } {
-  // A symbol or code typed with the amount ("$", "USD") is not part of it.
+  // A symbol or code typed with the amount ("$", "USD", "Fr.") is not part of it.
   const bare = trimEnd(
-    text.replace(/[\s  ]/g, "").replace(/^([-+]?)[^\d.,\-+]+/, "$1"),
+    text
+      .replace(/[\s  ]/g, "")
+      .replace(/(\p{L})\./gu, "$1")
+      .replace(/^([-+]?)[^\d.,\-+]+/, "$1"),
     (character) => !/[\d.,\-+]/.test(character),
   );
+  if (!namesItsCurrency(text, options)) return notAnAmount(options);
   if (text.trim() === "") return { ok: true, value: undefined };
   const found = partsOf(bare, options.locale);
   if (!found) return notAnAmount(options);

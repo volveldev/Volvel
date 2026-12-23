@@ -370,6 +370,9 @@ describe("flows", () => {
 test("the logo's address is given only when the tenant has one", () => {
   setAppContext({ ...context, tenant: { ...context.tenant, logo: true } });
   expect(logoUrl()).toBe("/api/v1/tenants/t1/portal/logo");
+  // A new logo has a new address, so the browser does not show the one it kept.
+  setAppContext({ ...context, tenant: { ...context.tenant, logo: true, logoVersion: "a1b2" } });
+  expect(logoUrl()).toBe("/api/v1/tenants/t1/portal/logo?v=a1b2");
   setAppContext({ ...context, tenant: { ...context.tenant, logo: false } });
   expect(logoUrl()).toBeNull();
   // A page from a platform that does not say still gets the address.
