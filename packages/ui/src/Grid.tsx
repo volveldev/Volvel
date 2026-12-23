@@ -586,9 +586,9 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
   const focus = (r: number, c: number) => {
     const next = { r: Math.max(0, Math.min(r, last.r)), c: Math.max(0, Math.min(c, last.c)) };
     setActive(next);
-    requestAnimationFrame(() =>
-      table.current?.querySelector<HTMLElement>(`[data-cell="${next.r}:${next.c}"]`)?.focus(),
-    );
+    // At once, not a frame later: the next key may come before that frame, and a cell that takes
+    // the focus late makes itself the active one again.
+    table.current?.querySelector<HTMLElement>(`[data-cell="${next.r}:${next.c}"]`)?.focus();
   };
   const pad = props.density === "compact" ? "py-1" : "py-1.5";
   const lockFirst = props.lockFirst ?? true;
