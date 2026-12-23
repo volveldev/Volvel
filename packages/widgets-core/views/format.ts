@@ -103,3 +103,23 @@ export function trendOf(data: SummaryData): number[] {
     .map((point) => numberOf(point.value))
     .filter((one): one is number => one !== undefined);
 }
+
+/**
+ * What a choice column offers where a record's value is changed: its values by their labels, and
+ * after them each value the record holds that is not offered any more. The record keeps it until
+ * someone changes it, and it is shown as what it is, not as nothing.
+ */
+export function offeredFor(
+  info: Pick<ColumnInfo, "values"> | undefined,
+  held: unknown,
+): { value: string; label: string }[] {
+  const offered = (info?.values ?? []).map((one) => ({
+    value: one.value,
+    label: one.label ?? one.value,
+  }));
+  const gone = [...new Set<unknown>(Array.isArray(held) ? held : [held])].filter(
+    (one): one is string =>
+      typeof one === "string" && one !== "" && !offered.some((known) => known.value === one),
+  );
+  return [...offered, ...gone.map((one) => ({ value: one, label: `${one} (no longer offered)` }))];
+}
