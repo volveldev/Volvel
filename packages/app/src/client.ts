@@ -5,7 +5,7 @@ export interface AppContext {
   /** The API's path on this address, for example `/api/v1`. */
   api: string;
   /** `logo` says whether the tenant has set one: see `logoUrl()`. */
-  tenant: { id: string; slug: string; name: string; logo?: boolean };
+  tenant: { id: string; slug: string; name: string; logo?: boolean; logoVersion?: string };
   workspace: { id: string; slug: string };
   /** `interface` is set on an app made in the console: the path of the interface it shows. */
   app: {
@@ -629,5 +629,6 @@ export async function signOut(): Promise<void> {
 export function logoUrl(): string | null {
   const context = appContext();
   if (context.tenant.logo === false) return null;
-  return `${context.api}/tenants/${context.tenant.id}/portal/logo`;
+  const { id, logoVersion } = context.tenant;
+  return `${context.api}/tenants/${id}/portal/logo${logoVersion ? `?v=${logoVersion}` : ""}`;
 }

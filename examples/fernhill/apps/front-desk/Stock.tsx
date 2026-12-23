@@ -1,4 +1,3 @@
-import { useQuery } from "@volvel/app";
 import {
   Badge,
   Button,
@@ -17,10 +16,12 @@ import {
   dollars,
   Inventory,
   Loading,
+  NotRead,
   Panel,
   type Registration,
   Registrations,
   type StockLine,
+  useQueryOf,
 } from "./shared.tsx";
 
 /**
@@ -28,10 +29,8 @@ import {
  * `clinic` is the clinic's row ID: a stock line points to it.
  */
 export function Stock({ clinic }: { clinic: string }) {
-  const lines = useQuery(
-    () =>
-      Inventory().find({ filter: { column: "clinic", value: clinic }, sort: ["item"], limit: 500 }),
-    [clinic],
+  const lines = useQueryOf(clinic, () =>
+    Inventory().find({ filter: { column: "clinic", value: clinic }, sort: ["item"], limit: 500 }),
   );
   const [category, setCategory] = useState("all");
   const all = lines.data ?? [];
@@ -41,13 +40,7 @@ export function Stock({ clinic }: { clinic: string }) {
     .sort((a, b) => Number(isLow(b)) - Number(isLow(a)) || a.item.localeCompare(b.item));
   const low = all.filter(isLow);
 
-  if (lines.error) {
-    return (
-      <Notice tone="danger" action={<Button onClick={lines.reload}>Try again</Button>}>
-        {lines.error.message}
-      </Notice>
-    );
-  }
+  if (lines.error) return <NotRead what="The stock" error={lines.error} again={lines.reload} />;
   if (!lines.data) return <Loading what="stock" />;
   if (all.length === 0)
     return <EmptyState title="No stock lines">Nothing is recorded for this clinic.</EmptyState>;
@@ -160,19 +153,17 @@ function StockRow({ line, onUsed }: { line: StockLine; onUsed: () => void }) {
  */
 export function Callbacks({ clinic }: { clinic: string }) {
   const toast = useToast();
-  const found = useQuery(
-    () =>
-      Registrations().find({
-        filter: {
-          and: [
-            { column: "clinic", value: clinic },
-            { column: "status", value: "new" },
-          ],
-        },
-        sort: ["created_at"],
-        limit: 200,
-      }),
-    [clinic],
+  const found = useQueryOf(clinic, () =>
+    Registrations().find({
+      filter: {
+        and: [
+          { column: "clinic", value: clinic },
+          { column: "status", value: "new" },
+        ],
+      },
+      sort: ["created_at"],
+      limit: 200,
+    }),
   );
   const [busy, setBusy] = useState<string>();
   const [problem, setProblem] = useState<string>();
@@ -189,7 +180,7 @@ export function Callbacks({ clinic }: { clinic: string }) {
       setBusy(undefined);
     }
   };
-  if (found.error) return <Notice tone="danger">{found.error.message}</Notice>;
+  if (found.error) return <NotRead what="The callbacks" error={found.error} again={found.reload} />;
   if (!found.data) return <Loading what="callbacks" />;
   const rows = found.data;
   return (

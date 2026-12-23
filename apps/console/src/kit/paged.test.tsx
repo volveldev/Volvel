@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { show } from "../testing.tsx";
 import { LoadMore, usePagedList } from "./paged.tsx";
@@ -40,6 +40,7 @@ function List() {
         shown={list.items?.length ?? 0}
         hasMore={list.hasMore}
         loading={list.loadingMore}
+        error={list.moreError}
         noun="things"
         onMore={() => void list.loadMore()}
       />
@@ -70,4 +71,51 @@ test("NARROW-3: after Load more the focus stays in the list's footer, also when 
   }
   expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   expect(document.activeElement?.textContent).toContain("Showing 10 things");
+});
+
+test("#1054: a next page that comes after the list was read again is not added to it", async () => {
+  let late: (() => void) | undefined;
+  const before = globalThis.fetch;
+  vi.stubGlobal("fetch", async (address: string) => {
+    if (address.includes("cursor=")) await new Promise<void>((done) => (late = done));
+    return before(address);
+  });
+  show(<List />);
+  await waitFor(() => expect(screen.getByTestId("ids").textContent).toBe("10,9,8"));
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(late).toBeTruthy());
+  rows = [13, 12, 11, ...rows];
+  fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+  await waitFor(() => expect(screen.getByTestId("ids").textContent).toBe("13,12,11"));
+  await act(async () => {
+    late?.();
+    await new Promise((done) => setTimeout(done, 20));
+  });
+  // The page follows 8, and the list now ends at 11: added, 10, 9 and 8 would be missing.
+  expect(screen.getByTestId("ids").textContent).toBe("13,12,11");
+});
+
+test("#1054: an old next page keeps no button waiting on the list read since, and its failure is not said there", async () => {
+  let fail: (() => void) | undefined;
+  const before = globalThis.fetch;
+  vi.stubGlobal("fetch", async (address: string) => {
+    if (!address.includes("cursor=") || fail) return before(address);
+    await new Promise<void>((done) => (fail = done));
+    return new Response(JSON.stringify({ status: 500, detail: "An old failure" }), { status: 500 });
+  });
+  show(<List />);
+  fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(fail).toBeTruthy());
+  rows = [13, 12, 11, ...rows];
+  fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+  await waitFor(() => expect(screen.getByTestId("ids").textContent).toBe("13,12,11"));
+  // The old request is not answered yet, and this list's button works.
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(screen.getByTestId("ids").textContent).toBe("13,12,11,10,9,8"));
+  await act(async () => {
+    fail?.();
+    await new Promise((done) => setTimeout(done, 20));
+  });
+  expect(document.body.textContent).not.toContain("An old failure");
+  expect(screen.getByTestId("ids").textContent).toBe("13,12,11,10,9,8");
 });

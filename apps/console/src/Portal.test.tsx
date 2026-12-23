@@ -335,12 +335,50 @@ test("an end user is disabled and deleted through their own routes, and both ask
   expect(sent("DELETE")[0]?.url).toBe(`/api/v1${base}/end-users/u1`);
 });
 
+test("#1050: Next pressed twice goes one page on, and Previous comes back in one press", async () => {
+  const person = (id: string) => ({
+    id,
+    email: `${id}@example.test`,
+    name: id,
+    status: "active",
+    groups: [],
+    createdAt: "2026-11-01T10:00:00.000Z",
+    lastSeenAt: null,
+  });
+  const before = globalThis.fetch;
+  let late: (() => void) | undefined;
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    if (address.includes("cursor=")) {
+      await new Promise<void>((done) => (late = done));
+      calls.push({ method: "GET", url: address, body: undefined, headers: {} });
+      return new Response(JSON.stringify({ items: [person("second")], nextCursor: "c2" }));
+    }
+    return before(address, init);
+  });
+  routes[`GET /api/v1${base}/end-users`] = () => [
+    200,
+    { items: [person("first")], nextCursor: "c1" },
+  ];
+  routes[`GET /api/v1${base}/end-user-groups`] = () => [200, { items: [] }];
+  show(<EndUsers base={base} />);
+  await screen.findByText("first@example.test");
+  const next = screen.getByRole("button", { name: "Next" });
+  fireEvent.click(next);
+  await waitFor(() => expect(late).toBeTruthy());
+  fireEvent.click(next);
+  late?.();
+  await screen.findByText("second@example.test");
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+  await screen.findByText("first@example.test");
+});
+
 // ----- Branding -----
 
 const portal = {
   signUp: false,
   theme: { tokens: { action: "#7c3aed" }, dark: {} },
   logo: false,
+  logoVersion: null as string | null,
   mail: false,
   portalUrl: "https://apps.example.test/portal/acme/",
 };
@@ -461,7 +499,7 @@ test("self sign-up is saved with the page, and a logo is checked before it is se
   routes[`GET /api/v1${base}/portal`] = () => [200, current];
   routes[`PUT /api/v1${base}/portal`] = () => [200, current];
   routes[`PUT /api/v1${base}/portal/logo`] = () => {
-    current = { ...portal, logo: true };
+    current = { ...portal, logo: true, logoVersion: "v2" };
     return [204, null];
   };
   show(<Branding base={base} />);
@@ -491,7 +529,8 @@ test("self sign-up is saved with the page, and a logo is checked before it is se
   const logo = new File(["png bytes"], "logo.png", { type: "image/png" });
   fireEvent.change(input, { target: { files: [logo] } });
   const image = await screen.findByAltText("The tenant's logo");
-  expect(image.getAttribute("src")).toContain(`/api/v1${base}/portal/logo`);
+  // The address follows the logo stored, whoever put it there: a kept image is not shown (#1051).
+  expect(image.getAttribute("src")).toBe(`/api/v1${base}/portal/logo?v=v2`);
   const upload = sent("PUT")[1];
   expect(upload?.url).toBe(`/api/v1${base}/portal/logo`);
   expect(upload?.headers["content-type"]).toBe("image/png");

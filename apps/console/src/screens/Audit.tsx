@@ -292,8 +292,14 @@ export function AuditTable({
   // Each first page asked for is the newest; an answer to an earlier one, or to one before the
   // filters changed, is not shown.
   const latest = useRef(0);
+  /** A page is being read: the cursor shown is the one it was asked with, or the filters' before. */
+  const reading = useRef(false);
+  const [busy, setBusy] = useState(true);
   const load = async (from: string | null) => {
+    if (from && reading.current) return;
     if (!from) latest.current += 1;
+    reading.current = true;
+    setBusy(true);
     const mine = latest.current;
     try {
       const query = new URLSearchParams(asked);
@@ -308,6 +314,8 @@ export function AuditTable({
       if (mine !== latest.current) return;
       setError(caught as ApiError);
     }
+    reading.current = false;
+    setBusy(false);
     setLoaded(true);
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: the first page is loaded again when the filters change
@@ -431,7 +439,7 @@ export function AuditTable({
   ];
 
   const older = cursor ? (
-    <Button size="small" onClick={() => load(cursor)}>
+    <Button size="small" loading={busy} onClick={() => load(cursor)}>
       Show older entries
     </Button>
   ) : undefined;

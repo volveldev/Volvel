@@ -869,6 +869,8 @@ export function FlowEditor({
           .catch(() => undefined);
         if (!current) return;
         open(arranged ? { ...resource.body, layout: arranged } : resource.body);
+        // There is no draft: what this editor held of one, or a clash over it, is over.
+        draft.reset(null);
         setState(resource.ownership === "ui" ? "deployed" : "repository");
       }
     })().catch((error) => current && setProblem(failureText(error)));
@@ -2291,7 +2293,7 @@ export function FlowEditor({
           ) : null}
           <Appear
             open={testing && (testRunId !== undefined || startingTest || live.error !== undefined)}
-            className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-32 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
+            className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-36 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
           >
             <RunBanner
               root={root}
@@ -3040,9 +3042,15 @@ export function FlowEditor({
             ownership: state === "repository" ? "code" : "ui",
           }}
           unsaved={dirty}
+          draft={draft}
           onDone={(next) => {
             if (next !== opened) navigate(`${link}/flows/edit/${next}`);
-            else setState("draft");
+            // Only the title changed: what is on the screen stays, with what was typed since and Undo.
+            else {
+              setState("draft");
+              setSavedAt(Date.now());
+              drafts.reload();
+            }
           }}
         />
       ) : null}
@@ -3215,9 +3223,10 @@ export function FlowEditor({
                   root={root}
                   link={link}
                   path={path}
-                  disabled={busy}
-                  onDeployed={() => setState("deployed")}
+                  draft={draft}
                   onRefused={takeRefusal}
+                  onDeployed={() => setState("deployed")}
+                  disabled={busy}
                 />
               ) : null}
             </>

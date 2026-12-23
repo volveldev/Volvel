@@ -628,6 +628,7 @@ export function TriggersWorkbench({
                         root={root}
                         link={link}
                         path={open.path}
+                        draft={undefined}
                         onDeployed={() => list.reload()}
                       />
                     </span>

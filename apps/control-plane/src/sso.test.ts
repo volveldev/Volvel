@@ -1127,6 +1127,23 @@ describe("a tenant's end users signing in over SAML", () => {
     });
   });
 
+  test("past the limit, the browser is shown a page that says what happened, with the way back", async () => {
+    // From an address of its own: the limit is for each, and the other tests start here too.
+    const begin = () =>
+      t.app.inject({
+        method: "GET",
+        url: `${portal}/sso/${provider}/start`,
+        remoteAddress: "203.0.113.77",
+      });
+    let last = await begin();
+    for (let i = 0; i < 30 && last.statusCode === 302; i++) last = await begin();
+    expect(last.statusCode).toBe(429);
+    expect(last.headers["content-type"]).toContain("text/html");
+    expect(last.body).toContain("<h1>Too many tries</h1>");
+    expect(last.body).toContain("Wait one minute, then sign in again.");
+    expect(last.body).toContain(`href="${portal}/sign-in"`);
+  });
+
   test("a signed assertion makes the person, with their groups and attributes", async () => {
     customers = (await alice.post(`/tenants/${tenant}/end-user-groups`, { name: "customers" })).body
       .id;

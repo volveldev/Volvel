@@ -319,7 +319,6 @@
     "apps/console/src/screens/Roles.tsx": ["PermissionPicker"],
     "apps/console/src/screens/RunPage.tsx": ["Trace"],
     "apps/console/src/screens/Runs.tsx": ["ScriptRunPanel"],
-    "apps/console/src/screens/ScheduleForm.tsx": ["zoneLabel"],
     "apps/console/src/screens/ScriptEditorParts.tsx": ["CODE_RUNTIME"],
     "apps/console/src/screens/Tenant.tsx": ["TypeBadge", "grantFor"],
     "apps/console/src/screens/VariableSheet.tsx": ["jsonShaped"],
