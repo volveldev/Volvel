@@ -13,6 +13,8 @@ let calls: Call[];
 let pipelineReads: unknown[];
 let peeked: boolean;
 let startReply: { status: number; body: unknown };
+/** What a check answers before a full refresh: by default, that it replaces no rows of an append. */
+let replaced: { path: string; rowsReplaced?: number | null }[];
 const realFetch = globalThis.fetch;
 
 const pipelineRun = (over: Record<string, unknown> = {}) => ({
@@ -35,6 +37,7 @@ beforeEach(() => {
   pipelineReads = [];
   peeked = false;
   startReply = { status: 201, body: { pipelineRun: pipelineRun() } };
+  replaced = [{ path: "orders" }];
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = String(input).replace("http://x.test/api/v1", "");
     calls.push({
@@ -48,7 +51,11 @@ beforeEach(() => {
     if (path.startsWith("/tenants?")) body = { items: [{ id: "t1", slug: "acme", name: "Acme" }] };
     else if (path === "/tenants/t1/workspaces")
       body = { items: [{ id: "w1", slug: "dev", type: "dev" }] };
-    else if (path.endsWith("/models/run")) ({ status, body } = startReply);
+    else if (path.endsWith("/models/run")) {
+      const { check, full } = JSON.parse(String(init?.body));
+      if (check && full && startReply.status < 300) body = { plan: { models: replaced } };
+      else ({ status, body } = startReply);
+    }
     // The first read says what the run runs; following it reads again from the same answer.
     else if (path.includes("/pipeline-runs/") && !peeked) {
       peeked = true;
@@ -65,7 +72,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-async function cli(args: string[]) {
+async function cli(args: string[], confirm?: (question: string) => Promise<boolean>) {
   peeked = false;
   const out: string[] = [];
   const err: string[] = [];
@@ -74,11 +81,18 @@ async function cli(args: string[]) {
     err: (line) => err.push(line),
     env: { VOLVEL_URL: "http://x.test", VOLVEL_TOKEN: "vxk_a", XDG_CONFIG_HOME: "/nonexistent" },
     sleep: async () => {},
+    ...(confirm ? { confirm } : {}),
   });
   return { code, out: out.join("\n"), err: err.join("\n") };
 }
 
 const start = () => calls.find((call) => call.path.endsWith("/models/run"));
+/** What was sent to start a run; a check starts none. */
+const begun = () =>
+  calls
+    .filter((call) => call.path.endsWith("/models/run"))
+    .map((call) => call.body as { check?: boolean })
+    .filter((body) => !body.check);
 
 test("run <model> starts the run, says what it runs, and follows each model to the end", async () => {
   const orders = modelRun("m1", "orders", "succeeded", {
@@ -117,6 +131,114 @@ test("run <model> starts the run, says what it runs, and follows each model to t
   );
 });
 
+/** A person at the terminal who gives this answer, and the questions put to them. */
+function person(answer: boolean) {
+  const questions: string[] = [];
+  const confirm = async (question: string) => {
+    questions.push(question);
+    return answer;
+  };
+  return { questions, confirm };
+}
+const APPENDS = [
+  { path: "sales/log", rowsReplaced: 1204 },
+  { path: "sales/daily", rowsReplaced: null },
+  { path: "sales/empty", rowsReplaced: 0 },
+  { path: "sales/visits", rowsReplaced: 25_000 },
+];
+const APPENDS_SAID = [
+  "This full refresh replaces every row of 2 models that add rows on each run:",
+  "  sales/log: 1,204 rows now",
+  "  sales/visits: about 25,000 rows now",
+  "Rows that the models no longer give are deleted, and you cannot get them back.",
+].join("\n");
+
+test("a full refresh that replaces the rows of a model that adds rows asks first, and no starts nothing", async () => {
+  replaced = APPENDS;
+  const { questions, confirm } = person(false);
+  const result = await cli(
+    ["run", "--pipeline", "sales", "--full-refresh", "--downstream"],
+    confirm,
+  );
+  expect(questions).toEqual(["Run the full refresh?"]);
+  expect(result).toEqual({ code: 1, out: "", err: `${APPENDS_SAID}\nNothing was started.` });
+  // The check is of the same run, and nothing else was sent.
+  expect(calls.at(-1)?.body).toEqual({
+    pipeline: "sales",
+    downstream: true,
+    full: true,
+    check: true,
+  });
+  expect(begun()).toEqual([]);
+});
+
+test("a yes to the question starts the full refresh, and one model is said as one", async () => {
+  replaced = [{ path: "orders", rowsReplaced: 1 }];
+  const { questions, confirm } = person(true);
+  const result = await cli(["run", "orders", "--full-refresh", "--no-wait"], confirm);
+  expect(result.code).toBe(0);
+  expect(questions).toHaveLength(1);
+  expect(result.err).toBe(
+    [
+      "This full refresh replaces every row of a model that adds rows on each run:",
+      "  orders: 1 row now",
+      "Rows that the model no longer gives are deleted, and you cannot get them back.",
+    ].join("\n"),
+  );
+  expect(begun()).toEqual([{ model: "orders", full: true }]);
+});
+
+test("--yes skips the question of a full refresh, and nothing is checked first", async () => {
+  replaced = APPENDS;
+  const { questions, confirm } = person(false);
+  const args = ["run", "orders", "--full-refresh", "--yes", "--no-wait"];
+  const result = await cli(args, confirm);
+  expect(result).toMatchObject({ code: 0, err: "" });
+  expect(questions).toEqual([]);
+  expect(calls.filter((call) => call.path.endsWith("/models/run"))).toHaveLength(1);
+  expect(begun()).toEqual([{ model: "orders", full: true }]);
+});
+
+test("with no terminal a full refresh warns with the same list and starts, and --json stays JSON", async () => {
+  replaced = APPENDS;
+  const result = await cli(["run", "orders", "--full-refresh", "--no-wait", "--json"]);
+  expect(result).toMatchObject({ code: 0, err: APPENDS_SAID });
+  expect(JSON.parse(result.out)).toMatchObject({ pipelineRun: { id: "pr1" } });
+  expect(begun()).toEqual([{ model: "orders", full: true }]);
+});
+
+test("a run that replaces no rows of a model that adds rows asks nothing", async () => {
+  const { questions, confirm } = person(false);
+  // A full refresh of other models, and an append that has no rows yet.
+  replaced = [
+    { path: "orders", rowsReplaced: null },
+    { path: "daily", rowsReplaced: 0 },
+  ];
+  expect(await cli(["run", "orders", "--full-refresh", "--no-wait"], confirm)).toMatchObject({
+    code: 0,
+    err: "",
+  });
+  // A run that is not a full refresh adds its rows: it is not even checked.
+  calls = [];
+  replaced = APPENDS;
+  expect((await cli(["run", "orders", "--no-wait"], confirm)).code).toBe(0);
+  expect(calls.filter((call) => call.path.endsWith("/models/run"))).toHaveLength(1);
+  expect(questions).toEqual([]);
+});
+
+test("a full refresh the instance refuses is refused before any question", async () => {
+  startReply = {
+    status: 404,
+    body: { code: "not_found", detail: 'The model "orders" was not found.' },
+  };
+  const { questions, confirm } = person(true);
+  const result = await cli(["run", "orders", "--full-refresh"], confirm);
+  expect(result.code).toBe(1);
+  expect(result.err).toContain('There is no deployed model "orders" in dev.');
+  expect(questions).toEqual([]);
+  expect(begun()).toEqual([]);
+});
+
 test("--full-refresh asks for one, and an incremental model says which rows it read (#522)", async () => {
   const window = { by: "changed_at", from: null, to: null, watermark: "2026-12-05 19:58:00+00" };
   pipelineReads = [
@@ -132,7 +254,7 @@ test("--full-refresh asks for one, and an incremental model says which rows it r
   ];
   const result = await cli(["run", "orders", "--full-refresh"]);
   expect(result.code).toBe(0);
-  expect(start()?.body).toEqual({ model: "orders", full: true });
+  expect(begun()).toEqual([{ model: "orders", full: true }]);
   expect(result.out).toContain(
     "orders: succeeded. 5 inserted, 0 updated, 4 deleted. Read every row: a full refresh. Highest kept: 2026-12-05 19:58:00+00.",
   );
