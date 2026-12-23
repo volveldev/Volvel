@@ -48,7 +48,7 @@ import {
   wordsOf,
 } from "./filters.js";
 import { dayValue } from "./reader-days.js";
-import { checkFor, momentColumns, QUERY_ROWS, type QueryResult, refusal, runQuery } from "./run.js";
+import { checkFor, dayColumns, QUERY_ROWS, type QueryResult, refusal, runQuery } from "./run.js";
 import { type RowsGroup, rowsGroupKey, rowsGroupOrder } from "./visual.js";
 import { wholeNumbers } from "./whole-numbers.js";
 import {
@@ -1305,7 +1305,7 @@ export async function readWidget(
         ...asked,
         ...(await filteredSql(asked.text, needs.parameters, asked.parameters, columnFilters, {
           zone: request.zone,
-          moments: await momentColumns(kernel, await toRun(asked), columnsByDay(columnFilters)),
+          ...(await dayColumns(kernel, await toRun(asked), columnsByDay(columnFilters))),
         }).catch((error) => {
           throw error instanceof QueryRefused ? refusal(error) : error;
         })),

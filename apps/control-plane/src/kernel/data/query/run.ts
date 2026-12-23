@@ -240,32 +240,45 @@ const held = (checked: { sql: string }, around: (query: string) => string) =>
     throw error instanceof QueryRefused ? refusal(error) : error;
   });
 
+/** The numbers Postgres knows its types by, the same in every database. */
+const [DATE, TIMESTAMP, TIMESTAMPTZ] = [1082, 1114, 1184];
+
 /** One row of nothing with a query's columns (`vx_q`), and no row of the query read. */
 const NO_ROW = (query: string) => `(select 1) as vx_one left join (${query}) as vx_q on false`;
 
+/** What a query's columns hold, of those that are compared with a day. */
+export interface DayColumns {
+  /** Moments (`timestamptz`): only there does a day begin at a different moment for each reader. */
+  moments: ReadonlySet<string>;
+  /** Neither a date nor a time, such as text that `to_char` made: a day is compared as it is written. */
+  written: ReadonlySet<string>;
+}
+
 /**
- * Which of a query's columns hold moments (`timestamptz`), of those named: only there does a day
- * begin at a different moment for each reader. A date, or a time with no zone, is as it is
- * written. Postgres says what each column is, and reads no row for it.
+ * What the named columns of a query hold. A date, or a time with no zone, is in neither set.
+ * Postgres says what each column is, and reads no row for it.
  */
-export async function momentColumns(
+export async function dayColumns(
   kernel: Kernel,
   request: QueryRequest,
   names: readonly string[],
-): Promise<Set<string>> {
-  if (names.length === 0) return new Set();
+): Promise<DayColumns> {
+  if (names.length === 0) return { moments: new Set(), written: new Set() };
   const { checked, given } = await ready(kernel, request);
-  const types = names.map(
-    (name) => `pg_typeof(vx_q."${name.replaceAll('"', '""')}") = 'timestamptz'::regtype`,
-  );
+  const types = names.map((name) => `pg_typeof(vx_q."${name.replaceAll('"', '""')}")::oid::int`);
   const text = await held(
     checked,
-    (query) => `select array[${types.join(", ")}] as moments from ${NO_ROW(query)}`,
+    (query) => `select array[${types.join(", ")}] as types from ${NO_ROW(query)}`,
   );
   const found = await readOnly(kernel, request, (trx) =>
-    trx.executeQuery<{ moments: boolean[] }>(CompiledQuery.raw(text, given)),
+    trx.executeQuery<{ types: number[] }>(CompiledQuery.raw(text, given)),
   );
-  return new Set(names.filter((_, at) => found.rows[0]?.moments[at]));
+  const holding = (test: (type: number) => boolean) =>
+    new Set(names.filter((_, at) => test(found.rows[0]?.types[at] as number)));
+  return {
+    moments: holding((type) => type === TIMESTAMPTZ),
+    written: holding((type) => type !== DATE && type !== TIMESTAMP && type !== TIMESTAMPTZ),
+  };
 }
 
 export async function runQuery(kernel: Kernel, request: QueryRequest): Promise<QueryResult> {
