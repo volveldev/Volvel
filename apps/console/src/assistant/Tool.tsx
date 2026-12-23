@@ -1,5 +1,13 @@
 import { ChevronRight, CircleAlert, CircleCheck, LoaderCircle } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { CodeWords } from "../kit/CodeWords.tsx";
 import { foldedWords } from "./toolWords.ts";
 
@@ -51,18 +59,56 @@ export function resultSummary(result: unknown): string {
   return String(result);
 }
 
+/**
+ * The lines that a person opened, by the call they are about. A reply that ends is drawn again from
+ * the stored message, with new lines: those that were open stay open.
+ */
+export const OpenedLines = createContext<Set<string> | undefined>(undefined);
+
+function useOpened(line: string): [boolean, () => void] {
+  const opened = useContext(OpenedLines);
+  const [open, setOpen] = useState(() => opened?.has(line) ?? false);
+  const toggle = () => {
+    if (open) opened?.delete(line);
+    else opened?.add(line);
+    setOpen(!open);
+  };
+  return [open, toggle];
+}
+
+/**
+ * Keeps the keyboard's place when a line is drawn again: a line that goes while it has the focus
+ * gives it to the line that takes its place in the same moment.
+ */
+function useKeptFocus(line: string) {
+  const opened = useContext(OpenedLines);
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const here = button.current;
+    const mark = `focus:${line}`;
+    if (opened?.delete(mark)) here?.focus({ preventScroll: true });
+    return () => {
+      if (!opened || !here || here !== document.activeElement) return;
+      opened.add(mark);
+      queueMicrotask(() => opened.delete(mark));
+    };
+  }, [line, opened]);
+  return button;
+}
+
 /** One tool's line, folded. Opened: its name, arguments and what came back. */
 export function Tool({ call }: { call: ToolCall }) {
-  const [open, setOpen] = useState(false);
+  const [open, toggle] = useOpened(call.id);
   const panel = useId();
   const { Icon, tone, label } = ICONS[call.state];
   const openable = call.input !== undefined || call.result !== undefined;
   return (
     <div data-tool={call.name} className="min-w-0">
       <ToolHeader
+        line={call.id}
         open={open}
         controls={openable ? panel : undefined}
-        onToggle={openable ? () => setOpen(!open) : undefined}
+        onToggle={openable ? toggle : undefined}
       >
         <Icon aria-hidden="true" size={14} className={`shrink-0 ${tone}`} />
         <span className="sr-only">{label}: </span>
@@ -80,21 +126,25 @@ export function Tool({ call }: { call: ToolCall }) {
 }
 
 function ToolHeader({
+  line,
   open,
   controls,
   onToggle,
   children,
 }: {
+  line: string;
   open: boolean;
   controls: string | undefined;
   onToggle: (() => void) | undefined;
   children: ReactNode;
 }) {
+  const button = useKeptFocus(line);
   const className =
     "flex w-full min-w-0 items-center gap-1.5 rounded-inner text-left text-meta text-ink-subtle";
   if (!onToggle) return <p className={`m-0 ${className}`}>{children}</p>;
   return (
     <button /* button-look: a row that opens and closes what is under it */
+      ref={button}
       type="button"
       aria-expanded={open}
       aria-controls={controls}
@@ -150,7 +200,9 @@ function ToolContent({ call }: { call: ToolCall }) {
  * each.
  */
 export function ToolLines({ calls }: { calls: ToolCall[] }) {
-  const [open, setOpen] = useState(false);
+  // Calls that come later join the row, so the first one names it.
+  const line = `row:${calls[0]?.id}`;
+  const [open, toggle] = useOpened(line);
   const panel = useId();
   if (calls.length === 0) return null;
   if (calls.length === 1) return <Tool call={calls[0] as ToolCall} />;
@@ -160,7 +212,7 @@ export function ToolLines({ calls }: { calls: ToolCall[] }) {
   const { Icon, tone } = ICONS[state];
   return (
     <div data-tool-group="" className="min-w-0">
-      <ToolHeader open={open} controls={panel} onToggle={() => setOpen(!open)}>
+      <ToolHeader line={line} open={open} controls={panel} onToggle={toggle}>
         <Icon aria-hidden="true" size={14} className={`shrink-0 ${tone}`} />
         <span className="min-w-0 truncate">
           {foldedWords(calls.length)}

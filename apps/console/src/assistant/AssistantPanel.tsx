@@ -46,7 +46,7 @@ import { assistantContext } from "./context.ts";
 import { draftKey, readDraft, writeDraft } from "./drafts.ts";
 import { ReplyText } from "./Reply.tsx";
 import { secretsIn, withoutSecrets } from "./secrets.ts";
-import { type ToolCall, ToolLines } from "./Tool.tsx";
+import { OpenedLines, type ToolCall, ToolLines } from "./Tool.tsx";
 import { toolWords } from "./toolWords.ts";
 
 /** The composer's hint while a change waits: sending declines what waits (#269, #460). */
@@ -417,6 +417,8 @@ export function AssistantPanel({
   // The conversation is the one region that scrolls (#385). It follows a reply while the person is
   // at its end, lets go as soon as they scroll up, and keeps its place for each chat, for the page
   // session: across the tabs, the Chats list, and the slot closed and opened again.
+  // What the person opened of the assistant's reads: a reply that ends draws those lines again.
+  const [openedLines] = useState(() => new Set<string>());
   const scroll = useKeptScroll({
     key: `chat ${conversation ?? "new"}`,
     shown: onScreen && view === "chat",
@@ -898,7 +900,7 @@ export function AssistantPanel({
             className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
           >
             <div ref={scroll.contentRef} className="flex flex-col gap-4 px-4 py-4">
-              {body}
+              <OpenedLines.Provider value={openedLines}>{body}</OpenedLines.Provider>
             </div>
           </div>
           {!scroll.atEnd ? (
