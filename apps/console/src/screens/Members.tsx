@@ -2,7 +2,7 @@ import { Button, SelectField } from "@volvel/ui";
 import { type ReactNode, useEffect, useState } from "react";
 import { api, useLoad, useLoadOf } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
-import { useNeeds } from "../kit/Can.tsx";
+import { MayNotRead, useKnown, useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { ResetWidthsSlot } from "../kit/columnWidths.tsx";
 import { Pending } from "../kit/LoadState.tsx";
@@ -216,8 +216,12 @@ export function MemberList({ base, framed }: { base: string; framed?: Framed }) 
   const [search, setSearch] = useUrlParam("q", "");
   // The server searches, so a member past the first page is found by typing.
   const members = usePagedList<Member>(`${base}/members`, { search });
-  const roles = useLoad<{ items: Role[] }>(`${base}/roles?limit=200`);
-  const bindings = useLoad<{ items: Binding[] }>(`${base}/bindings`);
+  // Asked for only by someone who may read them: the server refuses anyone else.
+  const known = useKnown(base, ["role:read", "binding:read"]);
+  const roles = useLoadOf<{ items: Role[] }>(known("role:read") ? `${base}/roles?limit=200` : null);
+  const bindings = useLoadOf<{ items: Binding[] }>(
+    known("binding:read") ? `${base}/bindings` : null,
+  );
   const workspaces = useLoad<{ items: WorkspaceRef[] }>(`${base}/workspaces`);
   const [selected, setSelected] = useUrlParam("member", undefined, { push: true });
   const [adding, setAdding] = useState(false);
@@ -378,7 +382,9 @@ export function MemberList({ base, framed }: { base: string; framed?: Framed }) 
                 />
                 <div className="flex flex-col gap-2">
                   <SectionLabel>Given directly</SectionLabel>
-                  {bindings.data === undefined ? (
+                  {known("binding:read") === false ? (
+                    <MayNotRead what="the roles given directly" permission="binding:read" />
+                  ) : bindings.data === undefined ? (
                     // Not read yet, or not readable: neither is the same as holding nothing.
                     <Pending of={bindings} what="the roles given directly" />
                   ) : held.length === 0 ? (
