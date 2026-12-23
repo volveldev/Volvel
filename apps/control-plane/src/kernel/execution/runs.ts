@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { newId, sql } from "@volvel/db";
+import { newId, type RunTable, type Selectable, sql } from "@volvel/db";
 import {
   keyOf,
   MODEL_CODE_DEFAULTS,
@@ -11,7 +11,7 @@ import {
   validateJson,
 } from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
-import { badRequest, conflict, notFound } from "../errors.js";
+import { badRequest, conflict, HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { observe } from "../metrics.js";
 import { formerPaths, resolveResource } from "../resolve.js";
@@ -910,12 +910,21 @@ export async function activeRun(db: Db | Trx, scope: WorkerScope, runId: string,
   const run = await query.executeTakeFirst();
   if (!run) throw notFound("The run");
   if (run.status !== "running" || run.attempt !== attempt) {
-    throw conflict("This attempt is no longer in progress. Its result is not recorded.");
+    throw attemptOver();
   }
   await mustHold(db, scope, run.worker_id);
   return run;
 }
 
+const attemptOver = () =>
+  conflict("This attempt is no longer in progress. Its result is not recorded.");
+
+/**
+ * Ends an attempt that succeeded. The run and its job end in one transaction, and only while the
+ * run is running on this attempt: a report that was cut off anywhere before can be sent again, and
+ * one that comes after a cancel or a next attempt changes nothing. The transaction takes the job
+ * first and then the run, as a claim and a cancel do.
+ */
 export async function completeRun(
   kernel: Kernel,
   scope: WorkerScope,
@@ -927,27 +936,41 @@ export async function completeRun(
   const run = await activeRun(kernel.db, scope, runId, attempt);
   runEnded(runId);
   await keepPeak(kernel, run, peakMb);
-  const taken = await kernel.queue.complete(
-    queueName(run.workspace_id, run.pool),
-    run.queue_job_id as string,
-  );
-  if (!taken) throw conflict("This attempt is no longer in progress. Its result is not recorded.");
-  const stored = await storePayload(kernel, run.id, "output", output);
+  // Stored before the transaction, which is not held open while a large output is sent. Each
+  // attempt has a name of its own: a late report does not write over the output of the next one.
+  const stored = await storePayload(kernel, run.id, `output-${attempt}`, output);
   const schemas = await payloadSchemas(kernel, run.bundle_id, run.script_path);
   const known = await servedValues(kernel, kernel.db, run);
   const finishedAt = new Date();
-  await kernel.db
-    .updateTable("run")
-    .set({
-      status: "succeeded",
-      output: stored.inline,
-      output_ref: stored.ref,
-      output_summary: summarize(output, schemas.output, 200, known),
-      error: null,
-      finished_at: finishedAt,
-    })
-    .where("id", "=", run.id)
-    .execute();
+  const ending = kernel.db.transaction().execute(async (trx) => {
+    const taken = await kernel.queue.complete(
+      queueName(run.workspace_id, run.pool),
+      run.queue_job_id as string,
+      undefined,
+      trx,
+    );
+    if (!taken) throw attemptOver();
+    const { numUpdatedRows } = await trx
+      .updateTable("run")
+      .set({
+        status: "succeeded",
+        output: stored.inline,
+        output_ref: stored.ref,
+        output_summary: summarize(output, schemas.output, 200, known),
+        error: null,
+        finished_at: finishedAt,
+      })
+      .where("id", "=", run.id)
+      .where("status", "=", "running")
+      .where("attempt", "=", attempt)
+      .executeTakeFirst();
+    // The job is another attempt's: it goes on.
+    if (numUpdatedRows === 0n) throw attemptOver();
+  });
+  await ending.catch(async (error) => {
+    if (error instanceof HttpError) await dropRefused(kernel, run.id, stored.ref);
+    throw error;
+  });
   // Passing a trigger source's answer on may fail the run, so what it came to is counted and
   // traced once that is known: never "succeeded" for a run that then failed.
   await afterRun(kernel, run, "succeeded", output, (status, message) => {
@@ -959,6 +982,17 @@ export async function completeRun(
     );
     traceRun(kernel, { ...run, finished_at: finishedAt }, status, message);
   });
+}
+
+/** Removes the output stored for a report that was refused, unless the run ended with it. */
+async function dropRefused(kernel: Kernel, runId: string, ref: string | null) {
+  if (!ref) return;
+  const run = await kernel.db
+    .selectFrom("run")
+    .select("output_ref")
+    .where("id", "=", runId)
+    .executeTakeFirst();
+  if (run?.output_ref !== ref) await kernel.storage.remove(ref).catch(() => {});
 }
 
 export interface EndedRun {
@@ -1105,25 +1139,33 @@ export async function failRun(
     ...(reported.stack ? { stack: storedText(reported.stack, known, KEPT_FAILURE_STACK) } : {}),
   };
   const queue = queueName(run.workspace_id, run.pool);
-  // A failure that must not be retried ends the job as done, and the run as failed.
-  const taken = retry
-    ? await kernel.queue.fail(queue, run.queue_job_id as string, { message: error.message })
-    : await kernel.queue.complete(queue, run.queue_job_id as string);
-  if (!taken) throw conflict("This attempt is no longer in progress. Its result is not recorded.");
-  const state = retry ? await kernel.queue.state(queue, run.queue_job_id as string) : "failed";
-  // A retry that is due at once can be claimed between the queue taking the failure and the
-  // lines below: the job is then active again (or even done), and the run is that next attempt's.
-  // Ending the run there failed an attempt in progress, and putting it back in line left that
-  // attempt's report refused and its job held until it expired (#304).
-  if (state === "retry" || state === "created" || state === "active" || state === "completed") {
-    // Only the attempt that failed goes back in line: one a claim has started is left running.
-    await kernel.db
+  // The job and the run change together, as in `completeRun`: a report that was cut off can be sent
+  // again, and a retry that is due at once cannot be claimed before the run is back in line (#304).
+  const failed = await kernel.db.transaction().execute(async (trx) => {
+    // A failure that must not be retried ends the job as done, and the run as failed.
+    const jobId = run.queue_job_id as string;
+    const taken = retry
+      ? await kernel.queue.fail(queue, jobId, { message: error.message }, trx)
+      : await kernel.queue.complete(queue, jobId, undefined, trx);
+    if (!taken) throw attemptOver();
+    const again = retry && (await kernel.queue.state(queue, jobId, trx)) === "retry";
+    const updated = await trx
       .updateTable("run")
-      .set({ status: "queued", error: JSON.stringify(error), worker_id: null })
+      .set({
+        error: JSON.stringify(error),
+        ...(again
+          ? { status: "queued" as const, worker_id: null }
+          : { status: "failed" as const, finished_at: new Date() }),
+      })
       .where("id", "=", run.id)
       .where("status", "=", "running")
       .where("attempt", "=", attempt)
-      .execute();
+      .returningAll()
+      .executeTakeFirst();
+    if (!updated) throw attemptOver();
+    return again ? undefined : updated;
+  });
+  if (!failed) {
     // A code model's attempt that will be tried again: what it landed is dropped now, and the
     // next attempt starts from nothing with a session of its own (decision 0017 §5).
     if (run.model_run_id) {
@@ -1137,7 +1179,7 @@ export async function failRun(
     }
     return { final: false };
   }
-  await finishFailed(kernel, run.id, error);
+  await afterFailed(kernel, failed, error);
   return { final: true };
 }
 
@@ -1178,7 +1220,16 @@ export async function finishFailed(kernel: Kernel, runId: string, error: RunFail
     .where("status", "in", ["queued", "running"])
     .returningAll()
     .executeTakeFirst();
-  if (!run) return;
+  if (run) await afterFailed(kernel, run, error, lost);
+}
+
+/** What follows a run that was marked as failed for good. Called once its transaction committed. */
+async function afterFailed(
+  kernel: Kernel,
+  run: Selectable<RunTable>,
+  error: RunFailure,
+  lost = false,
+) {
   observe.runEnded(kernel.metrics, run, "failed");
   countEnded(
     kernel,
@@ -1192,7 +1243,7 @@ export async function finishFailed(kernel: Kernel, runId: string, error: RunFail
   if (run.flow_run_id || isModelWork(run)) return;
   const { sendAlerts } = await import("./alerts.js");
   await sendAlerts(kernel, run).catch((failure) =>
-    kernel.log.error({ err: failure, runId }, "failure alert could not be sent"),
+    kernel.log.error({ err: failure, runId: run.id }, "failure alert could not be sent"),
   );
 }
 
@@ -1333,4 +1384,54 @@ export async function requeueLostRuns(kernel: Kernel): Promise<number> {
     requeued += Number(updated.numUpdatedRows);
   }
   return requeued;
+}
+
+/** How long a run whose job has ended may still be running before it is taken as left behind. */
+const LEFT_BEHIND_MS = 5 * 60_000;
+
+/**
+ * Fails the runs that are running with a job that has ended or is gone. Nothing leaves one now: a
+ * run and its job end in one transaction. Before 0.15.0 they did not, and a run whose end was cut
+ * off between the two stayed running, held one of the workspace's runs, and no report or sweep
+ * could end it (#1039). A run that is really going has a job in progress, or one that waits to be
+ * tried again, and is left alone; one heard from lately may be ended by a replica of an older
+ * version at this moment, and is left for later. Returns how many it ended.
+ */
+export async function endRunsWithoutJob(kernel: Kernel): Promise<number> {
+  const before = new Date(Date.now() - LEFT_BEHIND_MS);
+  const silent = await kernel.db
+    .selectFrom("run")
+    .select(["id", "workspace_id", "queue_job_id", "pool", "attempt"])
+    .where("status", "=", "running")
+    .where("last_heartbeat_at", "<", before)
+    .orderBy("last_heartbeat_at")
+    .limit(100)
+    .execute();
+  let ended = 0;
+  for (const run of silent) {
+    const state = run.queue_job_id
+      ? await kernel.queue.state(queueName(run.workspace_id, run.pool), run.queue_job_id)
+      : null;
+    if (state === "active" || state === "retry" || state === "created") continue;
+    // A job that has ended does not start again, so what was read of it stands. The run is
+    // checked again as it is changed: it may have ended, or be on another attempt.
+    const error = {
+      message:
+        "The run stopped, but Volvel did not save how it ended or what it returned. Its script can have done its work. Check that before you start it again.",
+    };
+    const failed = await kernel.db
+      .updateTable("run")
+      .set({ status: "failed", error: JSON.stringify(error), finished_at: new Date() })
+      .where("id", "=", run.id)
+      .where("status", "=", "running")
+      .where("attempt", "=", run.attempt)
+      .where("queue_job_id", "is not distinct from", run.queue_job_id)
+      .where("last_heartbeat_at", "<", before)
+      .returningAll()
+      .executeTakeFirst();
+    if (!failed) continue;
+    await afterFailed(kernel, failed, error, true);
+    ended += 1;
+  }
+  return ended;
 }

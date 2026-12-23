@@ -29,12 +29,17 @@ import { LoadMore, usePagedList } from "./kit/paged.tsx";
 import { READ_ONLY_WORDS, useReadOnly } from "./kit/ReadOnly.tsx";
 import { useRowActionColumns } from "./kit/rowActions.tsx";
 import { noMatch, SearchBox } from "./kit/SearchBox.tsx";
+import { SecretField } from "./kit/SecretField.tsx";
 import { useQueryValue, useUrlParam } from "./router.tsx";
 export interface FormField {
   name: string;
   label: string;
-  /** `checkbox` gives "true" or "false". */
-  type?: "text" | "email" | "password" | "number" | "checkbox";
+  /**
+   * `checkbox` gives "true" or "false". `secret` is a value that is stored and never shown, such as
+   * a key: hidden, with the line breaks of a paste kept (kit/SecretField.tsx). `password` is one
+   * that a person types to sign in.
+   */
+  type?: "text" | "email" | "password" | "secret" | "number" | "checkbox";
   /** What a field holds before anything is entered, such as "true" for a box checked already. */
   initial?: string;
   hint?: string;
@@ -294,6 +299,7 @@ export function CreateDialog({
     unpicked.includes(name)
       ? "Choose one."
       : error?.fields?.find((field) => field.path === `/body/${name}`)?.message;
+  const put = (name: string) => (value: string) => setValues((v) => ({ ...v, [name]: value }));
   // Cancelled means forgotten: what was typed, a password included, does not wait for the next time.
   const close = () => {
     setValues(initial ?? {});
@@ -399,6 +405,19 @@ export function CreateDialog({
               setValues((v) => ({ ...v, [field.name]: checked ? "true" : "false" }))
             }
           />
+        ) : field.type === "secret" ? (
+          <SecretField
+            key={field.name}
+            name={field.name}
+            label={field.label}
+            stored={false}
+            value={values[field.name] ?? ""}
+            required={field.required ?? true}
+            placeholder={field.placeholder}
+            {...(field.hint ? { hint: field.hint } : {})}
+            error={fieldError(field.name)}
+            onChange={put(field.name)}
+          />
         ) : field.choose ? (
           <ChoiceField
             key={field.name}
@@ -424,7 +443,7 @@ export function CreateDialog({
               return hint ? { hint } : {};
             })()}
             error={fieldError(field.name)}
-            onChange={(value) => setValues((v) => ({ ...v, [field.name]: value }))}
+            onChange={put(field.name)}
           />
         ) : (
           <TextField
@@ -438,7 +457,7 @@ export function CreateDialog({
             {...(field.placeholder ? { placeholder: field.placeholder } : {})}
             {...(field.hint ? { hint: field.hint } : {})}
             error={fieldError(field.name)}
-            onChange={(value) => setValues((v) => ({ ...v, [field.name]: value }))}
+            onChange={put(field.name)}
           />
         ),
       )}

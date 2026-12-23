@@ -47,11 +47,18 @@ Volvel does not put each script in a container. A managed worker has a user of i
 | Time | After the script's limit (60 seconds for a console script, 300 for a script in code, up to 3600) the run is told to stop through `ctx.signal`, given 3 seconds, and then killed. It fails with "The run took longer than its limit of N seconds." |
 | Memory | The script's heap is capped at its `memoryMb`. The whole process may hold that and 64 MB beside it, checked every half second. Past it: "The script ran out of memory (N MB)." A machine that is itself short of memory ends a script with "The script was stopped: the machine ran low on memory." |
 | Output | At most 10 MB. A larger output fails the run with "The output is larger than 10 MB (it is N MB). The script's work was done and is not repeated." and it is not tried again. |
-| Logs | A line's message is cut at 8,000 characters, and its fields over 32 KB are replaced by a note. A worker keeps 5,000 lines while the instance cannot be reached and says "N log lines could not be saved." when it gave up. |
+| Logs | A line's message is cut at 8,000 characters, and its fields over 32 KB are replaced by a note. A worker sends the lines while the script runs. It keeps at most 5,000 lines, or 16 MB, that wait to be sent. When more lines wait, the oldest are lost, and the run's log says "N log lines could not be saved." See [When log lines are lost](#when-log-lines-are-lost). |
 | Silence | A worker that says nothing for 30 seconds is taken to be lost. The run goes back to the queue with "The worker stopped responding. The run is being retried." |
 | Cancel | A running script hears of a cancel at its next heartbeat, and then the same stop as a timeout. |
 
 An input or output over 256 KB is kept in file storage, not in the run's record.
+
+### When log lines are lost
+
+Lines wait in the worker, and the oldest are lost past the limit, in two cases:
+
+- **The instance cannot be reached.** The worker tries again at each heartbeat, and three more times when the script ends.
+- **The script writes lines faster than the worker can send them.** The usual cause is a loop that writes more than 5,000 lines and never waits for anything. The script passes most of its lines to the worker only when it waits, so the worker gets them all at once. Write one line for many items, such as a count for each 100 rows, or put many values in the fields of one line.
 
 ## Retries and at-least-once
 

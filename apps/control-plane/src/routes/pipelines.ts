@@ -285,7 +285,7 @@ const RunWindow = Type.Union(
   ],
   {
     description:
-      "For an incremental model: the rows it read, those whose `by` is from `from` (included) to `to` (not included), each written as Postgres writes the column's type. Both null when it read every row: its first run, or a full refresh. `to` is null for an integer, read to the newest row. For an extract, `to` is the highest value in the source's snapshot, included, and null until its worker has read it. `watermark` is the highest value of `by` its table held after the write. Null for a model that is not incremental, and for a run that did not get as far as reading.",
+      "For an incremental model: the rows it read, those whose `by` is from `from` (included) to `to` (not included), each written as Postgres writes the column's type. `from` is null when it read every row up to `to`: its first run, or a full refresh. `to` is null for an integer, read to the newest row. For an extract by an integer, `to` is the highest value in the source's snapshot, included, and null until its worker has read it. `watermark` is the highest value of `by` its table held after the write. Null for a model that is not incremental, and for a run that did not get as far as reading.",
   },
 );
 

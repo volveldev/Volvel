@@ -1,7 +1,91 @@
 import { Button, TextField } from "@volvel/ui";
 import { KeyRound } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ClipboardEvent, type DragEvent, useEffect, useRef, useState } from "react";
 import { ago } from "../kit/format.ts";
+
+/** Text as it is kept: a Windows line end (or an old Mac's) is one line break, as in a text area. */
+const withPlainBreaks = (text: string) => text.replace(/\r\n?/g, "\n");
+
+/** How many lines a value has. The line break that ends the last line starts no other. */
+const linesOf = (value: string) => value.replace(/\n$/, "").split("\n").length;
+
+/**
+ * The box a secret is typed or pasted in. A password box holds one line and drops the line breaks
+ * of a paste without a word, which breaks a private key (#1053). So a paste, or a drop, of several
+ * lines is taken here and kept whole: its line breaks, and the one after its last line, which some
+ * programs need at the end of a key. The box then says how many lines it holds, and the value
+ * itself is never put in the page. One line copied with its line break is that one line, as every
+ * password box has it. Enter saves in both cases, since a line break is only ever pasted.
+ */
+function HiddenValue({
+  value,
+  onChange,
+  ...field
+}: {
+  label: string;
+  name: string;
+  value: string;
+  required: boolean;
+  disabled: boolean;
+  autoComplete: string;
+  hint: string;
+  error: string | undefined;
+  placeholder?: string;
+  onChange: (value: string) => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const held = value.includes("\n");
+  const lines = linesOf(value);
+  const take = (
+    event: ClipboardEvent<HTMLInputElement> | DragEvent<HTMLInputElement>,
+    data: DataTransfer,
+  ) => {
+    const text = withPlainBreaks(data.getData("text/plain"));
+    const line = text.replace(/\n+$/, "");
+    const several = line.includes("\n");
+    if (line === "" || (!several && !held)) return;
+    event.preventDefault();
+    const { selectionStart, selectionEnd } = event.currentTarget;
+    const start = selectionStart ?? value.length;
+    // Lines already held are replaced whole: there is no place among them to point at.
+    if (held) onChange(several ? text : line);
+    else onChange(value.slice(0, start) + text + value.slice(selectionEnd ?? start));
+  };
+  return (
+    <div ref={root} className="flex flex-col">
+      <TextField
+        {...field}
+        type={held ? "text" : "password"}
+        value={held ? `${lines} lines, not shown` : value}
+        readOnly={held}
+        onChange={onChange}
+        onPaste={(event) => take(event, event.clipboardData)}
+        onDrop={(event) => take(event, event.dataTransfer)}
+        onKeyDown={(event) => {
+          if (held && (event.key === "Backspace" || event.key === "Delete")) onChange("");
+        }}
+      />
+      <div role="status" className="text-body-sm text-ink not-empty:mt-1">
+        {held
+          ? `${lines} lines pasted, with their line breaks. To change them, paste again or remove them.`
+          : null}
+      </div>
+      {held && !field.disabled ? (
+        <Button
+          size="small"
+          variant="quiet"
+          className="mt-1 w-fit"
+          onClick={() => {
+            onChange("");
+            root.current?.querySelector("input")?.focus();
+          }}
+        >
+          Remove the pasted value
+        </Button>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * A credential that is stored sealed and never shown (08 §3.31): whether one is
@@ -18,6 +102,8 @@ export function SecretField({
   value,
   onChange,
   hint,
+  error,
+  placeholder,
   required = false,
   disabled = false,
   autoComplete = "new-password",
@@ -34,6 +120,9 @@ export function SecretField({
   value: string;
   onChange: (value: string) => void;
   hint?: string;
+  /** What is wrong with what was given, said at the field. */
+  error?: string | undefined;
+  placeholder?: string | undefined;
   required?: boolean;
   disabled?: boolean;
   autoComplete?: string;
@@ -133,15 +222,19 @@ export function SecretField({
           )}
         </div>
         <span className="text-body-sm text-ink-muted">Stored encrypted. It is never shown.</span>
+        {error ? (
+          <span role="alert" className="text-body-sm text-danger">
+            {error}
+          </span>
+        ) : null}
       </div>
     );
   }
   return (
     <div ref={root} className="flex flex-col gap-1">
-      <TextField
+      <HiddenValue
         label={stored ? `New ${label.toLowerCase()}` : label}
         name={name}
-        type="password"
         autoComplete={autoComplete}
         value={value}
         required={required && !stored}
@@ -152,6 +245,8 @@ export function SecretField({
             ? "It replaces the stored one when you save."
             : "Stored encrypted, and never shown again.")
         }
+        error={error}
+        {...(placeholder ? { placeholder } : {})}
         onChange={onChange}
       />
       {stored ? (
