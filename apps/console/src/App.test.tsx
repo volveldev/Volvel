@@ -199,3 +199,12 @@ test("the instance's screens open for an operator and say whom they are for to a
   await screen.findByRole("button", { name: "Create member" });
   expect(screen.queryByText("For operators")).toBeNull();
 });
+
+test("a single sign-on that was refused says why to someone who is signed in, once", async () => {
+  signedIn = true;
+  history.replaceState(null, "", "/?sso_error=provider_off");
+  show(<App />);
+  expect(await screen.findByText(/That way of signing in is turned off/)).toBeTruthy();
+  expect(location.search).toBe("");
+  expect(await screen.findByText("Acme Corp")).toBeTruthy();
+});

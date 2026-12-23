@@ -4,7 +4,7 @@ description: "Each reason a single sign-on sign-in is refused, the words the per
 subjects: [sso]
 ---
 
-When a sign-in through an identity provider is refused, the person is sent back to the sign-in screen with a line that says why, in words for them. The administrator gets more: the audit log has an entry `sso.refused` with the **reason** and a longer **message** that is never shown to the person. To find them, search the [audit log](../screens/audit-log) for `sso.refused`, open an entry and read **Details**.
+When a sign-in through an identity provider is refused, the person is sent back to the sign-in screen with a line that says why, in words for them. Someone who is signed in to the console already sees the same line as a notice there. The administrator gets more: the audit log has an entry `sso.refused` with the **reason** and a longer **message** that is never shown to the person. To find them, search the [audit log](../screens/audit-log) for `sso.refused`, open an entry and read **Details**.
 
 ## The reasons
 
