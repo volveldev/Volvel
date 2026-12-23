@@ -14,7 +14,8 @@ import {
   Webhook,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useLoad } from "../api.ts";
+import { useLoad, useLoadOf } from "../api.ts";
+import { MayNotRead, useKnown } from "../kit/Can.tsx";
 import { duration, hm } from "../kit/format.ts";
 import { formatCombo } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
@@ -254,6 +255,9 @@ function FirstRun({
   );
 }
 
+/** Each of these alone lets a person read runs, of the kind it is for. */
+const RUNS_READ = ["run:read", "flow_run:read", "model_run:read"];
+
 export function Overview({
   root,
   link,
@@ -267,10 +271,18 @@ export function Overview({
 }) {
   const summary = useLoad<WorkspaceCounts>(`${root}/summary`);
   const tenantRoot = root.split("/workspaces/")[0] ?? "";
-  const tenant = useLoad<{ managedWorkers?: boolean }>(tenantRoot);
+  // Each part is asked for only by someone who may read it: the server refuses anyone else.
+  const atTenant = useKnown(tenantRoot, ["tenant:read"], { orInstance: true });
+  const here = useKnown(root, ["trigger:read", "workspace:read", ...RUNS_READ]);
+  const mayReadRuns = here("workspace:read") && RUNS_READ.some(here);
+  const tenant = useLoadOf<{ managedWorkers?: boolean }>(
+    atTenant("tenant:read") ? tenantRoot : null,
+  );
   const startsWorkers = useInstanceStartsWorkers(tenantRoot, tenant.data?.managedWorkers);
-  const triggers = useLoad<{ items: Trigger[] }>(`${root}/triggers`);
-  const stats = useLoad<RunStats>(`${root}/run-stats?hours=24`);
+  const triggers = useLoadOf<{ items: Trigger[] }>(
+    here("trigger:read") ? `${root}/triggers` : null,
+  );
+  const stats = useLoadOf<RunStats>(mayReadRuns ? `${root}/run-stats?hours=24` : null);
   const counts = summary.data;
   // A workspace with nothing run or deployed yet is shown its first steps first, and never
   // "nothing needs you here": everything does.
@@ -600,14 +612,20 @@ export function Overview({
         <section className="flex flex-col gap-2">
           <SectionLabel
             action={
-              <Link to={`${link}/triggers`} className="text-meta">
-                All triggers
-              </Link>
+              here("trigger:read") === false ? undefined : (
+                <Link to={`${link}/triggers`} className="text-meta">
+                  All triggers
+                </Link>
+              )
             }
           >
             What starts work here
           </SectionLabel>
-          {triggers.error ? (
+          {here("trigger:read") === false ? (
+            <Panel className="px-4 py-3">
+              <MayNotRead what="what starts work here" permission="trigger:read" />
+            </Panel>
+          ) : triggers.error ? (
             <ErrorState error={triggers.error} onRetry={triggers.reload} />
           ) : !triggers.data ? (
             <Loading />

@@ -21,10 +21,10 @@ import {
 import { type ColumnFilter, columnsKey, readColumnFilters } from "@volvel/widgets";
 import { Ellipsis, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, api, useLoad } from "../api.ts";
+import { ApiError, api, useLoad, useLoadOf } from "../api.ts";
 import { ask, failureText, notify, takenText } from "../ask.tsx";
 import { useHelpTopic } from "../help/store.ts";
-import { useNeeds } from "../kit/Can.tsx";
+import { useKnown, useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft, readDeployed, readDraft } from "../kit/draftApi.ts";
@@ -218,13 +218,20 @@ function TakeOver({
   );
 }
 
+/** Each of these alone lets a person read drafts, of the kinds it is for. */
+const DRAFTS_READ = ["resource:read", "interface:read", "doc:read"];
+
 /** Dashboards in a workspace: the reader's own, those shared with them, and those the workspace keeps. */
 export function Dashboards({ root, link }: { root: string; link: string }) {
   const list = useLoad<{ items: Summary[]; mayCreate?: boolean }>(`${root}/dashboards`);
   // An older server does not say, and then it is offered, as it always was.
   const mayCreate = list.data?.mayCreate !== false;
   // Someone who may not read drafts sees the dashboards as deployed.
-  const drafts = useLoad<{ items: DraftRow[] }>(`${root}/drafts`);
+  const known = useKnown(root, DRAFTS_READ);
+  const mayReadDrafts = DRAFTS_READ.map(known);
+  const drafts = useLoadOf<{ items: DraftRow[] }>(
+    mayReadDrafts.includes(true) ? `${root}/drafts` : null,
+  );
   const folders = useFolders(root, "dashboard", true);
   const create = async () => {
     let made: Dashboard | undefined;
@@ -277,7 +284,9 @@ export function Dashboards({ root, link }: { root: string; link: string }) {
       }}
       label="Dashboards"
       rows={
-        list.data && !(drafts.loading && !drafts.data && !drafts.error)
+        list.data &&
+        !mayReadDrafts.includes(undefined) &&
+        !(mayReadDrafts.includes(true) && drafts.loading && !drafts.data && !drafts.error)
           ? withDrafts(list.data.items, drafts.data?.items ?? [])
           : undefined
       }

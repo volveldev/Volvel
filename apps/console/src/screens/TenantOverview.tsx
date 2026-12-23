@@ -1,7 +1,8 @@
 import { CircleCheck, CirclePause, Cpu, Globe, LifeBuoy } from "lucide-react";
 import type { ReactNode } from "react";
-import { useLoad } from "../api.ts";
+import { useLoad, useLoadOf } from "../api.ts";
 import { actionWords } from "../audit-words.ts";
+import { MayNotRead, useKnown } from "../kit/Can.tsx";
 import { ErrorState, Loading, Pending } from "../kit/LoadState.tsx";
 import { KeyValues, NextStep, PageHeader, Panel, SectionLabel } from "../kit/layout.tsx";
 import { EnvTag, Mono, StatePill } from "../kit/status.tsx";
@@ -53,19 +54,24 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
  * and its failures, who is here, and what changed last.
  */
 export function TenantOverview({ base, tenantId }: { base: string; tenantId: string }) {
-  const tenant = useLoad<{
+  // Each part is asked for only by someone who may read it: the server refuses anyone else.
+  const known = useKnown(base, ["tenant:read", "audit:read"]);
+  const mayReadTenant = known("tenant:read");
+  const mayReadAudit = known("audit:read");
+  const mayReadRecord = useKnown(base, ["tenant:read"], { orInstance: true })("tenant:read");
+  const tenant = useLoadOf<{
     name: string;
     slug: string;
     managedWorkers?: boolean;
     mayRename?: boolean;
     consoleCode?: boolean;
-  }>(base);
+  }>(mayReadRecord ? base : null);
   const mayReadFigures = useMayReadFigures(base);
   const startsWorkers = useInstanceStartsWorkers(base, tenant.data?.managedWorkers);
-  const counts = useLoad<TenantCounts>(`${base}/summary`);
+  const counts = useLoadOf<TenantCounts>(mayReadTenant ? `${base}/summary` : null);
   const instance = useLoad<{ mail?: boolean }>("/instance");
   const workspaces = useLoad<{ items: Workspace[] }>(`${base}/workspaces`);
-  const recent = useLoad<{ items: AuditEntry[] }>(`${base}/audit?limit=24`);
+  const recent = useLoadOf<{ items: AuditEntry[] }>(mayReadAudit ? `${base}/audit?limit=24` : null);
   // Entries from before moving between workspaces stopped being audited are no change to show.
   const changes = recent.data?.items
     .filter((entry) => !QUIET_ACTIONS.has(entry.action))
@@ -185,7 +191,11 @@ export function TenantOverview({ base, tenantId }: { base: string; tenantId: str
             </SectionLabel>
             {c?.promotionRequests && attention.length === 0 ? null : (
               <Panel className="divide-y divide-line">
-                {!c ? (
+                {mayReadTenant === false ? (
+                  <div className="px-4 py-3">
+                    <MayNotRead what="the counts of this tenant" permission="tenant:read" />
+                  </div>
+                ) : !c ? (
                   <Pending of={counts} what="the counts" />
                 ) : attention.length > 0 ? (
                   attention
@@ -243,44 +253,52 @@ export function TenantOverview({ base, tenantId }: { base: string; tenantId: str
         </div>
 
         <div className="flex min-w-0 flex-col gap-6">
-          <section aria-labelledby="glance" className="flex flex-col gap-2">
-            <SectionLabel>
-              <span id="glance">At a glance</span>
-            </SectionLabel>
-            <Panel className="p-4">
-              <KeyValues
-                rows={[
-                  { label: "Workspaces", value: c?.workspaces ?? "—" },
-                  {
-                    label: "Members",
-                    value:
-                      c?.members === null || c?.members === undefined ? (
-                        "—"
-                      ) : (
-                        <Link to={t("members")} className={linkClass}>
-                          {c.members}
-                        </Link>
-                      ),
-                  },
-                  {
-                    label: "Workers online",
-                    value: c?.workersOnline ?? "—",
-                  },
-                  {
-                    label: "Hostnames to fix",
-                    value: c?.domainsToFix ?? "—",
-                  },
-                ]}
-              />
-            </Panel>
-          </section>
+          {mayReadTenant === false ? null : (
+            <section aria-labelledby="glance" className="flex flex-col gap-2">
+              <SectionLabel>
+                <span id="glance">At a glance</span>
+              </SectionLabel>
+              <Panel className="p-4">
+                <KeyValues
+                  rows={[
+                    { label: "Workspaces", value: c?.workspaces ?? "—" },
+                    {
+                      label: "Members",
+                      value:
+                        c?.members === null || c?.members === undefined ? (
+                          "—"
+                        ) : (
+                          <Link to={t("members")} className={linkClass}>
+                            {c.members}
+                          </Link>
+                        ),
+                    },
+                    {
+                      label: "Workers online",
+                      value: c?.workersOnline ?? "—",
+                    },
+                    {
+                      label: "Hostnames to fix",
+                      value: c?.domainsToFix ?? "—",
+                    },
+                  ]}
+                />
+              </Panel>
+            </section>
+          )}
 
           <section aria-labelledby="recent" className="flex flex-col gap-2">
-            <SectionLabel action={<Go to={t("audit")}>Audit log</Go>}>
+            <SectionLabel
+              action={mayReadAudit === false ? undefined : <Go to={t("audit")}>Audit log</Go>}
+            >
               <span id="recent">Recent changes</span>
             </SectionLabel>
             <Panel>
-              {recent.error ? (
+              {mayReadAudit === false ? (
+                <div className="px-4 py-3">
+                  <MayNotRead what="what changed last" permission="audit:read" />
+                </div>
+              ) : recent.error ? (
                 <p className="m-0 px-4 py-3 text-ink-muted">
                   The audit log is not open to you here.
                 </p>

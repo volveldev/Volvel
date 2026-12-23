@@ -206,7 +206,7 @@ test("a tenant's overview shows the figures to a member who may read them", asyn
 });
 
 test("a member without figures:read is not shown the section, nor does it ask", async () => {
-  tenantRoutes(["workspace:read"]);
+  tenantRoutes(["workspace:read", "tenant:read"]);
   show(<TenantOverview base={base} tenantId="t1" />);
   expect(await screen.findByRole("heading", { name: "Acme" })).toBeTruthy();
   await new Promise((done) => setTimeout(done, 50));

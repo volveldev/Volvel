@@ -98,6 +98,46 @@ export function useKnownAtTenant(base: string | null): (permission: string) => b
   };
 }
 
+/**
+ * For a read that fills only a part of a screen: whether each of `permissions` is held at `base`
+ * (a tenant or a workspace), so the part is asked for only by someone who may read it, and says so
+ * to anyone else (`MayNotRead`). Undefined while that is not known: ask then, and the browser logs
+ * an error for each refusal. When it cannot be read the answer is yes, and the server decides.
+ */
+export function useKnown(
+  base: string,
+  permissions: string[],
+  options: Pick<Options, "orInstance"> = {},
+): (permission: string) => boolean | undefined {
+  const inWorkspace = isWorkspace(base);
+  const asked = useAsked(inWorkspace ? base : null, permissions);
+  const me = useLoad<Me>("/me");
+  const id = me.data?.principal?.id;
+  const held = useLoadOf<Held>(!inWorkspace && id ? `${base}/access/member/${id}` : null);
+  return (permission) => {
+    if (inWorkspace) {
+      if (!asked.data || asked.stale) return asked.error ? true : undefined;
+      const { allowed } = asked.data;
+      return Array.isArray(allowed) ? allowed.includes(permission) : true;
+    }
+    const given = me.data?.instancePermissions;
+    if (options.orInstance && Array.isArray(given) && grants(given, permission)) return true;
+    if (held.data) {
+      return Array.isArray(held.data.permissions) ? heldAtTenant(held.data, permission) : true;
+    }
+    return me.error || held.error || (me.data && !id) ? true : undefined;
+  };
+}
+
+/** Stands where a part of a screen would be that this person may not read. */
+export function MayNotRead({ what, permission }: { what: string; permission: string }) {
+  return (
+    <p className="m-0 text-ink-muted">
+      You cannot see {what}. It needs <PermissionTo permission={permission} />. {askForAccess()}
+    </p>
+  );
+}
+
 /** A resource of a workspace, by its kind and path: a grant given on it alone counts for it. */
 export interface Resource {
   kind: string;
@@ -207,6 +247,8 @@ const PERMISSION_TO: Record<string, string> = {
   "model_run:write": "run models",
   "model_run:read": "see the runs of models",
   "trigger:write": "pause and resume triggers",
+  "tenant:read": "read the tenant",
+  "audit:read": "read the audit log",
 };
 
 /**

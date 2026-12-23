@@ -1,10 +1,10 @@
 import { Button, Notice, SelectAll, selectionState, TextField } from "@volvel/ui";
 import { ArrowRight, History, Rocket, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, api, useLoad } from "../api.ts";
+import { ApiError, api, askForAccess, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { type BatchAnswer, inSlices, useBatch } from "../kit/BatchResult.tsx";
-import { useNeeds } from "../kit/Can.tsx";
+import { MayNotRead, permissionTo, useKnown, useNeeds } from "../kit/Can.tsx";
 import { ChangeList } from "../kit/ChangeList.tsx";
 import { CheckResult, useCheck } from "../kit/Check.tsx";
 import { CodeWords } from "../kit/CodeWords.tsx";
@@ -201,7 +201,12 @@ export function Release({
   const drafts = useLoad<{ items: DraftRow[] }>(workspace.type === "dev" ? `${root}/drafts` : null);
   const workspaces = useLoad<{ items: Workspace[] }>(`${base}/workspaces`);
   const target = workspaces.data?.items.find((one) => one.id === workspace.linkedWorkspaceId);
+  // The check of every draft needs `deployment:read`, and `resource:read` shows drafts of every kind.
+  const known = useKnown(root, ["deployment:read", "resource:read"]);
   const count = drafts.data?.items.length ?? 0;
+  // The server leaves out the drafts the person may not see: a count of none is said only to one
+  // who sees them all.
+  const counted = drafts.data && (count > 0 || known("resource:read"));
 
   const steps =
     workspace.type === "production"
@@ -210,7 +215,7 @@ export function Release({
           {
             key: "review",
             label: "Review draft",
-            detail: `${count} change${count === 1 ? "" : "s"}`,
+            detail: counted ? `${count} change${count === 1 ? "" : "s"}` : "What a deploy changes",
           },
           { key: "deploy", label: "Deploy to dev", detail: workspace.name },
           ...(workspace.linkedWorkspaceId
@@ -244,6 +249,7 @@ export function Release({
           root={root}
           link={link}
           drafts={drafts.data?.items}
+          known={known}
           error={drafts.error?.message}
           reload={drafts.reload}
           onDeployed={(text) => {
@@ -286,6 +292,7 @@ function ReviewStep({
   root,
   link,
   drafts,
+  known,
   error,
   reload,
   onDeployed,
@@ -293,6 +300,8 @@ function ReviewStep({
   root: string;
   link: string;
   drafts: DraftRow[] | undefined;
+  /** Whether the person holds a permission here; undefined while that is not known. */
+  known: ReturnType<typeof useKnown>;
   error: string | undefined;
   reload: () => void;
   onDeployed: (said: string) => void;
@@ -302,16 +311,24 @@ function ReviewStep({
   const picked = (drafts ?? []).filter((row) => chosen.has(row.path)).map((row) => row.path);
   const count = picked.length > 0 ? picked.length : (drafts?.length ?? 0);
   const only = picked.length > 0 ? `?paths=${picked.map(encodeURIComponent).join(",")}` : "";
+  // Without `deployment:read`, the server still checks drafts that are named, for one who may
+  // write them.
+  const mayCheckAll = known("deployment:read");
+  const mayCheck = picked.length > 0 || mayCheckAll;
   // The check follows the choice: an answer for the drafts chosen before is never this one's (#726).
   const preview = useCheck<{ possible: boolean; refusal: Refusal | null; summary: Summary | null }>(
-    count > 0 ? `${root}/changes/preview${only}` : null,
+    count > 0 && mayCheck ? `${root}/changes/preview${only}` : null,
   );
   const verdict = preview.answer ?? preview.last;
   const batch = useBatch();
   // The folders as deployed and as the drafts will make them: a folder that is in the first and
   // not the second, with deletion drafts in it, is deleted whole, and shown as one group (#766).
-  const treeNow = useLoad<{ items: { path: string }[] }>(`${root}/folders?drafts=true`);
-  const treeThen = useLoad<{ items: { path: string }[] }>(`${root}/folders`);
+  // Not asked for with no draft to group: also of someone who may not read them.
+  const group = drafts !== undefined && drafts.length > 0;
+  const treeNow = useLoad<{ items: { path: string }[] }>(
+    group ? `${root}/folders?drafts=true` : null,
+  );
+  const treeThen = useLoad<{ items: { path: string }[] }>(group ? `${root}/folders` : null);
   /** Deploys the chosen drafts, or every draft when none is chosen. */
   const deployNow = async () => {
     if (!preview.answer?.possible || busy) return;
@@ -372,13 +389,23 @@ function ReviewStep({
 
   if (error) return <Notice tone="danger">{error}</Notice>;
   if (!drafts) return <Loading />;
+  const seesAll = known("resource:read");
   if (drafts.length === 0)
-    return (
+    return seesAll === undefined ? (
+      <Loading />
+    ) : (
       <div className="flex flex-col gap-3">
-        <EmptyCanvas
-          title="Nothing waiting to be deployed"
-          text="Save a flow, a script or an app in this workspace and it appears here, with what it changes."
-        />
+        {seesAll ? (
+          <EmptyCanvas
+            title="Nothing waiting to be deployed"
+            text="Save a flow, a script or an app in this workspace and it appears here, with what it changes."
+          />
+        ) : (
+          <EmptyCanvas
+            title="No drafts that you can see"
+            text={`This workspace can have drafts of other kinds. To see them, you need ${permissionTo("resource:read")}. ${askForAccess()}`}
+          />
+        )}
       </div>
     );
 
@@ -726,7 +753,18 @@ function ReviewStep({
         second={
           <Panel className="flex h-fit flex-col gap-3 p-4 lg:ml-6">
             <SectionLabel>Deploy to this dev workspace</SectionLabel>
-            {preview.error ? (
+            {mayCheck === false ? (
+              <>
+                <MayNotRead
+                  what="what a deploy of every draft changes"
+                  permission="deployment:read"
+                />
+                <p className="m-0 text-ink-muted">
+                  You can still check the drafts of screens, apps and documentation that you can
+                  change. Select them.
+                </p>
+              </>
+            ) : preview.error ? (
               // The check could not be made: said as that, with a way to ask again, never as a refusal.
               <ErrorState
                 error={preview.error}
