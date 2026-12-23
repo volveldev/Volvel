@@ -116,6 +116,7 @@ From #1335.
 
 - **A run records its marks by the ID of each input's table** (`model_run.table_marks`), which a rename, a rename back and a swap of two names keep. `input_marks` holds the same counts by the names of then, for people and for the API. A table that takes the name of a deleted or renamed one has another ID, so all its rows are new.
 - **A run from before this column has names alone.** A name is matched only when one table has or had it, deleted tables included. When it cannot be matched, the times are compared, with 10 minutes for clocks that differ. The input was last written well before the run started: the run read it all. It was written well after: that is a change. Between the two, nothing is known: an append model does not start by itself and says so (`heldAfterRename`), because a run too many adds its rows twice. The other modes run once more.
+- **An append model with no good run whose table has rows is held** (`heldForRows`, #1340). A model that is deleted and made again is a new resource with no runs, and it gets its old table back. No count says what is in the table, so no change of an input starts it, and a run of what it reads leaves it out (`skipped`, code `table_has_rows`). A person, a schedule or a run of its pipeline still runs it, and a full refresh makes its table again. The other write modes run.
 
 ## Consequences
 

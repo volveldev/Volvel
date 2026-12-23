@@ -308,6 +308,7 @@ from orders group by region`,
       copied: false,
       heldSinceCopy: false,
       heldAfterRename: false,
+      heldForRows: false,
       inputsChanged: false,
       // No run of it yet.
       runs: [],

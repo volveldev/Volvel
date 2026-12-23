@@ -80,6 +80,8 @@ export interface DerivedTableFacts {
   heldSinceCopy: boolean;
   /** The same, after an input was renamed (#1335). */
   heldAfterRename: boolean;
+  /** Its table had rows before its first run, and a run would add them again (#1340). */
+  heldForRows: boolean;
   /** The newest runs of the model, newest first: at most `RUNS_SHOWN`. */
   runs: DerivedRun[];
 }
@@ -210,7 +212,7 @@ async function inputsSaid(
     found && inputs
       ? (
           await modelInputsChanged(kernel, workspaceId, found.tenant_id, [
-            { id: found.id, inputs, appends: body.writeMode === "append" },
+            { id: found.id, path, inputs, appends: body.writeMode === "append" },
           ]).catch(() => undefined)
         )?.get(found.id)
       : undefined;
@@ -218,6 +220,7 @@ async function inputsSaid(
     inputsChanged: (fact?.changed.length ?? 0) > 0,
     heldSinceCopy: (fact?.heldSinceCopy ?? false) && startsOnInputs(body),
     heldAfterRename: (fact?.heldAfterRename ?? false) && startsOnInputs(body),
+    heldForRows: (fact?.heldForRows ?? false) && startsOnInputs(body),
   };
 }
 

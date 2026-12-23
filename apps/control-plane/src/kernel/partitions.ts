@@ -213,6 +213,7 @@ export async function modelPartitions(
     ? await modelInputsChanged(kernel, workspace.id, workspace.tenantId, [
         {
           id: resource.id,
+          path: resource.path,
           inputs: node.inputs.map((read) => read.name),
           appends: body.writeMode === "append",
         },

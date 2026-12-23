@@ -52,7 +52,7 @@ A model is described again at every deploy, so a change to a table it reads reac
 - A type that widens is widened. A type that does not widen keeps its old values in a retired column and gets a new column under the same name, for the next run to fill. The deploy says which.
 - A model renamed with `renamedFrom` takes its table and rows with it.
 - A new name for a table that a model reads is not a change of its rows, so it does not start the model.
-- A model that is removed retires its table, and its rows are kept.
+- A model that is removed retires its table, and its rows are kept. If you add the model again at the same path, it gets that table back with its rows. A model with `writeMode: append` then does not start when its inputs change, because a run adds all the rows of its SELECT again. Run a full refresh of it first.
 - A merge model's key is kept unique, and an empty value counts as one value. Changing a merge model's key to columns that the rows the table holds already repeat is refused before anything is deployed, naming the first repeated values and how many rows hold each.
 
 ## What each write mode does

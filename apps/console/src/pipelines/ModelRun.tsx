@@ -71,8 +71,8 @@ function RefreshDeletes({ model }: { model: PlanModel | undefined }) {
         </>
       )}
       This run replaces all its rows with the rows that the SELECT gives now. Rows that the SELECT
-      no longer gives are deleted, and you cannot get them back. Use it for a copy of a workspace
-      that was just made, when rows are missing or are there twice.
+      no longer gives are deleted, and you cannot get them back. Use it when rows are missing or are
+      there twice, for example in a copy of a workspace.
     </Notice>
   );
 }

@@ -528,7 +528,35 @@ async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
     const chosen = start.slices?.[path] ?? Array.from({ length: count }, (_, at) => at);
     return [...new Set(chosen)].filter((at) => at >= 0 && at < count).sort((a, b) => a - b);
   };
-  return { workspace, graph, asked, paths, resources, held, range, count, sliced, slicesFor };
+  // What only follows another model does not add its rows to a table that has them (#1340). A full
+  // refresh writes the table again, so it can.
+  const following = resources
+    .filter((one) => !start.fullRefresh && !asked.includes(one.path) && !held.has(one.path))
+    .map((one) => ({
+      id: one.id,
+      path: one.path,
+      appends: (one.body as Partial<ModelBody>).writeMode === "append",
+    }));
+  const filled = following.some((one) => one.appends)
+    ? await filledBefore(
+        { db: trx, data: (await kernel.data.forTenant(workspace.tenant_id)).owner },
+        start.workspaceId,
+        following,
+      )
+    : new Set<string>();
+  return {
+    workspace,
+    graph,
+    asked,
+    paths,
+    resources,
+    held,
+    filled,
+    range,
+    count,
+    sliced,
+    slicesFor,
+  };
 }
 
 /**
@@ -566,7 +594,7 @@ export async function startPipelineRun(
     const waiting = await wholeRunsOf(trx, ids, ["waiting", "queued"]);
     if (waiting.size > 0) return { skipped: "overlap" };
   }
-  const { workspace, graph, asked, paths, resources, held, range, slicesFor } =
+  const { workspace, graph, asked, paths, resources, held, filled, range, slicesFor } =
     await planPipelineRun(kernel, trx, start);
   const id = newId();
   // A run of a whole pipeline keeps the title its folder had when it started (#812): its title
@@ -627,15 +655,22 @@ export async function startPipelineRun(
     const paused = held.has(path);
     // What reads an extract whose source is not set up here, outside this run, is not run on
     // rows it never had (#574). An extract in this run fails, and blocks what reads it.
-    const unset = paused ? undefined : unsetSourceAbove(graph, path, inRun);
+    const full = filled.has(resource.id);
+    const unset = paused || full ? undefined : unsetSourceAbove(graph, path, inRun);
     const stopped = paused
       ? {
           code: "paused",
           message: "It is paused, so it was not run. The models after it ran on the rows it had.",
         }
-      : unset
-        ? { code: "blocked", message: unsetSourceBlock(unset) }
-        : undefined;
+      : full
+        ? {
+            code: "table_has_rows",
+            message:
+              "It was not run, because its table had rows before the model's first run. A run adds all the rows that the SELECT gives, also those that the table has already. Run a full refresh of this model.",
+          }
+        : unset
+          ? { code: "blocked", message: unsetSourceBlock(unset) }
+          : undefined;
     let previous: string | undefined;
     for (const [slice, runId] of mine) {
       // A slice waits for the same slice of each sliced model it reads, when this run makes it,
@@ -666,7 +701,12 @@ export async function startPipelineRun(
         table_path: path,
         position: position++,
         slice,
-        status: paused ? ("skipped" as const) : unset ? ("blocked" as const) : ("waiting" as const),
+        status:
+          paused || full
+            ? ("skipped" as const)
+            : unset
+              ? ("blocked" as const)
+              : ("waiting" as const),
         after,
         job_id: null,
         waiting_for: null,
@@ -1945,6 +1985,8 @@ interface InputsTrigger {
 /** A model whose inputs are asked about: by its resource, which a rename keeps. */
 export interface ModelInputs {
   id: string;
+  /** Its path, which is also its table's name. */
+  path: string;
   inputs: string[];
   /** Whether it adds rows (`writeMode: append`): a run too many adds them a second time. */
   appends: boolean;
@@ -1965,6 +2007,12 @@ export interface InputsFact {
    * since. Only for a run that has no `table_marks` (#1335).
    */
   heldAfterRename: boolean;
+  /**
+   * It adds rows, no run of its own is known, and its table has rows: a model that was deleted and
+   * made again gets its table back (#1340). Any run adds them a second time, so only a person or a
+   * schedule starts it, until it has a good run.
+   */
+  heldForRows: boolean;
   /** When the last of `changed` was written. */
   lastChange: Date | null;
   /** Each input's mark now, by its name and by its table's ID. */
@@ -2034,6 +2082,31 @@ export async function modelInputsChanged(
   if (models.length === 0) return new Map();
   const store = await kernel.data.forTenant(tenantId);
   return inputFacts({ db: kernel.db, data: store.owner }, workspaceId, models);
+}
+
+/**
+ * The models, of those given, that add rows and have no good run, and whose table has rows all the
+ * same (#1340). One that came with a copy is not here: what it had read is recorded (#1182).
+ */
+async function filledBefore(
+  { db, data }: ModelStores,
+  workspaceId: string,
+  models: readonly { id: string; path: string; appends: boolean }[],
+): Promise<Set<string>> {
+  const adding = models.filter((one) => one.appends);
+  if (adding.length === 0) return new Set();
+  const ran = await sql<{ id: string }>`
+    select r.id from resource r where r.id = any(${adding.map((one) => one.id)}::uuid[]) and (
+      exists (select 1 from model_run m where m.resource_id = r.id and m.status = 'succeeded')
+      or exists (select 1 from model_copied c where c.resource_id = r.id
+        and (c.built or c.unknown is null)))
+  `.execute(db);
+  const known = new Set(ran.rows.map((one) => one.id));
+  const filled = new Set<string>();
+  for (const one of adding) {
+    if (!known.has(one.id) && (await tableHasRows(data, workspaceId, one.path))) filled.add(one.id);
+  }
+  return filled;
 }
 
 /** How far the clocks of the platform's database and of a tenant's may be apart. */
@@ -2113,6 +2186,7 @@ async function inputFacts(
     .map((name) => tableOf.get(name)?.id)
     .filter((one): one is string => !!one);
   const marks = await changeMarks(data, ids);
+  const filled = await filledBefore({ db, data }, workspaceId, models);
   for (const model of models) {
     const fact: InputsFact = {
       changed: [],
@@ -2120,6 +2194,7 @@ async function inputFacts(
       unknown: [],
       heldSinceCopy: false,
       heldAfterRename: false,
+      heldForRows: false,
       lastChange: null,
       marks: {},
       tables: {},
@@ -2143,6 +2218,12 @@ async function inputFacts(
       const since = before?.started ? mark.changedAt.getTime() - before.started.getTime() : null;
       if (read === "unsure" && since !== null && since < -CLOCKS_MS) continue;
       fact.changed.push(input);
+      if (filled.has(model.id)) {
+        fact.unknown.push(input);
+        fact.heldForRows = true;
+        if (!fact.lastChange || mark.changedAt > fact.lastChange) fact.lastChange = mark.changedAt;
+        continue;
+      }
       // Null: a copy older than these records, whose counts are not taken yet (`settleCopied`).
       if (copy && (copy.unknown === null || isNow(copy.unknown[table]))) {
         // Before the run that failed: it says nothing of these rows. Only a good run ends this.
@@ -2432,6 +2513,7 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
       const graph = await workspaceModelGraph(kernel.db, workspaceId);
       const models = triggers.map((one) => ({
         id: one.resource_id,
+        path: one.path,
         appends: one.appends,
         inputs:
           graph.models.find((node) => node.path === one.path)?.inputs.map((read) => read.name) ??

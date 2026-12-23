@@ -40,6 +40,8 @@ test("a model held after a rename says so, and one that is not held says nothing
   expect(container.textContent).toContain(
     "was renamed. Volvel does not know if the model had read its newest rows before the rename, so it does not start by itself",
   );
+  rerender(<WhyHeld of={{ heldForRows: true }} />);
+  expect(container.textContent).toContain("had rows before the model's first run");
   rerender(<WhyHeld of={{}} />);
   expect(container.textContent).toBe("");
 });

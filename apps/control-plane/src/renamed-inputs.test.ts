@@ -342,6 +342,49 @@ describe("two tables that swap their names in one deploy", () => {
   });
 });
 
+test.each([
+  ["11 minutes before the run", 11, 0, 0, false],
+  ["9 minutes before it", 9, 0, 0, true],
+  ["9 minutes after it", 0, 9, 0, true],
+  ["11 minutes after it", 0, 11, 1, false],
+])(
+  "with names alone and no sure match, a last write %s",
+  async (_when, before, later, starts, held) => {
+    const { w, ws } = await setUp("table", "orders");
+    const [orders, ...models] = parts("table", "orders");
+    // Two tables have had the name `orders`: no match is sure.
+    await deploy(ws, [
+      { ...(orders as BundleManifest), path: "sales" },
+      { ...(orders as BundleManifest), key: "orders-2" },
+      ...parts("table", "sales").slice(1),
+    ]);
+    expect(models).toHaveLength(2);
+    await older(w);
+    // Each lies in the past: the run an hour ago, and the write so long before or after it.
+    await sql`update model_run set started_at = now() - interval '1 hour' where workspace_id = ${w}`.execute(
+      t.db,
+    );
+    await foldAllChanges(t.kernel);
+    await sql`update data_mark set changed_at = now() - interval '1 hour' + make_interval(mins => ${later - before})
+    where table_id in (select id from data_table where workspace_id = ${w})`.execute(t.db);
+    await t.db
+      .deleteFrom("trigger_state")
+      .where("workspace_id", "=", w)
+      .where(
+        "resource_id",
+        "in",
+        t.db
+          .selectFrom("resource")
+          .select("id")
+          .where("workspace_id", "=", w)
+          .where("path", "=", "merges"),
+      )
+      .execute();
+    expect(await step()).toBe(starts);
+    expect((await statusOf(ws, "adds")).heldAfterRename).toBe(held);
+  },
+);
+
 test("a run that was going during the rename has read what it read", async () => {
   const { w, ws } = await setUp("table", "orders");
   // The run waits here: it has marked its inputs, and has not written its rows.
@@ -380,4 +423,67 @@ test("a run that was going during the rename has read what it read", async () =>
     .execute();
   expect(ran.map((one) => one.status)).toEqual(["succeeded", "succeeded"]);
   expect(await after(ws)).toEqual({ started: 0, adds: 7, merges: 4 });
+});
+
+describe("a model deleted and made again at its path, whose table comes back with its rows (#1340)", () => {
+  /** Two models with three rows each, deleted and made again. */
+  async function again(kind: Kind = "table") {
+    const made = await setUp(kind, "orders");
+    const all = parts(kind, "orders");
+    const rest = all.filter((one) => !["adds", "merges"].includes(one.path));
+    await deploy(made.ws, rest, ["adds", "merges"]);
+    await deploy(made.ws, all);
+    return made;
+  }
+
+  test("only the model that adds rows waits, and says why, until a full refresh", async () => {
+    const { ws } = await again();
+    expect(await after(ws)).toEqual({ started: 1, adds: 3, merges: 3 });
+    expect(await statusOf(ws, "adds")).toMatchObject({
+      last: null,
+      inputsChanged: true,
+      heldForRows: true,
+    });
+    expect(fine(await alice.get(`${ws}/tables/adds`)).model.heldForRows).toBe(true);
+    // A new row is no reason either: a run adds the old ones with it.
+    await add(ws, "orders", "4");
+    expect(await after(ws)).toEqual({ started: 1, adds: 3, merges: 4 });
+    fine(await alice.post(`${ws}/models/run`, { model: "adds", full: true }));
+    await drain();
+    expect(await after(ws)).toEqual({ started: 0, adds: 4, merges: 4 });
+    expect((await statusOf(ws, "adds")).heldForRows).toBe(false);
+    await add(ws, "orders", "5");
+    expect(await after(ws)).toEqual({ started: 2, adds: 9, merges: 5 });
+  });
+
+  test("a run of the model that it reads does not take it along; its own run does run", async () => {
+    const { w, ws } = await again("model");
+    await step();
+    fine(await alice.post(`${ws}/models/run`, { model: "orders", downstream: true }));
+    await drain();
+    expect(await counts(ws)).toEqual({ adds: 3, merges: 3 });
+    const said = await t.db
+      .selectFrom("model_run")
+      .select(["status", "error"])
+      .where("workspace_id", "=", w)
+      .where("model_path", "=", "adds")
+      .orderBy("id", "desc")
+      .executeTakeFirstOrThrow();
+    expect(said).toMatchObject({ status: "skipped", error: { code: "table_has_rows" } });
+    fine(await alice.post(`${ws}/models/run`, { model: "adds" }));
+    await drain();
+    expect((await counts(ws)).adds).toBe(6);
+  });
+
+  test("a first run on an empty table starts by itself", async () => {
+    const { ws } = await setUp("table", "orders");
+    const more = manifest("model", "later", "later", {
+      sql: "select ref from orders",
+      writeMode: "append",
+      triggers: [{ type: "inputs", quietSeconds: 0 }],
+    });
+    await deploy(ws, [...parts("table", "orders"), more]);
+    expect(await step()).toBe(1);
+    expect(fine(await alice.get(`${ws}/rows/later`)).items).toHaveLength(3);
+  });
 });

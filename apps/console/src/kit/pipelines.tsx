@@ -163,6 +163,8 @@ export interface ModelFacts {
   heldSinceCopy?: boolean | undefined;
   /** The same, after an input was renamed (#1335). */
   heldAfterRename?: boolean | undefined;
+  /** It has no good run and its table has rows, which any run would add again (#1340). */
+  heldForRows?: boolean | undefined;
   /** Whether an input changed after the last successful run read it (decision 0014, section 5). */
   inputsChanged?: boolean | undefined;
   /** Whether its schedule and "inputs changed" are paused. */
@@ -181,7 +183,8 @@ export function modelStatusOf(facts: ModelFacts): ModelStatus {
   if (last === "failed") return "failed";
   if (last === "tests_failed") return "tests_failing";
   if (last === "blocked") return "blocked";
-  if (!facts.last && !facts.copied) return facts.paused ? "paused" : "never_built";
+  if (!facts.last && !facts.copied && !facts.heldForRows)
+    return facts.paused ? "paused" : "never_built";
   if (facts.paused) return "paused";
   return facts.inputsChanged ? "stale" : "fresh";
 }
@@ -246,9 +249,19 @@ export function modelStatusSentence(status: ModelStatus, built = true): string {
 
 /**
  * Why a model waits, though an input changed: its workspace is a copy (#1182), or the input was
- * renamed (#1335). Said on the model, on its pipeline and on its table, by this one sentence.
+ * renamed (#1335), or its table had rows before its first run (#1340). Said on the model, on its pipeline and on its table, by this one sentence.
  */
 export function WhyHeld({ of }: { of: ModelFacts | null | undefined }) {
+  if (of?.heldForRows)
+    return (
+      <p className="m-0 min-w-0 text-ink-muted" data-why-held="">
+        The table of this model had rows before the model's first run. This happens when a model is
+        deleted and then made again. A run adds all the rows that the SELECT gives, also those that
+        the table has already, so a change of an input does not start the model. Select{" "}
+        <strong>Run a full refresh…</strong> in the model's <strong>Run</strong> menu to make the
+        table again. After that, the model starts by itself.
+      </p>
+    );
   if (!of?.heldSinceCopy && !of?.heldAfterRename) return null;
   return (
     <p className="m-0 min-w-0 text-ink-muted" data-why-held="">

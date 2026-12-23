@@ -1304,6 +1304,10 @@ export const pipelineRoutes =
         description:
           "An input was renamed, and it is not known if the model's last good run, which is older than Volvel 0.15, had read its newest rows. They do not start the model by themselves. A new change, a schedule or a person does.",
       }),
+      heldForRows: Type.Boolean({
+        description:
+          "It adds rows on each run, it has no successful run, and its table has rows already, as when a model was deleted and made again. A change of an input does not start it, because a run would add all its rows again. A full refresh makes the table again.",
+      }),
       stale: Type.Boolean({ description: "Its last successful run is older than its freshness." }),
       freshnessSeconds: Type.Union([Type.Integer(), Type.Null()]),
       paused: Type.Boolean({
@@ -1540,13 +1544,17 @@ export const pipelineRoutes =
           workspace.tenantId,
           resources.map((one) => ({
             id: one.id,
+            path: one.path,
             appends: (one.body as Partial<ModelBody>).writeMode === "append",
             inputs:
               nodes.find((node) => node.path === one.path)?.inputs.map((read) => read.name) ?? [],
           })),
         ).catch(
           () =>
-            new Map<string, Pick<InputsFact, "changed" | "heldSinceCopy" | "heldAfterRename">>(),
+            new Map<
+              string,
+              Pick<InputsFact, "changed" | "heldSinceCopy" | "heldAfterRename" | "heldForRows">
+            >(),
         );
         const instance = await instanceTriggersPaused(kernel);
         const now = Date.now();
@@ -1653,6 +1661,7 @@ export const pipelineRoutes =
               inputsChanged: (changed.get(id)?.changed.length ?? 0) > 0,
               heldSinceCopy: (changed.get(id)?.heldSinceCopy ?? false) && startsOnInputs(body),
               heldAfterRename: (changed.get(id)?.heldAfterRename ?? false) && startsOnInputs(body),
+              heldForRows: (changed.get(id)?.heldForRows ?? false) && startsOnInputs(body),
               stale: !!fresh && within !== null && now - new Date(fresh).getTime() > within * 1000,
               freshnessSeconds: within,
               // A pause holds what starts a model by itself: one with no schedule and no inputs
