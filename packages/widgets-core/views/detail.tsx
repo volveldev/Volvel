@@ -1,4 +1,4 @@
-import { Button, Details, isUntouched, useToastIfAny } from "@volvel/ui";
+import { Button, Details, isUntouched, useToastIfAny, withItsBreaks } from "@volvel/ui";
 import type { ColumnInfo, RecordData, RowsData, WidgetViewProps } from "@volvel/widgets";
 import { formatOfColumn, moneyText, parseMoney } from "@volvel/widgets";
 import {
@@ -247,8 +247,9 @@ function FieldEditor({
       fail(half);
       return;
     }
+    const text = withItsBreaks(draft, opened);
     // The text does not always say all of the value: what nobody changed is not sent.
-    if (isUntouched(type, type === "enum_list" ? spell(ticked) : draft, opened)) {
+    if (isUntouched(type, type === "enum_list" ? spell(ticked) : text, opened)) {
       finish();
       return;
     }
@@ -280,7 +281,7 @@ function FieldEditor({
             ? Number(draft)
             : type === "boolean"
               ? draft === "true"
-              : draft;
+              : text;
     setSaving(true);
     const failed = await save(parsed);
     setSaving(false);

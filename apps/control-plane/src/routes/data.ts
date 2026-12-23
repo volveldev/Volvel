@@ -17,6 +17,7 @@ import {
   ExactJson,
   exactText,
   keepBodies,
+  keptNumbers,
   RoundedValues,
   refuseRounded,
   roundedIn,
@@ -1078,6 +1079,7 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ ctx, params, body, raw }, reply) => {
         const { target, scope } = await enter(ctx, params, wildPath(params), "write");
         refuseRounded(raw, target, false);
+        const numbers = keptNumbers();
         const row = await withData(
           kernel,
           { tenantId: params.t, workspaceId: params.w },
@@ -1092,11 +1094,13 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               params.id,
               body,
               ctx,
+              numbers.onNumbers,
             ),
         );
         ctx.mutated = true;
         await announceRows(kernel, params.t, params.w, target.name, "updated", [params.id]);
         sayRounded(reply, row);
+        numbers.say(reply);
         return row;
       },
     );

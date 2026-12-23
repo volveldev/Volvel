@@ -128,3 +128,31 @@ describe("a change is saved, and only that change", () => {
     expect(sent(act)).toEqual([{ record: "1", inputs: { meter: null } }]);
   });
 });
+
+describe("the line breaks of a text", () => {
+  // What a browser gives after a key: the box's whole value, with one letter more.
+  const more = (box: HTMLElement) => {
+    const { value } = box as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: `${value.replace(/\r\n/g, "\n")}!` } });
+  };
+
+  test.each(["\n", "\r\n"])("a letter added keeps the others as they are: %j", async (lines) => {
+    const number = `Line one${lines}Line two`;
+    const act = draw({ ...held, number });
+    const box = open("Number");
+    more(box);
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(sent(act)).toHaveLength(1));
+    expect(sent(act)[0]).toMatchObject({ inputs: { number: `${number}!` } });
+  });
+
+  test("a letter added and taken away again saves nothing", async () => {
+    const act = draw({ ...held, number: "Line one\r\nLine two" });
+    const box = open("Number");
+    more(box);
+    fireEvent.change(box, { target: { value: "Line one\nLine two" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await closed("Number");
+    expect(sent(act)).toEqual([]);
+  });
+});

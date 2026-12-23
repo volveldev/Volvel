@@ -44,7 +44,7 @@ export function isRounded(text: string): boolean {
 }
 
 /** A key as a JSON Pointer writes it. */
-const escapedKey = (key: string) => key.replaceAll("~", "~0").replaceAll("/", "~1");
+export const escapedKey = (key: string) => key.replaceAll("~", "~0").replaceAll("/", "~1");
 
 /** Where the string that begins at `from` ends: past the quote that no backslash makes a letter of it. */
 function afterString(text: string, from: number): number {
@@ -417,16 +417,27 @@ export function exactJson(value: unknown, indent?: number): string {
   const text = kept.get(value as object)?.text;
   if (text !== undefined && indent === undefined) return compact(text);
   const { numbers, more } = foundIn(value);
+  const written = jsonWith(value, numbers, indent);
+  return more ? NOT_EXACT + written : written;
+}
+
+/** A value as JSON text, with these numbers in their places. */
+export function jsonWith(
+  value: unknown,
+  numbers: readonly RoundedNumber[],
+  indent?: number,
+): string {
+  const plain = JSON.stringify(value, null, indent) ?? "";
+  if (numbers.length === 0) return plain;
   // What holds a number's place is text that the value does not have.
   let mark = "";
   do mark += Math.random().toString(36).slice(2);
   while (plain.includes(mark));
   const held = put(value, numbers, (_one, index) => `${mark}:${index}`);
-  const written = (JSON.stringify(held, null, indent) ?? "").replace(
+  return (JSON.stringify(held, null, indent) ?? "").replace(
     new RegExp(`"${mark}:(\\d+)"`, "g"),
     (all, index) => numbers[Number(index)]?.number ?? all,
   );
-  return more ? NOT_EXACT + written : written;
 }
 
 /**
