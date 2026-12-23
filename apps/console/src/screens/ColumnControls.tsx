@@ -5,16 +5,17 @@ import {
   DateField,
   Dialog,
   isUntouched,
-  localWall,
   MultiSelectField,
   Notice,
   parseValue,
   SelectField,
+  showValue,
   TextField,
 } from "@volvel/ui";
 import { useState } from "react";
 import { useLoad } from "../api.ts";
 import { failureText } from "../ask.tsx";
+import { utcTime } from "../kit/format.ts";
 import { leftOutHint, type MaybeDerived, writableTables } from "../kit/pipelines.tsx";
 
 /** What a column can hold, as people read it. */
@@ -47,19 +48,46 @@ const valueName = (one: ValueEntry) => (typeof one === "string" ? one : one.valu
 /** Types that cannot be given a value for rows that have none. */
 export const hasNoDefault = (type: string) => type === "reference" || type === "file";
 
+/**
+ * The moment a default of a date and time column means. One with no zone means UTC, as the
+ * database reads it: a definition is the same for everybody, so no reader's own zone counts.
+ */
+function defaultMoment(text: string): string {
+  const [, day, time] =
+    /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}[\d:.]*))?$/.exec(text.trim()) ?? [];
+  return day ? `${day}T${time ?? "00:00"}Z` : text;
+}
+
+/** The value a default's control holds, read back. What does not fit is refused, as `parseValue` says it. */
+export const readDefault = (type: string, text: string): unknown =>
+  parseValue(type, type === "timestamp" ? defaultMoment(text) : text);
+
+/** A default as the list of columns shows it: a moment in UTC, and said to be. */
+export function shownDefault(type: string, value: unknown): string {
+  if (type === "timestamp" && typeof value === "string") {
+    const at = new Date(defaultMoment(value));
+    if (!Number.isNaN(at.getTime())) return utcTime(at);
+  }
+  return showValue(type, value);
+}
+
 /** A default as the text its control holds. */
 export function defaultText(type: string, value: unknown): string {
   if (value === null || value === undefined) return "";
   if (type === "enum_list" && Array.isArray(value)) return value.join(", ");
   if (type === "json" || typeof value === "object") return JSON.stringify(value);
-  if (type === "timestamp" && typeof value === "string") return localWall(value, "T");
+  if (type === "timestamp" && typeof value === "string") {
+    // In UTC, as the field shows it and hands it back, so that the two can be compared.
+    const at = new Date(defaultMoment(value));
+    return Number.isNaN(at.getTime()) ? value : at.toISOString();
+  }
   return String(value);
 }
 
 /**
  * The value a column takes when a row gives none, in the column's own control: a choice for a
- * yes/no or a list, a date for a day or a moment, a box otherwise. The text it holds is read with
- * `parseValue`, so what is refused there is said under the field.
+ * yes/no or a list, a date for a day or a moment (in UTC), a box otherwise. The text it holds is
+ * read with `readDefault`, so what is refused there is said under the field.
  */
 export function DefaultField({
   type,
@@ -132,7 +160,7 @@ export function DefaultField({
         label={label}
         value={value}
         required={false}
-        {...(type === "timestamp" ? { withTime: true } : {})}
+        {...(type === "timestamp" ? { withTime: true, timeZone: "UTC" as const } : {})}
         error={error}
         onChange={onChange}
         {...(hint ? { hint } : {})}
@@ -236,7 +264,7 @@ export function ColumnRulesDialog({
     // A default that nobody changed stays as the definition writes it.
     const kept = isUntouched(column.type, fallback, opened);
     try {
-      given = kept || hasNoDefault(column.type) ? null : parseValue(column.type, fallback);
+      given = kept || hasNoDefault(column.type) ? null : readDefault(column.type, fallback);
     } catch (caught) {
       setProblem((caught as Error).message);
       throw new Error("Fix the value for rows that give none, then save.");

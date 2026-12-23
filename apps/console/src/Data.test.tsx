@@ -19,6 +19,7 @@ import {
 } from "./kit/proposals.tsx";
 import { resetPreferences } from "./prefs.ts";
 import { navigate } from "./router.tsx";
+import { readDefault } from "./screens/ColumnControls.tsx";
 import {
   bodyToRestore,
   moveColumn,
@@ -2404,6 +2405,72 @@ test("a default nobody changed stays as it is when another rule of its column is
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saved()?.body.columns[name]).toEqual({ ...body, required: true }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+});
+
+test("#1521: a default with no zone is shown in UTC, and saving the rules does not move it", async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/Los_Angeles";
+  try {
+    const at = "2026-03-04 03:00:00";
+    const saved = editable({ seen: { type: "timestamp", default: at } }, [
+      column("seen", "timestamp", { default: at }),
+    ]);
+    show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Definition" }));
+    expect(await screen.findByText(/Mar 4, 2026, 3:00\sAM UTC/)).toBeTruthy();
+    const save = async (change: (dialog: HTMLElement) => void) => {
+      fireEvent.click(screen.getAllByRole("button", { name: "Rules" }).at(-1) as HTMLElement);
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText("Times are in UTC.")).toBeTruthy();
+      change(dialog);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      return saved().body.columns.seen;
+    };
+    const required = await save((dialog) => {
+      expect(
+        (within(dialog).getByLabelText("Value when none is given") as HTMLInputElement).value,
+      ).toMatch(/Mar 4, 2026, 3:00\sAM/);
+      fireEvent.change(within(dialog).getByLabelText("Must every row have one?"), {
+        target: { value: "yes" },
+      });
+    });
+    expect(required).toMatchObject({ required: true, default: at });
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
+test("#1521: a default written with an offset can be changed to the same hour in UTC", async () => {
+  const at = "2026-03-04T03:00:00-08:00";
+  const saved = editable({ seen: { type: "timestamp", default: at } }, [
+    column("seen", "timestamp", { default: at }),
+  ]);
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Definition" }));
+  fireEvent.click((await screen.findAllByRole("button", { name: "Rules" })).at(-1) as HTMLElement);
+  const dialog = await screen.findByRole("dialog");
+  const field = within(dialog).getByLabelText("Value when none is given") as HTMLInputElement;
+  expect(field.value).toMatch(/Mar 4, 2026, 11:00\sAM/);
+  fireEvent.change(field, { target: { value: "2026-03-04T03:00" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(saved()?.body.columns.seen?.default).toBe("2026-03-04T03:00:00.000Z"));
+});
+
+test("#1521: a default is read as UTC, whatever the reader's zone", () => {
+  const zone = process.env.TZ;
+  process.env.TZ = "America/Los_Angeles";
+  try {
+    expect(readDefault("timestamp", "2026-03-04T03:00")).toBe("2026-03-04T03:00:00.000Z");
+    // A day typed before the type was changed to a date and time.
+    expect(readDefault("timestamp", "2026-03-04")).toBe("2026-03-04T00:00:00.000Z");
+    expect(readDefault("timestamp", "2026-03-04T03:00:00-08:00")).toBe("2026-03-04T11:00:00.000Z");
+    expect(readDefault("date", "2026-03-04")).toBe("2026-03-04");
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
   }
 });
 

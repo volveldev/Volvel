@@ -107,6 +107,12 @@ export function zoneName(value: When): string {
   );
 }
 
+/** A moment that is the same for every reader, in UTC and said to be: "Mar 4, 2026, 3:00 AM UTC". */
+export function utcTime(value: When): string {
+  const said = { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" } as const;
+  return `${at(value).toLocaleString(undefined, said)} UTC`;
+}
+
 /** A zone as people say it: "Pacific" for America/Los_Angeles, "Central European" for Europe/Paris. */
 export function zoneWords(timeZone: string): string {
   try {

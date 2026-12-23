@@ -37,7 +37,7 @@ The **Rules** column of the table says "Required" and "No two rows alike" where 
 1. Press **Rules** on the column's line. The dialog is titled "Rules for" and the column's name.
 2. Choose **Must every row have one?**. If some rows have none now, they are given the value in **Value when none is given**.
 3. Choose **Must every row's value be different?** (**Yes: no two rows alike**). A JSON column, a file column and a column of several values from a list cannot be unique.
-4. Set **Value when none is given**. The control fits the type: a choice for a yes or no and for a list, a date field for a date and a date and time. A row of another table and a file have no such value, and a file column has no **Rules** button.
+4. Set **Value when none is given**. The control fits the type: a choice for a yes or no and for a list, a date field for a date and a date and time. The time is in UTC, and the field says so. A row of another table and a file have no such value, and a file column has no **Rules** button.
 5. Press **Save**. All three are saved together.
 :::
 
