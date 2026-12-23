@@ -340,6 +340,37 @@ test("a pull that stopped at what looks like a rename offers to delete those pat
   expect(sent("POST").map((call) => call.body)).toEqual([{}, { allowDelete: ["orders/old"] }]);
 });
 
+test("a pull that would delete what the branch still holds asks in words of its own, and keeps what was allowed (#1113)", async () => {
+  routes[`GET /api/v1${root}/git`] = () => [
+    200,
+    { repository, branch: "console/dev", state: "synced", syncedCommit: "abc1234def" },
+  ];
+  routes[`GET /api/v1${root}/git/compare`] = () => [200, compare(false)];
+  const stop = { status: "failed", state: "error", conflicts: [], applied: [] };
+  routes[`POST /api/v1${root}/git/pull`] = (body) => {
+    const allowed = (body as { allowDelete?: string[] }).allowDelete ?? [];
+    if (!allowed.includes("orders/limit"))
+      return [200, { ...stop, problem: "Still there.", suspected: ["orders/limit"], unread: true }];
+    if (!allowed.includes("orders/old"))
+      return [200, { ...stop, problem: "It has runs.", suspected: ["orders/old"] }];
+    return [200, { status: "done", state: "synced", conflicts: [], applied: ["orders/new"] }];
+  };
+  show(<GitSync root={root} link="/t/t1/workspaces/w1" />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Pull 1 change/ }));
+  await screen.findByText("Still there.");
+  fireEvent.click(await screen.findByRole("button", { name: "Delete them anyway" }));
+  expect(await answer("Delete them and pull")).toContain("Their files stay on the branch.");
+  await screen.findByText("It has runs.");
+  fireEvent.click(await screen.findByRole("button", { name: "Delete them anyway" }));
+  expect(await answer("Delete them and look again")).toContain("Delete orders/old");
+  await screen.findByText("Deployed what changed on the branch.");
+  expect(sent("POST").map((call) => call.body)).toEqual([
+    {},
+    { allowDelete: ["orders/limit"] },
+    { allowDelete: ["orders/limit", "orders/old"] },
+  ]);
+});
+
 test("WLK-17h: the branch is shown as it is written, not in capitals", async () => {
   routes[`GET /api/v1${root}/git`] = () => [
     200,

@@ -34,6 +34,19 @@ export const askToDelete = (paths: string[], where: string) =>
     danger: true,
   });
 
+/** Asks whether a pull may delete what is in files that are on the branch and no longer read. */
+export const askToDeleteUnread = (paths: string[]) =>
+  ask.confirm({
+    title: `Delete ${
+      paths.length > 5
+        ? `${paths.slice(0, 5).join(", ")} and ${paths.length - 5} more`
+        : paths.join(", ")
+    } in this workspace?`,
+    text: "Their files stay on the branch. A table's rows are kept, and nobody can read them until the table is back. To keep everything, change volvel.yaml instead.",
+    action: "Delete them and pull",
+    danger: true,
+  });
+
 /**
  * The two things a promotion may need said before it goes: a deletion the
  * server took for a rename ("Delete them anyway"), and names that something

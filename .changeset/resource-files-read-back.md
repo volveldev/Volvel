@@ -21,6 +21,15 @@
   in `volvel.yaml` also names was written to a place where the next build refused it. Volvel now
   writes it to a place where it is read as that folder. If `volvel.yaml` leaves no such place, for
   example because `ignore:` names the folder, the push writes nothing and names the file.
+- **A pull from Git asks before it deletes what is in a folder that Volvel does not read.** Before,
+  a file that was still on the branch, but in a folder that `ignore:` names or in a folder named
+  `build`, `dist` or `node_modules`, was taken as deleted. The next pull deleted its resource from
+  the workspace: a page or an app was gone, a schedule stopped, and a table was retired with its rows
+  kept. The pull now changes nothing, names the files, and says how to keep the resources. To delete
+  them, press **Delete them anyway**.
+- **To get back a resource that such a pull deleted, let Volvel read its file again.** The file is
+  still on the branch. Take its folder out of `ignore:` in `volvel.yaml`, or move the file out of the
+  folder named `build`, `dist` or `node_modules`. Then pull again.
 - **`volvel pull` warns about a file that a later deploy would leave out.** It names the file, and
   says what to change in `volvel.yaml`. An instance older than your CLI can also be the cause.
 - **A field named `__proto__` is no longer lost when a resource file is written.**

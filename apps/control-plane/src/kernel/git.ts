@@ -338,6 +338,17 @@ async function readRepository(
   };
 }
 
+/** Whether a commit has a file, whatever `volvel.yaml` says of its folder. */
+const hasFile = (tip: { gitdir: string; commit: string }, filepath: string) =>
+  git.readBlob({ fs, gitdir: tip.gitdir, oid: tip.commit, filepath }).then(
+    () => true,
+    (error) => {
+      const { NotFoundError, ObjectTypeError } = git.Errors;
+      if (error instanceof NotFoundError || error instanceof ObjectTypeError) return false;
+      throw error;
+    },
+  );
+
 /** Keeps what `volvel.yaml` said about the folder, for the Repository page to show. */
 async function rememberFolder(db: Db, tenantId: string, repository: Repository) {
   const named = repository.folderFrom === "volvel.yaml" ? repository.folder : null;
@@ -810,6 +821,34 @@ export async function unfollowBranch(kernel: Kernel, actor: Actor, workspace: Wo
 /** The file's name without its last extension: a script is its YAML and its source together. */
 const stemOf = (path: string) => path.replace(/\.(yaml|ts|md)$/, "");
 
+/** How to keep what is in files that are on the branch and not read. No setting reads `build` (#962). */
+function keepAdvice(files: readonly string[]): string {
+  const never = files.filter((file) =>
+    file
+      .split("/")
+      .slice(0, -1)
+      .some((name) => ignoredFolder(name, { roots: [], docs: [], ignore: [] })),
+  );
+  return [
+    ...(never.length > 0
+      ? [
+          "To keep what is in a folder named build, dist or node_modules, rename the folder in the console and push: Volvel never reads a folder of that name.",
+        ]
+      : []),
+    ...(never.length < files.length
+      ? [
+          `To keep ${never.length > 0 ? "the rest" : "it"}, change roots, docs, ignore or resources in ${REPOSITORY_CONFIG} on the branch, so that Volvel reads the folder of each file. Then pull again.`,
+        ]
+      : []),
+  ].join(" ");
+}
+
+/** The first five of the files, and how many more there are. */
+const someOf = (files: readonly string[]) =>
+  files.length > 5
+    ? `${files.slice(0, 5).join(", ")} and ${files.length - 5} more`
+    : files.join(", ");
+
 /** The workspace beside its branch: both as files, compared resource by resource. */
 interface Sides {
   remoteFiles: ResourceFile[];
@@ -839,6 +878,8 @@ interface Sides {
     after: Pick<ReturnType<typeof parseRepositoryFiles>, "manifests" | "files">,
     ignore?: readonly string[],
   ) => string | undefined;
+  /** The paths of the workspace's resources that a file here is written for. */
+  heldIn: (path: string) => readonly string[];
   /** Two of the workspace's resources that would be written to one file. */
   problems: string[];
   /** What reading the branch's files says that stops nothing: an old folder file, for one. */
@@ -1071,10 +1112,9 @@ async function sidesOf(
       );
       const lost = notReadBack(written, after, { ...options, ignore });
       if (lost.length === 0) return undefined;
-      const some = lost.slice(0, 5);
-      const more = lost.length > some.length ? ` and ${lost.length - some.length} more` : "";
-      return `Volvel would not read these files back, and a later pull would delete what they hold: ${some.join(", ")}${more}. Change roots, docs, ignore or resources in ${REPOSITORY_CONFIG} on the branch, so that Volvel reads the folder of each file. Then try again.`;
+      return `Volvel would not read these files back, and a later pull would delete what they hold: ${someOf(lost)}. Change roots, docs, ignore or resources in ${REPOSITORY_CONFIG} on the branch, so that Volvel reads the folder of each file. Then try again.`;
     },
+    heldIn: (path) => myPaths.get(path) ?? [],
     problems,
     warnings: readWarnings(parsed),
   };
@@ -1459,6 +1499,32 @@ export async function pull(
       if (unread) return stopped(`Nothing was changed. ${unread}`);
       // What a file does not say is kept as the resource has it: the name of its tool.
       const had = new Map(active.map((manifest) => [keyOf(manifest), manifest]));
+      // A file that is still on the branch, in a folder `volvel.yaml` now leaves unread, was not
+      // deleted by anyone: what it holds is deleted here only when whoever pulls says so (#1113).
+      const stays = new Set(parsed.manifests.flatMap((one) => [keyOf(one), one.path]));
+      const leaves = active.filter(
+        (one) =>
+          !stays.has(keyOf(one)) &&
+          !stays.has(one.path) &&
+          !options.allowDelete?.includes(one.path),
+      );
+      const leaving = new Set(leaves.map((one) => one.path));
+      const leftThere: { file: string; path: string }[] = [];
+      for (const file of Object.keys(mine).sort()) {
+        const held = sides.heldIn(file).filter((path) => leaving.has(path));
+        if (held.length === 0 || theirs[file] !== undefined || !(await hasFile(tip, file)))
+          continue;
+        leftThere.push(...held.map((path) => ({ file, path })));
+      }
+      if (leftThere.length > 0) {
+        return {
+          ...(await stopped(
+            `Nothing was changed. The branch still has these files, but Volvel does not read them now, so this pull would delete what they hold: ${someOf(leftThere.map((one) => one.file))}. ${keepAdvice(leftThere.map((one) => one.file))}`,
+            [...new Set(leftThere.map((one) => one.path))],
+          )),
+          unread: true,
+        };
+      }
       const docs = docsRoots(repository.config, repository.folder);
       const pagesOnly = pagesOnlyFolders(active);
       const manifests = parsed.manifests.map(({ source, ...manifest }) => {

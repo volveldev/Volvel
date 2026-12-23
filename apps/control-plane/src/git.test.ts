@@ -1618,6 +1618,27 @@ describe("safety", () => {
       .filter((path) => path.endsWith("/build/deploy.variable.yaml"));
     expect(written).toHaveLength(1);
     expect(sh(["show", `vx/dev:${written[0]}`], bare())).toContain('default: "1"');
+    // The next pull does not read it. It asks, and says what keeps the resource.
+    const asked = (await alice.post(`${ws()}/git/pull`, {})).body;
+    expect(asked, JSON.stringify(asked)).toMatchObject({
+      status: "failed",
+      suspected: ["build/deploy"],
+      unread: true,
+    });
+    expect(asked.problem).toContain("rename the folder in the console and push");
+    expect(asked.problem).not.toContain("volvel.yaml");
+    const renamed = await alice.put(`${ws()}/drafts/build/deploy`, {
+      kind: "variable",
+      schemaVersion: 1,
+      path: "built/deploy",
+      body: { default: "1" },
+    });
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    const again = (await alice.post(`${ws()}/git/push`, {})).body;
+    expect(again.status, JSON.stringify(again)).toBe("done");
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("nothing");
+    expect((await alice.get(`${ws()}/resources/built/deploy`)).status).toBe(200);
   });
 
   test("a page made in the console is kept where docs: of volvel.yaml names, and the next pull does not remove it (#990)", async () => {
@@ -1797,6 +1818,47 @@ describe("safety", () => {
     commitOnBranch({ "volvel.yaml": "docs: [handbook]\n" }, "Read them all again");
     expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
     expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("done");
+  });
+
+  test("a pull asks before it deletes what is in a folder that volvel.yaml no longer reads (#1113)", async () => {
+    expect(["done", "nothing"]).toContain((await alice.post(`${ws()}/git/pull`, {})).body.status);
+    const saved = await alice.post(`${ws()}/drafts/batch`, {
+      changes: ["left1113/limit", "left1113/other"].map((path) => ({
+        path,
+        kind: "variable",
+        schemaVersion: 1,
+        body: { default: "1" },
+      })),
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("done");
+    // One file is deleted on the branch, which is taken as before. The other is left unread.
+    const other = "platform/left1113/other.variable.yaml";
+    commitOnBranch({ [other]: null }, "Delete one");
+    commitOnBranch(
+      { "volvel.yaml": "docs: [handbook]\nignore: [platform/left1113]\n" },
+      "Leave the folder unread",
+    );
+    const there = async (path: string) =>
+      (await alice.get(`${ws()}/resources/left1113/${path}`)).status;
+    const asked = (await alice.post(`${ws()}/git/pull`, {})).body;
+    expect(asked, JSON.stringify(asked)).toMatchObject({
+      status: "failed",
+      suspected: ["left1113/limit"],
+      unread: true,
+    });
+    expect(asked.problem).toContain("platform/left1113/limit.variable.yaml");
+    expect(asked.problem).not.toContain(other);
+    expect([await there("limit"), await there("other")]).toEqual([200, 200]);
+
+    // Said to be deletable, it goes. Its file stays, and a pull that reads it brings it back.
+    const allowed = { allowDelete: ["left1113/limit"] };
+    expect((await alice.post(`${ws()}/git/pull`, allowed)).body.status).toBe("done");
+    expect([await there("limit"), await there("other")]).toEqual([404, 404]);
+    commitOnBranch({ "volvel.yaml": "docs: [handbook]\n" }, "Read the folder again");
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("done");
+    expect([await there("limit"), await there("other")]).toEqual([200, 404]);
   });
 
   test("disconnecting leaves the repository as it is", async () => {
