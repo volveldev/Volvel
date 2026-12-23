@@ -142,6 +142,7 @@ import { FlowMiniMap, MiniMapToggle, miniMapClass, useMiniMapShown } from "./flo
 import { makeScriptDraft } from "./flow/newScript.ts";
 import { RunBanner } from "./flow/RunBanner.tsx";
 import { mergeProblems, refusalProblems, settleKinds } from "./flow/refusalProblems.ts";
+import { type RefusedNames, refusedNameProblems } from "./flow/refusedNames.ts";
 import { readRun } from "./flow/runState.ts";
 import { ScriptChoice, scriptsStateOf } from "./flow/ScriptChoice.tsx";
 import { StepDrawer } from "./flow/StepDrawer.tsx";
@@ -772,6 +773,7 @@ export function FlowEditor({
     history.record(APPLIED_LABEL);
     const shown = directionOf(body.direction);
     const was = new Map(nodes.map((node) => [node.id, node.position]));
+    const names = new Map(nodes.map((node) => [node.id, node.data.refused]));
     const laid = { ...autoLayout(body.nodes, body.edges, shown), ...(body.layout ?? {}) };
     setDirection(shown);
     setDescription(body.description ?? "");
@@ -780,7 +782,7 @@ export function FlowEditor({
         id,
         type: "flow",
         position: was.get(id) ?? laid[id] ?? { x: 0, y: 0 },
-        data: { id, node },
+        data: { id, node, refused: names.get(id) },
         ...(id === selected ? { selected: true } : {}),
       })) as CanvasNode[],
     );
@@ -927,14 +929,24 @@ export function FlowEditor({
         : undefined,
     [contracts.data],
   );
+  const refusedNames = useMemo(() => refusedNameProblems(nodes), [nodes]);
   const found = useMemo(() => {
     const own = problemsAt(flowNodes, flowEdges, specs, memberGroups, childFlows);
     // What a deploy refuses is told here too, in the same words, so the two lists agree.
     const refused = manifestProblems(flowNodes, flowEdges, own);
     // What the typed scope shows is wrong in an expression (a name a step does not give), then what a
     // deploy or a test run refused for that is not already listed above, by step and sentence.
-    return mergeProblems([...own, ...refused, ...flowScope.problems], refusal);
-  }, [flowNodes, flowEdges, specs, memberGroups, childFlows, flowScope.problems, refusal]);
+    return mergeProblems([...own, ...refused, ...refusedNames, ...flowScope.problems], refusal);
+  }, [
+    flowNodes,
+    flowEdges,
+    specs,
+    memberGroups,
+    childFlows,
+    refusedNames,
+    flowScope.problems,
+    refusal,
+  ]);
 
   const add = (
     entry: { base: string; make: () => FlowNode },
@@ -1148,7 +1160,11 @@ export function FlowEditor({
     );
     setFromList(undefined);
   }, [loaded, fromList]);
-  const update = (id: string, change: Partial<FlowNode>, how?: { alone: true }) => {
+  const update = (
+    id: string,
+    change: Partial<FlowNode>,
+    how?: { alone?: true; refused?: RefusedNames | undefined },
+  ) => {
     // A switch of how an input is given is a step to undo of its own, never folded into typing.
     history.record(
       `Change ${id}`,
@@ -1157,7 +1173,14 @@ export function FlowEditor({
     setNodes((before) =>
       before.map((node) =>
         node.id === id
-          ? { ...node, data: { id, node: { ...node.data.node, ...change } as FlowNode } }
+          ? {
+              ...node,
+              data: {
+                ...node.data,
+                node: { ...node.data.node, ...change } as FlowNode,
+                ...(how?.refused ? { refused: how.refused } : {}),
+              },
+            }
           : node,
       ),
     );
@@ -1178,7 +1201,7 @@ export function FlowEditor({
         to,
       );
       updated += count;
-      return { ...node, data: { id: node.id, node: changed as unknown as FlowNode } };
+      return { ...node, data: { ...node.data, node: changed as unknown as FlowNode } };
     });
     setNodes(renamed);
     if (updated > 0)
@@ -1214,6 +1237,7 @@ export function FlowEditor({
         ...node,
         id,
         data: {
+          ...node.data,
           id,
           node: (keeps ? { ...changed, key: from } : changed) as unknown as FlowNode,
         },
@@ -1869,6 +1893,11 @@ export function FlowEditor({
     dirty,
     `Your changes to ${path || "this new flow"} are not saved. Leave anyway?`,
   );
+  // A refused name is in no draft: leaving loses it, though all else is saved.
+  useNavigationGuard(
+    !dirty && refusedNames.length > 0,
+    `${refusedNames[0]?.message} This name is not saved. Leave anyway?`,
+  );
   // "Saved 12s ago" moves on by itself.
   useEffect(() => {
     const timer = setInterval(() => setTick((n) => n + 1), 10_000);
@@ -1898,6 +1927,18 @@ export function FlowEditor({
     return {
       count: refusedCount(flows),
       ...(placed ? { goToFirst: () => goToProblem(placed) } : {}),
+    };
+  };
+  /** Names that are refused are not in the draft, so the server cannot refuse them: this does. */
+  const namesToFinish = () => {
+    const [first, ...others] = refusedNames;
+    if (!first) return undefined;
+    return {
+      count:
+        others.length === 0
+          ? first.message.replace(/\.$/, "")
+          : `${refusedNames.length} names cannot be used`,
+      goToFirst: () => goToProblem(first),
     };
   };
   /** A test run that was refused for the flow's own faults: said by the panel, and listed. */
@@ -2080,8 +2121,11 @@ export function FlowEditor({
   if (!loaded) return problem ? <Notice tone="danger">{problem}</Notice> : <Loading />;
 
   const node = chosen?.data.node;
-  /** The expressions' mistakes: each field underlines its own, so the drawer does not box them again. */
-  const typedMessages = new Set(flowScope.problems.map((one) => one.message));
+  /**
+   * The expressions' mistakes and the refused names: each field says its own, so the drawer does
+   * not box them again.
+   */
+  const typedMessages = new Set([...flowScope.problems, ...refusedNames].map((one) => one.message));
   /** What the chosen step offers to connect: the same list the canvas draws its dots from. */
   const ports = node ? outputs(node) : [];
   /** The panel's way to say where the chosen step goes: the same connections a drag makes. */
@@ -2690,7 +2734,8 @@ export function FlowEditor({
                       key={chosen.id}
                       step={chosen.id}
                       values={(node.values as Record<string, string>) ?? {}}
-                      onChange={(values) => update(chosen.id, { values })}
+                      refused={chosen.data.refused}
+                      onChange={(values, refused) => update(chosen.id, { values }, { refused })}
                     />
                   ) : node.type === "delay" ? (
                     <WaitInput
@@ -3182,6 +3227,7 @@ export function FlowEditor({
                   disabled={busy}
                   onDeployed={() => setState("deployed")}
                   onRefused={takeRefusal}
+                  unfinished={namesToFinish}
                 />
               ) : null}
             </>
