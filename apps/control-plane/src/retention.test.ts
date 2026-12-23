@@ -3,7 +3,13 @@ import { newId, sql } from "@volvel/db";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { appendMessage } from "./kernel/conversations.js";
 import { ensureAuditPartitions, pruneOnce } from "./kernel/retention.js";
-import { type Client, startTestApp, type TestApp } from "./testing.js";
+import {
+  type Client,
+  removeWhatIsLeft,
+  startTestApp,
+  type TestApp,
+  whileStorageRefuses,
+} from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
 const DAY = 86_400_000;
@@ -264,6 +270,19 @@ describe("a retention pass", () => {
 
     for (const id of [waiting.id, stillGoing.id]) expect(await exists("flow_run", id)).toBe(true);
     expect(await stored(waiting.ref)).toBe(true);
+  });
+
+  test("removes payloads later when the file storage does not answer", async () => {
+    const single = await run({ days: 2, payload: true });
+    const root = await flowRun({ days: 2 });
+    const step = await run({ days: 2, flowRunId: root.id, payload: true });
+    const keys = [`runs/${single}/input.json`, `runs/${step}/input.json`, root.ref];
+    await whileStorageRefuses(t, async () => expect(await pruneOnce(t.kernel)).not.toBe("busy"));
+    expect(await exists("run", single)).toBe(false);
+    expect(await exists("flow_run", root.id)).toBe(false);
+    for (const key of keys) expect(await stored(key)).toBe(true);
+    await removeWhatIsLeft(t);
+    for (const key of keys) expect(await stored(key)).toBe(false);
   });
 
   test("removes events and refused requests by their own periods, per tenant", async () => {

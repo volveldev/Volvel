@@ -185,17 +185,20 @@ async function removeBatch(kernel: Kernel, keys?: string[]): Promise<Batch> {
 /**
  * Removes files that were written down, once that is committed. When the storage refuses a whole
  * batch it stops, so the caller does not wait for a storage that is away. It never throws: the
- * background step removes what is left.
+ * background step removes what is left. Answers how many are gone.
  */
-export async function removeObjects(kernel: Kernel, keys: string[]) {
+export async function removeObjects(kernel: Kernel, keys: string[]): Promise<number> {
+  let gone = 0;
   try {
     for (let at = 0; at < keys.length; at += AT_ONCE) {
       const { tried, removed } = await removeBatch(kernel, keys.slice(at, at + AT_ONCE));
-      if (tried > 0 && removed === 0) return;
+      gone += removed;
+      if (tried > 0 && removed === 0) break;
     }
   } catch (error) {
     kernel.log.warn({ err: error }, "files of deleted data are removed later");
   }
+  return gone;
 }
 
 /** The background step: files whose removal failed, never came, or whose row never came. */

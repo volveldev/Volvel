@@ -3,7 +3,14 @@ import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
-import { type Client, CORE_VERSION, startTestApp, type TestApp } from "./testing.js";
+import {
+  type Client,
+  CORE_VERSION,
+  removeWhatIsLeft,
+  startTestApp,
+  type TestApp,
+  whileStorageRefuses,
+} from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
 
@@ -450,7 +457,19 @@ describe("trying a draft out", () => {
     const others = (await t.db.selectFrom("bundle").select("id").execute()).length - made;
     expect(await removeOldPreviews(t.kernel)).toBe(0);
     expect(await previews()).toHaveLength(made);
-    expect(await removeOldPreviews(t.kernel, 0)).toBe(made);
+    const { storage_key: key } = await t.db
+      .selectFrom("bundle")
+      .select("storage_key")
+      .where("origin", "=", "preview")
+      .limit(1)
+      .executeTakeFirstOrThrow();
+    // The storage does not answer, so the files go later.
+    await whileStorageRefuses(t, async () =>
+      expect(await removeOldPreviews(t.kernel, 0)).toBe(made),
+    );
+    expect(await t.kernel.storage.find(key)).toBeDefined();
+    await removeWhatIsLeft(t);
+    expect(await t.kernel.storage.find(key)).toBeUndefined();
     expect(await previews()).toEqual([]);
     expect((await alice.get(`${ws()}/runs/${started.body.runId}`)).status).toBe(404);
     // Nothing that was deployed or uploaded is touched.
