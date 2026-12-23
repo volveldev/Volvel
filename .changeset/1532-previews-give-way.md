@@ -2,6 +2,8 @@
 "@volvel/sdk": patch
 ---
 
+### For tenant developers
+
 - **Every check before a deploy or a promotion waits at most 5 seconds for each lock it needs.** The
   check of drafts had no limit. The check of a deploy or a promotion had none for a tenant whose
   tables are in a database location. A long query on a table held such a check, and requests for that
