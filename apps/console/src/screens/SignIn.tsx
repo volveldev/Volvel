@@ -1,7 +1,7 @@
 import { SSO_REFUSAL_WORDS } from "@volvel/manifest";
 import { Button, ContainedArea, Notice, TextField } from "@volvel/ui";
 import { Eye, EyeOff } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../api.ts";
 import { BrandMark, useBrand } from "../kit/brand.tsx";
 import { endSentence } from "../kit/format.ts";
@@ -60,6 +60,16 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
   const brand = useBrand();
   const asksPassword = ways ? ways.password || recovering : false;
 
+  // What had the focus goes with its step, so it is put where the next step begins: the sign-in with
+  // a provider or the password, or the email again after Change.
+  const form = useRef<HTMLFormElement>(null);
+  const begun = useRef(ways);
+  useEffect(() => {
+    if (begun.current === ways) return;
+    begun.current = ways;
+    form.current?.querySelector<HTMLElement>("a, input")?.focus();
+  }, [ways]);
+
   const step = ways ? 1 : 0;
   return (
     <main className="flex min-h-full flex-col items-center justify-center bg-structure px-4 py-10">
@@ -93,6 +103,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
             </ol>
             <h1 className="m-0 text-display-lg">Sign in</h1>
             <form
+              ref={form}
               className="flex flex-col gap-3"
               onSubmit={async (event) => {
                 event.preventDefault();
