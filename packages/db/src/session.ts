@@ -3,7 +3,7 @@ import { inUtc } from "./utc.js";
 
 /** One connection of its own, outside every pool, for what is held as long as it is there. */
 export interface Session {
-  query(text: string, values?: unknown[]): Promise<void>;
+  query(text: string, values?: unknown[]): Promise<Record<string, unknown>[]>;
   /** Everything that the session holds in the database is let go of. */
   close(): void;
 }
@@ -33,7 +33,7 @@ export async function openSession(connectionString: string, onLost: () => void):
   open = true;
   return {
     async query(text, values) {
-      await client.query(text, values);
+      return (await client.query(text, values)).rows;
     },
     close: end,
   };

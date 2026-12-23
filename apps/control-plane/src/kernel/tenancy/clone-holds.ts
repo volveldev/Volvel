@@ -22,7 +22,7 @@ const nameOf = (cloneId: string) => `workspace-clone:${cloneId}`;
  * A machine that is cut off closes no connection. The server then asks for a sign of life and
  * gives up after about a minute, where Linux by itself waits two hours.
  */
-const KEEPALIVE = `set_config('tcp_keepalives_idle', '30', false),
+export const KEEPALIVE = `set_config('tcp_keepalives_idle', '30', false),
   set_config('tcp_keepalives_interval', '10', false),
   set_config('tcp_keepalives_count', '3', false)`;
 

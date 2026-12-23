@@ -75,12 +75,12 @@ An instance bounds its exports so that slow readers cannot take every database c
 
 | Setting | Default | What it limits |
 | --- | --- | --- |
-| `EXPORTS_AT_ONCE` | 3 | Exports the instance writes at once. The next is answered 429 with `Retry-After: 30`. |
-| `EXPORTS_PER_TENANT` | 1 | Exports of one tenant at once. |
+| `EXPORTS_AT_ONCE` | 3 | Exports that each replica writes at once. The next is answered 429 with `Retry-After: 30`. |
+| `EXPORTS_PER_TENANT` | 1 | Exports of one tenant at once, across all replicas. The next is answered 429 with `Retry-After: 30`. |
 | `EXPORT_STALL_SECONDS` | 60 | Seconds the reader may take nothing before the export is ended. |
 | `EXPORT_MAX_MINUTES` | 30 | Minutes one export may take, however it is read. 0 is no limit. |
 
-Raise `EXPORT_MAX_MINUTES` (or set it to 0) when an export of a large tenant is ended at the time limit: the command says so, naming the setting. Raise `EXPORTS_AT_ONCE` only if the instance has connections to spare: each export holds one for its whole length, and one more if the tenant has a database location. Leave `EXPORT_STALL_SECONDS` alone unless a reader is slow for a reason you know, such as a slow disk.
+Raise `EXPORT_MAX_MINUTES` (or set it to 0) when an export of a large tenant is ended at the time limit: the command says so, naming the setting. Raise `EXPORTS_AT_ONCE` only if the instance has connections to spare: each export holds two for its whole length, and one more if the tenant has a database location. One of the two keeps the place of the export, so that no other replica exports the same tenant at that time. It is not one of the connections in `DATABASE_POOL_SIZE`. Leave `EXPORT_STALL_SECONDS` alone unless a reader is slow for a reason you know, such as a slow disk.
 
 ### What size the defaults suit
 

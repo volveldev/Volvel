@@ -15,6 +15,7 @@ import { badRequest, HttpError, notFound } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { exportTenant } from "../kernel/tenancy/export.js";
+import { takeTenantPlace } from "../kernel/tenancy/export-place.js";
 import { importTenant, inspectImport } from "../kernel/tenancy/import.js";
 import { ensureStageDir, STAGE_DIR } from "../kernel/tenancy/staging.js";
 import { Id, NoContent, NullableString, Slug, TenantParams } from "./shared.js";
@@ -80,28 +81,41 @@ export const exportLimits = {
   totalMs: 30 * 60_000,
   retryAfterSeconds: 30,
 };
-/** How many exports of each tenant are being written. */
+/** How many exports of each tenant this replica is writing. */
 const exporting = new Map<string, number>();
 const exportsRunning = () => [...exporting.values()].reduce((a, b) => a + b, 0);
 
-/** Takes a place for one export of this tenant, or says to come back later. */
-function takeExportPlace(tenantId: string): () => void {
-  if ((exporting.get(tenantId) ?? 0) >= exportLimits.perTenant) {
-    throw new HttpError(
-      429,
-      "rate_limited",
-      "This tenant is already being exported. Wait for that export to end, then try again.",
-      undefined,
-      { "retry-after": String(exportLimits.retryAfterSeconds) },
-    );
+const comeBack = (detail: string) =>
+  new HttpError(429, "rate_limited", detail, undefined, {
+    "retry-after": String(exportLimits.retryAfterSeconds),
+  });
+const tenantBusy = () =>
+  comeBack("This tenant is already being exported. Wait for that export to end, then try again.");
+
+/**
+ * Takes a place for one export of this tenant, or says to come back later. A tenant's places are
+ * counted among all the replicas, and `atOnce` by each replica for itself.
+ */
+async function takeExportPlace(kernel: Kernel, tenantId: string): Promise<() => void> {
+  const giveBackHere = takePlaceHere(tenantId);
+  try {
+    const giveBack = await takeTenantPlace(kernel, tenantId, exportLimits.perTenant);
+    if (!giveBack) throw tenantBusy();
+    return () => {
+      giveBack();
+      giveBackHere();
+    };
+  } catch (error) {
+    giveBackHere();
+    throw error;
   }
+}
+
+function takePlaceHere(tenantId: string): () => void {
+  if ((exporting.get(tenantId) ?? 0) >= exportLimits.perTenant) throw tenantBusy();
   if (exportsRunning() >= exportLimits.atOnce) {
-    throw new HttpError(
-      429,
-      "rate_limited",
+    throw comeBack(
       "This instance is writing as many exports as it allows at once. Try again in a moment.",
-      undefined,
-      { "retry-after": String(exportLimits.retryAfterSeconds) },
     );
   }
   exporting.set(tenantId, (exporting.get(tenantId) ?? 0) + 1);
@@ -195,7 +209,7 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .executeTakeFirst();
         if (!tenant) throw notFound("The tenant");
         const history = body.history ?? false;
-        const release = takeExportPlace(params.t);
+        const release = await takeExportPlace(kernel, params.t);
         try {
           await ctx.mutate((_trx, audit) =>
             audit({

@@ -275,12 +275,12 @@ export const CONFIG_VARS = {
     group: "Limits",
     default: "3",
     description:
-      "Tenant exports the instance writes at once. Each holds a database connection until it ends. The next is answered 429 with `Retry-After: 30`.",
+      "Tenant exports each replica writes at once. Each holds two database connections until it ends. The next is answered 429 with `Retry-After: 30`.",
   },
   EXPORTS_PER_TENANT: {
     group: "Limits",
     default: "1",
-    description: "Exports of one tenant written at once.",
+    description: "Exports of one tenant written at once, across all replicas.",
   },
   EXPORT_STALL_SECONDS: {
     group: "Limits",
