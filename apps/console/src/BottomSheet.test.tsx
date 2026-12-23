@@ -64,3 +64,13 @@ test("a drag down on the grip closes it, and a drag up gives it the whole height
   fireEvent.pointerUp(down, { clientY: 300, pointerId: 2 });
   expect(sheet().dataset.sheet).toBe("half");
 });
+
+test("opening is not part of the hidden time, so that a field takes the focus at once", () => {
+  render(<Sheet start="closed" />);
+  // Closed, it stays visible until it has gone down: the change to hidden is animated.
+  expect(sheet().className).toContain("visibility]");
+  cleanup();
+  render(<Sheet start="half" />);
+  expect(sheet().className).toContain("transition-[height,translate]");
+  expect(sheet().className).not.toContain("visibility");
+});

@@ -116,8 +116,12 @@ export function BottomSheet({
       onClickCapture={(event) => {
         if ((event.target as Element).closest?.("[data-wants-room]")) onSize("full");
       }}
-      className={`absolute inset-x-0 layer-sticky flex flex-col rounded-t-panel border-line border-t bg-surface shadow-modal transition-[height,translate,visibility] motion-slow ${
-        open ? "" : "invisible translate-y-full"
+      className={`absolute inset-x-0 layer-sticky flex flex-col rounded-t-panel border-line border-t bg-surface shadow-modal motion-slow ${
+        // Seen from its first moment, and hidden only once it has gone down: the browser gives no
+        // focus to what is still hidden, and the focus goes to a field as the sheet opens.
+        !open
+          ? "invisible translate-y-full transition-[height,translate,visibility]"
+          : "transition-[height,translate]"
       }`}
       style={{
         bottom: inset,
