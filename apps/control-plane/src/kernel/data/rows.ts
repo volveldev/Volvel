@@ -543,7 +543,8 @@ function fromDatabase(column: ColumnMeta, value: unknown): unknown {
       (column.type === "integer"
         ? Number.isSafeInteger(number)
         : text.replace(/\D/g, "").replace(/^0+/, "").length <= 15 ||
-          // The fewest digits that say this double: whatever way the database writes them (#1283).
+          // Only a float is written with an exponent, and it is a double already (#1283).
+          /e/i.test(text) ||
           digitsOf(text) === digitsOf(String(number)));
     return exact ? number : text;
   }
