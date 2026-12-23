@@ -30,7 +30,7 @@ The member's roles in other tenants are not touched. Operator access that an ope
 
 ### The result
 
-A suspended member shows **Suspended** and the button **Resume**. A removed member is gone from the list. **View access** for a suspended member lists their sources as "not while suspended".
+A suspended member shows **Suspended** and the button **Resume**. When they open a page of the tenant, it says: "You are suspended in this tenant, so your roles here do not count. Ask an administrator of the tenant to resume you." A removed member is gone from the list. **View access** for a suspended member lists their sources as "not while suspended".
 
 ### If it does not work
 

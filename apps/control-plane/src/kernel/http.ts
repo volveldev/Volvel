@@ -226,6 +226,12 @@ export class RequestContext {
   #refusal(decision: Decision, permission: string) {
     if (this.principal.type === "anonymous") return unauthenticated();
     if (!decision.related) return notFound("The tenant");
+    // Said to the member themselves: another role would change nothing until they are resumed.
+    if (decision.suspended) {
+      return forbiddenBecause(
+        "You are suspended in this tenant, so your roles here do not count. Ask an administrator of the tenant to resume you.",
+      );
+    }
     return forbidden(permission);
   }
 

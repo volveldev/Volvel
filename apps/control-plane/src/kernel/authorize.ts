@@ -25,6 +25,11 @@ export interface Decision {
    * the caller should answer as if the tenant did not exist.
    */
   related: boolean;
+  /**
+   * Set on a refusal of a member who is suspended in the tenant and has no access grant there:
+   * no role would help them, so they are told of the suspension and not of the permission.
+   */
+  suspended?: true;
 }
 
 /**
@@ -220,6 +225,22 @@ export async function standsIn(
   return found.rows.length > 0;
 }
 
+/**
+ * The tenants something opens in for a member: those they belong to and are not suspended in, and
+ * those an access grant of theirs reaches now. For what a member's own list of places offers.
+ */
+export async function openTo(db: Db | Trx, principal: Principal): Promise<Set<string>> {
+  const found = await sql<{ tenant_id: string }>`
+    select tenant_id from tenant_member
+    where member_id = ${principal.id} and suspended_at is null
+    union
+    select g.tenant_id from access_grant g
+    where ${mayHoldGrant(principal)} and ${grantHeldBy(principal)}
+      and g.revoked_at is null and g.expires_at > now()
+  `.execute(db);
+  return new Set(found.rows.map((row) => row.tenant_id));
+}
+
 /** Bindings to everyone at once: they relate nobody to the tenant by themselves. */
 const TO_EVERYONE = new Set(["anonymous", "end_users"]);
 
@@ -315,7 +336,11 @@ function decide(
       askMembership: false,
     };
   }
-  return { decision: { allowed: false, related }, askMembership };
+  const only = suspended && !rows.some((row) => row.access_grant_id !== null);
+  return {
+    decision: { allowed: false, related, ...(only ? { suspended: true as const } : {}) },
+    askMembership,
+  };
 }
 
 export async function check(

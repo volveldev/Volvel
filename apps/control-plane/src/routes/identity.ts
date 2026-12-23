@@ -7,6 +7,7 @@ import { Type } from "typebox";
 import { MIN_PASSWORD_LENGTH } from "../config.js";
 import { endOperatorGrantsIfNoLonger, keepingAnOperator } from "../kernel/administer.js";
 import type { Trx } from "../kernel/audit.js";
+import { openTo } from "../kernel/authorize.js";
 import { badRequest, forbiddenBecause, notFound } from "../kernel/errors.js";
 import { viaWords } from "../kernel/flows/decided-words.js";
 import { access } from "../kernel/http.js";
@@ -661,7 +662,10 @@ export function identityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         config: { access: access.signedIn },
         schema: {
           summary: "Where the caller was last in each tenant",
-          description: "Kept by the server, so it follows a member from one device to the next.",
+          description:
+            "Kept by the server, so it follows a member from one device to the next. A tenant " +
+            "that does not open for the caller now is left out: one they were removed from, or " +
+            "are suspended in, unless an access grant of theirs reaches it.",
           tags: ["identity"],
           response: {
             200: Type.Object({
@@ -684,12 +688,15 @@ export function identityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .where("member_id", "=", ctx.principal.id)
           .orderBy("visited_at", "desc")
           .execute();
+        const open = await openTo(kernel.db, ctx.principal);
         return {
-          items: rows.map((row) => ({
-            tenantId: row.tenant_id,
-            workspaceId: row.workspace_id,
-            visitedAt: iso(row.visited_at),
-          })),
+          items: rows
+            .filter((row) => open.has(row.tenant_id))
+            .map((row) => ({
+              tenantId: row.tenant_id,
+              workspaceId: row.workspace_id,
+              visitedAt: iso(row.visited_at),
+            })),
         };
       },
     );
