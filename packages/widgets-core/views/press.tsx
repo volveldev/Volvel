@@ -27,7 +27,7 @@ export const listensTo = (props: Pick<WidgetViewProps, "listens" | "building">, 
 
 /** The look every pressable row, point, cell and stat shares: a pointer, a hover, a focus ring. */
 export const PRESSABLE =
-  "cursor-pointer hover:bg-sunken focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action data-[selected]:bg-action-soft";
+  "cursor-pointer hover:bg-sunken focus-visible:outline-2 focus-visible:outline-offset-[-2px]! focus-visible:outline-action data-[selected]:bg-action-soft";
 
 /**
  * What to spread onto an element so it is pressable when `on`: focusable, pressed with Enter

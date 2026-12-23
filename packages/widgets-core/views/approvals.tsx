@@ -532,7 +532,7 @@ function Row({
               : "border-b border-l-2 border-line border-l-transparent px-2 py-3 data-[selected]:border-l-action"
           } ${
             open
-              ? "cursor-pointer hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action data-[selected]:bg-sunken"
+              ? "cursor-pointer hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px]! focus-visible:outline-action data-[selected]:bg-sunken"
               : ""
           }`}
         >

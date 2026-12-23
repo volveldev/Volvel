@@ -1192,3 +1192,30 @@ test("no button says a word the verb list replaced (#753)", () => {
   }
   expect(found).toEqual([]);
 });
+
+/**
+ * The focus ring is set in `tokens.css` outside the CSS layers, so it wins over a Tailwind class. A
+ * control that fills a box that cuts it off draws its ring inside itself, and needs the `!` for it.
+ */
+test("a focus ring that is drawn inside its control says so with a !", () => {
+  const packages = join(here, "../../../packages");
+  const found = [
+    here,
+    join(packages, "ui/src"),
+    join(packages, "screens/src"),
+    join(packages, "widgets-core/views"),
+  ]
+    .flatMap(files)
+    .flatMap((path) =>
+      readFileSync(path, "utf8")
+        .split("\n")
+        .flatMap((line, index) =>
+          /outline-offset-\[-[^\]]+\](?!!)|[\s"'`]focus-visible:-outline-offset-[\d.]+(?![\d.!])/.test(
+            line,
+          )
+            ? [`${path}:${index + 1}`]
+            : [],
+        ),
+    );
+  expect(found).toEqual([]);
+});
