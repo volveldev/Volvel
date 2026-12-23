@@ -149,6 +149,38 @@ test("a run of a pipeline whose folder was renamed runs the folder's models now"
   expect(await ranBy(await retry(run))).toEqual(["sales/daily", "sales/weekly"]);
 });
 
+test("two models that swapped their names each run at the name they have now", async () => {
+  const run = await start({ model: "rv/daily" });
+  // Through a name that is free, as a person does it.
+  await deploy(model("rv/daily", "rv/between"), model("rv/weekly"));
+  await deploy(model("rv/daily", "rv/between"), model("rv/weekly", "rv/daily"));
+  await deploy(model("rv/daily", "rv/weekly"), model("rv/weekly", "rv/daily"));
+  expect(await ranBy(await retry(run))).toEqual(["rv/weekly"]);
+
+  await deploy(model("rv/daily"), model("rv/weekly", "rv/weekly", BROKEN));
+  const both = await start({ pipeline: "rv" });
+  await deploy(model("rv/daily", "rv/between"), model("rv/weekly"));
+  await deploy(model("rv/daily", "rv/between"), model("rv/weekly", "rv/daily"));
+  await deploy(model("rv/daily", "rv/weekly"), model("rv/weekly", "rv/daily"));
+  // The one that failed was `rv/weekly`: only it runs again, as `rv/daily`.
+  expect(await ranBy(await retry(both, { only: "failed" }))).toEqual(["rv/daily"]);
+});
+
+test("a pipeline of which one model moved away runs its folder, and says what it leaves out", async () => {
+  const run = await start({ pipeline: "rv" });
+  await deploy(
+    model("rv/daily", "sales/daily"),
+    model("rv/weekly", "rv/weekly", 'select ref from "sales/daily"'),
+  );
+  const again = await ends(await retry(run));
+  expect((await read(again)).ran).toEqual(["rv/weekly"]);
+  const { pipelineRun } = fine(await alice.get(`${ws}/pipeline-runs/${again}`));
+  expect(pipelineRun).toMatchObject({
+    pipeline: "rv",
+    triggerDetail: { retryOf: run, movedOut: ["sales/daily"] },
+  });
+});
+
 test("a model that was deleted is named, and the one at its path is not run", async () => {
   const run = await start({ model: "rv/daily" });
   // Two deploys: one that deletes a model and makes another is asked about, as a rename may be.

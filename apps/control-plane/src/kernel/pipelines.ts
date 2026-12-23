@@ -1351,7 +1351,16 @@ async function whereNow(db: Db, ran: readonly RanModel[]) {
     const [only] = moved;
     return moved.size === 1 && only ? only : folder;
   };
-  return { pathOf, ranAs, folderOf };
+  /** The models that ran in the pipeline and are outside `folder` today: a run of it leaves them out. */
+  const outside = (folder: string): string[] => [
+    ...new Set(
+      ran.flatMap((one) => {
+        const is = one.resource_id ? now.get(one.resource_id) : undefined;
+        return is === undefined || is.startsWith(`${folder}/`) ? [] : [is];
+      }),
+    ),
+  ];
+  return { pathOf, ranAs, folderOf, outside };
 }
 
 /** The model runs' statuses a retry of what failed runs again. */
@@ -1382,9 +1391,11 @@ export async function retryPipelineRun(
     .where("pipeline_run_id", "=", id)
     .orderBy("position")
     .execute();
-  const { pathOf, ranAs, folderOf } = await whereNow(kernel.db, models);
+  const { pathOf, ranAs, folderOf, outside } = await whereNow(kernel.db, models);
   const range = rangeOf(run);
   if (!choice.only && !choice.model) {
+    const folder = run.pipeline === null ? undefined : folderOf(run.pipeline);
+    const movedOut = folder === undefined || run.downstream ? [] : outside(folder);
     return runModels(kernel, {
       workspaceId: run.workspace_id,
       // A pipeline's run, again, runs the models in its folder now (#673).
@@ -1392,8 +1403,11 @@ export async function retryPipelineRun(
       downstream: run.downstream,
       to: run.to_models.map(pathOf),
       upstream: run.upstream,
-      ...(run.pipeline !== null ? { pipeline: folderOf(run.pipeline) } : {}),
-      trigger: { type: "retry", detail: { retryOf: run.id } },
+      ...(folder === undefined ? {} : { pipeline: folder }),
+      trigger: {
+        type: "retry",
+        detail: { retryOf: run.id, ...(movedOut.length > 0 ? { movedOut } : {}) },
+      },
       retryOf: run.id,
       tags: run.tags,
       fullRefresh: run.full_refresh,
