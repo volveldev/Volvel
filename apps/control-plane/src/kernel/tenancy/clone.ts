@@ -22,6 +22,7 @@ import { isAccessKind, requireToChangeAccessByDeploy, type SaysRefusal } from ".
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { modelRanks } from "../models.js";
+import { inputsReadWhile, markCopied } from "../pipelines.js";
 import { putResource } from "../resources.js";
 import { revealSecret, setSecret } from "../secrets.js";
 
@@ -55,6 +56,8 @@ export interface CloneReport {
   tables: number;
   rows: number;
   files: number;
+  /** The models that a change of their inputs starts, and that wait: what they had read is not known. */
+  heldModels: string[];
 }
 
 const SYSTEM_COLUMNS = ["id", "created_at", "updated_at"];
@@ -397,6 +400,7 @@ async function copyWorkspace(
     tables: 0,
     rows: 0,
     files: 0,
+    heldModels: [],
   };
   await copyBindings(kernel, trx, source, target, options.safe, report);
 
@@ -476,7 +480,12 @@ async function copyWorkspace(
   if (options.withData) {
     const files = await copyFiles(kernel, trx, source, target);
     report.files = files.size;
-    await copyRows(kernel, trx, source, target, files, report);
+    const { db: data } = await kernel.data.within(trx, source.tenantId);
+    const stores = { db: trx, data };
+    const read = await inputsReadWhile(stores, source.id, () =>
+      copyRows(kernel, trx, source, target, files, report),
+    );
+    report.heldModels = await markCopied(stores, target.id, read);
   }
   return report;
 }

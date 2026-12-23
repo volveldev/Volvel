@@ -82,7 +82,7 @@ The panel opens beside the graph from 1280 px wide, and as a sheet on a narrower
 | **Run this model** | What it rewrites: "Rewrites Dec 6 to now, about 40 rows", or that it replaces its table. |
 | **Run what it reads, then it** | "vetbase/visits first, then this one". |
 | **Run it and what reads it** | The models after it, or "No model reads it, so it runs alone". |
-| **Run a full refresh…** | For a model that reads only new rows: "Reads every row and replaces its table whole". |
+| **Run a full refresh…** | For a model that reads only new rows, and for one that adds rows on each run: "Reads every row and replaces its table whole". For a model that adds rows, the window is a warning: it says how many rows the table has now, and that the rows which the SELECT no longer gives are deleted, and you cannot get them back. **Cancel** has the focus. |
 | **Backfill…** | On a model: "Rewrites the days you pick, in UTC"; on the heading: "Rewrites the days you pick, in UTC, in every model under it". It opens the backfill grid, as [the model editor](model-editor#backfill) and [the derived table](../data/derived-table) do: months, weeks or days, in UTC. On the heading it backfills the pipeline and its sub-pipelines, in one run: the sheet is **Backfill the pipeline *path***, and **What it will do** groups the models by pipeline and sub-pipeline, as a run's plan does. |
 
 A run of the pipeline runs its sub-pipelines too. Its plan groups the models by pipeline and sub-pipeline, each with its title and its count ("2 models · 1 skipped"). A model that a pause holds says "Paused, so a run skips it", or "Paused with *folder*, so a run skips it" when a pipeline above it is paused. The button says how many models run: **Run 4 models**.

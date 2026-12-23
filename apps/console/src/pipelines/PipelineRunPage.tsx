@@ -327,7 +327,17 @@ function PipelineRunHeader({
     ? pipelineHref(link, named.path)
     : objectHref(link, "model", run.model);
   const again = (choice: PipelineRetry, models?: string[]) =>
-    pipelineAgain({ root, id: run.id, target: runTitleText(run), models, started }, choice);
+    pipelineAgain(
+      {
+        root,
+        id: run.id,
+        target: runTitleText(run),
+        models,
+        started,
+        fullRefresh: run.fullRefresh === true,
+      },
+      choice,
+    );
 
   const cancel = async () => {
     const sure = await ask.confirm({
@@ -1012,7 +1022,15 @@ function ModelRunPanel({
   const started = (next: string) => navigate(`${link}/pipeline-runs/${next}`);
   const again = (choice: PipelineRetry, models: string[], named?: string) =>
     pipelineAgain(
-      { root, id: run.id, target: runTitleText(run), models, name: named, started },
+      {
+        root,
+        id: run.id,
+        target: runTitleText(run),
+        models,
+        name: named,
+        started,
+        fullRefresh: run.fullRefresh === true,
+      },
       choice,
     );
   const reads = Object.entries(one.rows?.read ?? {});

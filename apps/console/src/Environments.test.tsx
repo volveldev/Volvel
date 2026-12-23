@@ -294,6 +294,10 @@ test("an import is uploaded and checked first, then imported with its passphrase
       objects: 5,
       cancelled: { runs: 2, flowRuns: 0, pipelineRuns: 1 },
       pausedWorkspaces: 2,
+      heldModels: [
+        { workspace: "main", model: "sales/log" },
+        { workspace: "dev", model: "sales/log" },
+      ],
       notCarried: ["API keys: create new ones on the instance the tenant moves to."],
     },
   ];
@@ -340,6 +344,8 @@ test("an import is uploaded and checked first, then imported with its passphrase
   );
   expect(page).toContain('Its custom tables are in the database location "acme-db".');
   expect(page).toContain("All 2 workspaces arrived with their triggers paused.");
+  expect(page).toContain("These models do not start by themselves for the rows that came");
+  expect(page).toContain("main: sales/log, dev: sales/log. Look at the rows of their tables.");
   expect(page).toContain(
     "Not finished in the export, and recorded here as canceled: 2 runs and 1 pipeline run.",
   );
