@@ -38,7 +38,7 @@ subjects: [apps, app-client]
 
 `find` and `page` take `{ filter, sort, limit, cursor }`. `sort` is a list of column names, and a leading minus sorts that column downwards. `limit` is at most 1,000 and defaults to 50. A filter is a condition or an `{ and: [...] }` or `{ or: [...] }` of them, with at most 50 conditions in all. A condition is `{ column, op, value }`, and `op` is one of:
 
-`eq` (the default), `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `contains`, `not_contains`, `is_null`.
+`eq` (the default), `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `has`, `contains`, `not_contains`, `is_null`.
 
 `aggregate` takes `{ group, measures, filter, sort, limit }`.
 

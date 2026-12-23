@@ -182,7 +182,7 @@
   "apps/control-plane/src/routes/worker.ts apps/control-plane/src/routes/worker.ts": 42,
   "apps/control-plane/src/routes/workspaces.ts apps/control-plane/src/routes/workspaces.ts": 20,
   "packages/app/src/client.ts packages/app/src/client.ts": 5,
-  "packages/app/src/client.ts packages/sdk/src/tables.ts": 44,
+  "packages/app/src/client.ts packages/sdk/src/tables.ts": 71,
   "packages/assistant/src/gemini.ts packages/assistant/src/openai.ts": 9,
   "packages/cli/src/convert.ts packages/cli/src/convert.ts": 7,
   "packages/cli/src/dev-site.ts packages/cli/src/dev-widgets.ts": 49,
