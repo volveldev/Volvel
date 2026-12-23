@@ -6,6 +6,7 @@ import {
   fromRoundedHeader,
   keepRounded,
   longNumberProblem,
+  newWork,
   type RoundedValue,
   readJson,
   roundedHeader,
@@ -109,7 +110,12 @@ test("text that looks like what holds a number's place stays text", () => {
 });
 
 test("the true numbers can stand in a value as text", () => {
-  expect(withNumbersAsText(readJson(`{"a":[${ID},1]}`))).toEqual({ a: [ID, 1] });
+  expect(withNumbersAsText(readJson(`{"a":[${ID},1]}`), newWork())).toEqual({
+    value: { a: [ID, 1] },
+  });
+  // With more of them than are named, the others would be wrong without a word.
+  const many = readJson(`[${Array(1500).fill(ID).join()}]`);
+  expect(withNumbersAsText(many, newWork())).toBeUndefined();
 });
 
 test("JSON as it was read is written as it was, less its space", () => {
@@ -164,6 +170,54 @@ describe("the check of numbers has limits", () => {
     expect(wanted).toEqual({ numbers: [] });
   });
 
+  /** How many numbers were looked at, which is work that no answer shows. */
+  const looked = (text: string) => {
+    let count = 0;
+    const wanted = () => {
+      count++;
+      return true;
+    };
+    const work = newWork();
+    const found = findRounded(text, { most: 100, wanted, work });
+    return { count, found, spent: newWork().left - work.left };
+  };
+
+  test("for one name again and again", () => {
+    const same = `{${Array(40_000).fill(`"a":${ID}`).join()}}`;
+    for (const text of [
+      same,
+      `${"[".repeat(490)}${same}${"]".repeat(490)}`,
+      `${'{"a":'.repeat(240)}${same}${"}".repeat(240)}`,
+    ]) {
+      const { count, found, spent } = looked(text);
+      expect(count).toBe(101);
+      expect(found.more).toBe(true);
+      expect(found.numbers.length).toBeLessThanOrEqual(1);
+      // 101 numbers, each with a path of up to 1,000 characters.
+      expect(spent).toBeLessThan(110_000);
+    }
+    // What is around the numbers is work too, though none of it is in the answer.
+    const deep = `{${Array(2000)
+      .fill(`"a":${"[".repeat(490)}${ID}${"]".repeat(490)}`)
+      .join()}}`;
+    const work = newWork();
+    expect(findRounded(deep, { work })).toMatchObject({ more: true });
+    expect(newWork().left - work.left).toBeLessThan(1_010_000);
+  });
+
+  test("for many values that are each within them", () => {
+    const text = `{"${"~".repeat(495)}":[${Array(999).fill(ID).join()}]}`;
+    const work = newWork();
+    const all = Array.from({ length: 1000 }, () => foundIn(readJson(text), work));
+    expect(all.every((one) => one.more || one.numbers.length === 999)).toBe(true);
+    const named = all.flatMap((one) => one.numbers);
+    const written = named.reduce((sum, one) => sum + one.path.length + one.number.length, 0);
+    expect(written).toBeLessThan(1_000_000);
+    expect(newWork().left - work.left).toBeLessThan(1_010_000);
+    // With none left, a value is still told from one that has no such number.
+    expect(foundIn(readJson('{"phone":"1234567890123456789"}'), work)).toEqual({ numbers: [] });
+  });
+
   test("and a value past them is not one to change", () => {
     const value = readJson(`[${Array(1001).fill(ID).join()}]`);
     expect(foundIn(value).more).toBe(true);
@@ -197,6 +251,9 @@ test("a header says it of one row, for any name of a column or a key", () => {
     ["two", true],
   ]);
   expect(read[0]?.numbers[0]).toEqual({ path: "/0", number: ID });
+  // Half a character cannot be written in a header, so its column says that there are others.
+  const half = [{ path: "/\ud800", number: ID }];
+  expect(roundedHeader([{ row: 0, column: "a", numbers: half }])).toBe("/a=...");
   // With more columns than it can name, each JSON value may have one.
   const wide = roundedHeader(
     Array.from({ length: 200 }, (_, at) => ({ row: 0, column: `${"c".repeat(50)}${at}`, numbers })),

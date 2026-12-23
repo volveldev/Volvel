@@ -609,7 +609,8 @@ export interface RowsData {
    * Numbers in `json` columns that this answer could not give exactly. Each names the row (its place
    * in `rows`, from 0; always 0 for a record), the column, the path in the value (a JSON Pointer) and
    * the exact number as text. Show that text. Do not save the value back: it would store the rounded
-   * number. Left out when there are none.
+   * number. `more` means that the value has other such numbers, which are not named: `numbers` can
+   * then be empty. Left out when there are none.
    */
   roundedNumbers?: readonly RoundedValue[];
 }
@@ -685,7 +686,8 @@ export interface RecordData {
    * Numbers in `json` columns that this answer could not give exactly. Each names the row (its place
    * in `rows`, from 0; always 0 for a record), the column, the path in the value (a JSON Pointer) and
    * the exact number as text. Show that text. Do not save the value back: it would store the rounded
-   * number. Left out when there are none.
+   * number. `more` means that the value has other such numbers, which are not named: `numbers` can
+   * then be empty. Left out when there are none.
    */
   roundedNumbers?: readonly RoundedValue[];
 }

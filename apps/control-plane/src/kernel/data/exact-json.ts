@@ -5,6 +5,7 @@ import {
   findRounded,
   foundIn,
   isChanged,
+  newWork,
   numberProblem,
   type Place,
   type RoundedValue,
@@ -37,30 +38,15 @@ export function keepBare(row: Row, column: string): void {
 /** A row's value, or the object that stands for it: what `exactJson` and `foundIn` know. */
 const heldAt = (row: Row, column: string): unknown => bare.get(row)?.get(column) ?? row[column];
 
-/** The most characters of paths and numbers that one answer names. Past them it says only that there are more. */
-const ANSWER = 1_000_000;
-
-/** What `roundedIn` says of values, each with the row and the column it is in. */
+/** What `roundedIn` says of the values of one answer, each with the row and the column it is in. */
 function named(values: Iterable<[row: number, column: string, value: unknown]>): {
   roundedNumbers?: RoundedValue[];
 } {
   const out: RoundedValue[] = [];
-  let room = ANSWER;
+  const work = newWork();
   for (const [row, column, value] of values) {
-    const { numbers, more } = foundIn(value);
-    if (numbers.length === 0 && !more) continue;
-    let count = 0;
-    for (const { path, number } of numbers) {
-      room -= path.length + number.length;
-      if (room < 0) break;
-      count++;
-    }
-    out.push({
-      row,
-      column,
-      numbers: numbers.slice(0, count),
-      ...(more || count < numbers.length ? { more: true } : {}),
-    });
+    const { numbers, more } = foundIn(value, work);
+    if (numbers.length > 0 || more) out.push({ row, column, numbers, ...(more ? { more } : {}) });
   }
   return out.length > 0 ? { roundedNumbers: out } : {};
 }
@@ -101,8 +87,15 @@ export function roundedInResult(result: {
 
 /** Says the same of an answer that is one row, in the header `volvel-rounded`. */
 export function sayRounded(reply: FastifyReply, row: Row): void {
-  const { roundedNumbers } = roundedIn([row]);
-  if (roundedNumbers) reply.header("volvel-rounded", roundedHeader(roundedNumbers));
+  let header = "";
+  try {
+    const { roundedNumbers } = roundedIn([row]);
+    if (roundedNumbers) header = roundedHeader(roundedNumbers);
+  } catch {
+    // The row may be saved already, so its answer does not fail for this: it says "there are some".
+    header = "...";
+  }
+  if (header) reply.header("volvel-rounded", header);
 }
 
 /** A row's value with the numbers the database has: the JSON text where one was rounded, else the value. */
@@ -111,14 +104,35 @@ export function exactText(row: Row, column: string): unknown {
   return isChanged(value) ? new ExactJson(exactJson(value)) : row[column];
 }
 
-/** A row whose rounded numbers are the true ones as text, for a reader that takes a value as it is. */
-export const longAsText = (row: Row): Row =>
-  Object.fromEntries(
-    Object.keys(row).map((column) => {
-      const value = heldAt(row, column);
-      return [column, isChanged(value) ? withNumbersAsText(value) : row[column]];
-    }),
+/**
+ * The columns of the rows that `wants` says yes to, with each rounded number as its exact text, for
+ * a reader that takes a value as it is. A value with more of them than can be named is left out, and
+ * `leftOut` says so.
+ */
+export function longAsText(
+  rows: readonly Row[],
+  wants: (column: string) => boolean,
+): { rows: Row[]; leftOut?: string } {
+  const work = newWork();
+  const leftOut = new Set<string>();
+  const given = rows.map((row) =>
+    Object.fromEntries(
+      Object.keys(row).flatMap((column) => {
+        if (!wants(column)) return [];
+        const value = heldAt(row, column);
+        if (!isChanged(value)) return [[column, row[column]]];
+        const exact = withNumbersAsText(value, work);
+        if (!exact) leftOut.add(column);
+        return exact ? [[column, exact.value]] : [];
+      }),
+    ),
   );
+  if (leftOut.size === 0) return { rows: given };
+  return {
+    rows: given,
+    leftOut: `Some values of ${[...leftOut].map((name) => `\`${name}\``).join(", ")} are left out: they have too many long numbers to give exactly. A row without the column has such a value.`,
+  };
+}
 
 /** JSON text that is written as it is. */
 export class ExactJson {
@@ -138,7 +152,10 @@ export const RoundedValues = Type.Array(
       }),
     ),
     more: Type.Optional(
-      Type.Boolean({ description: "The value has more such numbers than are named here." }),
+      Type.Boolean({
+        description:
+          "The value has other such numbers, which are not named. `numbers` can then be empty.",
+      }),
     ),
   }),
   {

@@ -356,7 +356,7 @@ describe("where a value goes on from the row", () => {
     expect(twice.body.roundedNumbers[0]).toEqual({ row: 0, column: "x", numbers: [], more: true });
   });
 
-  test("the assistant is given the number as text", async () => {
+  test("the assistant is given the number as text, or told that the value is left out", async () => {
     const caller = {
       principal: { type: "member", id: "0190a6f0-0000-7000-8000-000000000001" },
       allowed: async () => true,
@@ -375,7 +375,28 @@ describe("where a value goes on from the row", () => {
       .find((one) => one.name === "read_rows")
       ?.call({ table: "notes", filter: { column: "title", op: "eq", value: "sql" } });
     expect(JSON.stringify(given)).toContain(`"id":"${ID}"`);
+    await sql`
+      insert into ${sql.id(workspaceSchema(workspace), "t_notes")} (id, title, extra)
+      values (gen_random_uuid(), 'many', ${`[${Array(1500).fill(ID).join()}]`}::jsonb)
+    `.execute(on.t.db);
+    const many = (await tools
+      .find((one) => one.name === "read_rows")
+      ?.call({
+        table: "notes",
+        filter: { column: "title", op: "eq", value: "many" },
+      })) as unknown as { rows: object[]; leftOut: string };
+    expect(many.rows[0]).not.toHaveProperty("extra");
+    expect(many.leftOut).toMatch(/^Some values of `extra` are left out/);
   });
+});
+
+test("a change that is saved is answered, whatever the keys of its JSON are", async () => {
+  await sql
+    .raw(`insert into visit values (7, '{}', '{"\\ud800": ${ID}}')`)
+    .execute(source.router.platform());
+  const answer = await raw("PATCH", `${on.ws}/source-row/visit/7/old`, '{"doc":{"saved":true}}');
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+  expect(answer.headers["volvel-rounded"]).toBe("/plain=...");
 });
 
 describe("a body that would store another number is refused", () => {

@@ -92,6 +92,18 @@ function afterNumber(text: string, from: number): number {
 /** What is named of the numbers found in one JSON text: how many, and how long a path and a number. */
 const MOST = { numbers: 1000, path: 1000, digits: 1000 };
 
+/**
+ * What the search for long numbers may still do for one answer, or for one request: it is spent by
+ * each number that is found, its digits, the characters of its path, and the objects and lists
+ * around it. Many values that are each within the limits are not many times the work.
+ */
+export interface Work {
+  left: number;
+}
+
+/** The work of one answer, or of one request. */
+export const newWork = (): Work => ({ left: 1_000_000 });
+
 /** The numbers found in a JSON text. */
 export interface Found {
   numbers: RoundedNumber[];
@@ -99,6 +111,14 @@ export interface Found {
   more?: boolean;
   /** Where the first one is that is not named, as far as the path may be long. */
   at?: string;
+}
+
+/** An object or a list in which numbers were found, or one such number. */
+interface Branch {
+  /** How long the path to it is. */
+  length: number;
+  inside: Map<string, Branch>;
+  number?: string;
 }
 
 /** An object or a list around a place in a text. */
@@ -110,8 +130,8 @@ interface Around {
   end: number;
   /** The key, once it was asked for. */
   key?: string;
-  /** The keys under which a number was found. */
-  found?: Set<string>;
+  /** What was found in it, once something was. */
+  branch?: Branch;
 }
 
 /** Where a place is: its keys, by how deep they are, and how many. */
@@ -120,32 +140,81 @@ export interface Place {
   key(at: number): string;
 }
 
+const grow = (from: Branch, key: string): Branch => {
+  const branch: Branch = { length: from.length + 1 + escapedKey(key).length, inside: new Map() };
+  from.inside.set(key, branch);
+  return branch;
+};
+
+/** The numbers under a branch. The path of what is around several is made once. */
+function numbersUnder(root: Branch): RoundedNumber[] {
+  const numbers: RoundedNumber[] = [];
+  const open: [Branch, string][] = [[root, ""]];
+  while (open.length > 0) {
+    const [branch, path] = open.pop() as [Branch, string];
+    if (branch.number !== undefined) numbers.push({ path, number: branch.number });
+    const inside: [Branch, string][] = [];
+    for (const [key, one] of branch.inside) inside.push([one, `${path}/${escapedKey(key)}`]);
+    while (inside.length > 0) open.push(inside.pop() as [Branch, string]);
+  }
+  return numbers;
+}
+
 /**
  * The numbers in valid JSON `text` that `JSON.parse` changes, in their order. The value is compared
  * and not its length: 1.0, 1e2 and 0.1 are not changed. With `wanted`, only those in the places it
- * says yes to. The search ends at the first number past the limits (`MOST`).
+ * says yes to. The search ends at the first number past the limits (`MOST`, and what is left of
+ * `work`). With no work left it says only whether there is one.
  */
 export function findRounded(
   text: string,
-  { most = MOST.numbers, wanted }: { most?: number; wanted?: (place: Place) => boolean } = {},
+  {
+    most = MOST.numbers,
+    wanted,
+    work = newWork(),
+  }: { most?: number; wanted?: (place: Place) => boolean; work?: Work } = {},
 ): Found {
-  let numbers: RoundedNumber[] = [];
+  const root: Branch = { length: 0, inside: new Map() };
   const around: Around[] = [];
+  /** How many were found, also those that a later key of the same name took out again. */
+  let count = 0;
   const keyOf = (one: Around): string => {
     if (one.list) return String(one.index);
     one.key ??= JSON.parse(text.slice(one.index, one.end)) as string;
     return one.key;
   };
-  /** The path to the place, or as much of it as is not too long. */
-  const pathTo = (): { path: string; whole: boolean } => {
+  /** Keeps a number that is found at the place, or says that it is past a limit. */
+  const keepHere = (number: string): boolean => {
+    count++;
+    work.left -= 1 + number.length;
+    if (count > most || number.length > MOST.digits || around.length > MOST.path) return false;
+    // What is around a number is made once: go on from the innermost that is there already.
+    let from = around.length;
+    while (from > 0 && !around[from - 1]?.branch) from--;
+    let branch = root;
+    for (const one of around.slice(Math.max(from - 1, 0))) {
+      one.branch ??= branch;
+      // A key can be written with six characters for one (`\u0061`).
+      if (!one.list && one.end - one.index > 6 * MOST.path + 2) return false;
+      work.left--;
+      branch = grow(one.branch, keyOf(one));
+      if (branch.length > MOST.path) return false;
+    }
+    work.left -= branch.length;
+    if (work.left < 0) return false;
+    branch.number = number;
+    return true;
+  };
+  /** As much of the path to the place as is not too long. */
+  const near = (): string => {
     let path = "";
     for (const one of around) {
-      if (!one.list && one.end - one.index > MOST.path) return { path, whole: false };
+      if (!one.list && one.end - one.index > MOST.path) break;
       const next = `${path}/${escapedKey(keyOf(one))}`;
-      if (next.length > MOST.path) return { path, whole: false };
+      if (next.length > MOST.path) break;
       path = next;
     }
-    return { path, whole: true };
+    return path;
   };
   const place: Place = {
     get depth() {
@@ -169,9 +238,8 @@ export function findRounded(
         delete inside.key;
         isKey = false;
         // A key that comes twice has its last value: what was found under the first is not there.
-        if (inside.found && inside.found.size > 0 && inside.found.delete(keyOf(inside))) {
-          const { path } = pathTo();
-          numbers = numbers.filter((one) => one.path !== path && !one.path.startsWith(`${path}/`));
+        if (inside.branch && inside.branch.inside.size > 0) {
+          inside.branch.inside.delete(keyOf(inside));
         }
       }
       at = end;
@@ -180,13 +248,9 @@ export function findRounded(
       // A number of up to four characters is what it is: 1e99 is the largest.
       const number = end - at > 4 ? text.slice(at, end) : "";
       if (number && isRounded(number) && (!wanted || wanted(place))) {
-        const { path, whole } = pathTo();
-        if (!whole || number.length > MOST.digits || numbers.length >= most) {
-          return { numbers, more: true, at: path };
-        }
-        numbers.push({ path, number });
-        for (const one of around) {
-          if (!one.list) one.found = (one.found ?? new Set()).add(keyOf(one));
+        // One past a limit is not named, and neither is any after it.
+        if (work.left <= 0 || !keepHere(number)) {
+          return { numbers: numbersUnder(root), more: true, at: near() };
         }
       }
       at = end;
@@ -204,7 +268,7 @@ export function findRounded(
       at++;
     }
   }
-  return { numbers };
+  return { numbers: numbersUnder(root) };
 }
 
 /** JSON text without the space between its parts, and with each number and each text as it is. */
@@ -228,10 +292,15 @@ function compact(text: string): string {
  * By an object or a list as read: the text it was read from, or what the server said of it. The
  * value is all that names it, so a copy of the value has nothing here.
  */
-const kept = new WeakMap<object, { text?: string; found?: Found }>();
+interface Kept {
+  text?: string;
+  found?: Found;
+  changed?: boolean;
+}
+const kept = new WeakMap<object, Kept>();
 /** Whether anything was ever kept: most pages never have such a number. */
 let anyKept = false;
-const keep = (value: object, what: { text?: string; found?: Found }) => {
+const keep = (value: object, what: Kept) => {
   kept.set(value, what);
   anyKept = true;
 };
@@ -263,21 +332,27 @@ export function readJsonValue(text: string): unknown {
   return number;
 }
 
-/** The numbers in a value that were changed when it was read, here or on the server (`keepRounded`). */
-export function foundIn(value: unknown): Found {
+/**
+ * The numbers in a value that were changed when it was read, here or on the server (`keepRounded`).
+ * `work` is what is left for the answer that the value is part of.
+ */
+export function foundIn(value: unknown, work?: Work): Found {
   const one = isObject(value) ? kept.get(value) : undefined;
   if (!one) return { numbers: [] };
-  one.found ??= findRounded(one.text ?? "");
+  one.found ??= findRounded(one.text ?? "", work ? { work } : {});
   return one.found;
 }
 
 /** The ones of them that are named. */
 export const roundedOf = (value: unknown): readonly RoundedNumber[] => foundIn(value).numbers;
 
-/** Whether reading changed a number in a value. */
+/** Whether reading changed a number in a value. It names none, and ends at the first. */
 export function isChanged(value: unknown): boolean {
-  const { numbers, more } = foundIn(value);
-  return numbers.length > 0 || more === true;
+  const one = isObject(value) ? kept.get(value) : undefined;
+  if (!one) return false;
+  if (one.found) return one.found.numbers.length > 0 || one.found.more === true;
+  one.changed ??= findRounded(one.text ?? "", { most: 0 }).more === true;
+  return one.changed;
 }
 
 /**
@@ -296,10 +371,14 @@ export function holdsChanged(value: unknown): boolean {
   return false;
 }
 
-/** The same value with each changed number as text, for a reader that has no other way to be told. */
-export function withNumbersAsText(value: unknown): unknown {
-  if (!isChanged(value)) return value;
-  return put(value, roundedOf(value), (one) => one.number);
+/**
+ * The same value with each changed number as text, for a reader that has no other way to be told.
+ * Nothing when it has more of them than are named: the others would be wrong without a word.
+ */
+export function withNumbersAsText(value: unknown, work: Work): { value: unknown } | undefined {
+  const { numbers, more } = foundIn(value, work);
+  if (more) return undefined;
+  return { value: numbers.length > 0 ? put(value, numbers, (one) => one.number) : value };
 }
 
 /** A copy of a value with something else in the place of each number. */
@@ -342,7 +421,10 @@ export function exactJson(value: unknown, indent?: number): string {
   );
 }
 
-/** The numbers in one JSON value of an answer that the answer could not give exactly. */
+/**
+ * One JSON value of an answer, with the numbers in it that the answer could not give exactly. A
+ * `RoundedNumber` is one such number.
+ */
 export interface RoundedValue {
   /** The row's place in the rows of the answer, from 0. It is 0 for a record. */
   row: number;
@@ -350,7 +432,7 @@ export interface RoundedValue {
   column: string;
   /** Each number: where it is in the value, and the exact number as text. */
   numbers: RoundedNumber[];
-  /** The value has more such numbers than are named here. */
+  /** The value has other such numbers, which are not named. `numbers` can then be empty. */
   more?: boolean;
 }
 
@@ -428,9 +510,14 @@ export function roundedHeader(values: readonly RoundedValue[]): string {
   const parts: string[] = [];
   let length = 0;
   for (const { column, numbers, more } of values) {
-    const start = `/${encodeURIComponent(escapedKey(column))}`;
+    const start = `/${encodeURIComponent(escapedKey(column).toWellFormed())}`;
     let whole = !more;
     for (const { path, number } of numbers) {
+      // A key with half a character cannot be written here.
+      if (!path.isWellFormed()) {
+        whole = false;
+        continue;
+      }
       const one = `${start}${path.split("/").map(encodeURIComponent).join("/")}=${number}`;
       if (length + one.length > HEADER.numbers) {
         whole = false;

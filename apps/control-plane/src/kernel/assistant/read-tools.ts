@@ -1359,7 +1359,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
       name: "read_rows",
       effect: "read",
       waiting: waitingOn,
-      description: `Reads rows of a table, as the person sees them: their permissions and the table's row policy decide which rows. ${ROWS_DEFAULT} unless told; \`more\` says some were left out. Name the \`columns\` you need, and filter. A reference is its row's display and ID. A number in JSON that is too long to give as a number is given as text. To count or total rows ("how many…", "how much…"), use count_rows instead.`,
+      description: `Reads rows of a table, as the person sees them: their permissions and the table's row policy decide which rows. ${ROWS_DEFAULT} unless told; \`more\` says some were left out. Name the \`columns\` you need, and filter. A reference is its row's display and ID. A number in JSON that is too long to give as a number is given as text; \`leftOut\` says which values have too many of them to give. To count or total rows ("how many…", "how much…"), use count_rows instead.`,
       inputSchema: tableInput(
         {
           table: { type: "string", minLength: 1, maxLength: 255, description: "The table's name." },
@@ -1398,16 +1398,11 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
             });
             return { target, found };
           });
-          const rows = found.items.map(
-            (row) =>
-              redact(
-                Object.fromEntries(
-                  Object.entries(longAsText(row)).filter(
-                    ([name]) => !columns || name === target.key || columns.includes(name),
-                  ),
-                ),
-              ) as Row,
+          const given = longAsText(
+            found.items,
+            (name) => !columns || name === target.key || columns.includes(name),
           );
+          const rows = given.rows.map((row) => redact(row) as Row);
           const more = found.nextOffset !== null || (found.nextAfter ?? null) !== null;
           return fitList(
             {
@@ -1417,6 +1412,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
               ...(await readOnlyOf(workspace, source)),
               rows,
               more,
+              ...(given.leftOut ? { leftOut: given.leftOut } : {}),
               ...(more
                 ? {
                     note: `There are more rows than these ${rows.length}. Narrow the filter, or count them with count_rows.`,
@@ -1440,14 +1436,10 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
               limit,
             }),
         );
-        const picked = found.items.map((row) =>
-          Object.fromEntries(
-            Object.entries(longAsText(row)).filter(([name]) =>
-              columns
-                ? name === "id" || columns.includes(name)
-                : !(target.managed && UNASKED.has(name)),
-            ),
-          ),
+        const { rows: picked, leftOut } = longAsText(found.items, (name) =>
+          columns
+            ? name === "id" || columns.includes(name)
+            : !(target.managed && UNASKED.has(name)),
         );
         const more = found.nextOffset !== null || (found.nextAfter ?? null) !== null;
         return fitList(
@@ -1461,6 +1453,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
               : {}),
             rows: await shownRows(workspace, target, picked),
             more,
+            ...(leftOut ? { leftOut } : {}),
             ...(more
               ? {
                   note: `There are more rows than these ${picked.length}. Narrow the filter, or count them with count_rows.`,
