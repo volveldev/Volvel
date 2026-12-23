@@ -23,6 +23,7 @@ import {
   saveDraft,
 } from "../kernel/authoring.js";
 import { dashboardsNaming } from "../kernel/dashboard-queries.js";
+import { keepBodies } from "../kernel/data/exact-json.js";
 import { describeExtracts } from "../kernel/data/source-descriptions.js";
 import { describeChange } from "../kernel/describe.js";
 import { keyAt, pathNowOf, restoreDraft } from "../kernel/draft-restore.js";
@@ -38,6 +39,7 @@ import {
 import { badRequest, forbidden, HttpError, notFound } from "../kernel/errors.js";
 import { contentHash, setBasisTo } from "../kernel/execution/basis.js";
 import { bundleManifest, storeBundle } from "../kernel/execution/bundles.js";
+import { roundedBefore, roundedInRequest } from "../kernel/execution/rounded-input.js";
 import { startRun } from "../kernel/execution/runs.js";
 import { downstreamOf, keptNodes, kickFlow, startFlowRun } from "../kernel/flows/engine.js";
 import { MOVE_LIMIT, plannedChanges, saveFolderMove } from "../kernel/folder-move.js";
@@ -200,6 +202,7 @@ const Summary = Type.Object({
 /** Writing resources in the console: drafts, and deploying them. */
 export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
   return async (app) => {
+    keepBodies(app, ["/test-runs"]);
     const { db } = kernel;
     const base = "/tenants/:t/workspaces/:w";
 
@@ -1527,6 +1530,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         ),
         // The same input, so the same sample, when the earlier run was started with one.
         sample: (earlier.trigger_detail as { sample?: unknown } | null)?.sample,
+        rounded: roundedBefore(earlier.trigger_detail),
       };
     };
 
@@ -1605,7 +1609,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           },
         },
       },
-      async ({ ctx, body }, reply) => {
+      async ({ ctx, body, raw }, reply) => {
         const workspace = ctx.workspace as WorkspaceRef;
         if ((body.script === undefined) === (body.flow === undefined)) {
           throw badRequest("Give either a script or a flow to run.");
@@ -1775,6 +1779,8 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ...(draft ? { draft: true } : {}),
             ...(body.bundleId !== undefined ? { local: true } : {}),
             ...(kind === "flow" && typeof sample === "string" ? { sample } : {}),
+            // A test from a step has the input of the earlier run.
+            ...(from ? from.rounded : roundedInRequest(raw)),
           };
           const startedBy = { type: ctx.principal.type, id: ctx.principal.id };
           if (kind === "flow") {
