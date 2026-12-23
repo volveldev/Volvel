@@ -62,3 +62,45 @@ test.each(callers)("a member who comes from %s is on record as %s", async (said,
     { action: "member.signed_in", ip_address: address },
   ]);
 });
+
+test("what a member does with their own account, and a refused sign-in, name the address", async () => {
+  const email = "dana@ops.example";
+  const { body: dana } = await t.admin.post("/members", {
+    email,
+    name: "Dana",
+    password: "a-good-long-password",
+  });
+  const from = { origin: ORIGIN, "x-forwarded-for": "2001:db8:1:4::79", "user-agent": "a browser" };
+  const post = (path: string, payload: object, cookie = "") =>
+    t.app.inject({
+      method: "POST",
+      url: `/api/v1/auth${path}`,
+      headers: { ...from, cookie },
+      payload,
+    });
+  const signedIn = await post("/sign-in/email", { email, password: "a-good-long-password" });
+  const cookie = signedIn.cookies.map((one) => `${one.name}=${one.value}`).join("; ");
+  expect((await post("/update-user", { name: "Dana D" }, cookie)).statusCode).toBe(200);
+  const passwords = {
+    currentPassword: "a-good-long-password",
+    newPassword: "another-long-password",
+  };
+  expect((await post("/change-password", passwords, cookie)).statusCode).toBe(200);
+  expect((await t.admin.patch(`/members/${dana.id}`, { disabled: true })).status).toBe(200);
+  const refused = await post("/sign-in/email", { email, password: "another-long-password" });
+  expect(refused.statusCode).toBe(401);
+
+  const entries = await t.db
+    .selectFrom("audit_entry")
+    .select(["action", "ip_address", "user_agent"])
+    .where("target_id", "=", dana.id)
+    .where("action", "in", ["member.renamed", "member.password_changed", "member.sign_in_refused"])
+    .orderBy("id")
+    .execute();
+  const caller = { ip_address: "2001:db8:1:4::79", user_agent: "a browser" };
+  expect(entries).toEqual([
+    { action: "member.renamed", ...caller },
+    { action: "member.password_changed", ...caller },
+    { action: "member.sign_in_refused", ...caller },
+  ]);
+});

@@ -145,6 +145,14 @@ function cookieFrom(header: string | null | undefined, name: string): string | u
   return undefined;
 }
 
+/** Where a request to the library came from, as its entry in the audit log says it. */
+function callerIn(headers: Headers | undefined) {
+  return {
+    ipAddress: callerAddress(headers?.get(CLIENT_ADDRESS_HEADER)),
+    userAgent: headers?.get("user-agent") ?? undefined,
+  };
+}
+
 /** A place in the console to send someone back to. Only a path at this address is accepted. */
 export function consolePath(raw: string | null | undefined): string {
   const path = ownPath(raw);
@@ -177,10 +185,7 @@ function singleSignOn(db: Db, config: Pick<Config, "publicUrl">) {
               audience: "members",
               cookie: (name) => cookieFrom(cookies, name),
             },
-            {
-              principal: ANONYMOUS,
-              userAgent: ctx.headers?.get("user-agent") ?? undefined,
-            },
+            { principal: ANONYMOUS, ...callerIn(ctx.headers) },
           );
           const user = done
             ? await ctx.context.internalAdapter.findUserById(done.principalId)
@@ -214,11 +219,11 @@ export function createAuth(
 ) {
   const actorFor = (
     memberId: string,
-    session?: { ipAddress?: string | null | undefined; userAgent?: string | null | undefined },
+    from: { ipAddress?: string | null | undefined; userAgent?: string | null | undefined },
   ) => ({
     principal: { type: "member" as const, id: memberId },
-    ipAddress: session?.ipAddress ?? undefined,
-    userAgent: session?.userAgent ?? undefined,
+    ipAddress: from.ipAddress ?? undefined,
+    userAgent: from.userAgent ?? undefined,
   });
 
   return betterAuth({
@@ -286,7 +291,7 @@ export function createAuth(
         if (off) {
           await writeAudit(
             db,
-            { principal: ANONYMOUS, userAgent: ctx.headers?.get("user-agent") ?? undefined },
+            { principal: ANONYMOUS, ...callerIn(ctx.headers) },
             { action: "member.sign_in_refused", targetType: "member", targetId: off.id },
           );
           // The same words as a wrong password: whether an account exists is not given away.
@@ -305,7 +310,7 @@ export function createAuth(
         if (code && (await useRecoveryCode(db, code.id))) {
           await writeAudit(
             db,
-            { principal: ANONYMOUS, userAgent: ctx.headers?.get("user-agent") ?? undefined },
+            { principal: ANONYMOUS, ...callerIn(ctx.headers) },
             {
               action: "member.recovery_code_used",
               targetType: "member",
@@ -318,7 +323,7 @@ export function createAuth(
         }
         await writeAudit(
           db,
-          { principal: ANONYMOUS, userAgent: ctx.headers?.get("user-agent") ?? undefined },
+          { principal: ANONYMOUS, ...callerIn(ctx.headers) },
           {
             action: "sso.password_refused",
             targetType: "identity_provider",
@@ -345,7 +350,7 @@ export function createAuth(
         create: {
           // The library shortens an IPv6 address. A session names the address as other records do.
           before: async (_session, ctx) => ({
-            data: { ipAddress: callerAddress(ctx?.headers?.get(CLIENT_ADDRESS_HEADER)) ?? null },
+            data: { ipAddress: callerIn(ctx?.headers).ipAddress ?? null },
           }),
           after: async (session) => {
             await writeAudit(db, actorFor(session.userId, session), {
@@ -367,9 +372,9 @@ export function createAuth(
       },
       user: {
         update: {
-          after: async (user) => {
+          after: async (user, ctx) => {
             // The library changes a person's own name and nothing else of theirs.
-            await writeAudit(db, actorFor(user.id), {
+            await writeAudit(db, actorFor(user.id, callerIn(ctx?.headers)), {
               action: "member.renamed",
               targetType: "member",
               targetId: user.id,
@@ -380,9 +385,9 @@ export function createAuth(
       },
       account: {
         update: {
-          after: async (account) => {
+          after: async (account, ctx) => {
             if (account.providerId !== "credential") return;
-            await writeAudit(db, actorFor(account.userId), {
+            await writeAudit(db, actorFor(account.userId, callerIn(ctx?.headers)), {
               action: "member.password_changed",
               targetType: "member",
               targetId: account.userId,

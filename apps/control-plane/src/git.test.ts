@@ -2224,3 +2224,7 @@ describe("safety", () => {
     expect(t.unexercised((route) => /\/(git-repository|git)(\/|$)/.test(route))).toEqual([]);
   });
 });
+
+test("every entry of a request names its address", async () => {
+  expect(await t.withoutAddress()).toEqual([]);
+});

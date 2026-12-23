@@ -1847,3 +1847,7 @@ test("each reason a sign-in is refused reads the same on an app's page as on the
     expect(new SsoRefusal(reason, "anything").message, reason).toBe(SSO_REFUSAL_WORDS[reason]);
   }
 });
+
+test("every entry of a request names its address", async () => {
+  expect(await t.withoutAddress()).toEqual([]);
+});
