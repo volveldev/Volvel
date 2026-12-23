@@ -1128,6 +1128,8 @@ export async function advancePipelineRun(kernel: Kernel, id: string): Promise<vo
         status: final,
         finished_at: new Date(),
         ...(error ? { error: JSON.stringify({ message: error }) } : {}),
+        // An alert it has is of when it went on. Its failure is told of by itself, and is owed until then.
+        ...(final === "failed" ? { alert: null } : {}),
       })
       .where("id", "=", id)
       .returningAll()
@@ -1944,17 +1946,26 @@ async function askLater(kernel: Kernel, asked: string, rest: string[]) {
 
 /** Alerts once for each pipeline run with a model that has had no answer for five minutes. */
 async function tellOfAsking(kernel: Kernel, now: Date) {
-  const told = await sql<{ pipeline_run_id: string; model_path: string; message: string }>`
-    update model_run set error = error || '{"told": true}'::jsonb
+  const owed = await sql<{
+    id: string;
+    pipeline_run_id: string;
+    model_path: string;
+    message: string;
+  }>`
+    select id, pipeline_run_id, model_path, error->>'message' as message from model_run
     where status = any(${GOING}::text[]) and ${isAsking} and error->>'told' is null
       and pipeline_run_id is not null
       and (error->>'since')::timestamptz <= ${new Date(now.getTime() - ASKING_ALERT_MS)}
-    returning pipeline_run_id, model_path, error->>'message' as message
   `.execute(kernel.db);
   const { alertPipelineRunGoing } = await import("./execution/alerts.js");
-  for (const one of told.rows) {
+  for (const one of owed.rows) {
     const message = `"${one.model_path}": ${one.message}`;
-    await alertPipelineRunGoing(kernel, one.pipeline_run_id, message, "no-answer");
+    if (!(await alertPipelineRunGoing(kernel, one.pipeline_run_id, message, "no-answer"))) continue;
+    // Marked once it is sent: a replica that stops before this leaves it to the next look.
+    await sql`
+      update model_run set error = error || '{"told": true}'::jsonb
+      where id = ${one.id} and status = any(${GOING}::text[]) and ${isAsking}
+    `.execute(kernel.db);
   }
 }
 

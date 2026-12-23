@@ -1059,6 +1059,7 @@ export interface EndedRun {
   attempt?: number;
   /** A code model's run: its end ends its model run, not a script's (decision 0017 §4). */
   model_run_id?: string | null;
+  finished_at?: Date | null;
 }
 
 /** What follows a run reaching its end: its flow moves on, and the platform says so. */
@@ -1150,6 +1151,7 @@ async function publishRunEvent(
     payload: { runId: run.id, script: run.script_path, ...more },
     sourceId: run.id,
     depth: Number(run.trigger_detail.depth ?? 0),
+    onceSince: run.finished_at,
   }).catch((error) =>
     kernel.log.error({ err: error, runId: run.id }, "a platform event could not be published"),
   );
@@ -1305,6 +1307,16 @@ async function afterFailed(
     lost ? "runs.lost" : TIME_LIMIT.test(error.message) ? "runs.timed_out" : "runs.failed",
   );
   traceRun(kernel, run, "failed", error.message);
+  await tellFailed(kernel, run, error, lost);
+}
+
+/** Tells the flow, the listeners and the people of a run that failed. What was told is not told again. */
+export async function tellFailed(
+  kernel: Kernel,
+  run: Selectable<RunTable>,
+  error: RunFailure,
+  lost = false,
+) {
   await afterRun(kernel, run, "failed", error, undefined, lost);
   // Inside a flow, the flow decides what a failed step means. A model's work is told of by its
   // pipeline run's alert.

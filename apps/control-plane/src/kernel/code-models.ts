@@ -415,7 +415,7 @@ const WAIT_TOLD_MS = 30 * 60_000;
  */
 export async function tellOfWaits(kernel: Kernel, now = new Date()): Promise<number> {
   const since = new Date(now.getTime() - WAIT_TOLD_MS);
-  const told = await sql<{ id: string; model_path: string; pool: string | null }>`
+  const owed = await sql<{ id: string; model_path: string; pool: string | null }>`
     with waits as (
       select distinct on (m.pipeline_run_id) m.pipeline_run_id, m.model_path, w.pool
       from (
@@ -429,16 +429,22 @@ export async function tellOfWaits(kernel: Kernel, now = new Date()): Promise<num
       ) w join model_run m on m.id = w.model_run_id
       order by m.pipeline_run_id, m.position
     )
-    update pipeline_run p set wait_told = true from waits
-    where p.id = waits.pipeline_run_id and p.status = 'running' and not p.wait_told
-    returning p.id, waits.model_path, waits.pool
+    select p.id, waits.model_path, waits.pool from pipeline_run p
+    join waits on waits.pipeline_run_id = p.id
+    where p.status = 'running' and not p.wait_told
   `.execute(kernel.db);
   const { alertPipelineRunGoing } = await import("./execution/alerts.js");
-  for (const one of told.rows) {
+  let told = 0;
+  for (const one of owed.rows) {
     const message = `"${one.model_path}" has waited ${WAIT_TOLD_MS / 60_000} minutes for a worker. ${busyWords(one.pool)} It starts when one of them can take it. If this happens often, start another worker.`;
-    await alertPipelineRunGoing(kernel, one.id, message, "waiting");
+    if (!(await alertPipelineRunGoing(kernel, one.id, message, "waiting"))) continue;
+    // Marked once it is sent: a replica that stops before this leaves it to the next look.
+    const marked = await sql`
+      update pipeline_run set wait_told = true where id = ${one.id} and not wait_told
+    `.execute(kernel.db);
+    told += Number(marked.numAffectedRows ?? 0);
   }
-  return told.rows.length;
+  return told;
 }
 
 /** What a code model's run says when no worker took it (decision 0017 §4). */

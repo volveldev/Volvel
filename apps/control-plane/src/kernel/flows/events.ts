@@ -1,4 +1,4 @@
-import { newId } from "@volvel/db";
+import { newId, sql } from "@volvel/db";
 import {
   PLATFORM_EVENT_PREFIX,
   PLATFORM_EVENTS,
@@ -191,6 +191,8 @@ export async function publishEvent(kernel: Kernel, trx: Trx, asked: PublishEvent
   return { event: stored, started };
 }
 
+const CLOCKS_APART_MS = 5 * 60_000;
+
 /**
  * Publishes one of the platform's own events. It is stored only when
  * something in the workspace subscribes to it: subscriptions are deployed
@@ -206,6 +208,8 @@ export async function publishPlatformEvent(
     payload: Record<string, unknown>;
     sourceId: string;
     depth: number;
+    /** For what happens once to its source: when it did. An event stored for it since is not published again. */
+    onceSince?: Date | null | undefined;
   },
 ): Promise<void> {
   // The schema is what editors and checks tell flows the payload holds. A payload that breaks it
@@ -239,15 +243,30 @@ export async function publishPlatformEvent(
     .executeTakeFirst();
   if (!heard) return;
   if (await instanceTriggersPaused(kernel)) return;
-  const published = await kernel.db.transaction().execute((trx) =>
-    publishEvent(kernel, trx, {
+  const published = await kernel.db.transaction().execute(async (trx) => {
+    if (event.onceSince) {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${`vx_event:${event.name}:${event.sourceId}`}, 0))`.execute(
+        trx,
+      );
+      const stored = await trx
+        .selectFrom("event")
+        .select("id")
+        .where("workspace_id", "=", event.workspaceId)
+        // The database dates an event, and this process its source: their clocks can differ.
+        .where("occurred_at", ">", new Date(event.onceSince.getTime() - CLOCKS_APART_MS))
+        .where("name", "=", event.name)
+        .where("source_id", "=", event.sourceId)
+        .executeTakeFirst();
+      if (stored) return undefined;
+    }
+    return publishEvent(kernel, trx, {
       tenantId: event.tenantId,
       workspaceId: event.workspaceId,
       name: event.name,
       payload: event.payload,
       source: { type: "platform", id: event.sourceId },
       depth: event.depth,
-    }),
-  );
-  await kickStarted(kernel, published.started);
+    });
+  });
+  if (published) await kickStarted(kernel, published.started);
 }

@@ -42,6 +42,10 @@ Failures of one script, or one flow, within ten minutes of an alert are counted 
 
 The window is per script or flow path, in one workspace. A failure of another script sends its own alert.
 
+## When Volvel stops at that moment
+
+The alert is sent just after the failure is recorded. If Volvel stops between the two, for example in a restart, it sends the alert when it runs again: it looks once a minute for failures that nobody was told of. An alert is sent once, also when several copies of Volvel run. A failure that is older than an hour is not looked for, so its run says Failed and shows no alert.
+
 ## Doing more than the default
 
 A run that fails for the last time also publishes the event `platform/run-failed`, with the run's `runId`, its `script` and its `error`; every payload is listed in [Platform events](../../reference/platform-events). An event trigger can listen for it and start a script of its own, with a `filter` to pick which failures count. This is separate from the alert: it fires for every last failure, with no ten-minute window, and only while the trigger is on and not paused.
