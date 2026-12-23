@@ -84,7 +84,7 @@ A `json` column holds numbers of any length. Most programs read a JSON number as
 
 - In the answer for one row, the header `volvel-rounded` says the same: `/extra/id=1234567890123456789`. A column with more numbers than the header has room for ends with `/extra=...`. The header is only `...` when it does not have room for each column.
 
-Do not save such a value back: that stores the rounded number. The CSV export has the numbers as the table has them.
+If you change the row and send such a value back, Volvel keeps the long number where it can tell which one it was. The answer names what it kept in the header `volvel-kept`, written as `volvel-rounded` is. If it cannot tell, the rounded number is stored. [Long numbers in a `json` column](../../reference/scripts/script-context.md#long-numbers-in-a-json-column) has the rule, and how to store the rounded number itself. The CSV export has the numbers as the table has them.
 
 ## Total rows
 

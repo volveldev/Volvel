@@ -406,6 +406,12 @@ exports[`the SQL the row layer sends Postgres > updateRow 1`] = `
   },
   {
     "parameters": [
+      "0190a6f0-0000-7000-8000-000000000001",
+    ],
+    "sql": "select "data" as "data" from "ws_0190a6f0"."t_orders" where "id" = $1 for no key update",
+  },
+  {
+    "parameters": [
       "New",
       "[1]",
       [

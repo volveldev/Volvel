@@ -23,6 +23,7 @@ import {
 } from "./dialect.js";
 import { postgresDialect } from "./dialects/postgres.js";
 import { ExactJson, hasLongNumbers, keepBare, longNumbersDiffer } from "./exact-json.js";
+import { keepNumbers, type OnNumbers } from "./keep-numbers.js";
 import { PLATFORM_TYPES } from "./platform-types.js";
 export type Row = Record<string, unknown>;
 
@@ -1369,6 +1370,7 @@ export async function insertRows(
   target: RowTarget,
   inputs: unknown[],
   scope: DataScope,
+  onNumbers?: OnNumbers,
 ): Promise<Row[]> {
   refuseDerived(target);
   const writer = writerOf(target);
@@ -1391,6 +1393,16 @@ export async function insertRows(
   if (owner && scope.principalId)
     for (const values of rows) if (!values.has(owner)) values.set(owner, scope.principalId);
   const written = await naming(target, () => writer.insert(db, target, rows));
+  if (onNumbers) {
+    for (const values of rows) {
+      for (const [meta, value] of values) {
+        if (meta.type !== "json" || typeof value !== "string") continue;
+        // A new row has nothing stored to put back.
+        const numbers = keepNumbers(value, undefined);
+        if (numbers.rounded.length > 0) onNumbers(meta.name, numbers);
+      }
+    }
+  }
   return written.map((row) => shape(target, row));
 }
 
@@ -1399,6 +1411,7 @@ export async function updateRow(
   target: RowTarget,
   id: string,
   patch: unknown,
+  onNumbers?: OnNumbers,
 ): Promise<Row> {
   refuseDerived(target);
   const writer = writerOf(target);
@@ -1416,7 +1429,24 @@ export async function updateRow(
   );
   // A workspace's table has its time of change set, so it always has something to write.
   if (values.size === 0 && !target.managed) return getRow(db, target, id);
-  const row = await naming(target, () => writer.update(db, target, keyValue(target, id), values));
+  const key = keyValue(target, id);
+  const json = [...values].filter(([meta, value]) => meta.type === "json" && value !== null);
+  const write = async (held: AnyDb) => {
+    if (json.length > 0) {
+      const columns = json.map(([meta]) => meta);
+      const stored = await writer.hold(held, target, key, columns);
+      for (const [meta, text] of json) {
+        const kept = keepNumbers(text as string, stored?.[meta.name]);
+        values.set(meta, kept.text);
+        if (kept.kept.length > 0 || kept.rounded.length > 0) onNumbers?.(meta.name, kept);
+      }
+    }
+    return writer.update(held, target, key, values);
+  };
+  const row = await naming(target, () =>
+    // The lock lasts as long as the transaction: a data source's connection has none of its own.
+    json.length === 0 || db.isTransaction ? write(db) : db.transaction().execute(write),
+  );
   // A row the policy hides cannot be told apart from one that is not there.
   if (!row) throw notFound("The row");
   return shape(target, row);

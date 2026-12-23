@@ -32,6 +32,8 @@ function recording() {
   const sent: { sql: string; parameters: readonly unknown[] }[] = [];
   const executor = nowhere.getExecutor();
   const db = {
+    // As a workspace's connection is: a change to JSON opens no transaction of its own.
+    isTransaction: true,
     getExecutor: () =>
       new Proxy(executor, {
         get(target, property, receiver) {

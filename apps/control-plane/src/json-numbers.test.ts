@@ -445,6 +445,31 @@ test("a change that says what it was made from compares each digit of a long num
   await holds(before);
 });
 
+test("a change that says what it was made from keeps a long number, and names it", async () => {
+  const before = `{"a": 1, "id": ${ID}}`;
+  const table = sql.id(workspaceSchema(workspace), "t_notes");
+  const reset = () =>
+    sql`update ${table} set extra = ${before}::jsonb where id = ${id}`.execute(on.t.db);
+  await reset();
+  await sql
+    .raw(`insert into visit values (8, '${before}', '{}')`)
+    .execute(source.router.platform());
+  for (const [path, column] of [
+    [`row-changes/${id}/notes`, "extra"],
+    ["source-row-changes/visit/8/old", "doc"],
+  ] as const) {
+    const payload = JSON.stringify({
+      values: { [column]: { a: 2, id: Number(ID) } },
+      from: { [column]: JSON.parse(before) },
+    });
+    const answer = await raw("POST", `${on.ws}/${path}`, payload);
+    expect([path, answer.status]).toEqual([path, 200]);
+    expect(answer.headers["volvel-kept"]).toBe(`/${column}/id=${ID}`);
+    expect(answer.headers["volvel-rounded"]).toBe(`/${column}/id=${ID}`);
+  }
+  await reset();
+});
+
 test("a change that is saved is answered, whatever the keys of its JSON are", async () => {
   await sql
     .raw(`insert into visit values (7, '{}', '{"\\ud800": ${ID}}')`)

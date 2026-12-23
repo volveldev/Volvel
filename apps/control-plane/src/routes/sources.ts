@@ -4,10 +4,11 @@ import type {
   TypeBoxTypeProvider,
 } from "@fastify/type-provider-typebox";
 import type { SourceConnectorName } from "@volvel/manifest";
+import type { FastifyReply } from "fastify";
 import { type Static, Type } from "typebox";
 import { CredentialSet, credentialSetters } from "../kernel/credentials.js";
 import { MAX_CERTIFICATE_BYTES } from "../kernel/data/entra.js";
-import { keepBodies, refuseRounded, sayRounded } from "../kernel/data/exact-json.js";
+import { keepBodies, keptNumbers, refuseRounded, sayRounded } from "../kernel/data/exact-json.js";
 import {
   MAX_FILE_BYTES,
   mayReadFile,
@@ -755,6 +756,7 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     /** Changes a row of a source. With `from`, only if it still holds what the change was made from. */
     const changeSourceRow = async (
       raw: IncomingMessage,
+      reply: FastifyReply,
       params: { t: string; w: string; table: string; key: string; "*": string },
       values: Record<string, unknown>,
       from?: Record<string, unknown>,
@@ -765,16 +767,20 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       // like, never "file", and the files Volvel stores are named only by a workspace table's
       // file column. A source's own file reference is plain text to Volvel, not a file it keeps.
       await refuseWriteThroughWorkers(db, { tenantId: params.t, workspaceId: params.w }, path);
-      return onSource(params, path, async (source) => {
+      const numbers = keptNumbers();
+      const row = await onSource(params, path, async (source) => {
         const target = await sourceTable(source.db, source.schema, path, params.table);
         refuseRounded(raw, target, from ? "values" : "row");
-        if (!from) return updateRow(source.db, target, params.key, values);
+        if (!from) return updateRow(source.db, target, params.key, values, numbers.onNumbers);
         // One transaction: the row that was compared is the row that is changed.
         return source.db.transaction().execute(async (trx) => {
           await refuseChangedSince(trx, target, params.key, values, from, raw);
-          return updateRow(trx, target, params.key, values);
+          return updateRow(trx, target, params.key, values, numbers.onNumbers);
         });
       });
+      sayRounded(reply, row);
+      numbers.say(reply);
+      return row;
     };
 
     app.patch(
@@ -792,9 +798,8 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params, body, raw }, reply) => {
-        const row = await changeSourceRow(raw, params, body);
+        const row = await changeSourceRow(raw, reply, params, body);
         ctx.mutated = true;
-        sayRounded(reply, row);
         return row;
       },
     );
@@ -817,9 +822,8 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params, body, raw }, reply) => {
-        const row = await changeSourceRow(raw, params, body.values, body.from);
+        const row = await changeSourceRow(raw, reply, params, body.values, body.from);
         ctx.mutated = true;
-        sayRounded(reply, row);
         return row;
       },
     );

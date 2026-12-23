@@ -16,6 +16,7 @@ import {
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { Type } from "typebox";
 import { badRequest } from "../errors.js";
+import type { OnNumbers } from "./keep-numbers.js";
 import type { Row, RowTarget } from "./rows.js";
 
 /**
@@ -101,6 +102,22 @@ export function sayRounded(reply: FastifyReply, row: Row): void {
     header = "...";
   }
   if (header) reply.header("volvel-rounded", header);
+}
+
+/**
+ * Notes the stored numbers that a change to a row put back in place of what they round to, and says
+ * them in the header `volvel-kept`, written as `volvel-rounded` is.
+ */
+export function keptNumbers(): { onNumbers: OnNumbers; say(reply: FastifyReply): void } {
+  const all: RoundedValue[] = [];
+  return {
+    onNumbers: (column, { kept }) => {
+      if (kept.length > 0) all.push({ row: 0, column, numbers: kept });
+    },
+    say: (reply) => {
+      if (all.length > 0) reply.header("volvel-kept", roundedHeader(all));
+    },
+  };
 }
 
 /** A row's value with the numbers the database has: the JSON text where one was rounded, else the value. */
