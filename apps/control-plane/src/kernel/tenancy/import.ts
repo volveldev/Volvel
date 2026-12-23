@@ -22,7 +22,13 @@ import type { Kernel } from "../kernel.js";
 import { INSTANCE_ONLY_ROLE } from "../kinds.js";
 import { passwordSetBy } from "../members.js";
 import { holdAccount, holdsAnyPlace, startOverIfUnproved } from "../sign-ins.js";
-import { EXPORT_FORMAT, EXPORT_FORMATS_READ, type ExportManifest, manifestText } from "./export.js";
+import {
+  EXPORT_FORMAT,
+  EXPORT_FORMATS_READ,
+  type ExportManifest,
+  isWholeRow,
+  manifestText,
+} from "./export.js";
 import { removeStored } from "./remove.js";
 import { CLOSED_ON_IMPORT, OF_A_MEMBER, OWNED_TABLES } from "./tables.js";
 import { type TarIndexEntry, tarIndex, tarRead } from "./tar.js";
@@ -982,7 +988,11 @@ export async function importTenant(
                   // The instance it came from may still be running. Two must not both act.
                   row.triggers_paused = true;
                 }
-              : (row) => validate(entry.table, row),
+              : (row) => {
+                  // Nothing waits here, and the run it waited for can be in a later batch.
+                  if (entry.table === "model_run") row.waiting_for = null;
+                  return validate(entry.table, row);
+                },
           // An instance keeps a tenant's audit entries when the tenant is deleted. If the
           // tenant comes back, the entries it brings that are already here are the same ones.
           entry.keep === true,
@@ -1172,10 +1182,20 @@ export async function importTenant(
       for (const workspace of manifest.workspaces) {
         const catalog = await restoreStructure(data, store.role, workspace.id);
         for (const table of catalog) {
+          const columns = table.columns.map((column) => column.physicalName);
           await load(
             data,
             `data/${workspace.id}/${table.physicalName}`,
             sql.id(workspaceSchema(workspace.id), table.physicalName),
+            undefined,
+            false,
+            // An export made before 0.15.0 holds one column of a table that has a column named t.
+            async (rows) => {
+              if (rows.every((row) => isWholeRow(row, columns))) return;
+              throw refuse(
+                `The export is refused: it does not hold every column of the table "${table.name}" in the workspace "${workspace.slug}". Make a new export of the tenant, then import that file.`,
+              );
+            },
           );
         }
         if (catalog.length > 0) {

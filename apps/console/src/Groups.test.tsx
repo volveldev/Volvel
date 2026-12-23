@@ -200,3 +200,26 @@ test("WLK-12g: the section tabs wrap instead of hiding the last ones behind a sc
   expect(tabs.className).toContain("flex-wrap");
   expect(tabs.className).not.toContain("overflow-x-auto");
 });
+
+test("#1055: a group whose people could not be read is not said to be empty", async () => {
+  const before = globalThis.fetch;
+  let refuse = true;
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) =>
+    refuse && /\/groups\/g1$|\/members\?/.test(address)
+      ? new Response(JSON.stringify({ status: 500, detail: "The database did not answer." }), {
+          status: 500,
+        })
+      : before(address, init),
+  );
+  show(<Groups base={base} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Members" }));
+  const dialog = await screen.findByRole("dialog");
+  await waitFor(() => expect(dialog.textContent).toContain("Could not load who is in the group."));
+  expect(dialog.textContent).not.toContain("Nobody is in this group yet");
+  await waitFor(() => expect(dialog.textContent).toContain("Could not load the members to add."));
+  expect(dialog.textContent).not.toContain("is already in the group");
+  refuse = false;
+  for (const again of screen.getAllByRole("button", { name: "Try again" })) fireEvent.click(again);
+  await waitFor(() => expect(dialog.textContent).toContain("ada@acme.test"));
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});

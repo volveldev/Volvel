@@ -34,3 +34,9 @@ The page was changed for decision 0008 (`docs/adr/0008-apps-written-as-code-are-
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | With no `APPS_URL`, Health's Apps row says "At the console's address, each app sandboxed". | `apps/console/src/screens/InstanceHealth.tsx`; `routes/instance.ts:67` | writer, read in code, not run, 2026-11-28 | holds |
+
+## Changed on 2026-12-22: the images named are the release's (#1146)
+
+| Claim | Where it was checked | By | Result |
+| --- | --- | --- | --- |
+| The image the page names is the one of the current release, 0.14.0 now, and it is on Docker Hub. | `scripts/release-version.mjs` (writes it at each release); `packages/docs/src/versions.test.ts`; `docker manifest inspect` | writer, 2026-12-22 | holds |

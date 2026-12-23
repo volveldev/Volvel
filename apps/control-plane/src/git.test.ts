@@ -1870,6 +1870,102 @@ describe("safety", () => {
     expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
   });
 
+  test("a page renamed in the console is pushed, though its file says no key", async () => {
+    const page = {
+      kind: "doc",
+      schemaVersion: 1,
+      body: { source: "---\ntitle: Moved\n---\n\nMoved.\n" },
+    };
+    const go = async (body: Record<string, unknown>) => {
+      const saved = await alice.put(`${ws()}/drafts/renamed_page/before`, body);
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+      const pushed = (await alice.post(`${ws()}/git/push`, {})).body;
+      expect(pushed.status, JSON.stringify(pushed)).toBe("done");
+    };
+    await go(page);
+    await go({ ...page, path: "renamed_page/after" });
+    const files = sh(["ls-tree", "-r", "--name-only", "vx/dev"], bare()).split("\n");
+    expect(files.filter((path) => path.includes("/renamed_page/"))).toEqual([
+      "handbook/renamed_page/after.md",
+    ]);
+    // Nobody touched the branch, and the page stays the one it was.
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("nothing");
+    expect((await alice.get(`${ws()}/resources/renamed_page/after`)).body.key).toBe(
+      "renamed_page/before",
+    );
+  });
+
+  test("a new resource at a renamed one's old path is pushed and pulled as itself, a page too (#1078)", async () => {
+    expect(["done", "nothing"]).toContain((await alice.post(`${ws()}/git/pull`, {})).body.status);
+    const save = async (path: string, body: Record<string, unknown>) => {
+      const saved = await alice.put(`${ws()}/drafts/${path}`, body);
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    };
+    const deploy = async () => {
+      const deployed = await alice.post(`${ws()}/changes/deploy`, {});
+      expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    };
+    const limit = (value: string) => ({
+      kind: "variable",
+      schemaVersion: 1,
+      body: { default: value },
+    });
+    const page = (text: string) => ({
+      kind: "doc",
+      schemaVersion: 1,
+      body: { source: `---\ntitle: ${text}\n---\n\n${text}.\n` },
+    });
+    await save("kept/one", limit("1"));
+    await save("kept/start", page("First"));
+    await deploy();
+    await save("kept/one", { ...limit("1"), path: "kept/uno" });
+    await save("kept/start", { ...page("First"), path: "kept/first" });
+    await deploy();
+    await save("kept/one", { ...limit("new"), create: true });
+    await save("kept/start", { ...page("Second"), create: true });
+    await deploy();
+    const held = async () =>
+      await t.db
+        .selectFrom("resource")
+        .select(["id", "path", "key"])
+        .where("workspace_id", "=", dev)
+        .where("path", "like", "kept/%")
+        .orderBy("path")
+        .execute();
+    const before = await held();
+    expect(before.map((row) => [row.path, row.key])).toEqual([
+      ["kept/first", "kept/start"],
+      ["kept/one", "kept/one-2"],
+      ["kept/start", "kept/start-2"],
+      ["kept/uno", "kept/one"],
+    ]);
+
+    const pushed = (await alice.post(`${ws()}/git/push`, {})).body;
+    expect(pushed.status, JSON.stringify(pushed)).toBe("done");
+    expect((await alice.get(`${ws()}/git/compare`)).body.files).toEqual([]);
+    // Someone changes all four on the branch, and each change comes to the resource it is of.
+    const names = sh(["ls-tree", "-r", "--name-only", "vx/dev"], bare()).split("\n");
+    const changed = Object.fromEntries(
+      names
+        .filter((name) => /\/kept\/[^/]+$/.test(name))
+        .map((name) => {
+          const text = `${sh(["show", `vx/dev:${name}`], bare())}\n`;
+          return [
+            name,
+            name.endsWith(".md") ? `${text}More.\n` : text.replace(/default: .*/, 'default: "9"'),
+          ];
+        }),
+    );
+    expect(Object.keys(changed)).toHaveLength(4);
+    commitOnBranch(changed, "Change them all");
+    const pulled = (await alice.post(`${ws()}/git/pull`, {})).body;
+    expect(pulled.status, JSON.stringify(pulled)).toBe("done");
+    expect(pulled.applied).toHaveLength(4);
+    expect(await held()).toEqual(before);
+    expect((await alice.get(`${ws()}/git/compare`)).body.files).toEqual([]);
+  });
+
   test("disconnecting leaves the repository as it is", async () => {
     const before = sh(["rev-parse", "vx/dev"], bare());
     expect((await alice.delete(`/tenants/${tenant}/git-repository`)).status).toBe(204);

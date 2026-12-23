@@ -10,7 +10,7 @@ import {
   isCode,
   SYSTEM_COLUMNS,
 } from "./cells.tsx";
-import { labelOf } from "./format.ts";
+import { labelOf, offeredFor } from "./format.ts";
 import { NamedIcon, type Tone, VARIANT } from "./look.tsx";
 import { CANNOT_NOW, useRunning } from "./press.tsx";
 
@@ -164,7 +164,7 @@ function FieldEditor({
     if (type === "enum_list") {
       setSaving(true);
       const failed = await save(
-        (info?.values ?? []).map((one) => one.value).filter((one) => ticked.includes(one)),
+        listed.map((one) => one.value).filter((one) => ticked.includes(one)),
       );
       setSaving(false);
       if (failed === undefined) stop();
@@ -215,8 +215,8 @@ function FieldEditor({
     className: CONTROL,
   };
   const listed =
-    type === "enum"
-      ? (info?.values ?? []).map((one) => ({ value: one.value, label: one.label ?? one.value }))
+    type === "enum" || type === "enum_list"
+      ? offeredFor(info, value)
       : type === "boolean"
         ? [
             { value: "true", label: "Yes" },
@@ -237,7 +237,7 @@ function FieldEditor({
           }
         }}
       >
-        {(info?.values ?? []).map((one, at) => (
+        {listed.map((one, at) => (
           <label key={one.value} className="flex items-center gap-2 text-body-sm">
             <input
               type="checkbox"
@@ -251,7 +251,7 @@ function FieldEditor({
                 )
               }
             />
-            {one.label ?? one.value}
+            {one.label}
           </label>
         ))}
         <span className="flex gap-2">
