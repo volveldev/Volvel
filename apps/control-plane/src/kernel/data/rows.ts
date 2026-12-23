@@ -590,6 +590,15 @@ const COMPARE: Record<string, string> = {
   lt: "<",
   lte: "<=",
 };
+/** Every operator a filter of rows takes: what a refusal names, and what the assistant is told. */
+export const ROW_OPERATORS = [
+  ...Object.keys(COMPARE),
+  "in",
+  "has",
+  "contains",
+  "not_contains",
+  "is_null",
+] as const;
 const MAX_CONDITIONS = 50;
 
 /**
@@ -788,7 +797,7 @@ function compileFilter(
   const operator = COMPARE[op];
   if (!operator)
     throw invalid(
-      `there is no operator "${op}". Use eq, ne, gt, gte, lt, lte, in, has, contains, not_contains or is_null`,
+      `there is no operator "${op}". Use ${ROW_OPERATORS.slice(0, -1).join(", ")} or ${ROW_OPERATORS.at(-1)}`,
     );
   if (node.value === null || node.value === undefined) {
     if (op === "eq") return sql`${reference} is null`;

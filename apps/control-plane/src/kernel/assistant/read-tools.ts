@@ -33,6 +33,7 @@ import {
   aggregateQueryFrom,
   aggregateRows,
   findRows,
+  ROW_OPERATORS,
   type Row,
   type RowTarget,
   withData,
@@ -178,8 +179,7 @@ const object = (
 });
 
 const FILTER_SCHEMA = {
-  description:
-    'A filter, as the rows API takes it: `{ "column": "status", "op": "eq", "value": "open" }`, or `{ "and": [...] }` / `{ "or": [...] }` of such, at most 50 conditions. `op` is one of eq, ne, gt, gte, lt, lte, in, not_in, contains, not_contains, starts_with, is_null, has. A reference column takes the ID, key or display of the row it points to.',
+  description: `A filter, as the rows API takes it: \`{ "column": "status", "op": "eq", "value": "open" }\`, or \`{ "and": [...] }\` / \`{ "or": [...] }\` of such, at most 50 conditions. \`op\` is one of ${ROW_OPERATORS.join(", ")}. A row with no value in the column is not found by \`ne\`: add \`is_null\` with \`or\` to find it too. A reference column takes the ID, key or display of the row it points to.`,
   type: "object",
 };
 

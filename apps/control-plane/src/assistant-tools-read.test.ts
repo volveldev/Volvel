@@ -434,6 +434,34 @@ afterAll(async () => {
 // ---------------------------------------------------------------- rows
 
 describe("rows, as the person reads them", () => {
+  test("the operators a filter is said to take are the ones the rows API takes, and each works", async () => {
+    const api = (filter: object) =>
+      alice.get(`${ws()}/rows/orders?filter=${encodeURIComponent(JSON.stringify(filter))}`);
+    const refused = await api({ column: "status", op: "like", value: "x" });
+    const taken = /Use (.+)$/.exec(refused.body.errors[0].message)?.[1]?.split(/, | or /);
+    expect(taken).toHaveLength(11);
+    const said: string[] = [];
+    for (const name of ["read_rows", "count_rows"]) {
+      const { inputSchema } = await tool("uma", name);
+      const listed = /`op` is one of ([a-z_, ]+)\./.exec(JSON.stringify(inputSchema))?.[1];
+      said.push(...(listed?.split(", ") ?? []));
+      expect.soft(listed?.split(", "), name).toEqual(taken);
+    }
+    for (const op of new Set(said)) {
+      const filter = {
+        column: "status",
+        op,
+        value: op.endsWith("in") ? ["open"] : op === "is_null" ? true : "open",
+      };
+      const read = await call("uma", "read_rows", { table: "orders", filter }).catch(
+        (error: Any) => ({ refused: error.issues?.[0]?.message ?? error.message }),
+      );
+      // A list of values is what `has` is for, and this column is text.
+      if (op === "has") expect(JSON.stringify(read)).toContain("works on a list of values");
+      else expect.soft(read.rows, `${op} ${JSON.stringify(read)}`).toBeDefined();
+    }
+  });
+
   test("read_rows answers what the rows API answers the same member, with the same filter", async () => {
     const filter = { column: "status", op: "eq", value: "open" };
     const api = await people.uma?.client.get(
