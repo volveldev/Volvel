@@ -767,6 +767,113 @@ describe("the inspector of a flow's steps", () => {
     expect(within(list).getByText(/is not a plain name/).textContent).toContain("calc['my-total']");
   });
 
+  test("Set values: an undo of a name replaced in one change puts the name back", async () => {
+    for (const typed of ["one", ""]) {
+      await openAt(
+        {
+          nodes: { start: manual, calc: { type: "set", values: { one: "1", two: "2" } } },
+          edges: [{ from: "start", to: "calc" }],
+        },
+        "calc",
+        /Later steps read these as/,
+      );
+      const names = () =>
+        screen.getAllByLabelText("Name").map((one) => (one as HTMLInputElement).value);
+      fireEvent.change(screen.getAllByLabelText("Name")[1] as HTMLElement, {
+        target: { value: typed },
+      });
+      expect(names()).toEqual(["one", typed]);
+      fireEvent.click(screen.getAllByRole("button", { name: /^Undo/ })[0] as HTMLElement);
+      await waitFor(() => expect(names()).toEqual(["one", "two"]));
+      expect(screen.queryByText(/Until then/)).toBeNull();
+      cleanup();
+    }
+  });
+
+  test("Set values: a value whose name is taken or empty is still in the draft, and a reload shows it", async () => {
+    const flow = (values: Record<string, string>): FlowBody => ({
+      nodes: { start: manual, calc: { type: "set", values } },
+      edges: [{ from: "start", to: "calc" }],
+    });
+    for (const typed of ["one", ""]) {
+      puts = [];
+      await openAt(flow({ one: "1", two: "2" }), "calc", /Later steps read these as/);
+      fireEvent.change(screen.getAllByLabelText("Name")[1] as HTMLElement, {
+        target: { value: typed },
+      });
+      // Why the name is refused, and what the value is called until then.
+      expect(await screen.findByText(/Until then, this value is saved as "two"\./)).toBeTruthy();
+      // Another change saves the draft.
+      fireEvent.click(screen.getByRole("button", { name: "Value" }));
+      const saved = await lastSaved();
+      expect(saved.nodes.calc?.values).toEqual({ one: "1", two: "2", value_3: "" });
+      cleanup();
+      await openAt(saved, "calc", /Later steps read these as/);
+      expect(
+        screen.getAllByLabelText("Name").map((one) => (one as HTMLInputElement).value),
+      ).toEqual(["one", "two", "value_3"]);
+      cleanup();
+    }
+  });
+
+  describe("a refused name of a value", () => {
+    const flow: FlowBody = {
+      nodes: { start: manual, calc: { type: "set", values: { one: "1", two: "2" } } },
+      edges: [{ from: "start", to: "calc" }],
+    };
+    const names = () =>
+      screen.getAllByLabelText("Name").map((one) => (one as HTMLInputElement).value);
+    const type = (at: number, value: string) =>
+      fireEvent.change(screen.getAllByLabelText("Name")[at] as HTMLElement, { target: { value } });
+    const said = 'calc, value 2: The name "one" is used twice. Each needs its own.';
+    /** What a deploy asked the server for. */
+    const deploys = () => asked.filter((one) => /changes\/(preview|deploy)/.test(one));
+
+    test("stops the deploy with its step and its row, and is there when the person comes back", async () => {
+      await openAt(flow, "calc", /Later steps read these as/);
+      type(1, "one");
+      // The draft has what can be stored, and the editor offers to deploy it.
+      expect((await lastSaved()).nodes.calc?.values).toEqual({ one: "1", two: "2" });
+      expect(JSON.stringify(puts)).not.toContain("refused");
+      // The step is left.
+      fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
+      await waitFor(() => expect(screen.queryAllByLabelText("Name")).toHaveLength(0));
+      fireEvent.click(await screen.findByRole("button", { name: "Deploy" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "This change only" }));
+      expect(await screen.findByText(`Not deployed: ${said}`)).toBeTruthy();
+      expect(deploys()).toEqual([]);
+      // The way to it opens the step, with the name as it was typed and the cursor in it.
+      fireEvent.click(screen.getByRole("button", { name: "Go to the first" }));
+      await waitFor(() => expect(names()).toEqual(["one", "one"]));
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getAllByLabelText("Name")[1] as HTMLElement),
+      );
+      // With a name that can be used, it is deployed.
+      type(1, "three");
+      expect((await lastSaved()).nodes.calc?.values).toEqual({ one: "1", three: "2" });
+      fireEvent.click(await screen.findByRole("button", { name: "Deploy" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "This change only" }));
+      await waitFor(() => expect(deploys().length).toBeGreaterThan(0));
+    });
+
+    test("is kept when the step is renamed, and an undo takes it back", async () => {
+      await openAt(flow, "calc", /Later steps read these as/);
+      type(1, "");
+      expect(await screen.findByRole("button", { name: /^1 problem to fix/ })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(names()).toEqual(["one", "two"]));
+      expect(screen.queryByRole("button", { name: /^1 problem to fix/ })).toBeNull();
+      type(1, "");
+      fireEvent.click(screen.getByRole("button", { name: "Rename calc" }));
+      const name = await screen.findByDisplayValue("calc");
+      fireEvent.change(name, { target: { value: "sums" } });
+      fireEvent.keyDown(name, { key: "Enter" });
+      await screen.findByRole("button", { name: "Rename sums" });
+      expect(names()).toEqual(["one", ""]);
+      expect(screen.getByRole("button", { name: /^1 problem to fix/ })).toBeTruthy();
+    });
+  });
+
   test("For each: Items must give a list, and a number is marked; keep going says the list holds errors (#156)", async () => {
     await openAt(
       {

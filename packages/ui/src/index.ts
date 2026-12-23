@@ -76,13 +76,16 @@ export {
   type GridColumn,
   type GridSort,
   instantFromText,
+  isUntouched,
   keepsKey,
   localWall,
   parseValue,
   showValue,
   utcOf,
+  withItsBreaks,
 } from "./Grid.tsx";
 export { HeadingSlot, hasHeadingControls, OnHeading } from "./HeadingSlot.tsx";
+export { halfTypedIn, stopAtHalfTyped } from "./halfTyped.ts";
 export { JsonView, type JsonViewProps } from "./JsonView.tsx";
 export {
   type LogLine,
@@ -169,6 +172,7 @@ export {
   type Toasts,
   type ToastTone,
   useToast,
+  useToastIfAny,
 } from "./Toast.tsx";
 export { Kbd, Tooltip, TooltipProvider } from "./Tooltip.tsx";
 export { type DropPosition, Tree, type TreeNode } from "./Tree.tsx";

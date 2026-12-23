@@ -49,7 +49,7 @@ Leaving with unsaved changes asks "Your changes to *path* are not saved. Leave a
 
 ### Deploying
 
-**Deploy**, then **This change only**, says "Deployed *path* as version N." with **Promote to** the linked workspace. A deploy is refused for a definite type error in any expression of the flow: the console says "Not deployed: N type errors." (or "N errors." when one of them is an expression that does not compile) with **Go to the first**, and lists each one under [Problems](#problems), at its step and field. A refusal for anything else opens "*path* cannot be deployed alone", with what is refused and **Review all drafts**.
+**Deploy**, then **This change only**, says "Deployed *path* as version N." with **Promote to** the linked workspace. A deploy is refused for a definite type error in any expression of the flow: the console says "Not deployed: N type errors." (or "N errors." when one of them is an expression that does not compile) with **Go to the first**, and lists each one under [Problems](#problems), at its step and field. A deploy also waits for the name of a value in a **Set values** step that is empty or used twice: the console says "Not deployed:" with the step, the row and the reason. The editor keeps that name until you leave the page, and the draft keeps the name that the row had before. A refusal for anything else opens "*path* cannot be deployed alone", with what is refused and **Review all drafts**.
 
 ### Notices above the canvas
 
@@ -160,7 +160,7 @@ Type to narrow the list, move with the arrow keys, and press :kbd[Enter] to add 
 
 The list of what a deploy or a test run would refuse, each a link that chooses the step and puts the cursor in the field. With none it says "Nothing to fix." It is advice while you draw: a draft with an unfinished step still saves.
 
-It lists what the editor finds as you work: a flow with no start ("Add a way for the flow to start."), a step nothing leads to ("Nothing leads to *step*."), a step after a **Fail**, a step with no script chosen, a required input not given, an expression over 2,000 characters, a case name used twice, an approver group the tenant no longer has, a form question named `website`, `key` or `return`, and a definite type error in an expression. To these it adds what the last deploy or test run refused, at the step and the field, until the next change.
+It lists what the editor finds as you work: a flow with no start ("Add a way for the flow to start."), a step nothing leads to ("Nothing leads to *step*."), a step after a **Fail**, a step with no script chosen, a required input not given, an expression over 2,000 characters, a case name used twice, an approver group the tenant no longer has, a form question named `website`, `key` or `return`, a name of a value that is empty or used twice, and a definite type error in an expression. To these it adds what the last deploy or test run refused, at the step and the field, until the next change.
 
 ### With one step chosen
 
@@ -214,7 +214,7 @@ A test that would run an expression with a definite type error does not start: "
 
 ### The banner
 
-While a test runs, a banner over the canvas says where it is: "The test run is queued", "The test run is running", "The test run is waiting at *step*" (an approval), "The test run is waiting for a time at *step*", "The test run succeeded in N s", "The test run failed at *step*" with the error, or "The test run was stopped", and which start it began from, "with the sample" or "with the input you gave". Under it, what a test does: "A test runs the steps for real: they can change data and send messages. It does not deploy the flow." Then when it started, **Open the run**, and "The flow changed since this test." after an edit.
+While a test runs, a banner over the canvas says where it is: "The test run is queued", "The test run is running", "The test run is waiting at *step*" (an approval), "The test run is waiting for a time at *step*", "The test run succeeded in N s", "The test run failed at *step*" with the error, or "The test run was stopped", and which start it began from, "with the sample" or "with the input it was given". Under it, what a test does: "A test runs the steps for real: they can change data and send messages. It does not deploy the flow." Then when it started, **Open the run**, and "The flow changed since this test." after an edit.
 
 | Button | What it does |
 | --- | --- |

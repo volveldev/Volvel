@@ -16,6 +16,7 @@
  */
 
 import type { ColumnFilter } from "./columns.js";
+import type { RoundedValue } from "./json.js";
 import { readerLocale, usableLocale } from "./locale.js";
 
 /** Where a widget is offered. A dashboard only reads. */
@@ -315,6 +316,13 @@ export function definitionProblems(definition: WidgetDefinition): string[] {
   if (size.w < min.w || size.h < min.h) say("its default size is smaller than its smallest");
   if (max && (size.w > max.w || size.h > max.h)) say("its default size is larger than its largest");
   for (const [property, schema] of Object.entries(definition.config.properties)) {
+    // A definition comes from a repository or the API too, where no type checked it.
+    if (schema === null || typeof schema !== "object" || Array.isArray(schema)) {
+      say(
+        `config "${property}" is not a JSON Schema: write it as an object, such as { type: "string" }`,
+      );
+      continue;
+    }
     const hint = schema["x-volvel"];
     if (!hint) {
       say(`config "${property}" has no x-volvel hint, so the inspector can't draw it`);
@@ -607,6 +615,14 @@ export interface RowsData {
    * a column of that row the page's words read (`{clinic.code}`), as text.
    */
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /**
+   * Numbers in `json` columns that this answer could not give exactly. Each names the row (its place
+   * in `rows`, from 0; always 0 for a record), the column, the path in the value (a JSON Pointer) and
+   * the exact number as text. Show that text. Do not save the value back: it would store the rounded
+   * number. `more` means that the value has other such numbers, which are not named: `numbers` can
+   * then be empty. Left out when there are none.
+   */
+  roundedNumbers?: readonly RoundedValue[];
 }
 
 /** What a widget that reads a summary is given: rows gathered into groups with the values worked out for each. */
@@ -676,6 +692,14 @@ export interface RecordData {
    * a column of that row the page's words read (`{clinic.code}`), as text.
    */
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /**
+   * Numbers in `json` columns that this answer could not give exactly. Each names the row (its place
+   * in `rows`, from 0; always 0 for a record), the column, the path in the value (a JSON Pointer) and
+   * the exact number as text. Show that text. Do not save the value back: it would store the rounded
+   * number. `more` means that the value has other such numbers, which are not named: `numbers` can
+   * then be empty. Left out when there are none.
+   */
+  roundedNumbers?: readonly RoundedValue[];
 }
 
 /**
@@ -846,6 +870,11 @@ export interface WidgetViewProps<Config = Record<string, unknown>> {
   why?: (at: string, row?: Readonly<Record<string, unknown>>) => string | undefined;
   /** Closes the side sheet or modal the widget is shown in; absent when it is on a page. */
   close?: () => void;
+  /**
+   * Tells the host what the view holds that a person typed and that is not saved, in a sentence, or
+   * nothing. The host says it if another record takes the view's place. Absent while building.
+   */
+  unsaved?: (words: string | undefined) => void;
   /** The person looking, where the host knows who: a form starts a field with them. */
   viewer?: { id: string; email?: string; name?: string };
   /** The record whose side sheet or modal is open over the page: a list marks its row. */
@@ -1098,6 +1127,7 @@ export interface WidgetPack<View = unknown> {
 }
 
 export * from "./columns.js";
+export type { RoundedNumber, RoundedValue } from "./json.js";
 export { readerLocale } from "./locale.js";
 export * from "./money.js";
 export * from "./units.js";

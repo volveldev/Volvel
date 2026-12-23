@@ -13,7 +13,7 @@ import {
 } from "@volvel/assistant";
 import { type Bundle, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { redactText } from "./kernel/execution/redact.js";
 import { sealRow } from "./kernel/execution/sealed.js";
@@ -22,12 +22,14 @@ import { setSecret } from "./kernel/secrets.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
- * Masking by every value a workspace holds stays quick in a workspace that holds many: 2,000
+ * Masking by every value a workspace holds stays cheap in a workspace that holds many: 2,000
  * secrets and 800 connections with a credential and OAuth tokens. The values are read and made
  * ready once, and again only when they change: reads at once share one read, and a write adds
  * its values to those made before.
  *
- * With `MASKING_TIMES` set to a file, the times are written there.
+ * What is checked is work, not time, which on a busy machine says how busy it is: how many sealed
+ * values were opened, and the processor time of this thread beside that of one whole read
+ * (`cold`). With `MASKING_TIMES` set to a file, the times are written there, for a person to read.
  */
 
 const PASSWORD = "a-good-long-password";
@@ -54,6 +56,52 @@ const standIn = (options: AdapterOptions): ProviderAdapter => ({
 });
 
 const times: Record<string, number> = {};
+
+/** The processor time this thread has used, in ms: none passes while the machine runs others. */
+const used = () => {
+  const { user, system } = process.threadCpuUsage();
+  return (user + system) / 1000;
+};
+/** The processor time of `work`, and the most that passed between two turns of the event loop. */
+async function worked(work: () => Promise<unknown>) {
+  let longest = 0;
+  const start = used();
+  let last = start;
+  const ticker = setInterval(() => {
+    const now = used();
+    longest = Math.max(longest, now - last);
+    last = now;
+  }, 1);
+  try {
+    await work();
+    // The turn after the work, which it may have held.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  } finally {
+    clearInterval(ticker);
+  }
+  return { all: used() - start, longest };
+}
+/** How many sealed values `work` opened. */
+async function openedBy(work: () => Promise<unknown>): Promise<number> {
+  const decrypt = vi.spyOn(t.kernel.vault, "decrypt");
+  try {
+    await work();
+    return decrypt.mock.calls.length;
+  } finally {
+    decrypt.mockRestore();
+  }
+}
+/** Each connection keeps a credential and its tokens. */
+const HELD = SECRETS + 2 * CONNECTIONS;
+/** Reads every value of the workspace, and makes them ready, as the first answer after a start does. */
+const coldRead = async () => {
+  forgetHeld();
+  redactText(
+    "a first line",
+    await heldKnown(t.kernel, t.db, { tenantId: tenant, workspaceId: dev }),
+  );
+};
+
 const timed = async (label: string, work: () => Promise<unknown>, rounds = 5) => {
   await work();
   const start = performance.now();
@@ -230,45 +278,48 @@ afterAll(async () => {
   }
 });
 
-test("a workspace of 2,000 secrets and 800 connections is masked quickly", async () => {
+test("a workspace of 2,000 secrets and 800 connections is read once, and not for each answer", async () => {
   const run = await t.db
     .selectFrom("run")
     .selectAll()
     .where("id", "=", runId)
     .executeTakeFirstOrThrow();
   expect(run.status).toBe("succeeded");
-  const getRun = await timed("GET run", async () => {
+  expect(await openedBy(coldRead)).toBe(HELD);
+  const cold = (await worked(coldRead)).all;
+  times["cold read, processor time"] = Math.round(cold);
+  /** One of these opens next to no sealed value, and is a small part of the work of a cold read. */
+  const light = async (label: string, work: () => Promise<unknown>) => {
+    await timed(label, work);
+    expect(await openedBy(work), label).toBeLessThan(10);
+    const costs: number[] = [];
+    for (let i = 0; i < 3; i++) costs.push((await worked(work)).all);
+    times[`${label}, processor time`] = Math.round(Math.min(...costs));
+    expect(Math.min(...costs), label).toBeLessThan(cold / 2);
+  };
+  await light("GET run", async () => {
     expect((await alice.get(`${ws()}/runs/${runId}`)).status).toBe(200);
   });
   // A worker's log batch, as its route stores it: the values, then each line masked.
-  const batch = await timed("log batch of 100 lines", async () => {
+  await light("log batch of 100 lines", async () => {
     const known = await servedValues(t.kernel, t.db, run);
     for (let i = 0; i < 100; i++) redactText(`line ${i} ${"x".repeat(200)}`, known);
   });
   const id = (await alice.post(`/tenants/${tenant}/assistant/conversations`, { workspaceId: dev }))
     .body.id as string;
   let round = 0;
-  const reply = await timed(
-    "assistant reply with one read",
-    async () => {
-      round++;
-      say(
-        `read it ${round}`,
-        [{ type: "tool_call", id: `read_${round}`, name: "read_run", input: { runId } }],
-        [{ type: "text", text: "Read." }],
-      );
-      expect(await ask(id, `read it ${round}`)).toBe(200);
-    },
-    3,
-  );
-  const conversation = await timed("GET conversation", async () => {
+  await light("assistant reply with one read", async () => {
+    round++;
+    say(
+      `read it ${round}`,
+      [{ type: "tool_call", id: `read_${round}`, name: "read_run", input: { runId } }],
+      [{ type: "text", text: "Read." }],
+    );
+    expect(await ask(id, `read it ${round}`)).toBe(200);
+  });
+  await light("GET conversation", async () => {
     expect((await alice.get(`/tenants/${tenant}/assistant/conversations/${id}`)).status).toBe(200);
   });
-  // Generous: a shared runner is slow. Reading and preparing every value each time took seconds.
-  expect(getRun).toBeLessThan(1000);
-  expect(batch).toBeLessThan(1000);
-  expect(reply).toBeLessThan(3000);
-  expect(conversation).toBeLessThan(1000);
 }, 600_000);
 
 test("forty reads at once, just after a secret is written, share one read and mask it", async () => {
@@ -278,19 +329,23 @@ test("forty reads at once, just after a secret is written, share one read and ma
   expect(shown.length).toBeGreaterThanOrEqual(8);
   expect((await alice.put(`${ws()}/secrets/JUST_WRITTEN`, { value: shown })).status).toBe(204);
   const start = performance.now();
-  const answers = await Promise.all(
-    Array.from({ length: 40 }, (_, i) =>
-      alice.get(i % 2 === 0 ? `${ws()}/runs/${runId}` : `${ws()}/runs/${runId}/logs`),
-    ),
-  );
-  const took = Math.round(performance.now() - start);
-  times["40 reads at once after a write"] = took;
+  let answers: Awaited<ReturnType<Client["get"]>>[] = [];
+  const opened = await openedBy(async () => {
+    answers = await Promise.all(
+      Array.from({ length: 40 }, (_, i) =>
+        alice.get(i % 2 === 0 ? `${ws()}/runs/${runId}` : `${ws()}/runs/${runId}/logs`),
+      ),
+    );
+  });
+  times["40 reads at once after a write"] = Math.round(performance.now() - start);
   for (const answer of answers) {
     expect(answer.status).toBe(200);
     expect(JSON.stringify(answer.body)).not.toContain(shown);
   }
   expect(JSON.stringify(answers[0]?.body)).toContain("[redacted]");
-  expect(took).toBeLessThan(1000);
+  // Each value once, the new one too: not once for each of the forty.
+  expect(opened).toBeGreaterThan(HELD);
+  expect(opened).toBeLessThan(HELD * 2);
   await alice.delete(`${ws()}/secrets/JUST_WRITTEN`);
 }, 120_000);
 
@@ -301,6 +356,8 @@ test("secrets written over and over in one workspace do not slow reads in anothe
     return performance.now() - start;
   };
   await read();
+  const held = () => heldKnown(t.kernel, t.db, { tenantId: tenant, workspaceId: dev });
+  const before = await held();
   const quiet: number[] = [];
   for (let i = 0; i < 10; i++) quiet.push(await read());
   let writing = true;
@@ -321,53 +378,35 @@ test("secrets written over and over in one workspace do not slow reads in anothe
   try {
     // Ten reads, and as many more as it takes for two writes to end among them: on a slow machine
     // ten reads can be over before the second write is.
-    while (loud.length < 10 || written < 2) loud.push(await read());
+    const { all, longest } = await worked(async () => {
+      while (loud.length < 10 || written < 2) loud.push(await read());
+    });
+    times["longest hold while another workspace writes, processor time"] = Math.round(longest);
+    // The other workspace's values are read in slices, between which this one's reads are answered.
+    expect(longest).toBeLessThan(all / 4);
   } finally {
     writing = false;
   }
   await writes;
+  // This workspace's values were not read again.
+  expect(await held()).toBe(before);
   const average = (list: number[]) => list.reduce((a, b) => a + b, 0) / list.length;
   times["GET run, quiet"] = Math.round(average(quiet));
   times["GET run, while another workspace writes"] = Math.round(average(loud));
   times["writes meanwhile"] = written;
-  expect(average(loud)).toBeLessThan(Math.max(250, average(quiet) * 4));
-  expect(Math.max(...loud)).toBeLessThan(1000);
 }, 300_000);
 
 test("making a large workspace's values ready never holds the event loop for long", async () => {
-  forgetHeld();
-  let last = performance.now();
-  let longest = 0;
-  const ticker = setInterval(() => {
-    const now = performance.now();
-    longest = Math.max(longest, now - last);
-    last = now;
-  }, 1);
-  const start = performance.now();
-  try {
-    // Read, then used for a first line, as a run's answer does.
-    const known = await heldKnown(t.kernel, t.db, { tenantId: tenant, workspaceId: dev });
-    redactText("a first line", known);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  } finally {
-    clearInterval(ticker);
-  }
-  times["cold read of 2,000 secrets and 800 connections"] = Math.round(performance.now() - start);
-  times["longest hold of the event loop meanwhile"] = Math.round(longest);
-  // The read is made in slices, so no slice holds the loop for long. The gap
-  // between two ticks also holds a garbage collection and the runner's own
-  // scheduling: about 30 ms on a developer's machine, and 52–56 ms on a shared
-  // CI runner. The whole read takes about 450 ms here.
-  expect(longest).toBeLessThan(150);
+  const { all, longest } = await worked(coldRead);
+  times["cold read of 2,000 secrets and 800 connections, processor time"] = Math.round(all);
+  times["longest hold of the event loop meanwhile, processor time"] = Math.round(longest);
+  // The read is made in slices: no turn of the event loop does a large part of its work.
+  expect(longest).toBeLessThan(all / 4);
 }, 120_000);
 
 test("another tenant's large workspaces do not push out this tenant's values", async () => {
-  const warm = async () => {
-    const start = performance.now();
-    await heldKnown(t.kernel, t.db, { tenantId: tenant, workspaceId: dev });
-    return performance.now() - start;
-  };
-  await warm();
+  const held = () => heldKnown(t.kernel, t.db, { tenantId: tenant, workspaceId: dev });
+  const before = await held();
   const other = (await t.admin.post("/tenants", { slug: "globex", name: "Globex" })).body
     .id as string;
   const adminRole = await t.db
@@ -406,18 +445,18 @@ test("another tenant's large workspaces do not push out this tenant's values", a
       redactText("a line", known);
     }
   }
-  const after = await warm();
-  times["warm read after another tenant's 4 workspaces of 60 x 64 KB"] = Math.round(after);
-  expect(after).toBeLessThan(50);
+  // The same set, not one read again.
+  expect(await openedBy(held)).toBe(0);
+  expect(await held()).toBe(before);
 }, 600_000);
 
 test("a workspace of 1,500 values of 64 KB keeps the memory masking takes bounded", async () => {
   setFlagsFromString("--expose-gc");
   const collect = runInNewContext("gc") as () => void;
-  const used = () => {
+  const memory = () => {
     collect();
-    const memory = process.memoryUsage();
-    return memory.heapUsed + memory.arrayBuffers;
+    const now = process.memoryUsage();
+    return now.heapUsed + now.arrayBuffers;
   };
   const made = await alice.post(`/tenants/${tenant}/workspaces`, {
     slug: "huge",
@@ -437,28 +476,18 @@ test("a workspace of 1,500 values of 64 KB keeps the memory masking takes bounde
       );
     }
   });
-  const before = used();
+  const before = memory();
   const start = performance.now();
-  let reading = true;
-  let longest = 0;
-  let last = performance.now();
-  const tick = () => {
-    const now = performance.now();
-    longest = Math.max(longest, now - last);
-    last = now;
-    if (reading) setImmediate(tick);
-  };
-  setImmediate(tick);
-  const known = await heldKnown(t.kernel, t.db, { tenantId: tenant, workspaceId: huge });
-  reading = false;
-  times["longest hold of the event loop while they are read"] = Math.round(longest);
-  // Most of what holds it is collecting the memory the values took while they were read:
-  // 62–66 ms on a developer's machine, and up to 254 ms on a shared CI runner. The whole
-  // read takes about 1,000 ms here.
-  expect(longest).toBeLessThan(500);
+  let known: Awaited<ReturnType<typeof heldKnown>> = [];
+  const { all, longest } = await worked(async () => {
+    known = await heldKnown(t.kernel, t.db, { tenantId: tenant, workspaceId: huge });
+  });
+  times["longest hold of the event loop while they are read, processor time"] = Math.round(longest);
+  // Most of what holds it is collecting the memory the values took while they were read.
+  expect(longest).toBeLessThan(all / 2);
   redactText("a first line", known);
   times["read of 1,500 values of 64 KB"] = Math.round(performance.now() - start);
-  const grown = used() - before;
+  const grown = memory() - before;
   times["memory kept for them, MB"] = Math.round(grown / 1e6);
   // At most 4 M characters are looked for in a workspace, about 100 MB ready to mask with.
   expect(grown).toBeLessThan(160 * 1024 * 1024);

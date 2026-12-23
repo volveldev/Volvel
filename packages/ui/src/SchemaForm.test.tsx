@@ -456,3 +456,36 @@ describe("a text that is a row of a table", () => {
     expect(screen.getByLabelText(/Stock line/)).toBeTruthy();
   });
 });
+
+test("a moment and a long number nobody changed go out as they came in", async () => {
+  const value = {
+    note: "a",
+    at: "2026-03-09T14:30:15.250Z",
+    share: 0.12345678901234,
+    extra: { n: 1.5 },
+  };
+  const onSubmit = vi.fn();
+  render(
+    <SchemaForm
+      schema={{
+        type: "object",
+        properties: {
+          note: { type: "string" },
+          at: { type: "string", format: "date-time" },
+          share: { type: "number" },
+          extra: {},
+        },
+      }}
+      value={value}
+      onSubmit={onSubmit}
+      submitLabel="Run"
+    />,
+  );
+  for (const label of ["At", "Share"]) {
+    fireEvent.focus(screen.getByLabelText(label));
+    fireEvent.blur(screen.getByLabelText(label));
+  }
+  fireEvent.change(screen.getByLabelText("Note"), { target: { value: "b" } });
+  fireEvent.click(screen.getByRole("button", { name: "Run" }));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ ...value, note: "b" }));
+});

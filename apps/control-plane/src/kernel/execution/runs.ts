@@ -893,6 +893,10 @@ async function claimNext(
       if (outcome === "machine") return null;
       if (outcome === "stale") continue;
       if (outcome === "full" || outcome === "empty") break;
+      if (outcome.run.model_run_id) {
+        const { markTakenModelRun } = await import("../code-models.js");
+        await markTakenModelRun(kernel, outcome.run);
+      }
       return outcome;
     }
   }
@@ -1055,6 +1059,7 @@ export interface EndedRun {
   attempt?: number;
   /** A code model's run: its end ends its model run, not a script's (decision 0017 §4). */
   model_run_id?: string | null;
+  finished_at?: Date | null;
 }
 
 /** What follows a run reaching its end: its flow moves on, and the platform says so. */
@@ -1146,6 +1151,7 @@ async function publishRunEvent(
     payload: { runId: run.id, script: run.script_path, ...more },
     sourceId: run.id,
     depth: Number(run.trigger_detail.depth ?? 0),
+    onceSince: run.finished_at,
   }).catch((error) =>
     kernel.log.error({ err: error, runId: run.id }, "a platform event could not be published"),
   );
@@ -1301,6 +1307,16 @@ async function afterFailed(
     lost ? "runs.lost" : TIME_LIMIT.test(error.message) ? "runs.timed_out" : "runs.failed",
   );
   traceRun(kernel, run, "failed", error.message);
+  await tellFailed(kernel, run, error, lost);
+}
+
+/** Tells the flow, the listeners and the people of a run that failed. What was told is not told again. */
+export async function tellFailed(
+  kernel: Kernel,
+  run: Selectable<RunTable>,
+  error: RunFailure,
+  lost = false,
+) {
   await afterRun(kernel, run, "failed", error, undefined, lost);
   // Inside a flow, the flow decides what a failed step means. A model's work is told of by its
   // pipeline run's alert.
@@ -1370,14 +1386,11 @@ export async function cancelRun(kernel: Kernel, trx: Trx, workspaceId: string, r
  */
 export async function reapDeadRuns(kernel: Kernel): Promise<number> {
   let closed = 0;
-  for (
-    let job = await kernel.queue.takeDead<{ runId?: string; modelRunId?: string }>();
-    job;
-    job = await kernel.queue.takeDead<{ runId?: string; modelRunId?: string }>()
-  ) {
+  const { finishLostModelRun, takeDeadJob } = await import("../pipelines.js");
+  const next = () => takeDeadJob<{ runId?: string; modelRunId?: string }>(kernel);
+  for (let job = await next(); job; job = await next()) {
     // A model's job: no worker ran it, a replica of the control plane did (decision 0014 §3).
     if (job.data.modelRunId) {
-      const { finishLostModelRun } = await import("../pipelines.js");
       await finishLostModelRun(kernel, job.data.modelRunId);
       closed += 1;
       continue;

@@ -22,11 +22,17 @@ import { isAccessKind, requireToChangeAccessByDeploy, type SaysRefusal } from ".
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { modelRanks } from "../models.js";
+import { inputsReadWhile, markCopied } from "../pipelines.js";
 import { putResource } from "../resources.js";
 import { revealSecret, setSecret } from "../secrets.js";
+import { CloneObjects, endFailedClone } from "./clone-end.js";
+import { cloneHolds, holdWhileCopying } from "./clone-holds.js";
 
 /** A clone's failure in words written for the person who reads the clone. */
 class CloneStopped extends Error {}
+
+/** The background loop ended this clone, so there is nothing left to do or to write. */
+class CloneEnded extends Error {}
 
 /**
  * What a failed clone records: words written for people as they are, and for anything else one
@@ -55,6 +61,8 @@ export interface CloneReport {
   tables: number;
   rows: number;
   files: number;
+  /** The models that a change of their inputs starts, and that wait: what they had read is not known. */
+  heldModels: string[];
 }
 
 const SYSTEM_COLUMNS = ["id", "created_at", "updated_at"];
@@ -171,17 +179,25 @@ async function copyBindings(
 }
 
 /** Copies the source's files, and returns which new file stands for which old one. */
-async function copyFiles(kernel: Kernel, trx: Trx, source: WorkspaceRef, target: WorkspaceRef) {
+async function copyFiles(
+  kernel: Kernel,
+  trx: Trx,
+  source: WorkspaceRef,
+  target: WorkspaceRef,
+  objects: CloneObjects,
+) {
   const files = await trx
     .selectFrom("file")
     .selectAll()
     .where("workspace_id", "=", source.id)
     .orderBy("id")
     .execute();
-  const renamed = new Map<string, string>();
+  const renamed = new Map(files.map((file) => [file.id, newId()]));
+  const keyOf = (id: string) => `files/${target.tenantId}/${target.id}/${id}`;
+  await objects.plan([...renamed.values()].map(keyOf));
   for (const file of files) {
-    const id = newId();
-    const key = `files/${target.tenantId}/${target.id}/${id}`;
+    const id = renamed.get(file.id) as string;
+    const key = keyOf(id);
     await kernel.storage.put(key, await kernel.storage.get(file.storage_key), file.content_type);
     await trx
       .insertInto("file")
@@ -198,7 +214,6 @@ async function copyFiles(kernel: Kernel, trx: Trx, source: WorkspaceRef, target:
         created_at: file.created_at,
       })
       .execute();
-    renamed.set(file.id, id);
   }
   return renamed;
 }
@@ -212,8 +227,8 @@ const CLONE_TURN_LIMIT_MS = 60 * 60 * 1000;
 
 /**
  * Takes the one turn to copy rows, if no other clone holds it: the clone is then
- * running. Decided under a lock, so two cannot both take it. A clone that has
- * been running for over an hour is taken to have died with its process.
+ * running. Decided under a lock, so two cannot both take it. One whose process
+ * is gone holds the turn only until the background loop ends it.
  */
 async function takeTurn(kernel: Kernel, cloneId: string): Promise<boolean> {
   return kernel.db.transaction().execute(async (trx) => {
@@ -224,15 +239,15 @@ async function takeTurn(kernel: Kernel, cloneId: string): Promise<boolean> {
       .where("with_data", "=", true)
       .where("status", "=", "running")
       .where("id", "!=", cloneId)
-      .where("created_at", ">", new Date(Date.now() - CLONE_TURN_LIMIT_MS))
       .executeTakeFirst();
     if (busy) return false;
-    await trx
+    const taken = await trx
       .updateTable("workspace_clone")
       .set({ status: "running" })
       .where("id", "=", cloneId)
       .where("status", "=", "queued")
-      .execute();
+      .executeTakeFirst();
+    if (taken.numUpdatedRows === 0n) throw new CloneEnded();
     return true;
   });
 }
@@ -386,6 +401,7 @@ async function copyWorkspace(
   source: WorkspaceRef,
   target: WorkspaceRef,
   options: CloneOptions,
+  objects: CloneObjects,
 ): Promise<CloneReport> {
   const report: CloneReport = {
     resources: 0,
@@ -397,6 +413,7 @@ async function copyWorkspace(
     tables: 0,
     rows: 0,
     files: 0,
+    heldModels: [],
   };
   await copyBindings(kernel, trx, source, target, options.safe, report);
 
@@ -413,6 +430,7 @@ async function copyWorkspace(
       from.active_bundle_id,
       target,
       actor.principal,
+      { storing: (key) => objects.plan([key]) },
     );
     const deployed = await deployBundle(kernel, trx, audit, target, actor.principal, bundle.id, {
       promotedFrom: source.id,
@@ -473,10 +491,23 @@ async function copyWorkspace(
     join resource mine on mine.workspace_id = ${target.id} and mine.path = theirs.path and mine.kind = theirs.kind
   `.execute(trx);
 
+  // What is paused by itself stays paused, with who paused it and why: the copy's triggers all
+  // start paused, and resuming them must not start what someone stopped on purpose.
+  await sql`
+    insert into trigger_pause (workspace_id, tenant_id, path, node_id, reason, paused_by, paused_at)
+    select ${target.id}, tenant_id, path, node_id, reason, paused_by, paused_at
+    from trigger_pause where workspace_id = ${source.id}
+  `.execute(trx);
+
   if (options.withData) {
-    const files = await copyFiles(kernel, trx, source, target);
+    const files = await copyFiles(kernel, trx, source, target, objects);
     report.files = files.size;
-    await copyRows(kernel, trx, source, target, files, report);
+    const { db: data } = await kernel.data.within(trx, source.tenantId);
+    const stores = { db: trx, data };
+    const read = await inputsReadWhile(stores, source.id, () =>
+      copyRows(kernel, trx, source, target, files, report),
+    );
+    report.heldModels = await markCopied(stores, target.id, read);
   }
   return report;
 }
@@ -485,8 +516,21 @@ async function copyWorkspace(
  * Carries out a clone that has been recorded, and records how it ended. The
  * copying is one transaction: a clone that fails leaves an empty workspace
  * behind, which can be deleted, and never a half-filled one.
+ *
+ * The caller holds the clone (`cloneHolds`) since before it was recorded. This lets go of it at
+ * the end. When the outcome could not be written, the background loop ends the clone from then on.
  */
 export async function runClone(kernel: Kernel, actor: Actor, cloneId: string): Promise<void> {
+  try {
+    await copyAndRecord(kernel, actor, cloneId);
+  } catch (error) {
+    kernel.log.error({ err: error, cloneId }, "how a workspace clone ended could not be written");
+  } finally {
+    await cloneHolds(kernel).release(cloneId);
+  }
+}
+
+async function copyAndRecord(kernel: Kernel, actor: Actor, cloneId: string): Promise<void> {
   const clone = await kernel.db
     .selectFrom("workspace_clone")
     .selectAll()
@@ -502,6 +546,7 @@ export async function runClone(kernel: Kernel, actor: Actor, cloneId: string): P
     if (!row) throw new CloneStopped("The workspace it was copying from or to is gone.");
     return { id: row.id, tenantId: row.tenant_id, slug: row.slug };
   };
+  let objects: CloneObjects | undefined;
   try {
     // One clone copies rows at a time across the instance; the rest wait their turn.
     if (clone.status === "queued") {
@@ -518,13 +563,40 @@ export async function runClone(kernel: Kernel, actor: Actor, cloneId: string): P
     const source = ref(clone.source_workspace_id);
     const target = ref(clone.workspace_id);
     const options = { withData: clone.with_data, safe: clone.safe };
+    const copied = new CloneObjects(kernel, {
+      tenantId: target.tenantId,
+      workspaceId: target.id,
+      id: cloneId,
+    });
+    objects = copied;
     await mutate(kernel.db, actor, async (trx, audit) => {
-      const report = await copyWorkspace(kernel, trx, audit, actor, source, target, options);
-      await trx
+      await holdWhileCopying(trx, cloneId);
+      // This can run twice (`mutate`). What the first try stored is not wanted.
+      await copied.discard();
+      const going = await trx
+        .selectFrom("workspace_clone")
+        .select("id")
+        .where("id", "=", cloneId)
+        .where("status", "=", "running")
+        .executeTakeFirst();
+      if (!going) throw new CloneEnded();
+      const report = await copyWorkspace(
+        kernel,
+        trx,
+        audit,
+        actor,
+        source,
+        target,
+        options,
+        copied,
+      );
+      const finished = await trx
         .updateTable("workspace_clone")
         .set({ status: "succeeded", report: JSON.stringify(report), finished_at: new Date() })
         .where("id", "=", cloneId)
-        .execute();
+        .where("status", "=", "running")
+        .executeTakeFirst();
+      if (finished.numUpdatedRows === 0n) throw new CloneEnded();
       await audit({
         action: "workspace.clone_finished",
         targetType: "workspace",
@@ -534,31 +606,11 @@ export async function runClone(kernel: Kernel, actor: Actor, cloneId: string): P
         details: { sourceWorkspaceId: source.id, ...options, ...report },
       });
     });
+    await copied.keep();
   } catch (error) {
-    kernel.log.error({ err: error, cloneId }, "a workspace clone failed");
-    await kernel.db
-      .updateTable("workspace_clone")
-      .set({ status: "failed", error: cloneFailure(error), finished_at: new Date() })
-      .where("id", "=", cloneId)
-      .execute();
+    if (!(error instanceof CloneEnded)) {
+      kernel.log.error({ err: error, cloneId }, "a workspace clone failed");
+    }
+    await endFailedClone(kernel, cloneId, cloneFailure(error), objects);
   }
-}
-
-/**
- * Clones that were running when the process stopped never finished: their
- * transaction was rolled back. One still waiting its turn waited in that
- * process, which is gone too.
- */
-export async function failInterruptedClones(kernel: Kernel, startedBefore: Date): Promise<void> {
-  await kernel.db
-    .updateTable("workspace_clone")
-    .set({
-      status: "failed",
-      error:
-        "The instance restarted while this clone was running. Delete the workspace and clone again.",
-      finished_at: new Date(),
-    })
-    .where("status", "in", ["running", "queued"])
-    .where("created_at", "<", startedBefore)
-    .execute();
 }

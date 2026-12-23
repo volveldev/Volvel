@@ -257,19 +257,19 @@ describe("drafts", () => {
       schemaVersion: 1,
       body,
     });
-    expect(first.body.revision).toBe(1);
+    const seen = first.body.revision;
     const second = await alice.put(`${ws()}/drafts/orders/shared`, {
       kind: "script",
       schemaVersion: 1,
       body,
-      revision: 1,
+      revision: seen,
     });
-    expect(second.body.revision).toBe(2);
+    expect(second.body.revision).toBe(seen + 1);
     const stale = await alice.put(`${ws()}/drafts/orders/shared`, {
       kind: "script",
       schemaVersion: 1,
       body,
-      revision: 1,
+      revision: seen,
     });
     expect(stale.status).toBe(409);
     expect(stale.body.code).toBe("draft_changed");
@@ -284,19 +284,20 @@ describe("drafts", () => {
     const code = scriptBody("export default async () => 1;\n");
     // A first draft over nothing needs no revision; a second save with none is refused, and the
     // first person's text stays.
-    expect((await put("lock/script", "script", code)).status).toBe(200);
+    const first = await put("lock/script", "script", code);
+    expect(first.status).toBe(200);
     const bare = await put("lock/script", "script", scriptBody("export default async () => 2;\n"));
     expect(bare.status).toBe(409);
     expect(bare.body.code).toBe("draft_changed");
     expect(bare.body.detail).toContain("Someone else saved this draft");
-    expect((await alice.get(`${ws()}/drafts/lock/script`)).body.revision).toBe(1);
+    expect((await alice.get(`${ws()}/drafts/lock/script`)).body.revision).toBe(first.body.revision);
     // A create over a draft is still refused as taken.
     expect((await put("lock/script", "script", code, { create: true })).body.code).toBe(
       "path_taken",
     );
     // A revision for a draft that is gone (discarded) is refused, not made a draft again.
     expect((await alice.delete(`${ws()}/drafts/lock/script`)).status).toBe(204);
-    const gone = await put("lock/script", "script", code, { revision: 1 });
+    const gone = await put("lock/script", "script", code, { revision: first.body.revision });
     expect(gone.status).toBe(409);
     expect(gone.body.code).toBe("draft_changed");
     expect((await alice.get(`${ws()}/drafts/lock/script`)).status).toBe(404);
@@ -325,6 +326,37 @@ describe("drafts", () => {
     ]);
     expect((await alice.get(`${ws()}/drafts/flows/unfinished`)).status).toBe(200);
     expect((await alice.delete(`${ws()}/drafts/flows/unfinished`)).status).toBe(204);
+  });
+
+  test("a flow with a value where an expression belongs is refused by a deploy of its draft and as a bundle", async () => {
+    const said = {
+      path: "flows/wrong (flow)",
+      message: "/body/nodes/greet/input must be string",
+    };
+    for (const input of [{}, 5, null, ["trigger"]]) {
+      const body = {
+        nodes: {
+          start: { type: "trigger", trigger: { type: "manual" } },
+          greet: { type: "script", script: "repo/greet", input },
+        },
+        edges: [{ from: "start", to: "greet" }],
+      };
+      // A draft may be unfinished.
+      expect((await draft("flows/wrong", body, "flow")).status).toBe(200);
+      const deploy = await alice.post(`${ws()}/changes/deploy`, { paths: ["flows/wrong"] });
+      expect(deploy.status, JSON.stringify(deploy.body)).toBe(400);
+      expect(deploy.body.errors).toContainEqual(said);
+      const { digest: _digest, ...unsigned } = fromRepository(1);
+      const flow = { kind: "flow", schemaVersion: 1, path: "flows/wrong", ownership: "code", body };
+      const whole = { ...unsigned, manifests: [...unsigned.manifests, flow] } as Omit<
+        Bundle,
+        "digest"
+      >;
+      const sent = await alice.post(`${ws()}/bundles`, { ...whole, digest: bundleDigest(whole) });
+      expect(sent.status, JSON.stringify(sent.body)).toBe(400);
+      expect(sent.body.errors).toContainEqual(said);
+    }
+    expect((await alice.delete(`${ws()}/drafts/flows/wrong`)).status).toBe(204);
   });
 
   test("a production workspace has no drafts", async () => {
@@ -465,7 +497,7 @@ describe("trying a draft out", () => {
     expect(saved.body.schemaTaskId).toEqual(expect.any(String));
     expect((await ended(saved.body.schemaTaskId)).status).toBe("succeeded");
     const read = (await alice.get(`${ws()}/drafts/orders/typed`)).body;
-    expect(read.revision).toBe(1);
+    expect(read.revision).toBe(saved.body.revision);
     expect(read.body).toMatchObject({
       schemaSource: "code",
       input: {

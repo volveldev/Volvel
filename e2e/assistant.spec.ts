@@ -1693,14 +1693,9 @@ test("#767: a folder is found by its title, said by its title with its path, and
   await expect(logOf(panel).getByText(/Phone assistant \(agent\) holds/)).toBeVisible();
   await expect(panel.getByRole("button", { name: "Do it" })).toHaveCount(0);
   // It found the folder by its title, then read its file at `<folder>/folder`: two reads, in one
-  // line that opens to show each.
-  // The reply's last part can draw the line again as it ends, closed: open it until it stays open.
-  const both = logOf(panel).getByRole("button", { name: "Read 2 things" });
-  const listed = logOf(panel).locator("[data-tool='list_resources']");
-  await expect(async () => {
-    if ((await both.getAttribute("aria-expanded")) !== "true") await both.click();
-    await expect(listed).toHaveCount(1, { timeout: 1000 });
-  }).toPass();
+  // line that opens to show each, and stays open when the reply ends.
+  await logOf(panel).getByRole("button", { name: "Read 2 things" }).click();
+  await expect(logOf(panel).locator("[data-tool='list_resources']")).toHaveCount(1);
   const read = logOf(panel).locator("[data-tool='read_resource']");
   await read.getByRole("button").first().click();
   await expect(read).toContainText("agent/folder");

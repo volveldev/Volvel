@@ -1,3 +1,4 @@
+import { exactJson } from "@volvel/widgets/internal/json";
 import { type ReactNode, useState } from "react";
 import { JsonView } from "./JsonView.tsx";
 import { Markdown, safeHref } from "./Markdown.tsx";
@@ -116,7 +117,7 @@ function cell(value: unknown): ReactNode {
   if (typeof value === "number" || typeof value === "boolean") {
     return <span className="whitespace-nowrap tabular-nums">{String(value)}</span>;
   }
-  const text = JSON.stringify(value);
+  const text = exactJson(value);
   return (
     <code className="font-mono text-code-sm text-ink-muted" title={text}>
       {text.length > 80 ? `${text.slice(0, 79)}…` : text}

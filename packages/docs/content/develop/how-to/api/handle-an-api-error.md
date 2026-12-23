@@ -58,7 +58,7 @@ Program against `status` and `code`. Do not match on `detail`: it is for a perso
 
 :::steps
 1. Look at `status`. A 4xx answer is about the request, so sending the same request again gives the same answer, with the exceptions below. A 5xx answer is about the instance.
-2. For 400, read `errors`. Each `path` says which part was wrong (`/body/...`, `/querystring/...`, `/filter`). Nothing was changed.
+2. For 400, read `errors`. Each `path` says which part was wrong (`/body/...`, `/querystring/...`, `/filter`). Nothing was changed. Some fields take a value or `null`, and `null` clears the field. For such a field, a `0`, an empty text or `false` that is not one of its values is refused. To clear the field, send `null`.
 3. For 401, send a valid key. For 403, the `detail` names the permission, and a person who manages access gives it by binding a role. A 404 may mean the thing is there and you may not know it: the two answer the same way on purpose.
 4. For 409, read the `code`. `conflict` means something changed since you read it: read again and retry. `draft_changed` and `path_taken` are in the next section.
 5. For 429, wait for the number of seconds in the `retry-after` header, then send the request again. The `x-ratelimit-limit`, `x-ratelimit-remaining` and `x-ratelimit-reset` headers come with it. See [how rate limits work](../../explanation/api/how-rate-limits-work).
@@ -78,14 +78,14 @@ curl -s -X PUT -H "authorization: Bearer $VOLVEL_KEY" -H 'content-type: applicat
   -d '{"kind":"script","schemaVersion":1,"body":{...}}'
 ```
 
-The first save succeeds when nothing else is in the way, and answers a draft with `"revision": 1`. The second is refused:
+The first save succeeds when nothing else is in the way, and answers a draft with its `revision`, a number. The second is refused:
 
 ```text
 409 draft_changed
 "Someone else saved this draft after you opened it. Reload it, then make your change again."
 ```
 
-Read the draft again (`GET` on the same path), keep what you want of the newer text, and save with the `revision` you read. A save that says `"create": true` over a path that already holds a draft or a deployed resource is refused with 409 `path_taken` and saves nothing: choose another path or open that one.
+Read the draft again (`GET` on the same path), keep what you want of the newer text, and save with the `revision` you read. Do not calculate the number yourself. A new draft starts above every number that a draft of the workspace had, so it does not always start at 1. A number that you kept from a draft that was deployed or deleted is refused too. A save that says `"create": true` over a path that already holds a draft or a deployed resource is refused with 409 `path_taken` and saves nothing: choose another path or open that one.
 
 ## The result
 

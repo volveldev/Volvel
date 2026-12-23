@@ -37,6 +37,7 @@ describe("the console's branding", () => {
       productName: DEFAULT_PRODUCT_NAME,
       named: false,
       logo: false,
+      logoVersion: null,
       theme: { tokens: {}, dark: {} },
       // No address was given for the documentation on the web.
       docsUrl: null,
@@ -86,6 +87,13 @@ describe("the console's branding", () => {
     const set = await t.admin.upload("/instance/branding/logo", PNG, "image/png", {}, "PUT");
     expect(set.status, JSON.stringify(set.body)).toBe(204);
     expect((await t.anonymous.get("/instance/branding")).body.logo).toBe(true);
+    // The version is another with each upload, so an address that carries it is never an old image's (#1051).
+    const first = (await t.anonymous.get("/instance/branding")).body.logoVersion;
+    expect(first).toBeTruthy();
+    await t.admin.upload("/instance/branding/logo", PNG, "image/png", {}, "PUT");
+    const second = (await t.anonymous.get("/instance/branding")).body.logoVersion;
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(first);
     const logo = await t.anonymous.get("/instance/branding/logo");
     expect(logo.status).toBe(200);
     expect(logo.headers["content-type"]).toBe("image/png");
@@ -95,7 +103,10 @@ describe("the console's branding", () => {
       (await t.admin.upload("/instance/branding/logo", "hello", "text/html", {}, "PUT")).status,
     ).toBe(400);
     expect((await t.admin.delete("/instance/branding/logo")).status).toBe(204);
-    expect((await t.anonymous.get("/instance/branding")).body.logo).toBe(false);
+    expect((await t.anonymous.get("/instance/branding")).body).toMatchObject({
+      logo: false,
+      logoVersion: null,
+    });
   });
 
   test("the console has an icon from the start, takes one of each size made from its logo, and gives them back", async () => {

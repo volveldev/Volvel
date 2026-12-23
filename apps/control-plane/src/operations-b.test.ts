@@ -2,6 +2,7 @@ import { sql } from "@volvel/db";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { sendAlerts } from "./kernel/execution/alerts.js";
+import { startBackground } from "./kernel/execution/background.js";
 import { diagnose } from "./kernel/execution/diagnose.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -392,5 +393,26 @@ describe("a script's own failure alert", () => {
     const plain = await alerted("orders/sync");
     expect(plain.handlerRunId).toEqual(expect.any(String));
     await alice.patch(ws(), { failureAlert: {} });
+  });
+
+  test("is sent after a restart, when Volvel stopped just after the run failed (#1162)", async () => {
+    const started = await alice.post(`${ws()}/runs`, { script: "orders/own", input: {} });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    const id = started.body.id as string;
+    // No failure of an earlier test stands for this one, and nobody was told of it.
+    await sql`update run set alert = null where script_path = 'orders/own'`.execute(t.db);
+    await sql`update run set status = 'failed', error = '{"message": "boom"}',
+      finished_at = now() - interval '5 minutes' where id = ${id}`.execute(t.db);
+    const background = startBackground(t.kernel, undefined, 100);
+    try {
+      const run = await until(
+        async () => (await alice.get(`${ws()}/runs/${id}`)).body as Any,
+        // Begun first, and its outcome is kept when all of it is sent.
+        (one) => one.alert?.notified !== undefined,
+      );
+      expect(run.alert).toMatchObject({ alertedAt: expect.any(String), notified: null });
+    } finally {
+      await background.stop();
+    }
   });
 });

@@ -20,6 +20,8 @@ import {
   writerOf,
 } from "./dialect.js";
 import { postgresDialect } from "./dialects/postgres.js";
+import { ExactJson, keepBare } from "./exact-json.js";
+import { keepNumbers, type OnNumbers } from "./keep-numbers.js";
 import { PLATFORM_TYPES } from "./platform-types.js";
 export type Row = Record<string, unknown>;
 
@@ -47,6 +49,8 @@ export interface ColumnMeta {
    * it (`datetime2`, `money`), for the dialect to read it as text the platform's type takes exactly.
    */
   sourceType?: string;
+  /** For a text column of a SQL Server source: the rules it is compared and ordered by. */
+  collation?: string;
 }
 
 /** A table that rows can be read from and written to: a workspace's own, or one in an external source. */
@@ -481,6 +485,8 @@ function toDatabase(column: ColumnMeta, value: unknown, kept?: unknown): unknown
       if (!isCalendarDate(value)) throw fail("a day that exists, such as 2026-01-31");
       return value;
     case "json":
+      // What was read from a row and is copied to another (`exactText`).
+      if (value instanceof ExactJson) return value.text;
       if (hasNul(value)) throw fail("json without the character with code 0");
       return JSON.stringify(value);
     case "enum":
@@ -518,6 +524,19 @@ function toDatabase(column: ColumnMeta, value: unknown, kept?: unknown): unknown
   }
 }
 
+/**
+ * A decimal number's digits and where its point is, so that two ways to write a number are one:
+ * `1.5e17`, `1.5e+17` and `150000000000000000` are `15` and 18.
+ */
+function digitsOf(text: string): string {
+  const [, whole = "", fraction = "", exponent = "0"] =
+    /^-?(\d*)\.?(\d*)(?:e([+-]?\d+))?$/i.exec(text) ?? [];
+  const all = whole + fraction;
+  const digits = all.replace(/^0+/, "");
+  const point = whole.length + Number(exponent) - (all.length - digits.length);
+  return `${digits.replace(/0+$/, "")} ${point}`;
+}
+
 function fromDatabase(column: ColumnMeta, value: unknown): unknown {
   if (value === null || value === undefined) return null;
   if (column.type === "integer" || column.type === "number") {
@@ -529,7 +548,10 @@ function fromDatabase(column: ColumnMeta, value: unknown): unknown {
       Number.isFinite(number) &&
       (column.type === "integer"
         ? Number.isSafeInteger(number)
-        : text.replace(/\D/g, "").replace(/^0+/, "").length <= 15 || String(number) === text);
+        : text.replace(/\D/g, "").replace(/^0+/, "").length <= 15 ||
+          // Only a float is written with an exponent, and it is a double already (#1283).
+          /e/i.test(text) ||
+          digitsOf(text) === digitsOf(String(number)));
     return exact ? number : text;
   }
   if (column.type === "timestamp") {
@@ -544,10 +566,13 @@ function fromDatabase(column: ColumnMeta, value: unknown): unknown {
 
 const selectList = (target: RowTarget, dialect: RowDialect) =>
   sql.join(target.columns.map((column) => dialect.selected(column)));
-const shape = (target: RowTarget, row: Row): Row =>
-  Object.fromEntries(
+function shape(target: RowTarget, row: Row): Row {
+  const shaped: Row = Object.fromEntries(
     target.columns.map((column) => [column.name, fromDatabase(column, row[column.name])]),
   );
+  for (const column of target.columns) if (column.type === "json") keepBare(shaped, column.name);
+  return shaped;
+}
 
 function column(target: RowTarget, name: unknown, path: string): ColumnMeta {
   const found =
@@ -696,6 +721,10 @@ function compareTime(dialect: RowDialect, reference: Sql, op: string, value: str
   }
 }
 
+/** A value as a column of it is compared and ordered (`RowDialect.typed`). */
+const typed = (dialect: RowDialect, meta: ColumnMeta, value: unknown): Sql =>
+  dialect.typed?.(meta, value) ?? sql`${value}`;
+
 function compileFilter(
   dialect: RowDialect,
   target: RowTarget,
@@ -782,7 +811,10 @@ function compileFilter(
   if (meta.type === "json") throw invalid("a json column can only be tested with is_null");
   if (meta.type === "timestamp")
     return compareTime(dialect, reference, op, value(node.value) as string);
-  return sql`${reference} ${sql.raw(operator)} ${value(node.value)}`;
+  // A script that pages by hand asks for the rows past the last value it was given.
+  const given = value(node.value);
+  const ranged = op !== "eq" && op !== "ne";
+  return sql`${reference} ${sql.raw(operator)} ${ranged ? typed(dialect, meta, given) : given}`;
 }
 
 // ----- Operations -----
@@ -896,7 +928,11 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
   }
   const keyMeta = target.columns.find((one) => one.physicalName === target.key);
   // A key of type number is not exact in a double: such a table is paged by count, not after a row.
-  const byKeyset = keyset(target, sort) && keyMeta !== undefined && keyMeta.type !== "number";
+  const byKeyset =
+    keyset(target, sort) &&
+    keyMeta !== undefined &&
+    keyMeta.type !== "number" &&
+    ![keyMeta, ...sorted.map((one) => one.meta)].some((meta) => dialect.unsure?.(meta));
   // After the last row: past it in the sort, or level with it and past its key. Rows with no
   // value in the sort column come last, in key order.
   let after = dialect.always();
@@ -906,7 +942,7 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
     const key = sql.ref(keyMeta.physicalName);
     const keyValue = (() => {
       try {
-        return keyParam(keyMeta, query.after?.at(-1));
+        return typed(dialect, keyMeta, keyParam(keyMeta, query.after?.at(-1)));
       } catch {
         throw invalid();
       }
@@ -919,9 +955,12 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
       const raw = query.after[0];
       const value = (() => {
         try {
-          if (!place || raw === null) return sortedAfter(dialect, by.meta, raw);
-          if (!/^\d{1,20}$/.test(String(raw))) throw new Invalid("a place in a list");
-          return dialect.number(String(raw));
+          if (place && raw !== null) {
+            if (!/^\d{1,20}$/.test(String(raw))) throw new Invalid("a place in a list");
+            return dialect.number(String(raw));
+          }
+          const own = sortedAfter(dialect, by.meta, raw);
+          return own === null ? null : typed(dialect, by.meta, own);
         } catch {
           throw invalid();
         }
@@ -1257,9 +1296,14 @@ export function givenKey(target: RowTarget, id: string): string {
 
 export async function getRow(db: AnyDb, target: RowTarget, id: string): Promise<Row> {
   const dialect = dialectOf(target);
+  const key = sql.ref(keyColumn(target).physicalName);
+  const value = keyValue(target, id);
+  // The key equal by the column's own rules, by which two keys differ (`ß` and `ss`), and equal as
+  // it was given: a character that the column cannot hold is `?` in the column's type.
+  const own = dialect.typed?.(keyColumn(target), value);
   const result = await sql<Row>`
     select ${selectList(target, dialect)} from ${sql.id(target.schema, target.table)}
-    where ${sql.ref(keyColumn(target).physicalName)} = ${keyValue(target, id)}
+    where ${key} = ${value}${own ? sql` and ${key} = ${own}` : sql``}
   `.execute(db);
   if (!result.rows[0]) throw notFound("The row");
   return shape(target, result.rows[0]);
@@ -1324,6 +1368,7 @@ export async function insertRows(
   target: RowTarget,
   inputs: unknown[],
   scope: DataScope,
+  onNumbers?: OnNumbers,
 ): Promise<Row[]> {
   refuseDerived(target);
   const writer = writerOf(target);
@@ -1346,6 +1391,16 @@ export async function insertRows(
   if (owner && scope.principalId)
     for (const values of rows) if (!values.has(owner)) values.set(owner, scope.principalId);
   const written = await naming(target, () => writer.insert(db, target, rows));
+  if (onNumbers) {
+    for (const values of rows) {
+      for (const [meta, value] of values) {
+        if (meta.type !== "json" || typeof value !== "string") continue;
+        // A new row has nothing stored to put back.
+        const numbers = keepNumbers(value, undefined);
+        if (numbers.rounded.length > 0) onNumbers(meta.name, numbers);
+      }
+    }
+  }
   return written.map((row) => shape(target, row));
 }
 
@@ -1354,6 +1409,7 @@ export async function updateRow(
   target: RowTarget,
   id: string,
   patch: unknown,
+  onNumbers?: OnNumbers,
 ): Promise<Row> {
   refuseDerived(target);
   const writer = writerOf(target);
@@ -1371,7 +1427,24 @@ export async function updateRow(
   );
   // A workspace's table has its time of change set, so it always has something to write.
   if (values.size === 0 && !target.managed) return getRow(db, target, id);
-  const row = await naming(target, () => writer.update(db, target, keyValue(target, id), values));
+  const key = keyValue(target, id);
+  const json = [...values].filter(([meta, value]) => meta.type === "json" && value !== null);
+  const write = async (held: AnyDb) => {
+    if (json.length > 0) {
+      const columns = json.map(([meta]) => meta);
+      const stored = await writer.hold(held, target, key, columns);
+      for (const [meta, text] of json) {
+        const kept = keepNumbers(text as string, stored?.[meta.name]);
+        values.set(meta, kept.text);
+        if (kept.kept.length > 0 || kept.rounded.length > 0) onNumbers?.(meta.name, kept);
+      }
+    }
+    return writer.update(held, target, key, values);
+  };
+  const row = await naming(target, () =>
+    // The lock lasts as long as the transaction: a data source's connection has none of its own.
+    json.length === 0 || db.isTransaction ? write(db) : db.transaction().execute(write),
+  );
   // A row the policy hides cannot be told apart from one that is not there.
   if (!row) throw notFound("The row");
   return shape(target, row);

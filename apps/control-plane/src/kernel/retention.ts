@@ -264,11 +264,27 @@ async function pruneTenant(
     if (roots.rows.length < batch) break;
   }
 
-  // Pipeline runs that ended, kept as long as runs are; their model runs go with them.
+  // Pipeline runs that ended, kept as long as runs are; their model runs go with them. The runs that
+  // say how a model of today stands stay: its last good run that read all its rows, which says what
+  // it read of its inputs, its last good run of any kind, and the last that ended. Without them an
+  // append model would run again though nothing changed, and add its rows a second time (#1182).
   pruned.pipelineRuns += await prune(
     kernel,
     sql`select id from pipeline_run where tenant_id = ${tenantId}
       and finished_at < now() - make_interval(days => ${policy.runsDays})
+      and id <> all(array(
+        select last.pipeline_run_id from resource r cross join lateral (
+          (select m.pipeline_run_id from model_run m where m.resource_id = r.id
+            and m.status = 'succeeded' and m.slice is null order by m.finished_at desc limit 1)
+          union all
+          (select m.pipeline_run_id from model_run m where m.resource_id = r.id
+            and m.status = 'succeeded' order by m.finished_at desc limit 1)
+          union all
+          (select m.pipeline_run_id from model_run m where m.resource_id = r.id
+            and m.finished_at is not null and m.status <> 'skipped' order by m.id desc limit 1)
+        ) last
+        where r.tenant_id = ${tenantId} and r.kind = 'model' and last.pipeline_run_id is not null
+      ))
       order by finished_at limit ${batch}`,
     "pipeline_run",
     deadline,

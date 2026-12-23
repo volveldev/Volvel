@@ -7,8 +7,9 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
-import type { ApiReply, Io, Settings } from "./cli.js";
+import type { ApiReply, Io, RequestOptions, Settings } from "./cli.js";
 import { CliError } from "./errors.js";
+import { isProxys, patiently, patientRequest } from "./patience.js";
 
 /** How many times an export that is told to wait is asked for again before the command gives up. */
 export const EXPORT_TRIES = 10;
@@ -21,12 +22,7 @@ interface Api {
   failure: (response: Response, doing: string) => Promise<CliError>;
   refusal: (reply: ApiReply, doing: string) => CliError;
   findTenant: (settings: Settings, slug: string) => Promise<{ id: string; slug: string }>;
-  request: (
-    url: string,
-    path: string,
-    token?: string,
-    send?: { method: string; body?: unknown },
-  ) => Promise<ApiReply>;
+  request: (url: string, path: string, token?: string, send?: RequestOptions) => Promise<ApiReply>;
 }
 
 /** The passphrase for an export file. Kept out of the command line, where it would be visible to others. */
@@ -126,6 +122,14 @@ export function limitsOf(
     : undefined;
 }
 
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
 /** Why an export that was being written stopped, as far as the command can tell. */
 export function endedBecause(
   reason: string,
@@ -183,19 +187,42 @@ export async function tenantExport(
   const secret = passphrase(io);
   const base = `${trimTrailingSlashes(settings.url)}/api/v1`;
   const found = await api.findTenant(settings, slug);
+  /**
+   * Asks for the export. To ask twice is safe: it changes nothing, and the instance ends an export
+   * that nobody reads. So no answer, or a proxy's in place of the instance's, is asked again.
+   */
+  const ask = () =>
+    patiently<Response>(
+      io,
+      {
+        gaveUp: (happened, long) =>
+          new CliError(
+            `${happened} for ${long}. Nothing was exported. Run the command again when the instance answers.`,
+          ),
+      },
+      async () => {
+        const reply = await fetch(`${base}/tenants/${found.id}/exports`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${settings.token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ passphrase: secret, history: values.history ?? false }),
+        }).catch(() => undefined);
+        if (!reply) return { happened: `Could not reach ${settings.url}` };
+        if (reply.status < 500) return { answer: reply };
+        const text = await reply.text().catch(() => "");
+        const said = parsed(text);
+        return isProxys(reply.status, said)
+          ? { happened: `${settings.url} answered ${reply.status}` }
+          : { answer: new Response(text, { status: reply.status, headers: reply.headers }) };
+      },
+    );
   const pause = io.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
 
   let response: Response | undefined;
   for (let attempt = 1; attempt <= EXPORT_TRIES; attempt++) {
-    response = await fetch(`${base}/tenants/${found.id}/exports`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${settings.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ passphrase: secret, history: values.history ?? false }),
-    }).catch(() => {
-      throw new CliError(
-        `Could not reach ${settings.url}. Check the URL and that the instance is running.`,
-      );
-    });
+    response = await ask();
     if (response.status !== 429) break;
     const detail = ((await response.json().catch(() => null)) as { detail?: string } | null)
       ?.detail;
@@ -355,7 +382,7 @@ export async function tenantImport(
   ).catch((error: Error) => {
     counted.done();
     throw new CliError(
-      `The file could not be sent to ${settings.url}. ${(error.cause as Error | undefined)?.message ?? error.message}`,
+      `The file could not be sent to ${settings.url}. ${(error.cause as Error | undefined)?.message ?? error.message}. Nothing was imported. Run the command again.`,
     );
   });
   counted.done();
@@ -369,12 +396,16 @@ export async function tenantImport(
 
   if (values.slug) {
     // A name of its own is tried against what is here before anything is asked.
-    const again = await fetch(
-      `${base}/instance/tenant-imports/staged/${staged.id}?slug=${encodeURIComponent(values.slug)}`,
-      { headers: { ...headers, "x-export-passphrase": secret } },
+    const look = patientRequest(settings, io, {
+      gaveUp: (happened, long) =>
+        new CliError(`${happened} for ${long}. Nothing was imported. Run the command again.`),
+    });
+    const again = await look(
+      `/instance/tenant-imports/staged/${staged.id}?slug=${encodeURIComponent(values.slug)}`,
+      { headers: { "x-export-passphrase": secret }, hurry: false },
     );
-    if (!again.ok) throw await api.failure(again, "look at the export again");
-    staged = (await again.json()) as Staged;
+    if (again.status !== 200) throw api.refusal(again, "look at the export again");
+    staged = again.body as Staged;
   }
   const seen = staged.inspection;
   const refused = whyNot(seen, values.slug);
@@ -424,24 +455,25 @@ export async function tenantImport(
   io.out(
     "Importing. This can take a long time for a large tenant; the instance answers when it is done.",
   );
-  const response = await fetch(
-    `${base}/instance/tenant-imports/staged/${staged.id}/import?${query}`,
+  const response = await api.request(
+    settings.url,
+    `/instance/tenant-imports/staged/${staged.id}/import?${query}`,
+    settings.token,
     {
       method: "POST",
-      headers: { ...headers, "x-export-passphrase": secret },
+      headers: { "x-export-passphrase": secret },
+      look: "The import can still go on, and it is all or nothing: when the tenant is under All tenants in the console, it is done. Look there before you import it again.",
     },
-  ).catch(() => {
-    throw new CliError(
-      `The connection to ${settings.url} ended while the tenant was being imported. The import is all or nothing: check the tenants list before trying again.`,
-    );
-  });
-  if (!response.ok) throw await api.failure(response, "import the tenant");
-  const report = (await response.json()) as {
+  );
+  if (response.status >= 300) throw api.refusal(response, "import the tenant");
+  const report = response.body as {
     tenant: { slug: string; dataLocation: string | null };
     counts: Record<string, number>;
     objects: number;
     members: { created: number; linked: number; withPassword?: number; withoutPassword?: number };
     pausedWorkspaces: number;
+    /** An older instance does not say which models wait. */
+    heldModels?: { workspace: string; model: string }[];
     /** An older instance does not count pipeline runs. */
     cancelled: { runs: number; flowRuns: number; pipelineRuns?: number };
     notCarried: string[];
@@ -466,6 +498,12 @@ export async function tenantImport(
   io.out(
     `All ${report.pausedWorkspaces} workspaces arrived with their triggers paused. Resume each one when the instance it came from has stopped.`,
   );
+  if (report.heldModels?.length) {
+    io.out(
+      "These models do not start by themselves for the rows that came with the copy, because Volvel does not know if they had read them. Look at the rows of their tables. If rows are missing, run a full refresh of the model:",
+    );
+    for (const one of report.heldModels) io.out(`  ${one.workspace}: ${one.model}`);
+  }
   const { runs, flowRuns, pipelineRuns = 0 } = report.cancelled;
   if (runs + flowRuns + pipelineRuns > 0) {
     io.out(

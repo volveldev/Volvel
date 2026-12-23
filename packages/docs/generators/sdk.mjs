@@ -33,12 +33,15 @@ const PACKAGE_LIST = [
 
 const slugOf = (specifier) => specifier.replace(/^@volvel\//, "").replace(/\//g, "-");
 
-/** Every entry point of the listed packages, with its declaration file. */
+/**
+ * Every entry point of the listed packages, with its declaration file. One under `./internal/` is
+ * for Volvel's own packages, which reach each other through exports: it has no page and no promise.
+ */
 export function entryPoints() {
   return PACKAGE_LIST.flatMap((one) => {
     const manifest = JSON.parse(readFileSync(join(PACKAGES, one.folder, "package.json"), "utf8"));
     return Object.entries(manifest.exports)
-      .filter(([, target]) => target.types)
+      .filter(([subpath, target]) => target.types && !subpath.startsWith("./internal/"))
       .map(([subpath, target]) => ({
         specifier: subpath === "." ? one.name : `${one.name}/${subpath.slice(2)}`,
         package: one.name,

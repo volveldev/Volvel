@@ -171,6 +171,46 @@ describe("finding runs", () => {
   }, 120_000);
 });
 
+describe("the runs of one script, flow or model", () => {
+  const model = (id: string, resource: string, path: string) =>
+    sql`
+    with p as (
+      insert into pipeline_run (id, tenant_id, workspace_id, status, model_path, models,
+        trigger_type, trigger_detail, started_by_type, started_from, finished_at)
+      values (${id}, ${tenant}, ${workspace}, 'succeeded', ${path}, array[${path}], 'manual', '{}',
+        'system', 'api', now()) returning id)
+    insert into model_run (id, tenant_id, workspace_id, pipeline_run_id, resource_id, model_path,
+      model_key, table_path, write_mode, status, finished_at)
+    select ${newId()}, ${tenant}, ${workspace}, id, ${resource}, ${path}, ${path}, ${path},
+      'replace', 'succeeded', now() from p`.execute(t.db);
+
+  test("are the runs of what has the path now, also from before it was renamed", async () => {
+    const [script, daily] = [newId(), newId()];
+    await sql`insert into resource (id, tenant_id, workspace_id, kind, schema_version, key, path,
+        ownership, version, body, updated_at)
+      values (${script}, ${tenant}, ${workspace}, 'script', 1, 'stock/old', 'stock/new', 'code', 2, '{}', now()),
+        (${daily}, ${tenant}, ${workspace}, 'model', 1, 'stock/daily', 'stock/days', 'code', 2, '{}', now())
+    `.execute(t.db);
+    // Its run from before the rename, one of another script that had its path then, one since, and
+    // one that recorded no script.
+    const [before, other, since, unrecorded] = await insertRuns(4, (index) => ({
+      path: index === 0 ? "stock/old" : "stock/new",
+    }));
+    await sql`update run set resource_id = case when id = ${unrecorded} then null else ${script}::uuid end
+      where id in (${before}, ${since}, ${unrecorded})`.execute(t.db);
+    const found = ids((await activity("target=stock/new")).body);
+    expect(found.sort()).toEqual([before, since, unrecorded].sort());
+    expect(found).not.toContain(other);
+    // Nothing has the old path now: what ran under it is still found by it.
+    expect(ids((await activity("target=stock/old")).body)).toEqual([before]);
+
+    const [mine, theirs] = [newId(), newId()];
+    await model(mine, daily, "stock/daily");
+    await model(theirs, newId(), "stock/days");
+    expect(ids((await activity("target=stock/days")).body)).toEqual([mine]);
+  });
+});
+
 describe("sorting, summaries and filtered cancelling", () => {
   test("runs sort by when they started or by how long they took, a page at a time", async () => {
     const base = Date.parse("2026-01-01T00:00:00Z");

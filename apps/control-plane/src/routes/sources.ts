@@ -6,6 +6,7 @@ import type { SourceConnectorName } from "@volvel/manifest";
 import { type Static, Type } from "typebox";
 import { CredentialSet, credentialSetters } from "../kernel/credentials.js";
 import { MAX_CERTIFICATE_BYTES } from "../kernel/data/entra.js";
+import { keepBodies, keptNumbers, refuseRounded, sayRounded } from "../kernel/data/exact-json.js";
 import {
   MAX_FILE_BYTES,
   mayReadFile,
@@ -124,6 +125,7 @@ const ListedFile = Type.Object({
 
 export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
   return async (app) => {
+    keepBodies(app);
     const { db } = kernel;
     const base = "/tenants/:t/workspaces/:w";
 
@@ -693,23 +695,18 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 201: Type.Object({ items: Type.Array(AnyObject) }) },
         },
       },
-      async ({ ctx, params, body }, reply) => {
+      async ({ ctx, params, body, raw }, reply) => {
         const path = wildPath(params);
-        const rows =
-          Array.isArray(body.rows) && Object.keys(body).length === 1
-            ? (body.rows as unknown[])
-            : [body];
+        const batch = Array.isArray(body.rows) && Object.keys(body).length === 1;
+        const rows = batch ? (body.rows as unknown[]) : [body];
         if (rows.length === 0 || rows.length > 1000)
           throw badRequest("Send between 1 and 1,000 rows.");
         await refuseWriteThroughWorkers(db, { tenantId: params.t, workspaceId: params.w }, path);
-        const items = await onSource(params, path, async (source) =>
-          insertRows(
-            source.db,
-            await sourceTable(source.db, source.schema, path, params.table),
-            rows,
-            { principalId: null, all: true },
-          ),
-        );
+        const items = await onSource(params, path, async (source) => {
+          const target = await sourceTable(source.db, source.schema, path, params.table);
+          refuseRounded(raw, target, batch);
+          return insertRows(source.db, target, rows, { principalId: null, all: true });
+        });
         ctx.mutated = true;
         return reply.code(201).send({ items });
       },
@@ -727,9 +724,9 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 200: AnyObject },
         },
       },
-      async ({ params, raw }) => {
+      async ({ params, raw }, reply) => {
         const path = wildPath(params);
-        return onSource(
+        const row = await onSource(
           params,
           path,
           async (source) =>
@@ -740,6 +737,8 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ),
           raw,
         );
+        sayRounded(reply, row);
+        return row;
       },
     );
 
@@ -757,22 +756,22 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 200: AnyObject },
         },
       },
-      async ({ ctx, params, body }) => {
+      async ({ ctx, params, body, raw }, reply) => {
         const path = wildPath(params);
         // Not updateRowKeepingFiles: a source table has no file column. `platformType`
         // (kernel/data/sources.ts) maps a source's column types to text, number, json and the
         // like, never "file", and the files Volvel stores are named only by a workspace table's
         // file column. A source's own file reference is plain text to Volvel, not a file it keeps.
         await refuseWriteThroughWorkers(db, { tenantId: params.t, workspaceId: params.w }, path);
-        const row = await onSource(params, path, async (source) =>
-          updateRow(
-            source.db,
-            await sourceTable(source.db, source.schema, path, params.table),
-            params.key,
-            body,
-          ),
-        );
+        const numbers = keptNumbers();
+        const row = await onSource(params, path, async (source) => {
+          const target = await sourceTable(source.db, source.schema, path, params.table);
+          refuseRounded(raw, target, false);
+          return updateRow(source.db, target, params.key, body, numbers.onNumbers);
+        });
         ctx.mutated = true;
+        sayRounded(reply, row);
+        numbers.say(reply);
         return row;
       },
     );

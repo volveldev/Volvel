@@ -6,6 +6,7 @@ import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { removeObjects } from "../kernel/object-removal.js";
 import { requireToCloneAccess, runClone } from "../kernel/tenancy/clone.js";
+import { cloneHolds } from "../kernel/tenancy/clone-holds.js";
 import { deleteTenant, deleteWorkspace, deletingOnce } from "../kernel/tenancy/remove.js";
 import { listOf } from "../pagination.js";
 import {
@@ -63,7 +64,8 @@ const toClone = (row: CloneRow) => ({
   withData: row.with_data,
   safe: row.safe,
   report: row.report,
-  error: row.error,
+  // An older replica can finish a copy that was ended as lost: then the reason is not true.
+  error: row.status === "failed" ? row.error : null,
   createdAt: iso(row.created_at),
   finishedAt: isoOrNull(row.finished_at),
 });
@@ -85,7 +87,8 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           summary: "Copy a workspace into a new dev workspace",
           description:
             "The copy is a dev workspace linked to the one it came from, and its triggers start " +
-            "paused. With `safe` (the default) it gets no connection, no data source and no " +
+            "paused. It keeps the source's time zone and run limits, and whatever is paused by " +
+            "itself there is paused in the copy too. Its failure alert is not copied. With `safe` (the default) it gets no connection, no data source and no " +
             "secret value, so it cannot reach a real system until someone sets it up. With " +
             "`safe` off it gets the source's secret values, connections with their credentials, " +
             "connection group members, and data sources with their passwords. Needs " +
@@ -119,7 +122,7 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         await ctx.authorize("deployment:read", at);
         const original = await db
           .selectFrom("workspace")
-          .select(["concurrency_limit", "type"])
+          .select(["concurrency_limit", "model_runs_at_once", "time_zone", "type"])
           .where("id", "=", source.id)
           .executeTakeFirstOrThrow();
         if (withData) {
@@ -137,7 +140,11 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           await ctx.authorize("data_source:write", at);
         }
 
-        const clone = await ctx.mutate(async (trx, audit) => {
+        // Held before anyone can see it, so that the background loop does not take it for lost.
+        const cloneId = newId();
+        const holds = cloneHolds(kernel);
+        await holds.hold(cloneId);
+        const making = ctx.mutate(async (trx, audit) => {
           const taken = await trx
             .selectFrom("workspace")
             .select("id")
@@ -163,6 +170,9 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               // A copy never starts anything by itself until someone says so.
               triggers_paused: true,
               concurrency_limit: original.concurrency_limit,
+              model_runs_at_once: original.model_runs_at_once,
+              // Its schedules mean the times they mean in the source.
+              time_zone: original.time_zone,
             })
             .execute();
           await requireToCloneAccess(kernel, trx, ctx.principal, source, {
@@ -172,7 +182,7 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           const row = await trx
             .insertInto("workspace_clone")
             .values({
-              id: newId(),
+              id: cloneId,
               tenant_id: params.t,
               source_workspace_id: source.id,
               workspace_id: workspaceId,
@@ -203,6 +213,10 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             },
           });
           return row;
+        });
+        const clone = await making.catch(async (error) => {
+          await holds.release(cloneId);
+          throw error;
         });
         void runClone(kernel, ctx.actor, clone.id);
         return reply.code(202).send(toClone(clone));

@@ -233,12 +233,16 @@ export class JobQueue {
 
   /**
    * Takes one job whose retries are used up, with the queue it came from, so
-   * the caller can record the final failure. Completes it in the same call.
+   * the caller can record the final failure. Completes it in the same call. With `trx`, it is
+   * taken only if that transaction commits.
    */
-  async takeDead<Data = object>(): Promise<{ data: Data } | null> {
-    const [job] = await this.#boss.fetch<Data>(DEAD_LETTER_QUEUE, { batchSize: 1 });
+  async takeDead<Data = object>(trx?: AnyTransaction): Promise<{ data: Data } | null> {
+    const [job] = await this.#boss.fetch<Data>(DEAD_LETTER_QUEUE, {
+      batchSize: 1,
+      ...within(trx),
+    });
     if (!job) return null;
-    await this.#boss.complete(DEAD_LETTER_QUEUE, job.id);
+    await this.#boss.complete(DEAD_LETTER_QUEUE, job.id, null, within(trx));
     return { data: job.data };
   }
 }

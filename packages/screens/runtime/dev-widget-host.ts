@@ -215,6 +215,13 @@ window.addEventListener("message", (event) => {
       status.textContent = "This widget was stopped: it sent too many messages.";
       note("dropped", "flood", "too many messages");
       break;
+    case "more":
+    case "sort":
+    case "filter":
+      // A table widget asks to page, sort or filter. The preview shows the data you type in, which
+      // does not change, so it notes the ask instead of running a query.
+      note("info", verdict.kind, "the preview shows fixed data, so it does not change");
+      break;
   }
 });
 

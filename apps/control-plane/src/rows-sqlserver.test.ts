@@ -8,6 +8,8 @@ import {
 } from "@volvel/db/testing-sources";
 import { openSourceReader } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { sqlserverDialect } from "./kernel/data/dialects/sqlserver.js";
+import { SQL_COLLATIONS } from "./kernel/data/dialects/sqlserver-collations.js";
 import {
   aggregateRows,
   countRows,
@@ -16,6 +18,7 @@ import {
   insertRows,
   type RowTarget,
 } from "./kernel/data/rows.js";
+import { describedTable } from "./kernel/data/source-descriptions.js";
 import { describedRowTarget, rowsOfAnswer } from "./kernel/data/source-script-reads.js";
 import { sourceTables } from "./kernel/data/sources.js";
 import { sqlserverIsolation, sqlserverTables } from "./kernel/data/sources-sqlserver.js";
@@ -357,5 +360,226 @@ describe.skipIf(missing)("the row layer on a SQL Server source", () => {
     } finally {
       await reader.close();
     }
+  });
+
+  /**
+   * A `char` or a `varchar` whose collation is named `SQL_…`, SQL Server's default, is ordered by
+   * other rules than an `nvarchar`, which a value of a statement is (#1302). A page starts after a
+   * value, so the value has to be compared as the column is ordered.
+   */
+  describe("the next page of a SQL Server table by its text (#1302)", () => {
+    const WORDS = [
+      ..."CO-OP COOP CO\u00a0OP CON A-B AB AA AC K-9 K1 K9 Z É-1 E1".split(" "),
+      "A'C",
+      "CO OP",
+      "a b-c",
+      "a bc",
+    ];
+    // Four texts by a varchar's rules, and two by an nvarchar's: only the first can be keys.
+    const PAIRS = [...WORDS, "ß", "ss", "æ", "ae"];
+    const DEFAULT = "SQL_Latin1_General_CP1_CI_AS";
+    const KINDS: [name: string, type: string, collation: string, words: string[]][] = [
+      ["a varchar", "varchar(20)", DEFAULT, PAIRS],
+      ["a char", "char(8)", DEFAULT, PAIRS],
+      ["a varchar(max)", "varchar(max)", DEFAULT, PAIRS],
+      ["an nvarchar", "nvarchar(20)", DEFAULT, [...WORDS, "日本", "ко-оп"]],
+      [
+        "another SQL_ collation",
+        "varchar(20)",
+        "SQL_Latin1_General_CP1251_CS_AS",
+        ["ко-оп", "кооп", "конь", "я", "a-b", "ab"],
+      ],
+      ["a Windows collation", "varchar(20)", "Latin1_General_CI_AS", WORDS],
+      [
+        "Cyrillic",
+        "varchar(20)",
+        "Cyrillic_General_CI_AS",
+        ["ко-оп", "кооп", "конь", "я", "a-b", "ab"],
+      ],
+      ["Japanese", "varchar(20)", "Japanese_CI_AS", ["日本", "カ-ナ", "カナ", "a-b", "ab"]],
+      [
+        "UTF-8",
+        "varchar(40)",
+        "Latin1_General_100_CI_AS_SC_UTF8",
+        [...WORDS, "日本", "😀", "ко-оп"],
+      ],
+      ["binary order", "varchar(20)", "Latin1_General_BIN2", WORDS],
+    ];
+    const quoted = (word: string) => `N'${word.replaceAll("'", "''")}'`;
+
+    async function every(db: AnyDb, table: RowTarget, limit: number, query: object = {}) {
+      const seen: unknown[] = [];
+      let page = await findRows(db, table, { ...query, limit });
+      for (let turn = 0; turn < 60; turn += 1) {
+        seen.push(...page.items.map((row) => row.n));
+        if (page.nextAfter)
+          page = await findRows(db, table, { ...query, limit, after: page.nextAfter });
+        else if (page.nextOffset !== null)
+          page = await findRows(db, table, { ...query, limit, offset: page.nextOffset });
+        else break;
+      }
+      return seen;
+    }
+
+    test.each(KINDS)(
+      "%s: each row comes once, as a key, sorted, and by a filter written by hand",
+      async (_name, type, collation, words) => {
+        const name = `t_${KINDS.findIndex((one) => one[0] === _name)}`;
+        const asKey = type.includes("max")
+          ? ""
+          : `create table ${name}_key (code ${type} collate ${collation} primary key, n int);`;
+        await mssql.query(
+          `create table ${name} (n int primary key, code ${type} collate ${collation}); ${asKey}`,
+        );
+        for (const [at, word] of words.entries()) {
+          const value = `${quoted(word)} collate ${collation}`;
+          await mssql.query(
+            `insert into ${name} values (${at}, ${value}); ${asKey ? `insert into ${name}_key values (${value}, ${at})` : ""}`,
+          );
+        }
+        const tables = await sqlserverTables(onMssql, "dbo");
+        const table = tables.find((one) => one.name === name) as RowTarget;
+        const keyed = tables.find((one) => one.name === `${name}_key`);
+        const all = words.map((_, at) => at);
+        for (const sort of [["code"], ["-code"]]) {
+          const whole = (await findRows(onMssql, table, { sort, limit: 200 })).items.map(
+            (row) => row.n,
+          );
+          expect([...whole].sort((a, b) => Number(a) - Number(b))).toEqual(all);
+          for (const limit of [1, 2, 3])
+            expect(await every(onMssql, table, limit, { sort })).toEqual(whole);
+          // A script that pages by hand: the rows past the last value it was given.
+          const byHand: unknown[] = [];
+          let last: unknown;
+          for (let turn = 0; turn <= words.length; turn += 1) {
+            const op = sort[0] === "code" ? "gt" : "lt";
+            const filter =
+              last === undefined ? {} : { filter: { column: "code", op, value: last } };
+            const { items } = await findRows(onMssql, table, { sort, limit: 1, ...filter });
+            if (!items[0]) break;
+            byHand.push(items[0].n);
+            last = items[0].code;
+          }
+          // Two texts that the column's rules hold equal are one step.
+          const apart = await sql<{
+            n: number;
+          }>`select count(distinct code) as n from ${sql.id(name)}`.execute(onMssql);
+          expect(byHand).toHaveLength(Number(apart.rows[0]?.n));
+        }
+        if (!keyed) return;
+        const whole = (await findRows(onMssql, keyed, { limit: 200 })).items.map((row) => row.n);
+        for (const limit of [1, 2, 5]) expect(await every(onMssql, keyed, limit)).toEqual(whole);
+        for (const { code, n } of (await findRows(onMssql, keyed, { limit: 200 })).items)
+          expect((await getRow(onMssql, keyed, String(code))).n).toBe(n);
+        // A character that the column cannot hold is no row's key, whatever it would be written as.
+        if (type === "varchar(20)" && collation === DEFAULT) {
+          await mssql.query(`insert into ${name}_key values ('?', 99)`);
+          await expect(getRow(onMssql, keyed, "日")).rejects.toThrow();
+          expect((await getRow(onMssql, keyed, "?")).n).toBe(99);
+        }
+      },
+      60_000,
+    );
+
+    test("through a worker, and by a count of rows when an older worker described the table", async () => {
+      await mssql.query(
+        `create table by_worker (code varchar(20) primary key, n int); insert into by_worker values ${WORDS.map((word, at) => `(${quoted(word)}, ${at})`).join(", ")}`,
+      );
+      const reader = openSourceReader("ledger", {
+        connector: "sqlserver",
+        host: mssql.host,
+        port: mssql.port,
+        database: mssql.database,
+        schema: "dbo",
+        tls: "encrypt",
+        signIn: { kind: "sql-login", user: mssql.readUser, password: mssql.readPassword },
+      });
+      try {
+        const [given] = await reader.describe(["by_worker"]);
+        // As the instance keeps what a worker sent.
+        const described = describedTable(JSON.parse(JSON.stringify(given)));
+        if (!described) throw new Error("not described");
+        const older = {
+          ...described,
+          columns: described.columns.map(({ collation: _, ...column }) => column),
+        };
+        for (const [table, byCursor] of [
+          [described, true],
+          [older, false],
+        ] as const) {
+          const target = describedRowTarget(table, "sqlserver", "dbo");
+          const through = relayedDb("sqlserver", async (statement) =>
+            rowsOfAnswer(
+              await reader.select(
+                { ...statement, parameters: [...statement.parameters], table: "by_worker" },
+                { rows: 201, bytes: 240 * 1024 },
+              ),
+              target,
+            ),
+          );
+          const first = await findRows(through, target, { limit: 2 });
+          expect(first.nextAfter !== null).toBe(byCursor);
+          const whole = (await findRows(through, target, { limit: 200 })).items.map((row) => row.n);
+          expect(whole).toHaveLength(WORDS.length);
+          for (const query of [{}, { sort: ["code"] }, { sort: ["-code"] }])
+            expect((await every(through, target, 1, query)).sort()).toEqual([...whole].sort());
+        }
+      } finally {
+        await reader.close();
+      }
+    }, 60_000);
+
+    test("a column of an alias type is on the page and described, for a login that may only read (#1303)", async () => {
+      await mssql.query("create type part_code from varchar(20) not null");
+      await mssql.query("create type price from decimal(9, 2)");
+      await mssql.query(
+        "create table aliased (code part_code primary key, cost price, n int); insert into aliased values ('AB-10', 1.25, 1)",
+      );
+      const table = (await sqlserverTables(onMssql, "dbo")).find(
+        (one) => one.name === "aliased",
+      ) as RowTarget;
+      expect(table.key).toBe("code");
+      expect(table.columns.map((one) => [one.name, one.sourceType, one.type])).toEqual([
+        ["code", "varchar", "text"],
+        ["cost", "decimal", "number"],
+        ["n", "int", "integer"],
+      ]);
+      expect((await findRows(onMssql, table, {})).items).toEqual([
+        { code: "AB-10", cost: 1.25, n: 1 },
+      ]);
+      const reader = openSourceReader("ledger", {
+        connector: "sqlserver",
+        host: mssql.host,
+        port: mssql.port,
+        database: mssql.database,
+        schema: "dbo",
+        tls: "encrypt",
+        signIn: { kind: "sql-login", user: mssql.readUser, password: mssql.readPassword },
+      });
+      try {
+        const [described] = await reader.describe(["aliased"]);
+        expect(described).toMatchObject({
+          key: "code",
+          columns: [
+            { name: "code", type: "varchar", maxLength: 20 },
+            { name: "cost", type: "decimal", precision: 9, scale: 2 },
+            { name: "n", type: "int" },
+          ],
+        });
+      } finally {
+        await reader.close();
+      }
+    });
+
+    test("the collations a statement may name are the server's own list", async () => {
+      const { rows } = await sql<{ name: string }>`
+      select name from sys.fn_helpcollations() where name like 'SQL[_]%'`.execute(onMssql);
+      expect(Object.keys(SQL_COLLATIONS).sort()).toEqual(rows.map((row) => row.name).sort());
+      const column = { name: "c", physicalName: "c", type: "text", sourceType: "varchar" } as never;
+      for (const collation of ["SQL_x collate y); --", "constructor", "SQL_Later_CP1_CI_AS"])
+        expect(
+          sqlserverDialect.typed?.({ ...(column as object), collation } as never, "a"),
+        ).toBeUndefined();
+    });
   });
 });

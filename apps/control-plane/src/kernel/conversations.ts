@@ -103,72 +103,82 @@ export async function appendMessage(
   db: Db,
   message: NewMessage,
 ): Promise<{ id: string; seq: number }> {
+  return db.transaction().execute((trx) => appendMessageIn(trx, message));
+}
+
+/**
+ * Appends a message on a transaction the caller already opened. Use this, not `appendMessage`,
+ * when the append is one of several writes that must commit or roll back together: a second
+ * `db.transaction()` would take another connection of the pool and could not nest.
+ */
+export async function appendMessageIn(
+  trx: Trx,
+  message: NewMessage,
+): Promise<{ id: string; seq: number }> {
   const parts = boundParts(message.role, message.parts);
-  return db.transaction().execute(async (trx) => {
-    const conversation = await trx
-      .selectFrom("assistant_conversation")
-      .select(["id", "title", "member_id"])
-      .where("id", "=", message.conversationId)
-      .where("tenant_id", "=", message.tenantId)
-      .forUpdate()
-      .executeTakeFirst();
-    if (!conversation) throw new Error(`No conversation ${message.conversationId} in the tenant.`);
-    const last = await trx
-      .selectFrom("assistant_message")
-      .select((eb) => eb.fn.max("seq").as("seq"))
-      .where("conversation_id", "=", message.conversationId)
-      .executeTakeFirst();
-    const seq = Number(last?.seq ?? 0) + 1;
-    const id = newId();
-    const input = message.usage?.input ?? null;
-    const output = message.usage?.output ?? null;
-    const cached = message.usage?.cached ?? null;
-    await trx
-      .insertInto("assistant_message")
-      .values({
-        id,
-        conversation_id: message.conversationId,
-        tenant_id: message.tenantId,
-        seq,
-        role: message.role,
-        parts: storableJson(parts),
-        context: message.context ? storableJson(message.context) : null,
-        mode: message.mode ?? null,
-        provider: message.provider ?? null,
-        model: message.model ?? null,
-        input_tokens: input,
-        output_tokens: output,
-        cached_tokens: cached,
-        thinking: message.thinking ?? null,
-        stop: message.stop ?? null,
-        stop_message: message.stopMessage ?? null,
-      })
-      .execute();
-    if (input !== null || output !== null) {
-      await addUsage(
-        trx,
-        message.tenantId,
-        conversation.member_id,
-        { input: input ?? 0, output: output ?? 0, ...(cached !== null ? { cached } : {}) },
-        new Date(),
-        message.thinking,
-      );
-    }
-    const title =
-      conversation.title === null && message.role === "user" ? titleFrom(textOf(parts)) : null;
-    await trx
-      .updateTable("assistant_conversation")
-      .set({
-        last_message_at: new Date(),
-        input_tokens: sql`input_tokens + ${input ?? 0}`,
-        output_tokens: sql`output_tokens + ${output ?? 0}`,
-        ...(cached !== null ? { cached_tokens: sql`coalesce(cached_tokens, 0) + ${cached}` } : {}),
-        ...(title ? { title } : {}),
-      })
-      .where("id", "=", message.conversationId)
-      .execute();
-    return { id, seq };
-  });
+  const conversation = await trx
+    .selectFrom("assistant_conversation")
+    .select(["id", "title", "member_id"])
+    .where("id", "=", message.conversationId)
+    .where("tenant_id", "=", message.tenantId)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!conversation) throw new Error(`No conversation ${message.conversationId} in the tenant.`);
+  const last = await trx
+    .selectFrom("assistant_message")
+    .select((eb) => eb.fn.max("seq").as("seq"))
+    .where("conversation_id", "=", message.conversationId)
+    .executeTakeFirst();
+  const seq = Number(last?.seq ?? 0) + 1;
+  const id = newId();
+  const input = message.usage?.input ?? null;
+  const output = message.usage?.output ?? null;
+  const cached = message.usage?.cached ?? null;
+  await trx
+    .insertInto("assistant_message")
+    .values({
+      id,
+      conversation_id: message.conversationId,
+      tenant_id: message.tenantId,
+      seq,
+      role: message.role,
+      parts: storableJson(parts),
+      context: message.context ? storableJson(message.context) : null,
+      mode: message.mode ?? null,
+      provider: message.provider ?? null,
+      model: message.model ?? null,
+      input_tokens: input,
+      output_tokens: output,
+      cached_tokens: cached,
+      thinking: message.thinking ?? null,
+      stop: message.stop ?? null,
+      stop_message: message.stopMessage ?? null,
+    })
+    .execute();
+  if (input !== null || output !== null) {
+    await addUsage(
+      trx,
+      message.tenantId,
+      conversation.member_id,
+      { input: input ?? 0, output: output ?? 0, ...(cached !== null ? { cached } : {}) },
+      new Date(),
+      message.thinking,
+    );
+  }
+  const title =
+    conversation.title === null && message.role === "user" ? titleFrom(textOf(parts)) : null;
+  await trx
+    .updateTable("assistant_conversation")
+    .set({
+      last_message_at: new Date(),
+      input_tokens: sql`input_tokens + ${input ?? 0}`,
+      output_tokens: sql`output_tokens + ${output ?? 0}`,
+      ...(cached !== null ? { cached_tokens: sql`coalesce(cached_tokens, 0) + ${cached}` } : {}),
+      ...(title ? { title } : {}),
+    })
+    .where("id", "=", message.conversationId)
+    .execute();
+  return { id, seq };
 }
 
 /** A part as a person reads it: no reasoning, and nothing a provider asked to have sent back. */

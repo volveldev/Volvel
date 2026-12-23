@@ -1,7 +1,15 @@
 import { newId, sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { advancePipelineRun, runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
+import { asking } from "./kernel/data/model-run.js";
+import { tellOwedFailures } from "./kernel/execution/owed-alerts.js";
+import {
+  advancePipelineRun,
+  askUnansweredModelRuns,
+  runModelJobs,
+  settleModelJobs,
+  startChangedModels,
+} from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp, tenantWith } from "./testing.js";
 
 /**
@@ -104,6 +112,60 @@ describe("work that was going on when the tenant was exported (#1059)", () => {
     expect((await b.admin.post(`/tenants/${s.id}/deletion`, { confirm: "pipe" })).status).toBe(204);
   });
 
+  test("a model run with no answer from its database arrives as not known, and its rows are not added again", async () => {
+    const s = await setUp("unasked");
+    const unsigned = {
+      formatVersion: 1 as const,
+      sdkVersion: "0.5.0",
+      core: { min: "0.0.0", below: "99.0.0" },
+      manifests: [
+        manifest("table", "orders", { columns: { amount: { type: "integer" } } }),
+        manifest("model", "kept", {
+          sql: "select amount from orders",
+          writeMode: "append",
+          triggers: [{ type: "inputs", quietSeconds: 0 }],
+        }),
+      ],
+      code: "",
+    };
+    const stored = fine(
+      await s.alice.post(`${s.ws}/bundles`, { ...unsigned, digest: bundleDigest(unsigned) }),
+    );
+    fine(await s.alice.post(`${s.ws}/deployments`, { bundleId: stored.id }));
+    // Three writes there arrive as one here: the numbers of the changes differ.
+    for (const amount of [1, 2, 3])
+      fine(await s.alice.post(`${s.ws}/rows/orders`, { rows: [{ amount }] }));
+    fine(await s.alice.post(`${s.ws}/models/run`, { model: "kept" }));
+    await runModelJobs(a.kernel);
+    await settleModelJobs(a.kernel);
+    // Its rows are in the table, and the answer to its commit was lost.
+    await sql`
+      update model_run set status = 'running', finished_at = null,
+        error = ${JSON.stringify(asking("connection"))}::jsonb
+      where tenant_id = ${s.id}`.execute(a.db);
+    await sql`
+      update pipeline_run set status = 'running', finished_at = null where tenant_id = ${s.id}`.execute(
+      a.db,
+    );
+    fine(await move(s.alice, s.id, true));
+    await sql`update workspace set triggers_paused = false where tenant_id = ${s.id}`.execute(b.db);
+    const later = new Date(Date.now() + 3_600_000);
+    await askUnansweredModelRuns(b.kernel, later);
+    await startChangedModels(b.kernel, later);
+    await runnerPasses();
+    const arrived = await states(s.id);
+    expect(arrived).toMatchObject([
+      {
+        model: "kept",
+        status: "cancelled",
+        ended: true,
+        error: { code: "not_known" },
+        run: "cancelled",
+      },
+    ]);
+    expect(arrived[0].error.message).toContain("Volvel does not know if its rows were saved");
+  });
+
   test("a model that waited for one that had ended does not run", async () => {
     const s = await piped("pipew");
     await sql`
@@ -115,6 +177,17 @@ describe("work that was going on when the tenant was exported (#1059)", () => {
       ["one", "succeeded", "cancelled"],
       ["two", "cancelled", "cancelled"],
     ]);
+  });
+
+  test("a failure that nobody was told of before the export is not told of here (#1162)", async () => {
+    const s = await piped("untold");
+    await sql`
+      update pipeline_run set status = 'failed', finished_at = now() - interval '5 minutes',
+        error = '{"message": "boom"}' where tenant_id = ${s.id}`.execute(a.db);
+    fine(await move(s.alice, s.id, true));
+    expect(await tellOwedFailures(b.kernel)).toBe(0);
+    // Where it failed, it is still owed.
+    expect(await tellOwedFailures(a.kernel)).toBe(1);
   });
 
   test("a model run that waits for one started after it arrives, wherever the export's batches are cut", async () => {

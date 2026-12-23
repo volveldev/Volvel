@@ -1930,6 +1930,13 @@ describe("branding", () => {
       /<script type="application\/json" id="vx-context">(.*?)<\/script>/.exec(page)?.[1] as string,
     );
     expect(context.tenant.logo).toBe(true);
+    // Its address has the same version for an app as on the sign-in page.
+    const { logoVersion } = (await alice.get(`/tenants/${tenant}/portal`)).body;
+    expect(logoVersion).toMatch(/^[0-9a-f]{12}$/);
+    expect(context.tenant.logoVersion).toBe(logoVersion);
+    expect((await browser(t, MAIN).get("/portal/acme/sign-in")).body).toContain(
+      `/portal/logo?v=${logoVersion}`,
+    );
   });
 });
 

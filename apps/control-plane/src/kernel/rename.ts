@@ -1,6 +1,7 @@
 import { sql } from "@volvel/db";
 import { FOLDER_KIND, folderOfFilePath } from "@volvel/manifest";
 import type { Trx } from "./audit.js";
+import { nextRevision } from "./draft-revision.js";
 import { conflict } from "./errors.js";
 
 /**
@@ -17,6 +18,7 @@ import { conflict } from "./errors.js";
  *
  * `also` names the other columns of the table's key. When a row is already at
  * the new path, `clash` says which one stays:
+ * - `none`: the table holds any number of rows for a path, so both stay, at the new path.
  * - `keep both`: the one at the new path is used, and the old one is left where
  *   it is and reported. It may hold a credential, and a rename destroys nothing.
  * - `drop old`: the old one goes. It is a cache or a short-lived note.
@@ -25,7 +27,9 @@ interface PathState {
   table: string;
   column: string;
   also: string[];
-  clash: "keep both" | "drop old";
+  clash: "none" | "keep both" | "drop old";
+  /** The key holds only for rows where this column is null: only two such rows clash. */
+  whileNull?: string;
   /** What the row is, for the warning when both are kept. */
   what?: string;
 }
@@ -54,14 +58,21 @@ export const PATH_STATE: PathState[] = [
     what: "connection group member",
   },
   { table: "trigger_pause", column: "path", also: ["node_id"], clash: "drop old" },
-  { table: "webhook_refusal", column: "path", also: [], clash: "drop old" },
+  { table: "webhook_refusal", column: "path", also: [], clash: "none" },
   { table: "health_check", column: "path", also: ["kind"], clash: "drop old" },
   { table: "connection_oauth_state", column: "path", also: [], clash: "drop old" },
-  { table: "app_domain", column: "app_path", also: [], clash: "drop old" },
+  // An app has as many hostnames as it was given, each proved and in use: none is ever dropped.
+  { table: "app_domain", column: "app_path", also: [], clash: "none" },
   // A change found in a data source that breaks an extract (decision 0026 §6) follows the extract.
-  // Any left at the new path were an earlier model's: the moved one is dropped, and found again at
-  // the next read of the source's table.
-  { table: "data_source_finding", column: "model_path", also: [], clash: "drop old" },
+  // One is open at a path. With one open at the new path, which was an earlier model's, the moved
+  // one is dropped, and found again at the next read of the source's table. Those that are over stay.
+  {
+    table: "data_source_finding",
+    column: "model_path",
+    also: [],
+    clash: "drop old",
+    whileNull: "closed_at",
+  },
   {
     table: "member_recent_item",
     column: "ref",
@@ -207,10 +218,15 @@ export async function renamePathState(
       state.also.map((other) => sql`x.${sql.ref(other)} = t.${sql.ref(other)}`),
       sql` and `,
     );
-    const taken = sql`exists (
+    const open = state.whileNull ? sql.ref(state.whileNull) : undefined;
+    const taken =
+      state.clash === "none"
+        ? sql`false`
+        : sql`exists (
       select 1 from ${table} x
       where x.workspace_id = t.workspace_id and x.${column} = ${to}
       ${state.also.length > 0 ? sql`and ${sameKey}` : sql``}
+      ${open ? sql`and x.${open} is null and t.${open} is null` : sql``}
     )`;
     if (state.clash === "drop old") {
       await sql`delete from ${table} t where t.workspace_id = ${workspaceId} and t.${column} = ${from} and ${taken}`.execute(
@@ -302,7 +318,7 @@ export async function renamePathState(
   }
   await trx
     .updateTable("resource_draft")
-    .set({ path: to })
+    .set({ path: to, revision: nextRevision(workspaceId) })
     .where("workspace_id", "=", workspaceId)
     .where("key", "=", resource.key)
     .where("path", "=", from)

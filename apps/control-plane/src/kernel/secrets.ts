@@ -1,11 +1,11 @@
 import { newId } from "@volvel/db";
 import type { Db, Trx } from "./audit.js";
 import type { SecretName, Vault } from "./crypto.js";
-import { tenantKey } from "./tenant-keys.js";
+import { sealingKey, tenantKey } from "./tenant-keys.js";
 
 /** Stores a secret value, encrypted. Returns whether the secret is new. */
 export async function setSecret(trx: Trx, vault: Vault, id: SecretName, value: string) {
-  const key = await tenantKey(trx, vault, id.tenantId);
+  const key = await sealingKey(trx, vault, id.tenantId);
   const ciphertext = vault.encrypt(key, id, value);
   const existing = await trx
     .selectFrom("secret")

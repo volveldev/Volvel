@@ -6,7 +6,6 @@ import { forgiveSilentRuns } from "./kernel/execution/runs.js";
 import { WorkerSupervisor } from "./kernel/execution/supervisor.js";
 import type { Kernel } from "./kernel/kernel.js";
 import { rekeyIfRotating } from "./kernel/rekey.js";
-import { failInterruptedClones } from "./kernel/tenancy/clone.js";
 
 /** Every 10 seconds: has the database started or stopped taking writes? */
 const WRITABLE_CHECK_MS = 10_000;
@@ -51,8 +50,6 @@ export function createWriter(options: {
       // During a rotation, what the other key sealed is sealed again before anything else uses it.
       await rekeyIfRotating(kernel);
     }
-    // A clone that was running an hour ago, when this process was not, did not survive.
-    await failInterruptedClones(kernel, new Date(Date.now() - 60 * 60 * 1000));
     if (writing || background) return;
     background = begin(
       kernel,

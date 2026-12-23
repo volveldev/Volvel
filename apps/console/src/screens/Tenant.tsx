@@ -2,7 +2,7 @@ import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { Button, EmptyState, Notice, SelectField, TextField } from "@volvel/ui";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { ApiError, api, isOperator, type Me, useLoad } from "../api.ts";
-import { notify } from "../ask.tsx";
+import { failureText, notify } from "../ask.tsx";
 import { Can, useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { WhileHidden } from "../kit/DataTable.tsx";
@@ -107,6 +107,7 @@ import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { ObjectPage } from "../kit/ObjectPage.tsx";
 import { ObjectLink, ProductionNotice } from "../kit/objects.tsx";
 import { Code, EnvTag, StatePill } from "../kit/status.tsx";
+import { useOnce } from "../kit/useOnce.ts";
 import { Alerts } from "./Alerts.tsx";
 import { Flows, FlowView } from "./Flows.tsx";
 import { RepositorySettings } from "./Git.tsx";
@@ -172,29 +173,50 @@ function AccountGrants({
       </h2>
       <ul className="divide-y divide-line rounded-card border border-line bg-surface">
         {grants.map((one) => (
-          <li key={one.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <div className="min-w-0">
-              <div className="font-medium text-ink">{grantFor(one)}</div>
-              <div className="text-meta text-ink-muted">
-                {one.roleName} · until <Time value={one.expiresAt} mode="clock" /> · {one.reason}
-              </div>
-            </div>
-            <Button
-              size="small"
-              onClick={async () => {
-                await api.delete(`${base}/access-grants/${one.id}`);
-                notify.success(
-                  `Access ended for ${one.serviceAccount?.name ?? "the service account"}.`,
-                );
-                onEnded();
-              }}
-            >
-              End access
-            </Button>
-          </li>
+          <AccountGrant key={one.id} grant={one} base={base} onEnded={onEnded} />
         ))}
       </ul>
     </section>
+  );
+}
+
+function AccountGrant({
+  grant,
+  base,
+  onEnded,
+}: {
+  grant: Grant;
+  base: string;
+  onEnded: () => void;
+}) {
+  const [problem, setProblem] = useState<string>();
+  const [endAccess, ending] = useOnce(async () => {
+    setProblem(undefined);
+    try {
+      await api.delete(`${base}/access-grants/${grant.id}`);
+      notify.success(`Access ended for ${grant.serviceAccount?.name ?? "the service account"}.`);
+      onEnded();
+    } catch (error) {
+      setProblem(failureText(error));
+    }
+  });
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+      <div className="min-w-0">
+        <div className="font-medium text-ink">{grantFor(grant)}</div>
+        <div className="text-meta text-ink-muted">
+          {grant.roleName} · until <Time value={grant.expiresAt} mode="clock" /> · {grant.reason}
+        </div>
+      </div>
+      <Button size="small" loading={ending} onClick={() => void endAccess()}>
+        End access
+      </Button>
+      {problem ? (
+        <div className="basis-full">
+          <Notice tone="danger">The access did not end. {problem}</Notice>
+        </div>
+      ) : null}
+    </li>
   );
 }
 

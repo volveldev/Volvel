@@ -1,4 +1,4 @@
-import pg from "pg";
+import { type JsonReader, typesWith } from "./json-types.js";
 import type { RelayedStatement } from "./relayed.js";
 
 /**
@@ -53,8 +53,8 @@ const ZERO = /^0000-|-00(?:[- ]|$)/;
 /** MySQL's field types, by the number it sends. */
 const MYSQL = { TINY: 1, TIMESTAMP: 7, DATE: 10, DATETIME: 12, NEWDATE: 14, BIT: 16, JSON: 245 };
 
-/** A MySQL value as the control plane's own pool reads it (`typeCast`, external-mysql.ts). */
-function mysqlValue(type: number, length: number, text: string): unknown {
+/** A MySQL value as the control plane's own pool reads it (external-mysql.ts). */
+function mysqlValue(type: number, length: number, text: string, readJson: JsonReader): unknown {
   switch (type) {
     case MYSQL.DATETIME:
     case MYSQL.TIMESTAMP:
@@ -63,7 +63,7 @@ function mysqlValue(type: number, length: number, text: string): unknown {
     case MYSQL.NEWDATE:
       return ZERO.test(text) ? null : text;
     case MYSQL.JSON:
-      return JSON.parse(text);
+      return readJson(text);
     case MYSQL.BIT:
       return length === 1 ? text === "1" : text;
     case MYSQL.TINY:
@@ -112,16 +112,18 @@ export const cutWords = (text: string, length: number) =>
 export function answerRows(
   engine: "postgres" | "mysql" | "sqlserver",
   answer: WorkerAnswer,
+  readJson: JsonReader = JSON.parse,
 ): Record<string, unknown>[] {
+  const types = typesWith(readJson);
   const convert = answer.columns.map((_, index): ((text: string) => unknown) => {
     const named = answer.types?.[index];
     if (!named) return (text) => text;
     if (engine === "sqlserver")
       return (text) => sqlserverValue(String(named.type), named.length ?? 0, text);
     if (engine === "postgres") {
-      return pg.types.getTypeParser(Number(named.type), "text") as (text: string) => unknown;
+      return types.getTypeParser(Number(named.type), "text") as (text: string) => unknown;
     }
-    return (text) => mysqlValue(Number(named.type), named.length ?? 0, text);
+    return (text) => mysqlValue(Number(named.type), named.length ?? 0, text, readJson);
   });
   const cut = new Map(
     (answer.cut ?? []).map(([row, column, length]) => [`${row}:${column}`, length]),

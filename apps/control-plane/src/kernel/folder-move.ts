@@ -24,10 +24,12 @@ import {
 import { QueryRefused, renameTables } from "@volvel/sql";
 import type { Audit, Db, Principal, Trx } from "./audit.js";
 import { activeBundle, keepInHistory, saveDraft } from "./authoring.js";
+import { nextRevision } from "./draft-revision.js";
 import { badRequest, HttpError } from "./errors.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
 import { keepsRepository, marked, repositoryMarkOf, withoutMark } from "./repository-draft.js";
+import { holdWorkspace } from "./workspace-lock.js";
 
 /** The most drafts one move saves: what one `POST …/drafts/batch` takes (decision 0031 §8). */
 export const MOVE_LIMIT = 500;
@@ -680,7 +682,10 @@ export async function saveRepositoryDraft(
     await keepInHistory(trx, existing, "replaced");
     saved = await trx
       .updateTable("resource_draft")
-      .set({ ...values, revision: existing.revision + 1 })
+      .set({
+        ...values,
+        revision: existing.path === draft.to ? existing.revision + 1 : nextRevision(workspace.id),
+      })
       .where("workspace_id", "=", workspace.id)
       .where("key", "=", draft.key)
       .returningAll()
@@ -692,6 +697,7 @@ export async function saveRepositoryDraft(
         tenant_id: workspace.tenantId,
         workspace_id: workspace.id,
         key: draft.key,
+        revision: nextRevision(workspace.id),
         ...values,
       })
       .returningAll()
@@ -726,6 +732,7 @@ export async function saveFolderMove(
   from: string,
   to: string,
 ): Promise<{ review: MoveReview; paths: string[] }> {
+  await holdWorkspace(trx, workspace.id);
   const { review, drafts } = await planOf(kernel, trx, workspace, from, to);
   if (review.problem) {
     const tooMany = review.changes > MOVE_LIMIT && review.blocked.length === 0;

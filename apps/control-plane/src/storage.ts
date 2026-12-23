@@ -3,6 +3,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -19,21 +20,33 @@ export interface ObjectStore {
   get(key: string): Promise<Buffer>;
   /** Undefined if there is no such object. Throws if the store cannot say. */
   find(key: string): Promise<Buffer | undefined>;
+  /** Whether there is such an object, without reading it. Throws if the store cannot say. */
+  has(key: string): Promise<boolean>;
   remove(key: string): Promise<void>;
   close(): void;
 }
+
+/**
+ * How long nothing may be sent or received before a request is given up. It counts silence and not
+ * the whole request, so a large file on a slow line is not cut off. The client tries three times
+ * in all; a file that stops part way is not asked for again.
+ *
+ * A reader that pauses counts as silence too. So `get` takes the whole file before anybody gets
+ * it: a person with a slow line never holds the store's connection.
+ */
+const SILENCE_MS = 60_000;
 
 export class S3ObjectStore implements ObjectStore {
   readonly #client: S3Client;
   readonly #bucket: string;
 
-  constructor(config: Config["s3"]) {
+  constructor(config: Config["s3"], silenceMs = SILENCE_MS) {
     this.#bucket = config.bucket;
     this.#client = new S3Client({
       region: config.region,
       forcePathStyle: config.forcePathStyle,
       // A store that accepts and never answers must not hold a pass, a lock or a probe for ever.
-      requestHandler: { connectionTimeout: 5_000, requestTimeout: 60_000 },
+      requestHandler: { connectionTimeout: 5_000, socketTimeout: silenceMs },
       credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
       ...(config.endpoint ? { endpoint: config.endpoint } : {}),
     });
@@ -82,6 +95,16 @@ export class S3ObjectStore implements ObjectStore {
     }
   }
 
+  async has(key: string): Promise<boolean> {
+    try {
+      await this.#client.send(new HeadObjectCommand({ Bucket: this.#bucket, Key: key }));
+      return true;
+    } catch (error) {
+      if ((error as Error).name === "NotFound") return false;
+      throw error;
+    }
+  }
+
   async remove(key: string): Promise<void> {
     await this.#client.send(new DeleteObjectCommand({ Bucket: this.#bucket, Key: key }));
   }
@@ -106,6 +129,9 @@ export class MemoryObjectStore implements ObjectStore {
   }
   async find(key: string) {
     return this.objects.has(key) ? this.get(key) : undefined;
+  }
+  async has(key: string) {
+    return this.objects.has(key);
   }
   async remove(key: string) {
     this.objects.delete(key);

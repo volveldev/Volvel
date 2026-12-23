@@ -4,10 +4,11 @@ import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { sweepTasks } from "./kernel/execution/tasks.js";
+import { tellOfWaits } from "./kernel/code-models.js";
+import { beatTask, sweepTasks } from "./kernel/execution/tasks.js";
 import { seeWorker } from "./kernel/execution/workers.js";
 import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
-import { type Client, startTestApp, type TestApp } from "./testing.js";
+import { type Client, poolGone, startTestApp, type TestApp } from "./testing.js";
 
 /**
  * An extract's run (#521, decisions 0016, 0018, 0019): the tenant's worker reads one table of a
@@ -320,6 +321,27 @@ describe("an extract's run on the worker", () => {
         expect(full.rows).toMatchObject({ given: 3 });
         expect(await held(path)).toEqual([1, 3, 4]);
       }
+      // The reader's own highest value is that row a year ahead, after a window and after a
+      // backfill too. The next read starts from the table's rows, so it skips nothing between.
+      const today = new Date().toISOString().slice(0, 10);
+      const soon = async (path: string) => {
+        const next = runOf(await ran({ model: path }), path);
+        expect(next.status, JSON.stringify(next.error)).toBe("succeeded");
+        expect(Date.parse(next.window.from)).toBeLessThan(Date.now());
+        expect(Date.parse(next.window.to)).toBeLessThanOrEqual(Date.now());
+      };
+      await sql`insert into booking values (5, now())`.execute(there());
+      for (const path of paths) {
+        await soon(path);
+        expect(await held(path)).toEqual([1, 3, 4, 5]);
+        const filled = await ran({ model: path, range: { from: today, to: today } });
+        expect(filled.pipelineRun.status, JSON.stringify(filled.modelRuns)).toBe("succeeded");
+      }
+      await sql`insert into booking values (6, now())`.execute(there());
+      for (const path of paths) {
+        await soon(path);
+        expect(await held(path)).toEqual([1, 3, 4, 5, 6]);
+      }
     } finally {
       await deploy([SOURCE, extract(), READER]);
     }
@@ -346,6 +368,33 @@ describe("an extract's run on the worker", () => {
     ]);
     await deploy([SOURCE, extract(), READER]);
   }, 60_000);
+
+  test("a replace by window keeps the rows of the hour the clocks go back over (#1019)", async () => {
+    // Madrid, 25 October 2026: 02:00 to 03:00 happens twice. The source keeps wall times. The
+    // newest row less the lookback is 00:30Z, the first 02:30 of that night.
+    await sql`create table booked (visit_no int primary key, at timestamp not null)`.execute(
+      there(),
+    );
+    await sql`insert into booked values (1, '2026-10-25 01:30'), (2, '2026-10-25 02:10'),
+      (3, '2026-10-25 02:50'), (4, '2026-10-26 01:30')`.execute(there());
+    const BOOKED = manifest("model", "booked_copy", {
+      extract: { source: "old-records", table: "booked", zones: { at: "Europe/Madrid" } },
+      writeMode: "replace",
+      incremental: { by: "at", lookback: "1 day" },
+    });
+    try {
+      await deploy([SOURCE, extract(), READER, BOOKED]);
+      // Nothing changes at the source between the runs.
+      for (const _ of ["every row", "its window", "its window again"]) {
+        const detail = await ran({ model: "booked_copy" });
+        expect(detail.pipelineRun.status, JSON.stringify(detail.modelRuns)).toBe("succeeded");
+        expect((await rowsOf("booked_copy")).map((row) => row.visit_no)).toEqual([1, 2, 3, 4]);
+      }
+    } finally {
+      await deploy([SOURCE, extract(), READER]);
+      await sql`drop table booked`.execute(there());
+    }
+  });
 
   test("the source's faults are said in its words, and the table keeps its rows", async () => {
     const before = (await rowsOf("old_records_reader")).length;
@@ -583,14 +632,31 @@ describe("an extract's run on the worker", () => {
         at: null,
         rows: null,
       });
-      // Its wait runs out.
+      const waitEnds = async () => {
+        await t.db
+          .updateTable("task")
+          .set({ expires_at: new Date(Date.now() - 1000) })
+          .where("subject", "=", waiting.id)
+          .execute();
+        await sweepTasks(t.kernel);
+        await runModelJobs(t.kernel);
+        const now = (await alice.get(`${ws()}/pipeline-runs/${id}`)).body;
+        return runOf(now, "old_records_reader").status;
+      };
+      // Its wait runs out while a worker of the pool is there: busy, so the read waits for its turn.
       await t.db
-        .updateTable("task")
-        .set({ expires_at: new Date(Date.now() - 1000) })
-        .where("subject", "=", waiting.id)
+        .updateTable("worker")
+        .set({ last_seen_at: new Date() })
+        .where("tenant_id", "=", tenant)
         .execute();
-      await sweepTasks(t.kernel);
-      await runModelJobs(t.kernel);
+      expect(await waitEnds()).toBe("queued");
+      // And again, with none heard from.
+      await t.db
+        .updateTable("worker")
+        .set({ last_seen_at: new Date(Date.now() - 3_600_000) })
+        .where("tenant_id", "=", tenant)
+        .execute();
+      expect(await waitEnds()).toBe("failed");
       const ended = (await alice.get(`${ws()}/pipeline-runs/${id}`)).body;
       expect(ended.pipelineRun.status).toBe("failed");
       expect(runOf(ended, "old_records_reader").error).toEqual({
@@ -603,31 +669,242 @@ describe("an extract's run on the worker", () => {
     }
   }, 60_000);
 
+  describe("a read that waits while a worker of its pool is there", () => {
+    const LONG_AGO = () => new Date(Date.now() - 3_600_000);
+    /** A worker of the pool, last heard from an hour ago, as the only one there is. */
+    async function onlyWorker() {
+      const { id: credentialId } = await t.db
+        .selectFrom("worker_credential")
+        .select("id")
+        .where("tenant_id", "=", tenant)
+        .where("name", "=", "reader")
+        .executeTakeFirstOrThrow();
+      const scope = { credentialId, tenantId: tenant, workspaceId: null, pool: null };
+      const id = newId();
+      await seeWorker(t.kernel, scope, id);
+      await t.db
+        .updateTable("worker")
+        .set({ last_seen_at: LONG_AGO() })
+        .where("tenant_id", "=", tenant)
+        .execute();
+      return { scope, id };
+    }
+    async function readTask(over: { worker_id?: string; expires_at: Date }) {
+      const id = newId();
+      await t.db
+        .insertInto("task")
+        .values({
+          id,
+          tenant_id: tenant,
+          workspace_id: dev,
+          kind: "extract",
+          connector: "postgres",
+          request: "{}",
+          status: over.worker_id ? "running" : "queued",
+          ...(over.worker_id ? { started_at: new Date(), last_heartbeat_at: new Date() } : {}),
+          ...over,
+        })
+        .execute();
+      return id;
+    }
+    const statusOf = async (id: string) =>
+      (
+        await t.db
+          .selectFrom("task")
+          .select("status")
+          .where("id", "=", id)
+          .executeTakeFirstOrThrow()
+      ).status;
+
+    test("a worker whose one place is taken by a long read is heard from by its heartbeat", async () => {
+      await stopWorker();
+      const { scope, id } = await onlyWorker();
+      const tasks: string[] = [];
+      try {
+        const long = await readTask({
+          worker_id: id,
+          expires_at: new Date(Date.now() + 3_600_000),
+        });
+        const waits = await readTask({ expires_at: new Date(Date.now() - 1000) });
+        tasks.push(long, waits);
+        await beatTask(t.kernel, scope, long);
+        await sweepTasks(t.kernel);
+        expect(await statusOf(waits)).toBe("queued");
+      } finally {
+        await t.db.deleteFrom("task").where("id", "in", tasks).execute();
+        startWorker();
+      }
+    });
+
+    test("a wait that ends in the middle of a sweep goes on", async () => {
+      await stopWorker();
+      const { scope, id } = await onlyWorker();
+      await seeWorker(t.kernel, scope, id);
+      const waits = await readTask({ expires_at: new Date(Date.now() + 3_600_000) });
+      // Its wait ends right after the sweep's first statement, which lets the waits before it go on.
+      await sql`create function wait_ends() returns trigger language plpgsql as ${sql.lit(
+        `begin
+          if pg_trigger_depth() = 1 then
+            update task set expires_at = now() - interval '1 second' where id = '${waits}';
+          end if;
+          return null;
+        end`,
+      )}`.execute(t.db);
+      await sql`create trigger wait_ends after update on task
+        for each statement execute function wait_ends()`.execute(t.db);
+      try {
+        await sweepTasks(t.kernel);
+        expect(await statusOf(waits)).toBe("queued");
+      } finally {
+        await sql`drop trigger wait_ends on task`.execute(t.db);
+        await sql`drop function wait_ends()`.execute(t.db);
+        await t.db.deleteFrom("task").where("id", "=", waits).execute();
+        startWorker();
+      }
+    });
+  });
+
+  describe("a read that no worker takes (#1206)", () => {
+    /** The pool's only worker, just heard from, with the kinds its places asked for. */
+    async function onlyWorkerTaking(...places: string[][]) {
+      const { id: credentialId } = await t.db
+        .selectFrom("worker_credential")
+        .select("id")
+        .where("tenant_id", "=", tenant)
+        .where("name", "=", "reader")
+        .executeTakeFirstOrThrow();
+      await t.db
+        .updateTable("worker")
+        .set({ last_seen_at: new Date(Date.now() - 3_600_000) })
+        .where("tenant_id", "=", tenant)
+        .execute();
+      const id = newId();
+      const scope = { credentialId, tenantId: tenant, workspaceId: null, pool: null };
+      for (const kinds of places)
+        await seeWorker(t.kernel, scope, id, "test", undefined, ["postgres"], kinds);
+      return id;
+    }
+    /** A run of the extract, whose read is queued and has waited so many minutes. */
+    async function waiting(minutes: number) {
+      const started = await alice.post(`${ws()}/models/run`, { model: "old_records_reader" });
+      const id = started.body.pipelineRun.id as string;
+      await runModelJobs(t.kernel);
+      await settleModelJobs(t.kernel);
+      const now = async () => {
+        await runModelJobs(t.kernel);
+        const { body } = await alice.get(`${ws()}/pipeline-runs/${id}`);
+        return { run: body.pipelineRun, model: runOf(body, "old_records_reader") };
+      };
+      const { model } = await now();
+      await sql`update task set created_at = now() - make_interval(mins => ${minutes}),
+        expires_at = now() - interval '1 second' where subject = ${model.id}`.execute(t.db);
+      return { id, now };
+    }
+    const end = async (id: string) => {
+      await alice.post(`${ws()}/pipeline-runs/${id}/cancel`, {});
+      startWorker();
+    };
+
+    test("fails with the reason, when the connected workers do not take such work", async () => {
+      await stopWorker();
+      const worker = await onlyWorkerTaking(["send"], ["run", "send"]);
+      expect(
+        await t.db
+          .selectFrom("worker")
+          .select("kinds")
+          .where("id", "=", worker)
+          .executeTakeFirstOrThrow(),
+      ).toEqual({ kinds: ["run", "send"] });
+      const { id, now } = await waiting(11);
+      try {
+        const why =
+          "The connected workers of the default pool do not copy tables from data sources. Upgrade them, or start another worker.";
+        expect((await now()).model.waitsForWorker).toBe(
+          `${why} If no such worker comes in 10 minutes, the run fails.`,
+        );
+        await sweepTasks(t.kernel);
+        const { run, model } = await now();
+        expect(run.status).toBe("failed");
+        expect(model.error).toEqual({
+          code: "no_worker",
+          message: `${why} Nothing was written: the table keeps the rows it had.`,
+        });
+        expect(model.waitsForWorker).toBeUndefined();
+      } finally {
+        await end(id);
+      }
+    }, 60_000);
+
+    test("waits on behind a busy worker, and a person is told once", async () => {
+      await stopWorker();
+      await onlyWorkerTaking(["run", "extract"]);
+      const { id, now } = await waiting(29);
+      const told = () =>
+        t.db
+          .selectFrom("pipeline_run")
+          .select(["wait_told", "alert"])
+          .where("id", "=", id)
+          .executeTakeFirstOrThrow();
+      const before = await t.db
+        .selectFrom("workspace")
+        .select("failure_alert")
+        .where("id", "=", dev)
+        .executeTakeFirstOrThrow();
+      // A handler that is not there: that it was asked for is kept on the run, and nothing is sent.
+      await t.db
+        .updateTable("workspace")
+        .set({ failure_alert: JSON.stringify({ script: "ops/nobody" }) })
+        .where("id", "=", dev)
+        .execute();
+      try {
+        await sweepTasks(t.kernel);
+        const { model } = await now();
+        expect(model.status).toBe("queued");
+        expect(model.waitsForWorker).toBe(
+          "The workers of the default pool are busy, their machine has little free memory, or a limit on runs is reached. It starts when one of them can take it.",
+        );
+        expect(await tellOfWaits(t.kernel)).toBe(0);
+        const later = new Date(Date.now() + 120_000);
+        expect(await tellOfWaits(t.kernel, later)).toBe(1);
+        expect(await told()).toMatchObject({
+          wait_told: true,
+          alert: { alertedAt: expect.any(String) },
+        });
+        expect(await tellOfWaits(t.kernel, later)).toBe(0);
+      } finally {
+        await t.db
+          .updateTable("workspace")
+          .set({ failure_alert: JSON.stringify(before.failure_alert) })
+          .where("id", "=", dev)
+          .execute();
+        await end(id);
+      }
+    }, 60_000);
+
+    test("says that no worker is connected, when none is", async () => {
+      await stopWorker();
+      await onlyWorkerTaking();
+      const { id, now } = await waiting(1);
+      try {
+        expect((await now()).model.waitsForWorker).toBe(
+          "No worker of the default pool is connected now. If no such worker comes in 10 minutes, the run fails.",
+        );
+      } finally {
+        await end(id);
+      }
+    }, 60_000);
+  });
+
   test("with only workers that cannot read its database online, it fails saying so (#588)", async () => {
     await stopWorker();
     // The worker just stopped reads SQL Server: it is taken as gone, so the pool's only worker
     // online is the old one below.
-    await t.db
-      .updateTable("worker")
-      .set({ last_seen_at: new Date(Date.now() - 86_400_000) })
-      .where("tenant_id", "=", tenant)
-      .execute();
+    const gone = await poolGone(t, { tenantId: tenant, pool: null }, 86_400_000);
     // The source as a definition naming SQL Server will (#587), and a worker of the pool that
     // says nothing of what it reads, as one older than 0.12: it reads Postgres only.
     await sql`update resource set body = jsonb_set(body, '{connector}', '"sqlserver"')
       where workspace_id = ${dev} and kind = 'data_source' and path = 'old-records'`.execute(t.db);
-    const credential = await t.db
-      .selectFrom("worker_credential")
-      .select("id")
-      .where("tenant_id", "=", tenant)
-      .where("name", "=", "reader")
-      .executeTakeFirstOrThrow();
-    await seeWorker(
-      t.kernel,
-      { credentialId: credential.id, tenantId: tenant, workspaceId: null, pool: null },
-      newId(),
-      "0.11.0",
-    );
+    await seeWorker(t.kernel, gone.scope, newId(), "0.11.0");
     try {
       const started = await alice.post(`${ws()}/models/run`, { model: "old_records_reader" });
       const id = started.body.pipelineRun.id as string;
@@ -661,9 +938,7 @@ describe("an extract's run on the worker", () => {
         where workspace_id = ${dev} and kind = 'data_source' and path = 'old-records'`.execute(
         t.db,
       );
-      await sql`update worker set last_seen_at = now() - interval '1 hour' where version = '0.11.0'`.execute(
-        t.db,
-      );
+      await gone.back();
       startWorker();
     }
   }, 60_000);

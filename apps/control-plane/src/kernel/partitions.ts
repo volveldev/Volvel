@@ -16,7 +16,7 @@ import { loadCatalog, workspaceSchema } from "./data/apply.js";
 import { badRequest, conflict, notFound } from "./errors.js";
 import type { Kernel } from "./kernel.js";
 import { workspaceModelGraph } from "./models.js";
-import { modelInputsChanged } from "./pipelines.js";
+import { type InputsFact, modelInputsChanged } from "./pipelines.js";
 import { resolveResource } from "./resolve.js";
 
 /**
@@ -211,9 +211,14 @@ export async function modelPartitions(
   const node = graph.models.find((one) => one.path === resource.path);
   const changed = node
     ? await modelInputsChanged(kernel, workspace.id, workspace.tenantId, [
-        { path: node.path, inputs: node.inputs.map((read) => read.name) },
-      ]).catch(() => new Map<string, { changed: string[] }>())
-    : new Map<string, { changed: string[] }>();
+        {
+          id: resource.id,
+          path: resource.path,
+          inputs: node.inputs.map((read) => read.name),
+          appends: body.writeMode === "append",
+        },
+      ]).catch(() => new Map<string, Pick<InputsFact, "changed">>())
+    : new Map<string, Pick<InputsFact, "changed">>();
   const kept = body.keep ? keepParts(body.keep) : undefined;
 
   const cells = starts.map((one): PartitionCell => {
@@ -259,7 +264,7 @@ export async function modelPartitions(
     firstKept: kept ? firstKeptDay(kept, grain, today) : null,
     from: oldest,
     to: partitionLast(newest, grain),
-    inputsChanged: changed.get(resource.path)?.changed ?? [],
+    inputsChanged: changed.get(resource.id)?.changed ?? [],
     partitions: cells.reverse(),
   };
 }

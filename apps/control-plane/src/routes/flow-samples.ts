@@ -5,11 +5,11 @@ import { Type } from "typebox";
 import type { Target } from "../kernel/authorize.js";
 import { badRequest, conflict, notFound } from "../kernel/errors.js";
 import { redact } from "../kernel/execution/redact.js";
-import { readPayload } from "../kernel/execution/runs.js";
 import { flowKnown } from "../kernel/flows/known.js";
 import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { resolveResource } from "../kernel/resolve.js";
+import { valueToStartFrom } from "../kernel/stored-values.js";
 import { listOf } from "../pagination.js";
 import { Id, iso, NoContent, Time, WorkspaceParams } from "./shared.js";
 
@@ -242,7 +242,12 @@ export function flowSampleRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               `That run started at "${run.trigger_node}", not at "${start.node}". Keep the input of a run of this start, or pick the start it ran.`,
             );
           }
-          input = await readPayload(kernel, run.input, run.input_ref);
+          input = await valueToStartFrom(
+            kernel,
+            run.input,
+            run.input_ref,
+            "The input of that run is not in the file storage any more. Choose another run.",
+          );
           known = await flowKnown(kernel, db, body.flowRunId);
         }
         if (start.schema) {
