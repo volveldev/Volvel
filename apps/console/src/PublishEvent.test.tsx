@@ -104,7 +104,7 @@ test("in production it asks first, and says that it starts real work", async () 
   const sure = await screen.findByText(/production/i, { selector: "p, div, span" });
   expect(sure).toBeTruthy();
   expect(posted).toHaveLength(0);
-  const confirm = (await screen.findAllByRole("dialog")).at(-1) as HTMLElement;
+  const confirm = await screen.findByRole("dialog", { name: /^Publish .* in production\?$/ });
   fireEvent.click(within(confirm).getByRole("button", { name: "Publish in production" }));
   await waitFor(() => expect(posted).toHaveLength(1));
 });

@@ -1,4 +1,4 @@
-import { configure, fireEvent, render, screen, within } from "@testing-library/react";
+import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach } from "vitest";
 import { Providers } from "./ask.tsx";
@@ -28,16 +28,28 @@ export function show(ui: ReactElement) {
 }
 
 /**
- * Answers the dialog that is open: types `text` into its field when given,
- * then presses the button called `action`. Returns what the dialog said.
+ * Answers the dialog that is open and has a button called `action`: types `text` into its field
+ * when given, then presses the button. Returns what the dialog said. A dialog that was answered
+ * before stays on the page while it closes, so it is passed over.
  */
 export async function answer(action: string, text?: string): Promise<string> {
-  const dialog = await screen.findByRole("dialog");
+  const dialog = await waitFor(() => {
+    const open = screen
+      .getAllByRole("dialog")
+      .filter(
+        (one) =>
+          !one.hasAttribute("data-closed") &&
+          within(one).queryByRole("button", { name: action }) !== null,
+      )
+      .at(-1);
+    if (!open) throw new Error(`No open dialog has a button called "${action}".`);
+    return open;
+  });
   const said = dialog.textContent ?? "";
   if (text !== undefined) {
     fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: text } });
   }
-  fireEvent.click(await within(dialog).findByRole("button", { name: action }));
+  fireEvent.click(within(dialog).getByRole("button", { name: action }));
   return said;
 }
 

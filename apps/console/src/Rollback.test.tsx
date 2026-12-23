@@ -150,8 +150,8 @@ test("a rollback that would replace what was changed here says so in the console
   );
   fireEvent.click(await screen.findByRole("button", { name: "Roll back to this version" }));
   fireEvent.click(await screen.findByRole("button", { name: "Roll back" }));
-  const second = await screen.findByRole("dialog");
-  expect(within(second).getByText("Roll back Sandbox anyway?")).toBeTruthy();
+  // By its name: the first question is still on the page while it closes.
+  const second = await screen.findByRole("dialog", { name: "Roll back Sandbox anyway?" });
   expect(second.textContent).toContain("replaced by version 1: limit");
   expect(second.textContent).toContain("removed by version 1: extra");
   expect(second.textContent).not.toContain("volvel pull");

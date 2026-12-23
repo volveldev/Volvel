@@ -428,7 +428,7 @@ test("sharing an app gives a group the app and the tables it shows, and stopping
   );
   fireEvent.click(dialog.getByRole("button", { name: "Stop sharing with finance" }));
   // It asks first, and says the tables go too.
-  const asked = (await screen.findAllByRole("dialog")).at(-1) as HTMLElement;
+  const asked = await screen.findByRole("dialog", { name: "Stop sharing Sales with finance?" });
   expect(asked.textContent).toContain("their access to its 2 tables goes with it");
   expect(sent("DELETE", "/bindings/")).toEqual([]);
   fireEvent.click(within(asked).getByRole("button", { name: "Stop sharing" }));
@@ -438,6 +438,7 @@ test("sharing an app gives a group the app and the tables it shows, and stopping
     "b2",
     "b3",
   ]);
+  await waitFor(() => expect(asked.isConnected).toBe(false));
   // Escape closes the sheet, and the focus is back on the Share that opened it (P31).
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Share Sales" })).toBeNull());
@@ -578,7 +579,7 @@ test("stopping to share an app keeps the tables another shared app reads, and sa
   const dialog = within(await screen.findByRole("dialog", { name: "Share Sales" }));
   await dialog.findByText(/may open every app of the whole workspace/);
   fireEvent.click(await dialog.findByRole("button", { name: "Stop sharing with finance" }));
-  const asked = (await screen.findAllByRole("dialog")).at(-1) as HTMLElement;
+  const asked = await screen.findByRole("dialog", { name: "Stop sharing Sales with finance?" });
   expect(asked.textContent).toContain("their access to its 1 table goes with it");
   expect(asked.textContent).toContain("1 table stays, for 1 other app that uses it: Reports");
   fireEvent.click(within(asked).getByRole("button", { name: "Stop sharing" }));
