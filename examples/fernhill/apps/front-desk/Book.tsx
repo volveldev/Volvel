@@ -22,10 +22,12 @@ import {
   dayRange,
   Loading,
   messageOf,
+  NotRead,
   Panel,
   Pets,
   REASONS,
   todayIso,
+  useQueryOf,
   VISIT_MINUTES,
 } from "./shared.tsx";
 
@@ -64,20 +66,15 @@ export function Book({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
 
-  const owner = useQuery(
-    async () =>
-      client
-        ? ((await Clients().find({ filter: { column: "code", value: client }, limit: 1 }))[0] ??
-          null)
-        : null,
-    [client],
+  const owner = useQueryOf(client ?? "", async () =>
+    client
+      ? ((await Clients().find({ filter: { column: "code", value: client }, limit: 1 }))[0] ?? null)
+      : null,
   );
   // A pet points to its owner's row.
   const ownerId = owner.data?.id;
-  const pets = useQuery(
-    async () =>
-      ownerId ? Pets().find({ filter: { column: "client", value: ownerId }, sort: ["name"] }) : [],
-    [ownerId],
+  const pets = useQueryOf(ownerId ?? "", async () =>
+    ownerId ? Pets().find({ filter: { column: "client", value: ownerId }, sort: ["name"] }) : [],
   );
   // A visit points to its clinic's row; the scripts take the clinic's code.
   const whereId = clinicOptions.find((one) => one.value === where)?.id ?? "";
@@ -98,34 +95,30 @@ export function Book({
         : [],
     [whereId],
   );
-  const free = useQuery(
-    () =>
-      minutes
-        ? runScript<FreeTimes>("appointments/free-times", {
-            clinic: where,
-            date,
-            minutes,
-            ...(vet ? { vet } : {}),
-          })
-        : Promise.resolve({ closed: false, times: [] }),
-    [where, date, minutes, vet],
+  const free = useQueryOf<FreeTimes>(JSON.stringify([where, date, minutes, vet]), () =>
+    minutes
+      ? runScript<FreeTimes>("appointments/free-times", {
+          clinic: where,
+          date,
+          minutes,
+          ...(vet ? { vet } : {}),
+        })
+      : Promise.resolve({ closed: false, times: [] }),
   );
-  const sameDay = useQuery(
-    async () =>
-      whereId
-        ? Appointments().find({
-            filter: {
-              and: [
-                { column: "clinic", value: whereId },
-                dayRange(date),
-                { column: "status", op: "in", value: ["booked", "checked_in", "in_exam"] },
-              ],
-            },
-            sort: ["starts_at"],
-            limit: 200,
-          })
-        : [],
-    [whereId, date],
+  const sameDay = useQueryOf(`${whereId} ${date}`, async () =>
+    whereId
+      ? Appointments().find({
+          filter: {
+            and: [
+              { column: "clinic", value: whereId },
+              dayRange(date),
+              { column: "status", op: "in", value: ["booked", "checked_in", "in_exam"] },
+            ],
+          },
+          sort: ["starts_at"],
+          limit: 200,
+        })
+      : [],
   );
 
   const choose = (chosen: Client) => {
@@ -192,8 +185,16 @@ export function Book({
             <ClientSearch label="Who is it for?" onChoose={choose} />
           )}
 
-          {client ? (
-            pets.data && pets.data.length === 0 ? (
+          {client && owner.error ? (
+            <NotRead what="The client" error={owner.error} again={owner.reload} />
+          ) : client && owner.data === null ? (
+            <Notice tone="attention">No client has the code {client}. Search for one above.</Notice>
+          ) : client && ownerId ? (
+            pets.error ? (
+              <NotRead what="The pets" error={pets.error} again={pets.reload} />
+            ) : !pets.data ? (
+              <Loading what="the client's pets" lines={2} />
+            ) : pets.data.length === 0 ? (
               <Notice tone="attention">
                 This client has no pets on file. Add one before booking.
               </Notice>
@@ -201,7 +202,7 @@ export function Book({
               <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
                 <legend className="mb-1 font-medium">Which pet?</legend>
                 <div className="flex flex-wrap gap-2">
-                  {(pets.data ?? []).map((one) => (
+                  {pets.data.map((one) => (
                     <label
                       key={one.id}
                       className={`flex cursor-pointer items-center gap-2 rounded-control border px-3 py-2 ${
@@ -270,6 +271,9 @@ export function Book({
               name="vet"
               label="Vet"
               value={vet}
+              {...(vets.error
+                ? { hint: "The vets could not be read, so none is named here." }
+                : {})}
               options={[
                 { value: "", label: "Any vet" },
                 ...(vets.data ?? []).map((name) => ({ value: name, label: name })),
@@ -345,7 +349,9 @@ export function Book({
       </Panel>
 
       <Panel title={`Already booked, ${day(date)}`}>
-        {sameDay.data ? (
+        {sameDay.error ? (
+          <NotRead what="The day's bookings" error={sameDay.error} again={sameDay.reload} />
+        ) : sameDay.data ? (
           sameDay.data.length === 0 ? (
             <p className="m-0 text-ink-muted">The day is free.</p>
           ) : (

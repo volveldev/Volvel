@@ -19,13 +19,18 @@ const pattern = (text: string) => `%${text.replace(/[|%_]/g, `${ESCAPE}$&`)}%`;
 /** Types the platform cannot hold: shown as their bytes in hex, as Postgres shows a `bytea`. */
 const BINARY = new Set(["binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob"]);
 
+/** The scales a MySQL decimal may have, 0 to 30. */
+const SCALES = Array.from({ length: 31 }, (_, scale) => scale);
+
 /** A column in a select list, under its logical name. */
 function selected(column: ColumnMeta): Sql {
   const ref = sql.ref(column.physicalName);
   const as = sql.id(column.name);
   // A spatial type, kept as its text (`mysqlColumnType`).
   if (column.conversion === "text") return sql`st_astext(${ref}) as ${as}`;
-  if (BINARY.has(column.type)) return sql`concat('0x', hex(${ref})) as ${as}`;
+  // A `\` by its number: in quotes, `NO_BACKSLASH_ESCAPES` changes what it is.
+  if (BINARY.has(column.type))
+    return sql`concat(char(92 using utf8mb4), 'x', lower(hex(${ref}))) as ${as}`;
   return sql`${ref} as ${as}`;
 }
 
@@ -131,6 +136,17 @@ export const mysqlDialect: RowDialect = {
       to: sql`(cast(${wall} as datetime(6)) + interval 1000 microsecond)`,
     };
   },
+  number: (text) => {
+    const found = /^-?\d+(?:\.(\d+))?$/.exec(text);
+    // One written with an exponent is a double's own text, and compared as a double is right.
+    if (!found || text.length > 64) return sql`${text}`;
+    const digits = Math.min(found[1]?.length ?? 0, 30);
+    return sql`cast(${text} as decimal(65, ${sql.lit(SCALES[digits])}))`;
+  },
+  place: (column, ref) =>
+    column.sourceType === "enum" || column.sourceType === "set"
+      ? sql`cast(${ref} as unsigned)`
+      : undefined,
   bucket,
   groupBy: (groups) => sql.join(groups.map((group) => sql.raw(String(group.position)))),
   count: () => sql`count(*)`,

@@ -6,16 +6,20 @@ import { show } from "./testing.tsx";
 
 let calls: { method: string; url: string; body: unknown }[];
 let gone: boolean;
+/** The status every answer of the link has, when it is not its usual one. */
+let refuse: number | undefined;
 
 beforeEach(() => {
   calls = [];
   gone = false;
+  refuse = undefined;
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     const body = init.body ? JSON.parse(init.body as string) : undefined;
     calls.push({ method, url: address, body });
     const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
     if (address.includes("/approval-links/")) {
+      if (refuse) return json({ status: refuse, detail: "Rate limit exceeded" }, refuse);
       if (gone) {
         return json({ status: 410, code: "link_expired", detail: "This link has been used." }, 410);
       }
@@ -196,4 +200,28 @@ test("WLK-15: the times on the page say their zone", async () => {
   await screen.findByRole("heading", { name: "Refund the Brooks family" });
   expect(document.body.textContent).toMatch(/since \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+\./);
   expect(document.body.textContent).toMatch(/until \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+, or/);
+});
+
+test("past the limit, the page says there were too many tries, and Try again opens the approval", async () => {
+  refuse = 429;
+  show(<ApproveLink token="abc123abc123abc123abc123" />);
+  expect(await screen.findByRole("heading", { name: "Too many tries" })).toBeTruthy();
+  expect(screen.getByText(/Wait one minute, then try again\./)).toBeTruthy();
+  expect(screen.queryByText("Nothing to decide here")).toBeNull();
+  refuse = undefined;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("heading", { name: "Refund the Brooks family" })).toBeTruthy();
+  // A decision past the limit is not lost: the page says when to press again.
+  refuse = 429;
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(await screen.findByText(/Wait one minute, then press Approve again\./)).toBeTruthy();
+});
+
+test("a link that could not be checked says so, and not that there is nothing to decide", async () => {
+  refuse = 503;
+  show(<ApproveLink token="abc123abc123abc123abc123" />);
+  expect(
+    await screen.findByRole("heading", { name: "The link could not be checked" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 });

@@ -781,7 +781,7 @@ function Settings({
   const [roleId, setRoleId] = useState(provider.defaultRoleId ?? undefined);
   const [error, setError] = useState<ApiError | string>();
   // A refusal of one field is said at that field, with what was typed kept. Only what no field
-  // here shows, or that is not about a field, is said in a notice.
+  // here shows, or that is not about a field, is said in the bar with Save.
   const fieldError = (tail: string) =>
     typeof error === "string"
       ? undefined
@@ -1219,13 +1219,13 @@ function Settings({
             onChange={setRoleId}
           />
         ) : null}
-        {unplaced ? <Notice tone="danger">{unplaced}</Notice> : null}
         <SaveBar
           dirty={dirty}
           saving={busy}
           onSave={() => form.current?.requestSubmit()}
           onDiscard={discard}
           what="this provider's settings"
+          problem={unplaced}
         />
       </form>
     </div>

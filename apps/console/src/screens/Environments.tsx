@@ -28,6 +28,7 @@ import { RowStrip } from "../kit/rowActions.tsx";
 import { SaveBar } from "../kit/SaveBar.tsx";
 import { Code, lookUp, Mono, OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
+import { useZoneOptions } from "../kit/zones.ts";
 import { CreateDialog, Page, RemoveButton, removeItem, when } from "../ListScreen.tsx";
 import { Link, navigate, TEXT_LINK } from "../router.tsx";
 import { GiveAccess } from "./GiveAccess.tsx";
@@ -140,7 +141,8 @@ export function WorkspaceControls({
         >
           A new dev workspace with what is deployed here, and its rows and files if you choose. With
           Safety on it gets no connections, data sources, group members or secrets until you set
-          them up. With Safety off it gets this workspace's.
+          them up. With Safety off it gets this workspace's. It keeps the time zone, the run limits
+          and what is paused alone.
         </SettingsRow>
         <SettingsRow
           title={<span className="text-danger">Delete workspace</span>}
@@ -499,13 +501,7 @@ export function WorkspaceAccess({
 
 /** The time zone the workspace's new schedules start in. Saved with the page's other settings. */
 function TimeZoneSetting({ zone, onZone }: { zone: string; onZone: (zone: string) => void }) {
-  const zones = [
-    "UTC",
-    ...(typeof Intl.supportedValuesOf === "function"
-      ? Intl.supportedValuesOf("timeZone")
-      : []
-    ).filter((one) => one !== "UTC"),
-  ].map((one) => ({ value: one, label: one.replace(/_/g, " ") }));
+  const zones = useZoneOptions(zone);
   return (
     <section aria-labelledby="time-zone" className="flex flex-col gap-3">
       <h2 id="time-zone" className="m-0 text-title">
@@ -590,7 +586,7 @@ function CloneDialog({
       open={open}
       onClose={onClose}
       title={`Clone ${workspace.name}`}
-      description="The copy is a dev workspace linked to this one. Its triggers start paused."
+      description="The copy is a dev workspace linked to this one. Its triggers start paused. It keeps the time zone and the run limits. What is paused alone here is also paused in the copy."
     >
       {clone ? (
         <div className="flex flex-col gap-3">

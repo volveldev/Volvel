@@ -634,6 +634,11 @@ export interface SummaryData {
   buckets?: Readonly<Record<string, "day" | "week" | "month" | "quarter" | "year">>;
   /** The days the page's date filter gives the first date breakdown, both ends: where a filled chart begins and ends. */
   span?: { from: string; to: string };
+  /**
+   * There are more groups than one read gives: these are the first of them, in their order. What
+   * goes around the widget says so; a view that adds its rows up is adding up a part.
+   */
+  cut?: boolean;
   /** For a figure with a trend: its first value over the time it covers, oldest first. `at` is a day. */
   trend?: readonly { at: string; value: number }[];
   /** For a breakdown by a reference column: the name of the row each id points to, by the id. */
@@ -841,6 +846,11 @@ export interface WidgetViewProps<Config = Record<string, unknown>> {
   why?: (at: string, row?: Readonly<Record<string, unknown>>) => string | undefined;
   /** Closes the side sheet or modal the widget is shown in; absent when it is on a page. */
   close?: () => void;
+  /**
+   * Tells the host what the view holds that a person typed and that is not saved, in a sentence, or
+   * nothing. The host says it if another record takes the view's place. Absent while building.
+   */
+  unsaved?: (words: string | undefined) => void;
   /** The person looking, where the host knows who: a form starts a field with them. */
   viewer?: { id: string; email?: string; name?: string };
   /** The record whose side sheet or modal is open over the page: a list marks its row. */
@@ -891,6 +901,15 @@ export interface FilterHost {
    * is looking, each with how many rows hold it under the page's other filters as they are set now.
    */
   options?: (name: string, search: string) => Promise<readonly Choice[]>;
+  /**
+   * How a number filter is typed, by its name: as the columns it narrows are shown, such as dollars
+   * for a column kept in cents. The value stays the number the column keeps. A filter left out is a
+   * plain number. `"reading"` until its format is known, and `"failed"` when that could not be read:
+   * a number typed then could be misread.
+   */
+  formats?: Readonly<Record<string, ValueFormat | "reading" | "failed">>;
+  /** Reads the formats again, after they could not be read. */
+  retryFormats?: () => void;
 }
 
 /** What the inspector writes as a measure, a breakdown and a condition. The manifest checks them. */
@@ -1086,3 +1105,4 @@ export interface WidgetPack<View = unknown> {
 export * from "./columns.js";
 export { readerLocale } from "./locale.js";
 export * from "./money.js";
+export * from "./units.js";

@@ -67,7 +67,7 @@ After saving: "The assistant's settings are saved." **Discard changes** puts eve
 | Not set up | "The assistant isn't set up yet. Choose a provider, paste its key and test it, then choose a model and turn it on." |
 | Set up, off | "Set up, and turned off. Nobody can use the assistant until it is turned on." |
 | On | "On, with <provider> and <model>. N members can use it." |
-| Key refused | The line under the key, in red: "<provider> refused the key. Replace it with one that works.", and **Replace**. Saving a refused key is refused in the same words. |
+| Key refused | The line under the key, in red: "<provider> refused the key. Replace it with one that works.", and **Replace**. If you save a refused key, nothing is saved, and the bar with **Save** says why. |
 | Provider not answering | "<provider> didn't answer." The settings are left as they were; test the key again later. This is not a problem with the key. |
 | Provider busy | "The provider is busy. Try again in a minute.", or in the time the provider asked for. |
 | Model list not read | The picker keeps the saved model and says why the list could not be read. |
