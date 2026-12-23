@@ -91,7 +91,9 @@ const DraftSummary = Type.Object({
   schemaVersion: Type.Integer(),
   deleted: Type.Boolean({ description: "True for a draft that removes the resource." }),
   revision: Type.Integer({
-    description: "Goes up with each save. Send it back to be told if someone saved in between.",
+    description:
+      "Goes up with each save, and never comes back for another draft: a new draft starts above " +
+      "every number a draft of the workspace had. Send it back to be told if someone saved in between.",
   }),
   change: Type.Union(
     [

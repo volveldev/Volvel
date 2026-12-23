@@ -35,6 +35,7 @@ import { unsetSourceWords } from "../data/source-descriptions.js";
 import { poolEverSeen } from "../data/source-reach.js";
 import { settleFindings } from "../data/source-versions.js";
 import { boundConnector, declaredConnector } from "../data/sources.js";
+import { keepAbove, keepingRevision } from "../draft-revision.js";
 import { HttpError, notFound } from "../errors.js";
 import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js";
 import type { WorkspaceRef } from "../http.js";
@@ -1169,7 +1170,7 @@ export async function deployBundle(
       bundle_id: bundle.id,
       previous_bundle_id: current.active_bundle_id,
       promoted_from_workspace_id: options.promotedFrom ?? null,
-      summary: JSON.stringify(summary),
+      summary: JSON.stringify(await keepingRevision(trx, workspace.id, summary)),
       message: options.message ?? null,
       created_by_type: principal.type,
       created_by_id: principal.id,
@@ -1422,7 +1423,8 @@ export async function settleDrafts(
 
 /**
  * Removes drafts that were deployed, each at the revision that was. One saved again since is a
- * newer draft, and stays (#1077): a save of a draft does not wait for a deploy.
+ * newer draft, and stays (#1077): a save of a draft does not wait for a deploy. The numbers of those
+ * it removed are kept from being given again.
  */
 export async function dropDrafts(
   trx: Trx,
@@ -1430,7 +1432,7 @@ export async function dropDrafts(
   drafts: readonly { key: string; revision: number }[],
 ) {
   if (drafts.length === 0) return;
-  await trx
+  const removed = await trx
     .deleteFrom("resource_draft")
     .where("workspace_id", "=", workspaceId)
     .where((eb) =>
@@ -1438,7 +1440,13 @@ export async function dropDrafts(
         drafts.map((one) => eb.and([eb("key", "=", one.key), eb("revision", "=", one.revision)])),
       ),
     )
+    .returning("revision")
     .execute();
+  await keepAbove(
+    trx,
+    workspaceId,
+    removed.map((one) => one.revision),
+  );
 }
 
 /**

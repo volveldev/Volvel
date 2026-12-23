@@ -502,6 +502,7 @@ interface Finished {
     flow_path: string;
     parent_flow_run_id: string | null;
     trigger_detail: Record<string, unknown>;
+    finished_at?: Date | null;
   };
   error?: { message: string } | undefined;
 }
@@ -570,6 +571,7 @@ async function publishFlowRunFinished(
     payload: { flowRunId: flowRun.id, flow: flowRun.flow_path, status },
     sourceId: flowRun.id,
     depth: Number(flowRun.trigger_detail.depth ?? 0),
+    onceSince: flowRun.finished_at,
   }).catch((error) => kernel.log.error({ err: error }, "a platform event could not be published"));
 }
 
@@ -588,7 +590,7 @@ export async function announceCanceledFlows(kernel: Kernel, flowRuns: Finished["
   for (const flowRun of flowRuns) await publishFlowRunFinished(kernel, flowRun, "cancelled");
 }
 
-async function afterFlowRun(kernel: Kernel, finished: Finished) {
+export async function afterFlowRun(kernel: Kernel, finished: Finished) {
   const { flowRun } = finished;
   if (flowRun.parent_flow_run_id) kickFlow(kernel, flowRun.parent_flow_run_id);
   await publishFlowRunFinished(kernel, flowRun, finished.status);

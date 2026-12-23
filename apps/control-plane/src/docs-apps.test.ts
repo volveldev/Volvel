@@ -993,7 +993,7 @@ describe("someone who writes documentation in the console, and is not a develope
 
   test("two people saving the same page: the second is told, and nothing is overwritten", async () => {
     const opened = (await wren.get(`${devWs()}/docs/page/guide/index`)).body;
-    expect(opened.revision).toBe(1);
+    expect(opened.revision).toEqual(expect.any(Number));
     expect(opened.source).toContain("See [refunds]");
     const first = await save(alice, "guide/index", text("title: Handbook", "Alice's.\n"), {
       revision: opened.revision,
@@ -1223,7 +1223,10 @@ describe("someone who writes documentation in the console, and is not a develope
         ((await wren.get(`${devWs()}/docs`)).body.pages as Any[]).map((one) => [one.path, one]),
       );
     const now = await listed();
-    expect(now.get("notes/a/one")).toMatchObject({ state: "new", revision: 1 });
+    expect(now.get("notes/a/one")).toMatchObject({
+      state: "new",
+      revision: expect.any(Number),
+    });
     expect(now.get("notes/index").pages).toEqual(["a"]);
 
     // The folder renamed: every page in it moves, and its folder's list follows.

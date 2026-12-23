@@ -2,6 +2,7 @@ import { newId, sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { asking } from "./kernel/data/model-run.js";
+import { tellOwedFailures } from "./kernel/execution/owed-alerts.js";
 import {
   advancePipelineRun,
   askUnansweredModelRuns,
@@ -176,6 +177,17 @@ describe("work that was going on when the tenant was exported (#1059)", () => {
       ["one", "succeeded", "cancelled"],
       ["two", "cancelled", "cancelled"],
     ]);
+  });
+
+  test("a failure that nobody was told of before the export is not told of here (#1162)", async () => {
+    const s = await piped("untold");
+    await sql`
+      update pipeline_run set status = 'failed', finished_at = now() - interval '5 minutes',
+        error = '{"message": "boom"}' where tenant_id = ${s.id}`.execute(a.db);
+    fine(await move(s.alice, s.id, true));
+    expect(await tellOwedFailures(b.kernel)).toBe(0);
+    // Where it failed, it is still owed.
+    expect(await tellOwedFailures(a.kernel)).toBe(1);
   });
 
   test("a model run that waits for one started after it arrives, wherever the export's batches are cut", async () => {

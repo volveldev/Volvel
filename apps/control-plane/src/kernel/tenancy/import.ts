@@ -19,6 +19,7 @@ import { ASKING, LOOK_FIRST, NOT_KNOWN } from "../data/model-run.js";
 import { querySchema } from "../data/query/view-name.js";
 import { cleanEmail } from "../endusers.js";
 import { badRequest, conflict, HttpError } from "../errors.js";
+import { NOT_SETTLED } from "../execution/alerts.js";
 import { upgradeBundle } from "../execution/bundles.js";
 import type { Kernel } from "../kernel.js";
 import { INSTANCE_ONLY_ROLE } from "../kinds.js";
@@ -1455,6 +1456,13 @@ export async function importTenant(
         // rows of the same tenant (its audit entries, when it was here before), which the file did
         // not bring: the same file would otherwise report more rows the second time it is imported.
         if (kept.has(name)) counts[name] = expected;
+      }
+
+      // The instance the tenant came from tells of its failures: one that ended just before the
+      // export is not told of again here.
+      for (const table of ["run", "flow_run", "pipeline_run"]) {
+        await sql`update ${sql.table(table)} set alert = '{"none": true}'::jsonb || coalesce(alert, '{}'::jsonb)
+          where tenant_id = ${tenantId} and status = 'failed' and ${NOT_SETTLED}`.execute(trx);
       }
 
       // The tenant came from another instance, which may still be pushing to the same

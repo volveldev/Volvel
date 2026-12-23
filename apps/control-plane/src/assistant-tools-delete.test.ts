@@ -272,11 +272,11 @@ describe("deleting", () => {
 
   test("a draft over it is replaced and kept; one saved since the card is refused with the editor's words", async () => {
     await t.admin.put(`${ws()}/drafts/hello/kept`, script("export default async () => ({});\n"));
+    const now = await draftAt("hello/kept");
     const { summary, diff } = await card("delete_resource", { kind: "script", path: "hello/kept" });
     expect(summary).toContain(
-      "Its draft, revision 1, is replaced, and kept in its earlier versions.",
+      `Its draft, revision ${now?.revision}, is replaced, and kept in its earlier versions.`,
     );
-    const now = await draftAt("hello/kept");
     await t.admin.put(`${ws()}/drafts/hello/kept`, {
       ...script("export default async () => ({ two: 2 });\n"),
       revision: now?.revision,
@@ -288,7 +288,10 @@ describe("deleting", () => {
       ),
     );
     expect(refused.problemCode).toBe("draft_changed");
-    expect(await draftAt("hello/kept")).toMatchObject({ deleted: false, revision: 2 });
+    expect(await draftAt("hello/kept")).toMatchObject({
+      deleted: false,
+      revision: Number(now?.revision) + 1,
+    });
   });
 
   test("what is not there, is of another kind, is only a draft, or is kept in the repository is refused in words", async () => {
@@ -375,17 +378,18 @@ describe("discarding", () => {
   });
 
   test("a draft saved since the card is refused, and kept", async () => {
+    const revision = Number((await draftAt("hello/kept"))?.revision);
     const { summary, diff } = await card("discard_draft", { path: "hello/kept" });
-    expect(summary).toContain("revision 2: it goes back to how it was last deployed.");
+    expect(summary).toContain(`revision ${revision}: it goes back to how it was last deployed.`);
     await t.admin.put(`${ws()}/drafts/hello/kept`, {
       ...script("export default async () => ({ three: 3 });\n"),
-      revision: 2,
+      revision,
     });
     const refused = await refusal(
       (await tool("ada", "discard_draft")).call({ path: "hello/kept" }, { proposal: diff }),
     );
     expect(refused.problemCode).toBe("draft_changed");
-    expect(await draftAt("hello/kept")).toMatchObject({ revision: 3 });
+    expect(await draftAt("hello/kept")).toMatchObject({ revision: revision + 1 });
     expect((await refusal(card("discard_draft", { path: "no/draft" }))).statusCode).toBe(404);
   });
 });

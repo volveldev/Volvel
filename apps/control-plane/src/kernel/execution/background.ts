@@ -27,6 +27,7 @@ import { endLostClones } from "../tenancy/clone-end.js";
 import { removeExpiredImports } from "../tenancy/staging.js";
 import { removeOldPreviews } from "./bundles.js";
 import { removeExpiredAuthorizations } from "./oauth.js";
+import { tellOwedFailures } from "./owed-alerts.js";
 import { endRunsWithoutJob, passOnAnswers, reapDeadRuns, requeueLostRuns } from "./runs.js";
 import type { WorkerSupervisor } from "./supervisor.js";
 import { sweepTasks } from "./tasks.js";
@@ -134,10 +135,18 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     await sampleWaiting(kernel.db, kernel.figures);
     await kernel.figures.flush();
   };
+  let told = 0;
+  /** Each minute: failures whose replica stopped before it told anyone (#1162). */
+  const owedAlerts = async () => {
+    if (Date.now() - told < 60_000) return;
+    told = Date.now();
+    await tellOwedFailures(kernel);
+  };
   const steps: [string, () => Promise<unknown>][] = [
     ["schedules", () => fireDueSchedules(kernel)],
     ["lost runs", () => requeueLostRuns(kernel)],
     ["dead runs", () => reapDeadRuns(kernel)],
+    ["owed alerts", owedAlerts],
     ["runs without a job", () => endRunsWithoutJob(kernel)],
     ["source answers", answers],
     ["tasks", () => sweepTasks(kernel)],
