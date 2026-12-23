@@ -42,6 +42,10 @@
     "./testing": {
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
+    },
+    "./testing-both-ways": {
+      "types": "./dist/testing-both-ways.d.ts",
+      "default": "./dist/testing-both-ways.js"
     }
   },
   "devDependencies": {
