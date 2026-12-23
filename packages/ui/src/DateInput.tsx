@@ -27,6 +27,7 @@ import {
   ymdText,
 } from "./dates.ts";
 import { HALF_TYPED } from "./halfTyped.ts";
+import { useStill } from "./still.ts";
 
 const box =
   "h-control w-full rounded-control border border-line-control bg-field ps-3 pe-11 text-ink placeholder:text-ink-muted/70 disabled:opacity-60 aria-[invalid=true]:border-danger";
@@ -184,6 +185,7 @@ export function DateInput({
   };
 
   const problem = own;
+  const line = useStill(onProblem === undefined ? problem : undefined);
   const hint = datePattern(locale, withTime);
   const { onBlur, onFocus, ...forwarded } = (boxProps ?? {}) as {
     onBlur?: (event: unknown) => void;
@@ -195,9 +197,7 @@ export function DateInput({
     unknown
   >;
   const describedBy =
-    [aria["aria-describedby"], onProblem === undefined && problem ? problemId : undefined]
-      .filter(Boolean)
-      .join(" ") || undefined;
+    [aria["aria-describedby"], line ? problemId : undefined].filter(Boolean).join(" ") || undefined;
 
   const toggle = (next: boolean) => {
     if (next && coarse && native.current) {
@@ -367,14 +367,14 @@ export function DateInput({
         ) : null}
         {name ? <input type="hidden" name={name} value={formValue ?? wall} /> : null}
       </div>
-      {onProblem === undefined && problem ? (
+      {line ? (
         <p
           id={problemId}
           role="alert"
           // It repeats what was typed, which can be one long word.
           className="m-0 text-body-sm text-danger [overflow-wrap:anywhere]"
         >
-          {problem}
+          {line}
         </p>
       ) : null}
     </div>
