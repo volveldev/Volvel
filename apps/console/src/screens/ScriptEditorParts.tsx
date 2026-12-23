@@ -64,6 +64,7 @@ export function EditorState({
   saving,
   dirty,
   savedAt,
+  readOnly,
   children,
 }: {
   deployed: boolean;
@@ -72,6 +73,8 @@ export function EditorState({
   saving: boolean;
   dirty: boolean;
   savedAt: string | undefined;
+  /** Nothing is saved here, so no room is kept for it. */
+  readOnly: boolean;
   children?: ReactNode;
 }) {
   // "2m ago" moves on while the page is open.
@@ -96,8 +99,13 @@ export function EditorState({
           {draft.detail ? <span className="sr-only">. {draft.detail}</span> : null}
         </span>
       ) : null}
-      {saved ? (
-        <span data-saved="" aria-live="polite" className="text-meta text-ink-subtle">
+      {/* Its room is kept, so that on a phone it does not add a line as someone types. */}
+      {saved || !readOnly ? (
+        <span
+          data-saved=""
+          aria-live="polite"
+          className="inline-flex min-h-6 min-w-[7.5rem] items-center text-meta text-ink-subtle"
+        >
           {saved}
         </span>
       ) : null}

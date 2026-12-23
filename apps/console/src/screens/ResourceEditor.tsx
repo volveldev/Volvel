@@ -518,7 +518,12 @@ export function ResourceEditor({
           <>
             <Tag>{about.noun}</Tag>
             {removed ? <DraftMark draft="removed" /> : <StatePill state={state} />}
-            {dirty ? <StatePill state="unsaved" /> : null}
+            {/* Its room is kept, so that on a phone it does not add a line as someone types. */}
+            {readOnly ? null : (
+              <span className="inline-flex min-h-6 min-w-[9.5rem] items-center">
+                {dirty ? <StatePill state="unsaved" /> : null}
+              </span>
+            )}
             <DraftPresence root={root} path={opened} editing={!readOnly} noun={about.noun} />
           </>
         }
@@ -533,7 +538,7 @@ export function ResourceEditor({
               onDone={() => setAgain((n) => n + 1)}
             />
           ) : readOnly ? null : (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {opened && state !== "new" ? (
                 <ResourceIdentity
                   root={root}
@@ -573,13 +578,14 @@ export function ResourceEditor({
               >
                 Save draft
               </Button>
-              {state === "draft" && !dirty && path ? (
+              {/* Shown before it can be used: nothing beside it moves as a draft saves itself. */}
+              {opened && state !== "new" ? (
                 <DeployMenu
                   root={root}
                   link={link}
                   path={path}
                   draft={draft}
-                  disabled={busy}
+                  disabled={busy || dirty || state !== "draft"}
                   onDeployed={() => setState("deployed")}
                 />
               ) : null}

@@ -89,6 +89,14 @@ export function AddToPage({
   useRegistry();
   const [search, setSearch] = useState("");
   const [lit, setLit] = useState<string>();
+  // The suggestions it opened with are at the top. Those that come while it is open are shown below
+  // the widgets: at the top they would move every widget under the pointer.
+  const keys = (suggestions?.items ?? []).map((item) => item.key);
+  const [opened, setOpened] = useState<{ open: boolean; with: string[] | undefined }>({
+    open: false,
+    with: undefined,
+  });
+  if (opened.open !== open) setOpened({ open, with: open ? keys : opened.with });
   const typed = search.trim();
   const needle = wordsOf(typed).length > 0 ? wordsOf(typed) : typed.toLowerCase().split(/\s+/);
   const everything = typed === "";
@@ -108,6 +116,8 @@ export function AddToPage({
     );
   const found = offeredOn(surface).filter(matches);
   // The suggestions come first, and the search narrows them as it does the widgets.
+  const late = (key: string) =>
+    everything && opened.with !== undefined && !opened.with.includes(key);
   const suggested = (suggestions?.items ?? []).filter(
     (item) =>
       everything ||
@@ -260,6 +270,37 @@ export function AddToPage({
   ];
   const more = shown ? previewOf(shown.type) : undefined;
 
+  const suggestedList = (items: typeof suggested) =>
+    suggestions && items.length > 0 ? (
+      <section aria-label={`Suggested for ${suggestions.table}`} className="flex flex-col gap-2">
+        <h3 className="m-0 flex items-center gap-1.5 text-label text-ink-muted uppercase">
+          <Sparkles aria-hidden="true" size={14} className="text-action" /> Suggested for this page
+        </h3>
+        <ul className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2 xl:grid-cols-3">
+          {items.map((item) => {
+            const Icon = outlineIcon(SUGGESTION_ICON[item.key]);
+            return (
+              <li key={item.key} className="min-w-0">
+                <button
+                  type="button"
+                  data-add-item={`suggest:${item.key}`}
+                  onClick={() => pick(item.key)}
+                  className="flex h-full w-full items-center gap-3 rounded-panel border border-action/40 bg-surface px-3 py-3 text-left hover:border-action focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
+                >
+                  <Icon aria-hidden="true" size={16} className="shrink-0 text-action" />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="text-body-sm font-semibold text-ink">{item.label}</span>
+                    {item.hint ? (
+                      <span className="text-meta text-ink-muted">{item.hint}</span>
+                    ) : null}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    ) : null;
   return (
     <Dialog
       open={open}
@@ -314,42 +355,7 @@ export function AddToPage({
         </form>
         <div className="grid min-h-0 flex-1 md:grid-cols-[minmax(0,1fr)_17.5rem]">
           <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto px-4 pt-4 pb-4.5 md:px-[18px]">
-            {suggestions && suggested.length > 0 ? (
-              <section
-                aria-label={`Suggested for ${suggestions.table}`}
-                className="flex flex-col gap-2"
-              >
-                <h3 className="m-0 flex items-center gap-1.5 text-label text-ink-muted uppercase">
-                  <Sparkles aria-hidden="true" size={14} className="text-action" /> Suggested for
-                  this page
-                </h3>
-                <ul className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2 xl:grid-cols-3">
-                  {suggested.map((item) => {
-                    const Icon = outlineIcon(SUGGESTION_ICON[item.key]);
-                    return (
-                      <li key={item.key} className="min-w-0">
-                        <button
-                          type="button"
-                          data-add-item={`suggest:${item.key}`}
-                          onClick={() => pick(item.key)}
-                          className="flex h-full w-full items-center gap-3 rounded-panel border border-action/40 bg-surface px-3 py-3 text-left hover:border-action focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
-                        >
-                          <Icon aria-hidden="true" size={16} className="shrink-0 text-action" />
-                          <span className="flex min-w-0 flex-col gap-0.5">
-                            <span className="text-body-sm font-semibold text-ink">
-                              {item.label}
-                            </span>
-                            {item.hint ? (
-                              <span className="text-meta text-ink-muted">{item.hint}</span>
-                            ) : null}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ) : null}
+            {suggestedList(suggested.filter((item) => !late(item.key)))}
             {found.length === 0 && suggested.length === 0 ? (
               <div
                 role="status"
@@ -369,6 +375,7 @@ export function AddToPage({
                 {pair.some(Boolean) ? (
                   <div className="grid gap-5 xl:grid-cols-2">{pair}</div>
                 ) : null}
+                {suggestedList(suggested.filter((item) => late(item.key)))}
               </>
             )}
             <p

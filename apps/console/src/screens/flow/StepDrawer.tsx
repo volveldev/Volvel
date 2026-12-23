@@ -435,7 +435,7 @@ function DrawerHeader({
           </button>
         ) : null}
       </div>
-      <p className="col-start-2 col-end-4 row-start-2 m-0 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta text-ink-muted">
+      <p className="col-start-2 col-end-4 row-start-2 m-0 flex min-h-5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta text-ink-muted">
         <span className={`inline-flex items-center gap-1 text-kind ${KIND_MOTION}`}>
           <Icon size={14} aria-hidden />
           {word}

@@ -47,6 +47,8 @@ export interface MenuProps {
   onOpenChange?: (open: boolean) => void;
   /** A wider menu, for items with a line under the label. */
   wide?: boolean;
+  /** Shown but not opened, in the look of the trigger's own class. */
+  disabled?: boolean;
 }
 
 export function Menu({
@@ -57,6 +59,7 @@ export function Menu({
   align = "start",
   onOpenChange,
   wide = false,
+  disabled = false,
 }: MenuProps) {
   // Where the focus goes as the menu closes, when the item chosen says so. Only then is it given:
   // otherwise the menu's own way is kept, which leaves the focus where an item put it (a field).
@@ -70,6 +73,7 @@ export function Menu({
     >
       <Base.Trigger
         {...(ariaLabel ? { "aria-label": ariaLabel } : {})}
+        disabled={disabled}
         // Its own look is the ghost button's, with a chevron, so it reads as a button that opens a
         // menu (#736).
         className={triggerClassName ?? classesOf("quiet", "regular")}

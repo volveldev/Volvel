@@ -11,10 +11,16 @@ export interface TabItem {
   attention?: string;
   /** A small drawing before the label: a page's icon in the menu. */
   icon?: ReactNode;
-  /** A count after the label. */
-  count?: number;
+  /** A count after the label. `null` when it is not known yet: its room is kept, for two digits. */
+  count?: number | null;
   /** A few quiet words after the label: what the tab holds now, such as `3 rows · 22 ms`. */
   note?: string;
+  /**
+   * How many characters the note may have, for one that comes and goes as the tab's content is
+   * asked for. Its room is kept from the start, so that the tabs after it do not move under the
+   * pointer when an answer comes.
+   */
+  noteRoom?: number;
 }
 
 export interface TabsProps {
@@ -103,16 +109,29 @@ export function Tabs({
           ) : null}
           {tab.label}
           {tab.count !== undefined ? (
-            <span className={`text-meta text-ink-subtle tabular-nums ${pills ? "" : "ms-1.5"}`}>
-              {/* Said apart from the label: "Columns, 2", not "Columns2". */}
-              <span className="sr-only">, </span>
-              {tab.count}
+            <span
+              className={`inline-block min-w-[2ch] text-start text-meta text-ink-subtle tabular-nums ${pills ? "" : "ms-1.5"}`}
+            >
+              {tab.count === null ? null : (
+                <>
+                  {/* Said apart from the label: "Columns, 2", not "Columns2". */}
+                  <span className="sr-only">, </span>
+                  {tab.count}
+                </>
+              )}
             </span>
           ) : null}
-          {tab.note !== undefined ? (
-            <span className="ms-1.5 font-mono text-code-sm font-normal text-ink-subtle tabular-nums">
-              <span className="sr-only">, </span>
-              {tab.note}
+          {tab.note !== undefined || tab.noteRoom !== undefined ? (
+            <span
+              className="ms-1.5 inline-block text-start font-mono text-code-sm font-normal text-ink-subtle tabular-nums"
+              {...(tab.noteRoom === undefined ? {} : { style: { minWidth: `${tab.noteRoom}ch` } })}
+            >
+              {tab.note === undefined ? null : (
+                <>
+                  <span className="sr-only">, </span>
+                  {tab.note}
+                </>
+              )}
             </span>
           ) : null}
           {tab.attention ? (

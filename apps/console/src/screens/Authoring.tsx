@@ -1059,6 +1059,7 @@ export function ScriptEditor({
               saving={draft.saving}
               dirty={dirty && editable}
               savedAt={state === "draft" ? savedAt : undefined}
+              readOnly={readOnly}
             >
               <DraftPresence root={root} path={opened} editing={!readOnly} noun={about.noun} />
             </EditorState>
@@ -1136,14 +1137,15 @@ export function ScriptEditor({
                   <Button variant="primary" loading={working} onClick={save}>
                     Save draft
                   </Button>
-                ) : state === "draft" && opened ? (
+                ) : opened ? (
+                  // Shown before it can be used: Run draft beside it stays as a draft saves itself.
                   <DeployMenu
                     root={root}
                     link={link}
                     path={opened}
                     draft={draft}
                     primary
-                    disabled={working || dirty}
+                    disabled={working || dirty || state !== "draft"}
                     onDeployed={() => {
                       setState("deployed");
                       setDeploys((n) => n + 1);

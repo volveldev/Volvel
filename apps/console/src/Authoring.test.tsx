@@ -365,6 +365,18 @@ test("#774: the Runs tab filters, counts and shows who started each run, and run
   await waitFor(() => expect(input.innerHTML).toContain("Grace"));
 });
 
+test("Deploy is there before a script has a draft, and is off, so Run draft stays where it is", async () => {
+  routes[`GET ${base}/resources/hello/greet`] = () => ({
+    ownership: "ui",
+    version: 4,
+    body: draftOf("export default async () => ({});\n").body,
+  });
+  history.replaceState(null, "", "/t/t1/workspaces/w1/scripts/edit/hello/greet");
+  show(<AtAddress />);
+  const deploy = await screen.findByRole("button", { name: "Deploy" });
+  expect(deploy.hasAttribute("disabled")).toBe(true);
+});
+
 test("the header says where the draft stands, and the ⋯ menu holds rename, offer, and both deletions", async () => {
   routes[`GET ${base}/resources/hello/greet`] = () => ({
     ownership: "ui",

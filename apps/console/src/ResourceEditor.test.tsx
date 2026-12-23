@@ -402,3 +402,20 @@ test("a new trigger asked for as a form opens with a form to fill in, and saves"
   await screen.findByText("Choose the script it starts.");
   expect(saved()).toBeUndefined();
 });
+
+test("Deploy is there from the start, and on only for a saved draft, so Save draft stays where it is", async () => {
+  stored["shop/currency"] = {
+    ownership: "ui",
+    body: { type: "string", description: "What we sell in" },
+  };
+  show(<ResourceEditor root={root} link={link} kind="variable" path="shop/currency" editable />);
+  const purpose = await screen.findByLabelText(/What it is for/);
+  const deploy = screen.getByRole("button", { name: "Deploy" }) as HTMLButtonElement;
+  expect(deploy.disabled).toBe(true);
+  fireEvent.input(purpose, { target: { value: "The currency of the shop" } });
+  expect(screen.getByRole("button", { name: "Deploy" })).toBe(deploy);
+  expect(deploy.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(deploy.disabled).toBe(false));
+  expect(screen.getByRole("button", { name: "Deploy" })).toBe(deploy);
+});

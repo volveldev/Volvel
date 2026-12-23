@@ -142,6 +142,10 @@ export function RemoveDraftButton({
       variant={state === "removed" ? "secondary" : "danger"}
       {...(size ? { size } : {})}
       disabled={disabled || busy}
+      // The room of "Delete draft" from the start: a toolbar's other buttons stay as a draft is saved.
+      className={
+        state === "removed" ? "" : size === "small" ? "min-w-[6.5rem]" : "min-w-[6.875rem]"
+      }
       onClick={(event) => void run(event.currentTarget)}
     >
       {words.button}

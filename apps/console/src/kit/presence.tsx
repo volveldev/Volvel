@@ -221,12 +221,15 @@ export function DraftPresence({
   path,
   editing,
   noun,
+  oneLine = false,
 }: {
   root: string;
   path: string | undefined;
   editing: boolean;
   /** What the draft is: "flow", "script", "table", "page"… */
   noun: string;
+  /** For a line of a set height: from `sm`, words too long for it end in an ellipsis, and are whole in a title. */
+  oneLine?: boolean;
 }) {
   const { people, stale } = useDraftPresence({ root, path, editing });
   const words = presenceWords(people, noun);
@@ -262,7 +265,8 @@ export function DraftPresence({
         role="status"
         aria-live="polite"
         aria-atomic="true"
-        className={`min-w-0 break-words text-meta ${stale ? "text-ink-subtle" : "text-ink-muted"}`}
+        {...(oneLine && said ? { title: said } : {})}
+        className={`min-w-0 ${oneLine ? "break-words sm:truncate" : "break-words"} text-meta ${stale ? "text-ink-subtle" : "text-ink-muted"}`}
       >
         {said}
       </span>

@@ -667,6 +667,9 @@ export interface RowsState {
   refusal?: { message: string; line?: number; column?: number; code?: string } | undefined;
 }
 
+/** The room the rows tab keeps for its note: "1,000+ rows · 1,234 ms". */
+export const ROWS_NOTE_ROOM = 22;
+
 /** The rows tab's note: how many rows, and how long they took. */
 export function rowsNote(state: RowsState): string | undefined {
   const { answer } = state;
