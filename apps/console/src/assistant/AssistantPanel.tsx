@@ -706,6 +706,8 @@ export function AssistantPanel({
       for (const part of message.parts) {
         if (part.type !== "tool_call" || actionCalls.has(part.id)) continue;
         const result = results.get(part.id);
+        // A call the reply never began, because it was stopped first: its end names the changes.
+        if ((result?.content as { leftOut?: unknown } | null | undefined)?.leftOut) continue;
         reads.push({
           id: part.id,
           name: part.name,

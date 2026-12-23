@@ -245,6 +245,7 @@ test("--check says what a backfill would run, and starts nothing", async () => {
             last: { written: 4, slice: { from: "2026-02-28", to: "2026-02-28" } },
           },
           { path: "summary", slices: null, paused: false, last: null },
+          { path: "log", slices: null, paused: false, skips: "Its table had rows.", last: null },
         ],
       },
     },
@@ -265,6 +266,7 @@ test("--check says what a backfill would run, and starts nothing", async () => {
     "Would backfill 1 to 31 March 2026, by day: 31 slices (at most 366), 32 model runs. Nothing was started.",
     "  daily: 31 slices. Its last slice, 2026-02-28, wrote 4 rows.",
     "  summary: once, after what it reads.",
+    "  log: not run. Its table had rows.",
   ]);
   // Nothing to follow.
   expect(calls.filter((call) => call.path.includes("/pipeline-runs/"))).toHaveLength(0);

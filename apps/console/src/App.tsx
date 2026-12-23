@@ -18,7 +18,7 @@ import { InstanceTriggers } from "./screens/InstanceTriggers.tsx";
 import { KitSheet } from "./screens/KitSheet.tsx";
 import { ForOperators, NotFound } from "./screens/NotFound.tsx";
 import { ResetPassword } from "./screens/ResetPassword.tsx";
-import { SignIn } from "./screens/SignIn.tsx";
+import { SignIn, takeSsoError } from "./screens/SignIn.tsx";
 import { Tenant } from "./screens/Tenant.tsx";
 import { beginSession, endSession, useSessionEnded } from "./session.ts";
 
@@ -86,6 +86,18 @@ export function useOAuthReturn(signedIn: boolean, path: string) {
   }, [signedIn, path]);
 }
 
+/**
+ * Why a single sign-on was refused, for someone who is signed in already: the sign-in screen,
+ * which says it otherwise, is not drawn for them.
+ */
+function useSsoRefusal(signedIn: boolean, path: string) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again where the address changes
+  useEffect(() => {
+    const refusal = signedIn ? takeSsoError() : undefined;
+    if (refusal !== undefined) notify.error(new Error(refusal));
+  }, [signedIn, path]);
+}
+
 /** Whether this page was loaded by a reload of the one before. */
 function reloaded(): boolean {
   try {
@@ -141,6 +153,7 @@ export function App() {
   const signedIn = me.data !== undefined && !me.error;
   useRememberPlace(signedIn, path);
   useOAuthReturn(signedIn, path);
+  useSsoRefusal(signedIn, path);
   useReopenLastPlace(signedIn);
   // A member's settings follow them from browser to browser. Started here, before the screens
   // draw, so that what a screen decides once per visit from them (a list's description read or

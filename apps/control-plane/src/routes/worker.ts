@@ -508,7 +508,16 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ worker, body, raw }) => {
         const machine = machineOf(worker, body.machine);
-        await seeWorker(kernel, worker, body.workerId, body.version, machine, body.connectors);
+        await seeWorker(
+          kernel,
+          worker,
+          body.workerId,
+          body.version,
+          machine,
+          body.connectors,
+          // A worker that names no kinds is given runs only.
+          body.kinds ?? ["run"],
+        );
         noteScriptsSeen(body.workerId, machine?.scripts);
         const deadline = Date.now() + (body.waitSeconds ?? 20) * 1000;
         // A worker that hung up must not be handed a job.

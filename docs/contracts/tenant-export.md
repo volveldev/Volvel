@@ -4,9 +4,9 @@ Format version 2. Last updated: 2026-11-22
 
 A tenant export is everything one tenant has on an instance, in one file. It is what makes the ownership promise something a tenant can act on: the file can be kept as it is, read without the platform, or imported into another instance.
 
-This document describes the file. It is a contract in the same sense as the manifest format and the worker protocol: a later version of the platform keeps reading formats 1 and 2, or says clearly that it does not.
+This document describes the file. It is a contract in the same sense as the manifest format and the worker protocol: a later version of the platform keeps reading format 2, or says clearly that it does not.
 
-Format 2 differs from format 1 in two ways: the list of contents is authenticated (see "The list of contents"), and a member's password hash is sealed under the tenant's key, or left out. Format 1 stays importable, with every ownership check below but without that authentication, and the import's check says so.
+Format 2 differs from format 1 in two ways: the list of contents is authenticated (see "The list of contents"), and a member's password hash is sealed under the tenant's key, or left out. Format 1 is not read: nothing signs it, so a file could say that it is format 1 to come in without a signature. It was used only before version 0.6.0. Export the tenant again to have a file in format 2.
 
 ## The file
 
@@ -69,7 +69,7 @@ Members belong to an instance, not to a tenant, so they are not exported as plat
 
 `password_sealed` is the hash the member signs in with, encrypted under the tenant's data key (the layout of a secret, with associated data `secret:<tenant id>:members:<member id>`), as base64. It is readable only with the export's passphrase. It is `null` for a member who also belongs to another tenant on the instance or holds access at the instance: that account belongs to the whole instance, so it is not the tenant's to give away. A member with no password is also `null`.
 
-Format 1 held `password_hash` here instead, the hash as a plain field, for every member. An import still reads it.
+Format 1 held `password_hash` here instead, the hash as a plain field, for every member. An import no longer reads it.
 
 ## End users
 
@@ -162,9 +162,9 @@ An import:
 
 1. Reads the list of contents and checks every file's size and SHA-256 against it, before writing anything. Every file must be one this format has: `key.json`, `members`, `platform/<table>` for a table that is exported (history tables only when the list says history), the two catalog files, `data/<workspace id>/<table>` for a workspace the list names, and `objects/<key>` with a key that has no empty, `.` or `..` part. Anything else refuses the file.
 2. Requires `migrationLevel` to equal its own. An export from an older or newer version is refused, with both versions named.
-3. Opens the key with the passphrase, and wraps it again with its own master key. In format 2 it then checks `authentication`: a missing or wrong one refuses the file. A format 1 file has none, and the check screen says that nobody vouches for it.
+3. Opens the key with the passphrase, and wraps it again with its own master key. It then checks `authentication`: a missing or wrong one refuses the file.
 4. Refuses if the tenant's ID or slug is already taken there. A different slug can be given.
-5. Matches members by email. A member who already has an account there keeps it, with their own password. Every place the export names them is rewritten to name that account. Two kinds of row are the exception and are left out: their links to identity providers, and what providers pushed about them (`identity_link`, `scim_user`, `scim_group_member`). The answer to the import and the tenant's audit entry `tenant.imported` list what was left out in `leftOut`: how many accounts, their emails (the first 50), how many rows of each kind, and `note`, the same in words. When nothing was left out, `leftOut` is null in the answer and absent from the entry. Other members are created with the hash they had, opened from `password_sealed` (or read from `password_hash` in format 1). A member exported without a hash is created without a password.
+5. Matches members by email. A member who already has an account there keeps it, with their own password. Every place the export names them is rewritten to name that account. Two kinds of row are the exception and are left out: their links to identity providers, and what providers pushed about them (`identity_link`, `scim_user`, `scim_group_member`). The answer to the import and the tenant's audit entry `tenant.imported` list what was left out in `leftOut`: how many accounts, their emails (the first 50), how many rows of each kind, and `note`, the same in words. When nothing was left out, `leftOut` is null in the answer and absent from the entry. Other members are created with the hash they had, opened from `password_sealed`. A member exported without a hash is created without a password.
 6. Loads every table, keeping every ID, and holds each row to the archive's own tenant, even for a file whose list is authenticated: a row whose `tenant_id` is not the tenant's (including no tenant, the instance), a row in a workspace not loaded from the file, a row of a table with no tenant of its own whose parent is not in the file, a binding of scope `instance`, a binding naming a role that is neither the tenant's nor built in (`operator_admin` is never), a row of an identity provider that is not in the file, a tenant member the member list does not name, and a conversation with the assistant of someone the member list does not name. Custom tables are held to catalog rows of the tenant, with valid names and column types, and a data file for a table the catalog lacks refuses the file. Custom tables are built from the catalog exactly as it describes them, their rows loaded, and their rules put back. Objects: only a key that a loaded row names (a `stored` column of its table) may be in `objects/`, and every key a row names must be there. An object already stored under that key is never replaced: the same content is left as it is, other content refuses the file. A failed import removes only the objects it wrote itself.
 7. Sets every workspace's triggers to paused, pauses the repository's sync and every identity provider, marks every identity provider's domains as not proved, and turns the assistant off.
 8. Counts what arrived against `counts`. Any difference undoes the whole import.
