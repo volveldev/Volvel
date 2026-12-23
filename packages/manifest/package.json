@@ -16,6 +16,10 @@
       "types": "./dist/action.d.ts",
       "default": "./dist/action.js"
     },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    },
     "./own": {
       "types": "./dist/own.d.ts",
       "default": "./dist/own.js"

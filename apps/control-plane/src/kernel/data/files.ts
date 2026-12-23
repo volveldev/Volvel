@@ -9,6 +9,7 @@ import {
   describeTable,
   findRows,
   getRow,
+  givenKey,
   insertRows,
   isKey,
   type Row,
@@ -420,8 +421,9 @@ export async function deleteRowsKeepingFiles(
   workspace: { tenantId: string; id: string },
   by: Principal | { type: string; id: string | null },
   target: RowTarget,
-  ids: string[],
+  asked: string[],
 ): Promise<{ deleted: string[]; missing: string[] }> {
+  const ids = asked.map((id) => givenKey(target, id));
   const columns = target.columns.filter((column) => column.type === "file");
   const before = new Map<string, Row>();
   if (columns.length > 0) {

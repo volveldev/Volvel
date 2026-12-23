@@ -11,6 +11,7 @@ import {
 import { dayAfter, lastRange } from "./filters.js";
 import { cutToPeriod, dayValue } from "./reader-days.js";
 import { viewName } from "./view-name.js";
+import { wholeNumbers } from "./whole-numbers.js";
 
 /**
  * Writes the SQL of a query built from menus. What it writes is one SELECT
@@ -318,9 +319,12 @@ export function compileVisual(
       }
       const [from, to] = one.value as [string | number, string | number];
       if (typeof from === "number")
-        return `(${at.sql} >= ${bind(from)} and ${at.sql} <= ${bind(to)})`;
+        return `(${condition({ ...one, op: "gte", value: from }, path)} and ${condition({ ...one, op: "lte", value: to }, path)})`;
       return `(${at.sql} >= ${dayStart(at, from)} and ${at.sql} < ${dayStart(at, dayAfter(to as string))})`;
     }
+    const [whole, ...more] = wholeNumbers(one, at.type);
+    if (whole && whole !== one)
+      return [whole, ...more].map((each) => condition(each, path)).join(" and ");
     if (at.type === "json" || at.type === "file" || at.type === "enum_list") {
       throw new VisualRefused(
         `${path}/op`,
