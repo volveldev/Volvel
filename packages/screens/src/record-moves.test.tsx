@@ -287,6 +287,31 @@ describe.each([
   });
 });
 
+test("a form refused twice at once with the same words, and seen, does not say it again as it is left", async () => {
+  const { act, waiting } = await typedForA(EDITS);
+  const notes = () => screen.getByRole("textbox", { name: /Notes/ }) as HTMLInputElement;
+  await waitFor(() => expect(notes().value).toBe("about a"));
+  fireEvent.change(notes(), { target: { value: "typed for a" } });
+  act.mockImplementation(() => Promise.reject(new Error("Notes is too long.")));
+  for (const times of [1, 2]) {
+    // The answer is there before anything is drawn of the sending.
+    await settled(async () => {
+      fireEvent.submit(notes().closest("form") as HTMLFormElement);
+    });
+    expect(act).toHaveBeenCalledTimes(times);
+    expect(screen.getByText("Notes is too long.")).toBeTruthy();
+  }
+  choose("INV-B");
+  await waitFor(() => expect(waiting.length).toBe(3));
+  waiting[2]?.answer(recordWire("b"));
+  await waitFor(() => expect(notes().value).toBe("about b"));
+  // The host says that the typed text is not saved, as for any form that is left.
+  expect(await screen.findByText("What you typed for INV-A was not saved.")).toBeTruthy();
+  expect(
+    screen.queryByText("What you typed for INV-A was not saved. Notes is too long."),
+  ).toBeNull();
+});
+
 test("a form left by choosing another row says what was not saved, and starts on the other record", async () => {
   const form = {
     id: "detail",

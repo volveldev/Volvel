@@ -378,7 +378,8 @@ function FormBody({
   /** What a field is compared with: this form's last save of it, or else the record as last read. */
   const baseOf = (name: string, record: Values | null) =>
     Object.hasOwn(saved.current, name) ? saved.current[name] : record?.[name];
-  const [failure, setFailure] = useState<string>();
+  // Each refusal is one of its own, also when it has the words of the one before.
+  const [failure, setFailure] = useState<{ why: string }>();
   const [note, setNote] = useState<string>();
   const [pending, setPending] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -568,7 +569,7 @@ function FormBody({
       return;
     }
     undrawn.current = why;
-    setFailure(why);
+    setFailure({ why });
   };
   const submit = async (event: { preventDefault(): void }) => {
     event.preventDefault();
@@ -854,7 +855,7 @@ function FormBody({
         onBlur={look}
         className="flex min-w-0 flex-col gap-4"
       >
-        {failure ? <Notice tone="danger">{failure}</Notice> : null}
+        {failure ? <Notice tone="danger">{failure.why}</Notice> : null}
         {note ? <Notice tone="plain">{note}</Notice> : null}
         {sections.map((section, index) => (
           <div
