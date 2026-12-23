@@ -1448,12 +1448,46 @@ interface PlanNode {
 const actual = (node: PlanNode | undefined) =>
   Math.round((node?.["Actual Rows"] ?? 0) * (node?.["Actual Loops"] ?? 1));
 
-/** Rows each table was read for, by its name in the database, from every scan of the plan. */
-function scanned(node: PlanNode, into: Map<string, number>) {
-  if (node["Relation Name"] && node["Node Type"] !== "ModifyTable") {
-    into.set(node["Relation Name"], (into.get(node["Relation Name"]) ?? 0) + actual(node));
+/** The rows the scans of one table gave, and whether the statement went over it more than once. */
+interface Scanned {
+  rows: number;
+  again: boolean;
+}
+
+/** What each table was read for, by its name in the database, from every scan of the plan. */
+function scanned(node: PlanNode, into: Map<string, Scanned>) {
+  const name = node["Relation Name"];
+  if (name && node["Node Type"] !== "ModifyTable") {
+    const before = into.get(name);
+    into.set(name, {
+      rows: (before?.rows ?? 0) + actual(node),
+      again: before !== undefined || (node["Actual Loops"] ?? 1) > 1,
+    });
   }
   for (const child of node.Plans ?? []) scanned(child, into);
+}
+
+/**
+ * How many rows of a table a run read. A join can go over a table once for each row of another,
+ * and a SELECT can name it twice, so the scans can give more rows than there are: then it is
+ * never more than the table holds. The count stops at what the scans gave, so it reads no more
+ * than they did.
+ */
+async function rowsRead(
+  trx: Trx,
+  plan: Prepared,
+  physicalName: string,
+  scan: Scanned | undefined,
+  signed: () => Promise<unknown>,
+): Promise<number> {
+  if (!scan?.again || scan.rows === 0) return scan?.rows ?? 0;
+  await signed();
+  const held = await sql<{ n: string }>`
+    select count(*) as n from (
+      select 1 from ${sql.id(workspaceSchema(plan.workspaceId), physicalName)} limit ${scan.rows}
+    ) as held
+  `.execute(trx);
+  return Number(held.rows[0]?.n ?? 0);
 }
 
 /** What a history's statement did, by its CTEs' plans (decision 0020 §3). */
@@ -1803,12 +1837,13 @@ async function write(
       const updated = history
         ? history.touched
         : Math.max(conflicting - (root["Rows Removed by Conflict Filter"] ?? 0), 0);
-      const byPhysical = new Map<string, number>();
+      const byPhysical = new Map<string, Scanned>();
       scanned(root, byPhysical);
       const read: Record<string, number> = {};
       for (const input of plan.catalog) {
         if (input.id === plan.table.id || !plan.inputs.includes(input.name)) continue;
-        read[input.name] = byPhysical.get(input.physicalName) ?? 0;
+        const scan = byPhysical.get(input.physicalName);
+        read[input.name] = await rowsRead(trx, plan, input.physicalName, scan, signed);
       }
 
       if (partition?.firstKept && plan.by && byType) {

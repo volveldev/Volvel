@@ -271,7 +271,8 @@ const Rows = Type.Object({
     Written("For a history: versions closed because the SELECT no longer gave their key."),
   ),
   read: Type.Record(Type.String(), Type.Integer(), {
-    description: "Rows read from each input, by its path.",
+    description:
+      "How many rows of each input the run read, by its path. A row read more than once is counted once.",
   }),
 });
 
