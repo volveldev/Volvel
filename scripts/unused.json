@@ -486,11 +486,7 @@
     "apps/control-plane/src/kernel/data/gate.ts": ["GATE_WAIT_MS"],
     "apps/control-plane/src/kernel/data/model-review.ts": ["lookbackWords", "partitionLines"],
     "apps/control-plane/src/kernel/data/plan.ts": ["physicalTableName"],
-    "apps/control-plane/src/kernel/data/query/filters.ts": [
-      "MAX_SEARCH_WORDS",
-      "dayShifted",
-      "relativeRange"
-    ],
+    "apps/control-plane/src/kernel/data/query/filters.ts": ["dayShifted", "relativeRange"],
     "apps/control-plane/src/kernel/data/query/inputs.ts": ["ROWS_PAGE", "groupRowsOf", "pageOf"],
     "apps/control-plane/src/kernel/data/query/run.ts": ["QUERY_BYTES"],
     "apps/control-plane/src/kernel/data/query/views.ts": ["VIEWS_LOCK_TIMEOUT", "viewsBusy"],
