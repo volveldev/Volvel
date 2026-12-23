@@ -110,5 +110,15 @@ test("lines from the clipboard of a phone's keyboard, which gives no paste, are 
   keyboard(KEY);
   expect(box().value).toBe("4 lines, not shown");
   expect(document.documentElement.outerHTML).not.toContain("line one");
+  // The browser sends this for a read-only box too: a key press or a word replaces nothing.
+  for (const typed of ["x", " ", "word", "word\n"]) {
+    fireEvent(
+      box(),
+      new InputEvent("beforeinput", {
+        ...{ bubbles: true, cancelable: true, inputType: "insertText", data: typed },
+      }),
+    );
+    expect(box().value).toBe("4 lines, not shown");
+  }
   expect(await sent()).toBe(KEY);
 });

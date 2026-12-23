@@ -53,12 +53,15 @@ function HiddenValue({
   };
   // The clipboard of a phone's keyboard gives no paste: its text comes as if it were typed, with
   // its line breaks still in it. React's own `onBeforeInput` is another event, without them.
+  // A key press and a word come the same way, so only text of several lines is taken: while lines are
+  // held, one letter must not take their place.
   const latest = useRef(take);
   latest.current = take;
   useEffect(() => {
     const input = root.current?.querySelector("input");
     const typed = (event: InputEvent) => {
-      if (event.cancelable && event.data) latest.current(event, event.data);
+      if (event.cancelable && event.data && linesOf(withPlainBreaks(event.data)) > 1)
+        latest.current(event, event.data);
     };
     input?.addEventListener("beforeinput", typed);
     return () => input?.removeEventListener("beforeinput", typed);

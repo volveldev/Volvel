@@ -261,3 +261,34 @@ test("#1179: settings that could not be read cannot be saved over: the other cho
     }),
   );
 });
+
+test("#1207: a save keeps what someone else chose meanwhile, and says so when it is the same choice", async () => {
+  const served = globalThis.fetch;
+  let stored: { script?: string; notify?: string } = {};
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    if (address.endsWith("/alert-settings"))
+      return new Response(JSON.stringify({ default: stored, overrides: [] }));
+    if (init.method === "PATCH") stored = JSON.parse(init.body as string).failureAlert;
+    return served(address, init);
+  });
+  show(<Alerts root={root} link={link} workspaceRoot={root} editable />);
+  const post = (await screen.findByLabelText("Post to a connection")) as HTMLSelectElement;
+  await waitFor(() => expect(post.options.length).toBe(2));
+  // The other person selects a script, this one a connection.
+  stored = { script: "orders/on-failure" };
+  fireEvent.change(post, { target: { value: "chat" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(stored).toEqual({ script: "orders/on-failure", notify: "chat" }));
+
+  // Both change the script: nothing is saved until this person has seen the other choice.
+  const handler = screen.getByLabelText("Start a script") as HTMLSelectElement;
+  await waitFor(() => expect(handler.value).toBe("orders/on-failure"));
+  stored = { script: "orders/other", notify: "chat" };
+  fireEvent.change(handler, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText(/“Start a script” is now orders\/other/);
+  expect(stored.script).toBe("orders/other");
+  expect(handler.value).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(stored).toEqual({ notify: "chat" }));
+});
