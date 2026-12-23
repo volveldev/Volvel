@@ -138,7 +138,7 @@ A resource, each of its versions, a draft and each kept version of a draft carry
 | `entries` | Every other file: `path`, `bytes`, `sha256` |
 | `authentication` | Format 2. `{ alg: "hmac-sha256", mac }`: the HMAC-SHA-256, in hex, of the list as JSON without this field. The key is `HMAC-SHA-256(tenant data key, "tenant-export-manifest:<tenant id>")`. Only someone who can open `key.json` with the passphrase can make it. Absent in format 1 |
 
-The file is read from one snapshot of each database, so it is the tenant as it was at one moment, even if the tenant was working while it was written.
+The file is read from one snapshot of each database, so it is the tenant as it was at one moment, even if the tenant was working while it was written. A change that puts the rows of a table in a new place, such as a new type for a column, ends the export if it comes before the export reads that table. The tenant's audit log then has a `tenant.export_stopped` entry with the reason.
 
 ## What is in it, and what is not
 

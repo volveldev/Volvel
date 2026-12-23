@@ -69,7 +69,7 @@ const VERBS: [Verb, RegExp][] = [
   ["Create", /(created|added|invited|issued|registered|uploaded|imported|opened|bound|cloned)$/],
   [
     "Execute",
-    /(started|cancelled|decided|approved|rejected|deployed|activated|promoted|published|exported|signed_in|signed_out|handed_off|checked|requested|finished)$/,
+    /(started|cancelled|decided|approved|rejected|deployed|activated|promoted|published|exported|signed_in|signed_out|handed_off|checked|requested|finished|stopped)$/,
   ],
   ["Read", /(read|viewed|listed|downloaded|access)$/],
   [

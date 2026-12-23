@@ -247,6 +247,29 @@ test("a short export passphrase is refused in words, not by the browser's bubble
   expect(screen.getByRole("alert").textContent).toBe("Use at least 12 characters.");
 });
 
+test("an export that the instance ends part-way says so, and downloads nothing", async () => {
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  vi.stubGlobal("fetch", async () => {
+    const body = new ReadableStream({
+      start: (stream) => stream.enqueue(new Uint8Array(100)),
+      pull: (stream) => stream.error(new TypeError("network error")),
+    });
+    return new Response(body, { status: 200 });
+  });
+  show(<TenantExport base={base} slug="acme" />);
+  for (const label of ["Passphrase", "Passphrase again"]) {
+    fireEvent.input(screen.getByLabelText(label), { target: { value: "a long passphrase" } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Export tenant" }));
+  await screen.findByText(/The export stopped before the file was complete/);
+  expect(
+    screen.getByText(/Read the reason in this tenant's audit log, and then export again/),
+  ).toBeTruthy();
+  expect(click).not.toHaveBeenCalled();
+  expect(screen.queryByText(/The export was downloaded/)).toBeNull();
+  click.mockRestore();
+});
+
 const inspection = {
   problem: null,
   tenant: { id: "t9", slug: "acme", name: "Acme Corp" },

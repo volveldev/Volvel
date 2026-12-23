@@ -877,8 +877,13 @@ export function TenantExport({ base, slug }: { base: string; slug: string }) {
                 body: JSON.stringify({ passphrase, history: history === "yes" }),
               });
               if (!response.ok) throw new ApiError(response.status, await response.json());
+              const file = await response.blob().catch(() => {
+                throw new Error(
+                  "The export stopped before the file was complete, so nothing was downloaded. A table that changes during the export stops it. Read the reason in this tenant's audit log, and then export again.",
+                );
+              });
               const link = document.createElement("a");
-              link.href = URL.createObjectURL(await response.blob());
+              link.href = URL.createObjectURL(file);
               link.download = `${slug}-${new Date().toISOString().slice(0, 10)}.tar`;
               link.click();
               URL.revokeObjectURL(link.href);
