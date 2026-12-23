@@ -620,6 +620,7 @@ export function MoneyField(props: MoneyFieldProps) {
     minorUnits = true,
     ...input
   } = props;
+  const sign = symbolOf(currency);
   const options = { minorUnits, currency };
   const [text, setText] = useState(() => (value === undefined ? "" : moneyText(value, options)));
   const [left, setLeft] = useState(false);
@@ -633,9 +634,12 @@ export function MoneyField(props: MoneyFieldProps) {
   return (
     <FieldFrame label={label} {...(hint ? { hint } : {})} error={say} required={input.required}>
       <div className="flex items-center gap-2">
-        <span aria-hidden="true" className="text-body-sm text-ink-muted">
-          {symbolOf(currency)}
-        </span>
+        {/* A currency with no sign of its own has only its code, which stands after the box. */}
+        {sign.toUpperCase() === currency.toUpperCase() ? null : (
+          <span aria-hidden="true" className="text-body-sm text-ink-muted">
+            {sign}
+          </span>
+        )}
         <Field.Control
           {...input}
           type="text"
