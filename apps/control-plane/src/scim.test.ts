@@ -1366,6 +1366,47 @@ describe("a provider's reach, by groups", () => {
   });
 });
 
+describe("nulls, as providers send them for what they do not have", () => {
+  const nulls = {
+    schemas: [USER],
+    userName: "nia@customer.example",
+    externalId: null,
+    displayName: null,
+    name: { givenName: "Nia", familyName: "Okoro", middleName: null },
+    emails: [{ primary: true, value: "nia@customer.example", type: null }, null],
+    active: true,
+  };
+
+  test("a person is made, replaced and changed as if those fields were not sent", async () => {
+    const made = await push(customers, "POST", "/Users", nulls);
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const at = `/Users/${made.body.id}`;
+    expect(made.body).toMatchObject({ userName: "nia@customer.example", active: true });
+    expect(made.body.externalId ?? null).toBeNull();
+    const people = await alice.get(`/tenants/${tenant}/end-users?limit=200`);
+    const nia = people.body.items.find((user: Any) => user.email === "nia@customer.example");
+    expect(nia).toMatchObject({ name: "Nia Okoro", disabled: false });
+    const put = await push(customers, "PUT", at, nulls);
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    const Operations = [{ op: "replace", value: { active: false, displayName: null } }];
+    const patched = await push(customers, "PATCH", at, { schemas: [PATCH], Operations });
+    expect(patched.status, JSON.stringify(patched.body)).toBeLessThan(300);
+    expect((await push(customers, "GET", at)).body.active).toBe(false);
+  });
+
+  test("a group is made and replaced, and one with no name is refused in SCIM's words", async () => {
+    const group = { schemas: [GROUP], displayName: "Night shift", externalId: null, members: null };
+    const made = await push(customers, "POST", "/Groups", group);
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect(made.body.displayName).toBe("Night shift");
+    const put = await push(customers, "PUT", `/Groups/${made.body.id}`, group);
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    const nameless = await push(customers, "POST", "/Groups", { ...group, displayName: null });
+    expect(nameless.status).toBe(400);
+    expect(nameless.body.schemas).toEqual(["urn:ietf:params:scim:api:messages:2.0:Error"]);
+  });
+});
+
 describe("the write path", () => {
   test("every successful change left an audit entry", () => {
     expect(t.unaudited).toEqual([]);

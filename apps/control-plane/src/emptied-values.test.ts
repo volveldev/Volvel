@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { sql } from "@volvel/db";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { createWorkerCredential } from "./kernel/execution/workers.js";
 import { type Client, startTestApp, type TestApp, tenantWith } from "./testing.js";
 
-/** A 0, "" or false that the check of a request would turn into null is refused (#1411). */
+/** The check of a request makes no null of a value (#1411), and no value of a null (#1423). */
 
 let t: TestApp;
 let alice: Client;
@@ -110,6 +112,58 @@ describe("a 0 or an empty value that is sent for a value or null", () => {
     expect(answer.body.errors[0].message).toBe(
       '"" is not a value that this field takes. To clear the field, send null.',
     );
+  });
+});
+
+describe("a null that is sent for a value", () => {
+  const none =
+    "This field does not take null. Send a value, or leave the field out if it is optional.";
+
+  test("does not start a workspace's triggers", async () => {
+    expect((await alice.patch(W(), { triggersPaused: true })).body.triggersPaused).toBe(true);
+    const answer = await alice.patch(W(), { triggersPaused: null });
+    refusedFor(answer, "triggersPaused");
+    expect(answer.body.errors[0].message).toBe(none);
+    expect((await alice.get(W())).body.triggersPaused).toBe(true);
+  });
+
+  test("does not empty a description, or a text in a list", async () => {
+    const at = `${T}/service-accounts`;
+    const made = await alice.post(at, { name: "Feed", description: "Reads the feed" });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    refusedFor(await alice.patch(`${at}/${made.body.id}`, { description: null }), "description");
+    refusedFor(await alice.post(at, { name: "Other", description: null }), "description");
+    const kept = (await alice.get(at)).body.items as { name: string; description: string }[];
+    expect(kept.map((one) => [one.name, one.description])).toEqual([["Feed", "Reads the feed"]]);
+  });
+
+  test("is still taken in a row, and where the field takes null", async () => {
+    const body = { columns: { note: { type: "text" }, amount: { type: "integer" } } };
+    const table = { kind: "table", schemaVersion: 1, ownership: "ui", body };
+    const made = await alice.put(`${W()}/resources/blanks`, table);
+    expect(made.status, JSON.stringify(made.body)).toBeLessThan(300);
+    const added = await alice.post(`${W()}/rows/blanks`, { note: null, amount: null });
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    expect(added.body.items[0]).toMatchObject({ note: null, amount: null });
+    expect((await alice.put(`${T}/retention`, { runsDays: null })).status).toBeLessThan(300);
+  });
+
+  test("is taken from a worker, which sends it for a number it could not work out", async () => {
+    const { token } = await createWorkerCredential(t.db, {
+      tenantId: T.split("/")[2] as string,
+      name: "older",
+    });
+    const res = await t.app.inject({
+      method: "POST",
+      url: "/api/v1/worker/claim",
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        workerId: randomUUID(),
+        waitSeconds: 0,
+        machine: { name: "clinic", slots: 1, availableMb: null },
+      },
+    });
+    expect(res.statusCode, res.body).toBe(200);
   });
 });
 
