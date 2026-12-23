@@ -41,6 +41,8 @@ Suspending ends the member's console and app sessions in this tenant, their open
 
 **Remove** takes the member out of the tenant and deletes their direct bindings and their group memberships in it, the links their identity provider made for them and their SCIM record in this tenant. The account itself is not deleted: Volvel has no deletion of a member's account. A member removed from every tenant still exists.
 
+The dashboards that the member made for themselves stay in their workspaces. A dashboard that they shared stays open to the people it is shared with. One that they did not share is hidden, and they have it again if you add them again.
+
 ### Add member
 
 **Add member** opens a dialog. For someone who already has an account, the email is enough.
