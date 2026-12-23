@@ -425,6 +425,16 @@ jobs:
       - run: pnpm exec tsc -b
       - name: The tests against MySQL and SQL Server
         run: node scripts/quarantine.mjs vitest run ${{ needs.scope.outputs.engines }}
+      # The three against each other (#661), as the job "Property tests with a random seed" tries
+      # the properties that need neither database.
+      - name: At night, their property with a random seed, 10 times as many cases
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          VOLVEL_PROPERTY_TIMES: 10
+        run: |
+          export VOLVEL_PROPERTY_SEED="$(shuf -i 0-2147483647 -n 1)"
+          echo "VOLVEL_PROPERTY_SEED=${VOLVEL_PROPERTY_SEED} VOLVEL_PROPERTY_TIMES=${VOLVEL_PROPERTY_TIMES}"
+          pnpm vitest run source-engines.property.test.ts
 
   # A change to docs, changesets, templates and root Markdown alone: the tests that read those
   # files (scripts/source-readers.mjs, DOCS_ONLY). The build and the database are for the ones

@@ -125,7 +125,7 @@ A property test checks a rule against many inputs that fast-check makes, such as
 - **A new format that Volvel writes and reads gets a property test.** The test writes a value, reads it, and writes it again. The value and the text must be the same. This applies to a file format, a message, and any text that Volvel parses and then prints.
 - **A property test is a file beside the module's tests, and its name ends in `.property.test.ts`.** Import `fc`, `runs` and `PROPERTY_TIMEOUT` from `@volvel/manifest/testing`, not from `fast-check`. That module sets the seed and prints a failure. It also makes resources, paths, schemas and text with difficult characters. Use what it makes before you write your own. `packages/sql/src/testing/queries.ts` makes SQL queries.
 - **CI tries the same inputs on each run.** The seed is fixed, and `runs(100)` tries 100 inputs. Keep each file under 5 seconds.
-- **Every night, CI tries 50 times as many inputs from a random seed** (the job **Property tests with a random seed** in `.github/workflows/ci.yml`).
+- **Every night, CI tries 50 times as many inputs from a random seed** (the job **Property tests with a random seed** in `.github/workflows/ci.yml`). The property that needs MySQL and SQL Server is tried 10 times as many, in the job **Unit tests against MySQL and SQL Server**.
 - **To repeat a failure, run the command that the failure prints.** It has the same seed and the same number of inputs:
 
   ```sh
@@ -253,6 +253,7 @@ A package also lists in its `package.json` each package of the workspace that it
 - Everything that reads or writes rows of a workspace table goes through `withData` in `kernel/data/rows.ts`, which switches to the restricted database role and states who is asking. Never query a workspace table on the platform's own role outside the code that changes its structure.
 - A table change must be worked out by the pure planner in `kernel/data/plan.ts` and tested there without a database. Applying a plan must stay inside the deploy's transaction.
 - The platform never changes the structure of an external data source.
+- A new source connector, or a new type in a type map, joins `apps/control-plane/src/source-engines.property.test.ts`. It makes the same table in every kind of database and checks that the rows are the same, however they are read. Only a note of the type map allows a difference.
 - Reads and writes of rows are not audited one by one. Changes to definitions, bindings and purges are.
 
 ## Tenancy and portability
