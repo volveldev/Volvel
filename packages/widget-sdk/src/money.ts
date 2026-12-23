@@ -60,29 +60,41 @@ const CURRENCY_WORDS: Record<string, string> = {
   AUD: "dollars and cents",
 };
 
-/** Whether the letters typed with an amount are its currency's: "USD", "US$", "euros", "kr". */
+/** Short names that people write and `Intl` does not know. */
+const SHORT_NAMES: Record<string, string> = { INR: "rs", CHF: "fr" };
+
+/** Whether what is typed with an amount is of its currency: "USD", "US$", "$", "euros", "kr". */
 function namesItsCurrency(text: string, options: MoneyOptions): boolean {
   const lettersOf = (one: string) => (one.toLowerCase().match(/\p{L}+/gu) ?? []) as string[];
   const typed = lettersOf(text).join("");
-  if (typed === "") return true;
+  const signsOf = (one: string) => one.normalize("NFKC").match(/\p{Sc}/gu) ?? [];
+  const signs = signsOf(text);
+  if (text.includes("%")) return false;
+  if (typed === "" && signs.length === 0) return true;
   const currency = options.currency ?? "USD";
-  // "US$" and "C$": the start of the code, with a sign.
-  if (/\p{Sc}/u.test(text) && currency.toLowerCase().startsWith(typed)) return true;
   try {
-    return (["code", "symbol", "narrowSymbol", "name"] as const).some((currencyDisplay) => {
-      const style = {
-        style: "currency",
-        currency,
-        currencyDisplay,
-        maximumFractionDigits: 0,
-      } as const;
-      const format = new Intl.NumberFormat(usableLocale(options.locale), style);
-      // One and several: "dollar" and "dollars".
-      return [1, 5].some((amount) => {
-        const parts = format.formatToParts(amount);
-        const words = lettersOf(parts.find((one) => one.type === "currency")?.value ?? "");
-        return words.join("") === typed || words.includes(typed);
-      });
+    const written = (["code", "symbol", "narrowSymbol", "name"] as const).flatMap(
+      (currencyDisplay) => {
+        const style = { style: "currency", currency, currencyDisplay } as const;
+        const format = new Intl.NumberFormat(usableLocale(options.locale), {
+          ...style,
+          maximumFractionDigits: 0,
+        });
+        // One and several: "dollar" and "dollars".
+        return [1, 5].map(
+          (amount) =>
+            format.formatToParts(amount).find((one) => one.type === "currency")?.value ?? "",
+        );
+      },
+    );
+    const own = written.flatMap(signsOf);
+    if (!signs.every((sign) => own.includes(sign))) return false;
+    if (typed === "" || SHORT_NAMES[currency] === typed) return true;
+    // "US$" and "C$": the start of the code, with its sign.
+    if (signs.length > 0 && currency.toLowerCase().startsWith(typed)) return true;
+    return written.some((name) => {
+      const words = lettersOf(name);
+      return words.join("") === typed || words.includes(typed);
     });
   } catch {
     // Not a code of a currency: nothing is known of how it is written.
@@ -114,9 +126,12 @@ export function parseMoney(
   options: MoneyOptions = {},
 ): { ok: true; value: number | undefined } | { ok: false; message: string } {
   const { decimal, group } = marks(options.locale);
-  // A symbol or code typed with the amount ("$", "USD") is not part of it.
+  // A symbol or code typed with the amount ("$", "USD", "Fr.") is not part of it.
   const bare = trimEnd(
-    text.replace(/[\s  ]/g, "").replace(/^([-+]?)[^\d.,\-+]+/, "$1"),
+    text
+      .replace(/[\s  ]/g, "")
+      .replace(/(\p{L})\./gu, "$1")
+      .replace(/^([-+]?)[^\d.,\-+]+/, "$1"),
     (character) => !/[\d.,\-+]/.test(character),
   );
   if (!namesItsCurrency(text, options)) return notAnAmount(options);

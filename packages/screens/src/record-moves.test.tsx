@@ -78,7 +78,8 @@ function Page(props: Partial<PageViewProps> & { client: PageDataClient; widgets:
 
 /** A client whose reads of the record are answered by hand. */
 function held() {
-  const waiting: { answer(wire: WireData): void; fail(message: string): void }[] = [];
+  const waiting: { answer(wire: WireData): void; fail(message: string, status?: number): void }[] =
+    [];
   const act = vi.fn(async () => ({ client: [] }));
   const client = {
     read: vi.fn((widget: string) =>
@@ -89,7 +90,7 @@ function held() {
         : new Promise((resolve, reject) =>
             waiting.push({
               answer: (wire) => resolve({ inputs: { record: wire } }),
-              fail: (message) => reject(new Error(message)),
+              fail: (message, status) => reject(Object.assign(new Error(message), { status })),
             }),
           ),
     ),
@@ -386,4 +387,60 @@ test("a list of choices that was not changed stays in its place until the press 
   expect(screen.getAllByRole("checkbox")).toHaveLength(2);
   fireEvent.mouseUp(document.body);
   await waitFor(() => expect(screen.queryAllByRole("checkbox")).toHaveLength(0));
+});
+
+test("a press that is never let go (a context menu takes it) loses nothing that is typed after it", async () => {
+  const { act, waiting } = await typedForA();
+  const box = await open();
+  // The right button on another part of the page: the field is left and saved, with no mouseup.
+  fireEvent.mouseDown(document.body, { button: 2 });
+  leave();
+  await waitFor(() => expect(act.mock.calls).toEqual([SAVED_IN_A]));
+  await waitFor(() => expect(box.isConnected).toBe(false));
+  // The main button, let go outside the window: the field waits, and is typed in again.
+  const again = await open();
+  fireEvent.mouseDown(document.body);
+  leave();
+  await waitFor(() => expect(act).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect((again as HTMLInputElement).disabled).toBe(false));
+  settled(() => again.focus());
+  fireEvent.change(again, { target: { value: "typed later" } });
+  // Each save has read the record again.
+  const reads = waiting.length;
+  choose("INV-B");
+  await waitFor(() => expect(waiting.length).toBe(reads + 1));
+  waiting[reads]?.answer(recordWire("b"));
+  await screen.findByText("about b");
+  await waitFor(() => expect(act).toHaveBeenCalledTimes(3));
+  expect((act.mock.calls as unknown[][])[2]?.[2]).toEqual({
+    records: { this: "a" },
+    inputs: { notes: "typed later" },
+  });
+});
+
+test("a record that may no longer be read goes from the screen, and what was typed is said and not sent", async () => {
+  const all = held();
+  const widgets = [TABLE, detail(FOLLOWS, { edit: true })];
+  const { rerender } = render(<Page client={all.client} widgets={widgets} />);
+  await screen.findByText("INV-A");
+  choose("INV-A");
+  await waitFor(() => expect(all.waiting.length).toBe(2));
+  all.waiting[1]?.answer(recordWire("a"));
+  await open();
+  rerender(<Page client={all.client} widgets={widgets} refreshKey={1} />);
+  await waitFor(() => expect(all.waiting.length).toBe(3));
+  all.waiting[2]?.fail("Not yours.", 403);
+  expect(await screen.findByText(/You may not see this/)).toBeTruthy();
+  expect(
+    await screen.findByText(
+      'Notes of INV-A was not saved. You may not see this record any more. You typed "typed for a".',
+    ),
+  ).toBeTruthy();
+  expect(all.act).not.toHaveBeenCalled();
+  // The next read fails for another reason: the record does not come back.
+  rerender(<Page client={all.client} widgets={widgets} refreshKey={2} />);
+  await waitFor(() => expect(all.waiting.length).toBe(4));
+  all.waiting[3]?.fail("Offline.");
+  expect(await screen.findByText("Offline.")).toBeTruthy();
+  expect(screen.queryByText("about a")).toBeNull();
 });

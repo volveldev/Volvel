@@ -585,6 +585,9 @@ function Cell({
   const reportUnsaved = useCallback((words: string | undefined) => {
     unsaved.current = words;
   }, []);
+  // The record on screen may no longer be read: nobody left the field that is open on it.
+  const taken = useRef(false);
+  taken.current = reading.state.status === "forbidden" && !before && !widget.type.startsWith("x/");
   const toast = useToastIfAny();
   const wasShown = useRef(shownRecord);
   const gone = before && reading.state.status !== "ready" && reading.state.status !== "loading";
@@ -829,23 +832,28 @@ function Cell({
                         inputs?: Readonly<Record<string, unknown>>;
                       },
                     ) =>
-                      run({
-                        widget,
-                        at,
-                        record: given?.record,
-                        // Several rows chosen: the first stands for them in the confirmation.
-                        ...(given?.records ? { records: given.records } : {}),
-                        row:
-                          (given?.record ?? given?.records?.[0])
-                            ? lookup((given.record ?? given.records?.[0]) as string)
-                            : record
-                              ? thisRow
-                              : undefined,
-                        facts: factsOf(rowsRead ?? recordRead) ?? thisFacts,
-                        input: groupInput,
-                        inputs: given?.inputs,
-                        ...amongOf(),
-                      }),
+                      taken.current
+                        ? Promise.resolve({
+                            ok: false as const,
+                            message: "You may not see this record any more.",
+                          })
+                        : run({
+                            widget,
+                            at,
+                            record: given?.record,
+                            // Several rows chosen: the first stands for them in the confirmation.
+                            ...(given?.records ? { records: given.records } : {}),
+                            row:
+                              (given?.record ?? given?.records?.[0])
+                                ? lookup((given.record ?? given.records?.[0]) as string)
+                                : record
+                                  ? thisRow
+                                  : undefined,
+                            facts: factsOf(rowsRead ?? recordRead) ?? thisFacts,
+                            input: groupInput,
+                            inputs: given?.inputs,
+                            ...amongOf(),
+                          }),
                   })}
               can={(at, row) =>
                 // Typed for the record on screen, a field and a form are saved to it still.

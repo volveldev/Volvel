@@ -13,6 +13,7 @@ import {
   NumberField,
   type Option,
   SelectField,
+  stopAtHalfTyped,
   TextAreaField,
   TextField,
   useToastIfAny,
@@ -457,6 +458,7 @@ function FormBody({
     if (off || !act) return;
     setFailure(undefined);
     setNote(undefined);
+    if (stopAtHalfTyped(form.current)) return;
     const found = check();
     setErrors(found);
     const first = Object.keys(found)[0];

@@ -75,8 +75,24 @@ describe("parseMoney", () => {
     }
     expect(parseMoney("12 kr", { ...us, currency: "SEK" })).toEqual({ ok: true, value: 1200 });
     expect(parseMoney("12 zł", { locale: "pl-PL", currency: "PLN" }).ok).toBe(true);
-    for (const text of ["12abc", "abc12", "12 EUR", "12o", "12 cents"]) {
+    expect(parseMoney("$12", { ...us, currency: "CAD" }).ok).toBe(true);
+    expect(parseMoney("€12", { ...us, currency: "EUR" }).ok).toBe(true);
+    for (const text of ["12abc", "abc12", "12 EUR", "12o", "12 cents", "€12", "£12", "12%"]) {
       expect(parseMoney(text, us)).toEqual({ ok: false, message: "Enter an amount like 123.45." });
+    }
+  });
+  it("refuses the sign of another currency in every column", () => {
+    expect(parseMoney("$12", { ...us, currency: "EUR" }).ok).toBe(false);
+    expect(parseMoney("US$12", { ...us, currency: "CAD" }).ok).toBe(false);
+  });
+  it("does not read the dot of a short name as a decimal mark", () => {
+    for (const [text, currency] of [
+      ["Rs. 12", "INR"],
+      ["Rs 12", "INR"],
+      ["Fr. 12", "CHF"],
+      ["12 Fr.", "CHF"],
+    ] as const) {
+      expect(parseMoney(text, { ...us, currency })).toEqual({ ok: true, value: 1200 });
     }
   });
   it("does not judge the letters of a code that is no currency", () => {

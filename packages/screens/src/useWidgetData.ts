@@ -195,8 +195,14 @@ export function useWidgetData({
                   .catch(() => undefined)
               : undefined;
           if (controller.signal.aborted) return;
+          const why = sentence(error);
           if (bare) setInputs(bare.inputs);
-          setFailure(sentence(error));
+          else if (why.forbidden) {
+            // What may no longer be read is not kept, to be shown again under a later failure.
+            setInputs(undefined);
+            kept?.delete(widget.id);
+          }
+          setFailure(why);
           setLoading(false);
         },
       );
@@ -395,7 +401,7 @@ export function useWidgetData({
     state,
     data,
     stale: reads && read && loading,
-    ofAnother: reads && read && readFor !== chosenOf,
+    ofAnother: reads && (read || failure?.forbidden === true) && readFor !== chosenOf,
     more:
       reads && (more.loading || more.error)
         ? { loading: more.loading, ...(more.error ? { error: more.error } : {}), retry: retryMore }
