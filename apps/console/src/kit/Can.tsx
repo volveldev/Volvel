@@ -2,8 +2,10 @@ import { grants, PERMISSION_KINDS } from "@volvel/manifest";
 import { Notice } from "@volvel/ui";
 import { type ReactNode, useEffect, useState } from "react";
 import { api, askForAccess, type Me, useLoad, useLoadOf } from "../api.ts";
+import { usePath } from "../router.tsx";
 
 interface Held {
+  principal?: { suspended?: boolean };
   permissions: { permission: string; sources?: string[] }[];
   /** What gives them, and where: a tenant's permission is held by a source at the tenant alone. */
   sources?: { id: string; scope?: { type?: string }; counts?: boolean }[];
@@ -234,7 +236,24 @@ export function PermissionTo({ permission }: { permission: string }) {
   );
 }
 
-/** The line that says a screen is for reading by this member, and whom to ask. */
+/**
+ * Whether the member is suspended in the tenant of the screen and nothing else lets them in: no
+ * role would help them, and what the server refuses says so. Asked only when `ask` is true.
+ */
+function useSuspendedHere(ask: boolean): boolean {
+  const tenant = /^\/t\/([^/]+)/.exec(usePath())?.[1];
+  const me = useLoad<Me>(ask && tenant ? "/me" : null);
+  const id = me.data?.principal?.id;
+  const held = useLoadOf<Held>(
+    ask && tenant && id ? `/tenants/${tenant}/access/member/${id}` : null,
+  ).data;
+  return held?.principal?.suspended === true && !held.sources?.some((one) => one.counts);
+}
+
+/**
+ * The line that says a screen is for reading by this member, and whom to ask. Nothing for a member
+ * who is suspended: they can see none of it either, and the refusal in its place says why.
+ */
 export function NotAllowed({
   permission,
   what,
@@ -244,6 +263,7 @@ export function NotAllowed({
   what: string;
   alone?: string[] | undefined;
 }) {
+  if (useSuspendedHere(true)) return null;
   return (
     <Notice tone="plain">
       You can see {what}, not change it. It needs <code className="font-mono">{permission}</code>
@@ -295,6 +315,7 @@ export function useNeeds(needs: Needs | undefined) {
     alone: needs?.alone,
     orInstance: needs?.orInstance,
   });
+  const suspended = useSuspendedHere(!can && needs !== undefined);
   const or = needs?.alone?.length ? `, or ${needs.alone.join(" or ")} alone` : "";
   return {
     can,
@@ -302,6 +323,11 @@ export function useNeeds(needs: Needs | undefined) {
       !can && needs ? (
         <NotAllowed permission={needs.permission} what={needs.what} alone={needs.alone} />
       ) : null,
-    reason: !can && needs ? `It needs ${needs.permission}${or}. ${askForAccess()}` : undefined,
+    reason:
+      can || !needs
+        ? undefined
+        : suspended
+          ? "You are suspended in this tenant."
+          : `It needs ${needs.permission}${or}. ${askForAccess()}`,
   };
 }
