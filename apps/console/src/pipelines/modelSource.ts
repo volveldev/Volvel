@@ -4,7 +4,13 @@
  * file that is committed. Loaded when the Source view is first opened: the YAML writer is not in
  * the console's first download.
  */
-import { modelKind, modelPlace, renderResourceFiles, resourceFileName } from "@volvel/manifest";
+import {
+  fileAt,
+  modelKind,
+  modelPlace,
+  renderResourceFiles,
+  resourceFileName,
+} from "@volvel/manifest";
 import type { Marker } from "../editor/CodeEditor.tsx";
 import { inSql, type ModelBody, type ModelIssue, settingOf } from "./model.ts";
 
@@ -56,8 +62,7 @@ export function fileMarkers(name: string, text: string, problems: readonly Model
     const message = problem.sentence ?? problem.message;
     if (place && inSql(problem) && problem.line !== undefined) {
       return {
-        line: place.line + problem.line - 1,
-        column: place.indent + (problem.column ?? 1),
+        ...fileAt(place, { line: problem.line, column: problem.column ?? 1 }),
         message,
         severity: "error" as const,
       };

@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { Type } from "typebox";
 import { MIN_PASSWORD_LENGTH } from "../config.js";
 import { ANONYMOUS, writeAudit } from "../kernel/audit.js";
+import { callerAddress } from "../kernel/caller-address.js";
 import { HttpError } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
@@ -171,7 +172,7 @@ export function memberResetRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 trx,
                 {
                   principal: ANONYMOUS,
-                  ipAddress: request.ip,
+                  ipAddress: callerAddress(request.ip),
                   userAgent: request.headers["user-agent"],
                   requestId: request.id,
                 },

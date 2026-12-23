@@ -188,6 +188,15 @@ const isOwnModel = (model: string, folder: string) =>
   model.startsWith(`${folder}/`) && !model.slice(folder.length + 1).includes("/");
 
 /**
+ * For a retry of a pipeline's run: the models that ran then and are not in the pipeline now, so
+ * this run leaves them out (#1174).
+ */
+export const movedOut = (run: Pick<PipelineRun, "triggerDetail">): string[] => {
+  const paths = run.triggerDetail?.movedOut;
+  return Array.isArray(paths) ? paths.filter((one) => typeof one === "string") : [];
+};
+
+/**
  * What the run asked for, in words. A pipeline's backfill names the pipeline first: "a backfill
  * of the pipeline revenue and its sub-pipelines, 1 to 31 March 2026, by day" (#797).
  */

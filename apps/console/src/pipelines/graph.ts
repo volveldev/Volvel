@@ -123,6 +123,10 @@ export interface ModelStatusAnswer {
   /** The highest `by` its table held after its last good run that read by a column (decision 0019). */
   kept?: { by: string; watermark: string | null; at: string } | null;
   lastSucceededAt: string | null;
+  /** It has not run here: its rows came with a copy of the workspace (#1182). */
+  copied?: boolean;
+  /** A change from before the copy does not start it by itself (#1182). */
+  heldSinceCopy?: boolean;
   inputsChanged: boolean;
   stale: boolean;
   paused: boolean;
@@ -177,6 +181,8 @@ export function factsOf(answer: ModelStatusList | undefined): Map<string, RunFac
     out.set(one.path, {
       current: one.current,
       last: one.last,
+      copied: one.copied ?? false,
+      heldSinceCopy: one.heldSinceCopy ?? false,
       // A model past its freshness target is as out of date as one whose input moved on.
       inputsChanged: one.inputsChanged || one.stale,
       paused: one.paused,
@@ -215,7 +221,7 @@ export function listFactsOf(answer: ModelStatusList | undefined): Record<
       one.path,
       {
         ...(facts.get(one.path) as RunFacts),
-        built: one.lastSucceededAt !== null,
+        built: one.lastSucceededAt !== null || one.copied === true,
         cascadeAt: one.current?.startedAt ?? one.last?.startedAt ?? null,
         currentAt: one.current?.startedAt ?? null,
         nextRuns: one.nextRuns ?? (one.nextRunAt ? [one.nextRunAt] : []),
@@ -400,7 +406,7 @@ export function buildPipeline({
       status: modelStatusOf(said),
       statusKnown: factsKnown || facts.has(model.path) || draft === "new",
       ...(facts.has(model.path) ? { facts: said } : {}),
-      built: Boolean(said.last) || (table?.rowCount ?? 0) > 0,
+      built: Boolean(said.last) || said.copied === true || (table?.rowCount ?? 0) > 0,
     });
   }
 

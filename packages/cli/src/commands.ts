@@ -116,7 +116,7 @@ export const COMMANDS = [
     "run",
     REPOSITORY,
     "run <model> --tenant <slug> --workspace <slug> [--downstream] [--upstream | --to <model>[,<model>…]] [--full-refresh] [--check] [--no-wait] [--json]",
-    "Run a deployed model on the instance, write its derived table, and follow the pipeline run until it ends, printing each model's status, its rows inserted, updated and deleted, or its error. --downstream also runs every model that reads it, directly or not. --upstream first runs every model it reads, directly or not, extracts included, then it; with --downstream too, the whole line through it. --to runs from this model to the models named (repeat it or separate them with commas); it goes with neither --downstream nor --upstream. --check starts nothing: it prints what would run, and what each model would rewrite: the values of the column it reads by, from and to, or its table whole. --full-refresh reads every row and replaces each table whole, whatever its write mode: for an incremental model whose SQL changed. An incremental model says which rows it read and the highest value it kept. --no-wait returns once the run has started. --json prints the run as JSON. Exits 0 when the run succeeded, 1 failed, 3 canceled. The flags --tenant and --workspace tell it from a script run on this machine.",
+    "Run a deployed model on the instance, write its derived table, and follow the pipeline run until it ends, printing each model's status, its rows inserted, updated and deleted, or its error. --downstream also runs every model that reads it, directly or not. --upstream first runs every model it reads, directly or not, extracts included, then it; with --downstream too, the whole line through it. --to runs from this model to the models named (repeat it or separate them with commas); it goes with neither --downstream nor --upstream. --check starts nothing: it prints what would run, and what each model would rewrite: the values of the column it reads by, from and to, or its table whole. --full-refresh reads every row and replaces each table whole, whatever its write mode: for an incremental model whose SQL changed. An incremental model says which rows it read and the highest value it kept. --no-wait returns once the run has started. --json prints the run as JSON. Exits 0 when the run succeeded, 1 failed, 3 canceled, and 6 when the instance stopped answering and the run goes on. The flags --tenant and --workspace tell it from a script run on this machine.",
   ),
   entry(
     "run",
@@ -251,7 +251,7 @@ export const COMMANDS = [
     "runs",
     "See what ran",
     "runs --tenant <slug> --workspace <slug> [run id] [--json]",
-    "List recent runs, or show one with its logs. A pipeline run's ID, as volvel run <model> gives, shows how each of its models ended.",
+    "List recent runs, or show one with its logs. A flow run's ID shows how each of its steps ended. A pipeline run's ID, as volvel run <model> gives, shows how each of its models ended.",
   ),
   entry(
     "runs",
@@ -269,7 +269,7 @@ export const COMMANDS = [
     "logs",
     "See what ran",
     "logs <run id> --tenant <slug> --workspace <slug> [-f]",
-    "A run's or flow run's logs; with -f, follow it to its end. Exits 0 when it succeeded, 1 failed, 3 canceled.",
+    "A run's or flow run's logs; with -f, follow it to its end. A pipeline run's ID shows or follows its models. Exits 0 when it succeeded, 1 failed, 3 canceled. With -f, exits 6 when the instance stopped answering and the run goes on.",
   ),
 ] as const satisfies readonly CommandEntry[];
 

@@ -15,7 +15,9 @@ export function statsOf(pool: pg.Pool): PoolStats {
  * busy, not broken, and the request can be tried again shortly.
  */
 export function isPoolTimeout(error: unknown): boolean {
-  const message = (error as { message?: unknown })?.message;
+  const { message, cause } = (error ?? {}) as { message?: unknown; cause?: unknown };
+  // A library that asked for the connection may give it as the cause of an error of its own.
+  if (cause instanceof Error && isPoolTimeout(cause)) return true;
   return (
     typeof message === "string" &&
     (message.includes("timeout exceeded when trying to connect") ||
