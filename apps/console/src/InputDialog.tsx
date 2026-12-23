@@ -57,6 +57,13 @@ export const isStoredInput = (value: unknown): boolean =>
   typeof (value as { stored?: unknown }).stored === "string" &&
   /^flow-runs\/.+\.json$/.test((value as { stored: string }).stored);
 
+/** The same, when its file is not in the file storage any more: nothing can start from it. */
+const isMissingInput = (value: unknown): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as { stored?: unknown }).stored === "string" &&
+  (value as { missing?: unknown }).missing === true;
+
 /** When and how first a run starts, if the person chose: both left out start it now, at 0. */
 export interface RunTimingChoice {
   startAfter?: string;
@@ -171,14 +178,21 @@ export function InputDialog({
       {open && onSame && isStoredInput(initial) ? (
         <TooLarge action={action} onCancel={onClose} onSame={onSame} />
       ) : open ? (
-        <MaskedAware
-          schema={schema}
-          initial={initial}
-          action={action}
-          timing={timing}
-          onCancel={onClose}
-          onSubmit={onSubmit}
-        />
+        <div className="flex flex-col gap-3">
+          {isMissingInput(initial) ? (
+            <Notice tone="attention">
+              The input of this run is not in the file storage any more. Give a new input.
+            </Notice>
+          ) : null}
+          <MaskedAware
+            schema={schema}
+            initial={isMissingInput(initial) ? undefined : initial}
+            action={action}
+            timing={timing}
+            onCancel={onClose}
+            onSubmit={onSubmit}
+          />
+        </div>
       ) : null}
     </Dialog>
   );

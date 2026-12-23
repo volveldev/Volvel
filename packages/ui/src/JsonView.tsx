@@ -49,13 +49,13 @@ export interface JsonViewProps {
 
 /**
  * What the server sends in place of a payload too large to send (`{ stored: "runs/…/output.json" }`):
- * the one key and a path under a run's folder.
+ * a path under a run's folder, and `missing` when its file is not in the file storage any more.
  */
 function keptApart(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const keys = Object.keys(value);
   const stored = (value as { stored?: unknown }).stored;
-  return keys.length === 1 &&
+  return keys.every((key) => key === "stored" || key === "missing") &&
     typeof stored === "string" &&
     /^(runs|flow-runs)\/.+\.json$/.test(stored)
     ? stored
@@ -102,7 +102,9 @@ export function JsonView({ value, label, tone = "plain", maxHeight = "18rem" }: 
         <pre className="m-0 p-3 font-mono text-code-sm leading-relaxed break-words whitespace-pre-wrap">
           {kept ? (
             <span className="text-ink-muted">
-              Too large to show here. It is kept with the run, as {kept}. A script can read it.
+              {(value as { missing?: boolean }).missing
+                ? `This value is not in the file storage any more. It was kept as ${kept}.`
+                : `Too large to show here. It is kept with the run, as ${kept}. A script can read it.`}
             </span>
           ) : text ? (
             paint(text)

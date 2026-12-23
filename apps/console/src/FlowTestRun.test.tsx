@@ -171,6 +171,7 @@ test("values are typed from what they are, masked values stay masked, and a decl
   expect(kindOf([1])).toBe("list");
   expect(kindOf(null)).toBe("nothing");
   expect(isStored({ stored: "ref" })).toBe(true);
+  expect(isStored({ stored: "ref", missing: true })).toBe(true);
   expect(isStored({ stored: "ref", more: 1 })).toBe(false);
   const rows = rowsOf(
     { amount: "12", token: "[redacted]", lines: [1, 2, 3] },

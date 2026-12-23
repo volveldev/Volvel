@@ -52,7 +52,13 @@ export function ValueRows({
   empty: string;
 }) {
   if (isStored(value)) {
-    return <p className="m-0 text-meta text-ink-muted">Too large to show. Read it in a script.</p>;
+    return (
+      <p className="m-0 text-meta text-ink-muted">
+        {value.missing
+          ? "This value is not in the file storage any more."
+          : "Too large to show. Read it in a script."}
+      </p>
+    );
   }
   const rows: ValueRow[] =
     kindOf(value) === "object"
