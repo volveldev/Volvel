@@ -83,6 +83,7 @@ export {
   type Placement,
   usePlacement,
 } from "./placement.ts";
+export { signInWatch } from "./signIn.ts";
 export {
   FRAME_READY_MS,
   TenantWidgetHost,

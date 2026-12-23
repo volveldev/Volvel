@@ -24,3 +24,4 @@ The page was changed for decision 0008 (`docs/adr/0008-apps-written-as-code-are-
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | `decideIn` is optional in the SDK and not sent by this instance. | `packages/widget-sdk/src/index.ts:609-610`; `kernel/pages/approvals.ts` | writer, read in code, not run, 2026-11-28 | holds |
+| When the viewer is not signed in any more, the state is `forbidden`; for such a read, and for one of something that is not there, `data` has no rows; after any other failure it keeps the last rows. | `packages/screens/src/useWidgetData.ts`; `packages/screens/src/rows-go.test.tsx` | writer, read in code and run in the tests, 2026-12-23 | holds |

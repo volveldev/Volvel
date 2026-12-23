@@ -4,6 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FilterValues, PageDataClient, WireData } from "./types.ts";
 import { isEmpty, toWidgetData } from "./wire.ts";
 
+/** `refused`: a 403. `signedOut`: a 401. `missing`: a 404, which does not say whether it was deleted. */
+export type Gone = "refused" | "signedOut" | "missing";
+
 export interface Reading {
   state: WidgetState;
   /** Each input, as its view is given it. Kept while the next read is on its way. */
@@ -29,6 +32,11 @@ export interface Reading {
    * view is drawn under the message, with no rows, so that the filters can be taken off.
    */
   keepsView?: boolean;
+  /**
+   * Why what was read before is no longer here: the read was refused, the sign-in has ended, or
+   * the server knows no such thing. Any other failure keeps it.
+   */
+  gone?: Gone | undefined;
   /** Reads again. */
   retry: () => void;
   /** Each input as it was read: for the frame's Download, and its notices. */
@@ -45,10 +53,45 @@ const NO_FILTERS: readonly ColumnFilter[] = [];
 /** The most rows a download reads. */
 export const DOWNLOAD_ROWS = 10_000;
 
-const sentence = (error: unknown): { forbidden: boolean; message: string } => {
-  const status = (error as { status?: unknown } | null)?.status;
-  const message = error instanceof Error && error.message ? error.message : "It could not be read.";
-  return { forbidden: status === 403, message };
+const GONE: Readonly<Record<number, Gone>> = { 401: "signedOut", 403: "refused", 404: "missing" };
+
+/**
+ * Why a read failed, in words. With `gone`, what was read before may no longer be shown. A busy
+ * server, a lost network and too many requests have none: they pass, and the rows stay.
+ */
+const sentence = (error: unknown, guest: boolean): { gone?: Gone | undefined; message: string } => {
+  const gone = GONE[Number((error as { status?: unknown } | null)?.status)];
+  if (gone === "signedOut") {
+    return {
+      gone,
+      message: guest
+        ? "Sign in to see this."
+        : "You are not signed in any more. Sign in again to see this.",
+    };
+  }
+  // The server's words name what it looked for, such as the tenant: not a thing on this page.
+  if (gone === "missing") {
+    return { gone, message: "This is no longer here, or you may not see it." };
+  }
+  return {
+    gone,
+    message: error instanceof Error && error.message ? error.message : "It could not be read.",
+  };
+};
+
+/**
+ * What stays when what was read must go: nothing, but for a form that makes a record. It holds no
+ * record, and without its columns what is typed in it would be lost.
+ */
+const withoutRows = (
+  widget: PageWidget,
+  inputs: Record<string, WireData> | undefined,
+): Record<string, WireData> | undefined => {
+  if (widget.config?.mode !== "create" || !inputs) return undefined;
+  const left = Object.entries(inputs).flatMap(([name, one]) =>
+    one.shape === "record" ? [[name, { ...one, record: null }] as const] : [],
+  );
+  return left.length > 0 ? Object.fromEntries(left) : undefined;
 };
 
 const hasRows = (inputs: Record<string, WireData> | undefined) =>
@@ -83,6 +126,7 @@ export function useWidgetData({
   kept,
   columnFilters,
   onColumnFilters,
+  guest = false,
 }: {
   client: PageDataClient;
   widget: PageWidget;
@@ -101,6 +145,8 @@ export function useWidgetData({
   kept?: Map<string, { of: string; inputs: Record<string, WireData> }> | undefined;
   /** A table's filters by column, as its reader set them (#731): the host keeps them, in the address. */
   columnFilters?: readonly ColumnFilter[] | undefined;
+  /** Nobody is signed in: a read that needs it asks for a sign-in, and none has ended. */
+  guest?: boolean | undefined;
   /** Sets them: a rows input is given this as its `filterBy`. Left out, the view keeps its own. */
   onColumnFilters?: ((filters: readonly ColumnFilter[]) => void) | undefined;
 }): Reading {
@@ -131,7 +177,9 @@ export function useWidgetData({
   const [readFor, setReadFor] = useState(chosenOf);
   // Everything that what is held was read under: when it is all the same, a read is a refresh.
   const [readOf, setReadOf] = useState(of);
-  const [failure, setFailure] = useState<{ forbidden: boolean; message: string }>();
+  const [failure, setFailure] = useState<ReturnType<typeof sentence>>();
+  const guestNow = useRef(guest);
+  guestNow.current = guest;
   const [loading, setLoading] = useState(reads);
   const [more, setMore] = useState<{ loading: boolean; error?: string; input?: string }>({
     loading: false,
@@ -191,8 +239,9 @@ export function useWidgetData({
           if (controller.signal.aborted) return;
           // Nothing read yet, as after a reload: the filters are in the address and the columns are
           // not. They are read without the filters, so that the table can be drawn to take one off.
+          const why = sentence(error, guestNow.current);
           const bare =
-            filterOf && !hasRows(held.current)
+            filterOf && !hasRows(held.current) && (!why.gone || why.gone === "refused")
               ? await client
                   .read(widget.id, filterValues, {
                     signal: controller.signal,
@@ -202,11 +251,10 @@ export function useWidgetData({
                   .catch(() => undefined)
               : undefined;
           if (controller.signal.aborted) return;
-          const why = sentence(error);
           if (bare) setInputs(bare.inputs);
-          else if (why.forbidden) {
+          else if (why.gone) {
             // What may no longer be read is not kept, to be shown again under a later failure.
-            setInputs(undefined);
+            setInputs((before) => withoutRows(widget, before));
             kept?.delete(widget.id);
           }
           setFailure(why);
@@ -265,10 +313,19 @@ export function useWidgetData({
           },
           (error: unknown) => {
             if (controller.signal.aborted) return;
+            const why = sentence(error, guestNow.current);
+            if (why.gone) {
+              // Nor are the rows read before this page of them.
+              setMore({ loading: false });
+              setInputs(undefined);
+              kept?.delete(widget.id);
+              setFailure(why);
+              return;
+            }
             setMore({
               loading: false,
               input,
-              error: `More could not be loaded. ${sentence(error).message}`,
+              error: `More could not be loaded. ${why.message}`,
             });
           },
         );
@@ -277,7 +334,7 @@ export function useWidgetData({
   );
 
   const keepsView =
-    failure !== undefined && !failure.forbidden && filterOf !== undefined && hasRows(inputs);
+    failure !== undefined && !failure.gone && filterOf !== undefined && hasRows(inputs);
   const problem = keepsView ? failure?.message : undefined;
   const data = useMemo(() => {
     const drawn: Record<string, WidgetData> = {};
@@ -397,7 +454,11 @@ export function useWidgetData({
   const state: WidgetState = !reads
     ? { status: "ready" }
     : failure
-      ? { status: failure.forbidden ? "forbidden" : "failed", message: failure.message }
+      ? {
+          status:
+            failure.gone === "refused" || failure.gone === "signedOut" ? "forbidden" : "failed",
+          message: failure.message,
+        }
       : !read
         ? { status: "loading" }
         : // With filters by column set, the view says that nothing matches them, and offers Clear.
@@ -408,13 +469,15 @@ export function useWidgetData({
     state,
     data,
     stale: reads && read && loading,
-    ofAnother: reads && (read || failure?.forbidden === true) && readFor !== chosenOf,
+    ofAnother: reads && (read || failure?.gone !== undefined) && readFor !== chosenOf,
     more:
       reads && (more.loading || more.error)
         ? { loading: more.loading, ...(more.error ? { error: more.error } : {}), retry: retryMore }
         : undefined,
     // A refresh of a record that fails leaves the record there, with what is being typed for it.
-    keepsView: keepsView || (failure?.forbidden === false && readOf === of && hasRecord(inputs)),
+    keepsView:
+      keepsView || (failure !== undefined && !failure.gone && readOf === of && hasRecord(inputs)),
+    gone: reads ? failure?.gone : undefined,
     retry,
     all,
     readAfter,
