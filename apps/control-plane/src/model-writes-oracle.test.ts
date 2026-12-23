@@ -201,7 +201,7 @@ interface Row {
   seq: number;
   /** When it was last changed. */
   happened?: string;
-  /** The same as a day, a later one for each change. */
+  /** The same as a day, which changes that follow one another can share. */
   changed?: string;
 }
 const line = (row: Row) => JSON.stringify([row.ref, row.amount, row.day, row.seq]);
@@ -249,7 +249,8 @@ const HISTORIES: Record<string, Record<string, unknown>> = {
   "history-keep": { history: { gone: "keep" } },
   // Dated by the row, so a key that comes back is dated before its last version was closed.
   "history-dated": { history: { at: "happened", track: ["amount", "day"] } },
-  // By a day, years before any run: each change after a key came back is dated before its start.
+  // By a day, years before any run: each change after a key came back is dated before its start,
+  // and twelve changes in a row share a day.
   "history-day": { history: { at: "changed", track: ["amount", "day"] } },
 };
 
@@ -301,7 +302,9 @@ describe("each write mode against a plain recomputation", () => {
           const what = random();
           seq += 1;
           const happened = new Date().toISOString();
-          const changed = new Date(Date.UTC(2020, 0, 1 + seq)).toISOString().slice(0, 10);
+          const changed = new Date(Date.UTC(2020, 0, 1 + Math.floor(seq / 12)))
+            .toISOString()
+            .slice(0, 10);
           if (gone.size > 0 && random() < 0.3) {
             // A key that went comes back as it was, with its old date.
             await put({ ...(gone.get(pick([...gone.keys()])) as Row), seq });

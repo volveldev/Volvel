@@ -934,8 +934,10 @@ function historyOf(
  * `vx_early` are counted in the plan: past zero, the run fails and rolls back, and they keep the
  * insert from opening anything meanwhile. A key that comes back with an `at` before its last
  * version ended starts where that one ended (`vx_last`), so one version is true at a time, and
- * a change dated before that start is made in place (`vx_placed`, decision 0035). With `given`, the SELECT is read once as `vx_all`, the write takes
- * the rows of it whose time has come, and only a key in none of its rows is gone (decision 0034).
+ * a change dated before that start is made in place (`vx_placed`, decision 0035). So is a change of
+ * the version's own day when `at` is a day: the version of a day holds its last state (decision
+ * 0036). With `given`, the SELECT is read once as `vx_all`, the write takes the rows of it whose
+ * time has come, and only a key in none of its rows is gone (decision 0034).
  */
 function historyStatement(
   target: string,
@@ -974,11 +976,20 @@ function historyStatement(
   // (decision 0035). A change dated between the two would begin where the version does, so the
   // version takes it in place: none is kept that lasted no time. Without a value there (the column
   // is new to the table), or with a later one, the version is dated by its start.
-  const datedAt = at ? `least(${t(at)}::timestamp with time zone, ${t(from)})` : t(from);
+  // When `at` is a day, so is the version's date, in UTC as every day is.
+  const byDay = at?.type === "date";
+  const datedAt = byDay
+    ? `least(${t(at)}, (${t(from)} at time zone 'UTC')::date)::timestamp with time zone`
+    : at
+      ? `least(${t(at)}::timestamp with time zone, ${t(from)})`
+      : t(from);
+  // At the same time as the version, a change is refused as an early one is: nothing says which of
+  // the two is later. On the same day, the order of the runs does: each reads what is true then.
+  const early = byDay ? `${time} < ${datedAt}` : `${time} <= ${datedAt}`;
   if (at) {
     const all = [...tracked, ...untracked, at];
     parts.push(
-      `vx_placed as (update ${target} as vx_t set ${all.map((column) => `${q(column.physical)} = ${m(column)}`).join(", ")}, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked)} and ${time} <= ${t(from)} and ${time} > ${datedAt} returning 1)`,
+      `vx_placed as (update ${target} as vx_t set ${all.map((column) => `${q(column.physical)} = ${m(column)}`).join(", ")}, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked)} and ${time} <= ${t(from)} and not (${early}) returning 1)`,
     );
   }
   if (untracked.length > 0) {
@@ -1000,7 +1011,7 @@ function historyStatement(
   if (at) {
     checks.push(
       `vx_undated as materialized (select 1 from vx_m where vx_m.${q(at.name)} is null)`,
-      `vx_early as materialized (select 1 from vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${datedAt} and ${differs(tracked)})`,
+      `vx_early as materialized (select 1 from vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${early} and ${differs(tracked)})`,
     );
   }
   parts.push(...checks);
@@ -1024,11 +1035,11 @@ function historyStatement(
     // Always so: a CTE that nothing reads is not run, and its rows would not be counted.
     ...(given ? ["(select count(*) from vx_waits) >= 0"] : []),
   ].join(" and ");
-  // The changes dated at or before the version they would close, a few of them, read again once
+  // The changes dated too early for the version they would close, a few of them, read again once
   // the write is rolled back (decision 0020 §5).
-  const early = `select jsonb_build_array(${key.map((column) => `vx_m.${q(column.name)}`).join(", ")}) as key, ${time} as at, ${datedAt} as began, count(*) over () as n from (${select}) as vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${datedAt} and ${differs(tracked)} order by ${datedAt} - ${time} desc limit ${SAMPLE}`;
+  const sample = `select jsonb_build_array(${key.map((column) => `vx_m.${q(column.name)}`).join(", ")}) as key, ${time} as at, ${datedAt} as began, count(*) over () as n from (${select}) as vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${early} and ${differs(tracked)} order by ${datedAt} - ${time} desc limit ${SAMPLE}`;
   const insert = `with ${parts.join(",\n")}\ninsert into ${target} (id${columns.map((c) => `, ${q(c.physical)}`).join("")}, ${q(from.physical)}, ${q(to.physical)}, ${q(current.physical)}) select vx.uuid7()${columns.map((c) => `, ${m(c)}`).join("")}, vx_m.${opens}, null, true from vx_open as vx_m where ${held}`;
-  return { insert, early };
+  return { insert, early: sample };
 }
 
 /**
@@ -1484,13 +1495,23 @@ const shownTime = (value: unknown) =>
     timeZone: "UTC",
   })} UTC`;
 
+/** A day as a run's message says it: `5 Dec 2026`. */
+const shownDay = (value: unknown) =>
+  new Date(value as string).toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
 /** A key's values, as a run's message says them: `(code 11, region "north")`. */
 const shownKey = (names: string[], values: unknown[]) =>
   `(${names.map((name, at) => `${name} ${values[at] === null ? "empty" : JSON.stringify(values[at])}`).join(", ")})`;
 
 /**
  * Fails a history's run for the rows its statement counted and could not place (decision 0020
- * §2, §5): an empty key, a key given twice, an empty `at`, a change dated at or before the version it would close.
+ * §2, §5): an empty key, a key given twice, an empty `at`, a change dated too early for the version
+ * it would close.
  * The write is rolled back first, so the changes are named against the table as it was.
  */
 async function historyRefusals(
@@ -1528,16 +1549,18 @@ async function historyRefusals(
       )
     : { rows: [] };
   const n = Number(found.rows[0]?.n ?? counts.early);
-  const said = found.rows.map(
-    (row) =>
-      `${shownKey(names, row.key)} is dated ${shownTime(row.at)}, which is not after the date of its current version (${shownTime(row.began)})`,
+  const byDay = history.at?.type === "date";
+  const said = found.rows.map((row) =>
+    byDay
+      ? `${shownKey(names, row.key)} is dated ${shownDay(row.at)}, which is before the day of its current version (${shownDay(row.began)})`
+      : `${shownKey(names, row.key)} is dated ${shownTime(row.at)}, which is not after the date of its current version (${shownTime(row.began)})`,
   );
   throw new RunStopped(
     "failed",
     "dated_early",
     n === 1 && said.length === 1
       ? `The change of ${said[0]}. Versions are written in time order, so it cannot be placed. Nothing was written.`
-      : `${n.toLocaleString("en-US")} changes are dated at or before the version they would close: ${said.join("; ")}${n > said.length ? `, and ${n - said.length} more` : ""}. Versions are written in time order, so they cannot be placed. Nothing was written.`,
+      : `${n.toLocaleString("en-US")} changes are dated ${byDay ? "before the day of" : "at or before"} the version they would close: ${said.join("; ")}${n > said.length ? `, and ${n - said.length} more` : ""}. Versions are written in time order, so they cannot be placed. Nothing was written.`,
   );
 }
 
