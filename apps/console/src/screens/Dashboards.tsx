@@ -156,22 +156,47 @@ const audienceOf = (row: Summary) =>
       ? (row.sharedWith ?? []).map((group) => group.name).join(", ")
       : "only you";
 
-/** Asks, then makes a dashboard this member's. Resolves to whether it did. */
-async function takeOver(root: string, row: Summary): Promise<boolean> {
-  const sure = await ask.confirm({
-    title: `Take over ${row.title}?`,
-    text: `This dashboard becomes yours. It stays open to the people who see it now: ${audienceOf(row)}. You cannot give it back to ${row.owner}, also if they are added to this tenant again.`,
-    action: "Take over",
-  });
-  if (!sure) return false;
-  try {
-    await api.post(`${root}/dashboards/${row.id}/take-over`, {});
-    notify.success(`${row.title} is yours now.`);
-    return true;
-  } catch (error) {
-    notify.error(error);
-    return false;
-  }
+/** Asks, then makes a dashboard this member's. Its spinner turns until the server has answered. */
+function TakeOver({
+  root,
+  row,
+  size = "regular",
+  onDone,
+}: {
+  root: string;
+  row: Summary;
+  size?: "regular" | "small";
+  onDone: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    const sure = await ask.confirm({
+      title: `Take over ${row.title}?`,
+      text: `This dashboard becomes yours. It stays open to the people who see it now: ${audienceOf(row)}. You cannot give it back to ${row.owner}, also if they are added to this tenant again.`,
+      action: "Take over",
+    });
+    if (!sure) return;
+    setBusy(true);
+    try {
+      await api.post(`${root}/dashboards/${row.id}/take-over`, {});
+      notify.success(`${row.title} is yours now.`);
+      onDone();
+    } catch (error) {
+      notify.error(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Button
+      size={size}
+      loading={busy}
+      aria-label={size === "small" ? `Take over ${row.title}` : undefined}
+      onClick={go}
+    >
+      Take over…
+    </Button>
+  );
 }
 
 /** Dashboards in a workspace: the reader's own, those shared with them, and those the workspace keeps. */
@@ -277,12 +302,13 @@ export function Dashboards({ root, link }: { root: string; link: string }) {
             </span>
           ),
         },
+        // Volvel's own words stay on one line: the table gives a column the width they need.
         {
           header: "Whose",
           priority: 2,
           cell: (row) =>
             row.kind === "resource" ? (
-              "The workspace's"
+              <span className="whitespace-nowrap">The workspace's</span>
             ) : row.mine ? (
               "Yours"
             ) : row.ownerLeft ? (
@@ -299,7 +325,7 @@ export function Dashboards({ root, link }: { root: string; link: string }) {
           priority: 3,
           cell: (row) =>
             row.kind === "resource" || row.shared ? (
-              "Everyone here"
+              <span className="whitespace-nowrap">Everyone here</span>
             ) : row.sharedWith && row.sharedWith.length > 0 ? (
               row.sharedWith.map((group) => group.name).join(", ")
             ) : (
@@ -318,15 +344,7 @@ export function Dashboards({ root, link }: { root: string; link: string }) {
                 header: "",
                 cell: (row: ListRow) =>
                   row.mayTakeOver ? (
-                    <Button
-                      size="small"
-                      aria-label={`Take over ${row.title}`}
-                      onClick={async () => {
-                        if (await takeOver(root, row)) list.reload();
-                      }}
-                    >
-                      Take over…
-                    </Button>
+                    <TakeOver root={root} row={row} size="small" onDone={list.reload} />
                   ) : null,
               },
             ]
@@ -901,13 +919,7 @@ export function DashboardView({
               {menu}
             </>
           ) : loaded.mayTakeOver ? (
-            <Button
-              onClick={async () => {
-                if (await takeOver(root, loaded)) setAttempt((n) => n + 1);
-              }}
-            >
-              Take over…
-            </Button>
+            <TakeOver root={root} row={loaded} onDone={() => setAttempt((n) => n + 1)} />
           ) : resource && editable ? (
             <>
               {/* One defined in code is taken over first, from the bar under the title (#679). */}
