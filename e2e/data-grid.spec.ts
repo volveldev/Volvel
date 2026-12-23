@@ -103,6 +103,13 @@ test("10,000 rows page without repeating or moving, and a cell is changed from t
   const held = headings.findIndex((text) => text.trim() === "held");
   expect(held).toBeGreaterThan(0);
   await page.keyboard.press("Home");
+  // The ring is inside the cell, where the cells that stay in place do not cover its edges (#1487).
+  expect(
+    await page.evaluate(() => {
+      const { outlineOffset, outlineStyle } = getComputedStyle(document.activeElement as Element);
+      return [outlineStyle, Number.parseFloat(outlineOffset) < 0];
+    }),
+  ).toEqual(["solid", true]);
   for (let n = 0; n < held; n += 1) await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");
   const editor = grid.getByRole("textbox", { name: "held", exact: true });

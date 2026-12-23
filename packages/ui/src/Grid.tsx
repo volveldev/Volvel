@@ -677,7 +677,8 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
         aria-label={props.label}
         aria-rowcount={rows.length + (filterable ? 2 : 1)}
         aria-multiselectable={checking || undefined}
-        className="w-full border-separate border-spacing-0 text-left"
+        // The ring of a cell is drawn inside it: outside, the cells that stay in place cover its edges.
+        className="w-full border-separate border-spacing-0 text-left [&_[data-cell]:focus-visible]:[outline-offset:calc(-1*var(--vx-focus-width))]!"
         onKeyDown={onKeyDown}
       >
         <thead className="sticky top-0 layer-sticky">
