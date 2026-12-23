@@ -1,9 +1,9 @@
 import { Button, Dialog, Notice, TextField } from "@volvel/ui";
 import { Pencil } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, api } from "../api.ts";
+import { api } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
-import { putDraft } from "../kit/draftApi.ts";
+import { putDraft, readDeployed, readDraft } from "../kit/draftApi.ts";
 import type { RenamesDraft } from "../kit/draftSave.ts";
 import { keepPlace } from "../kit/focus.ts";
 import { Loading } from "../kit/LoadState.tsx";
@@ -329,16 +329,10 @@ function IdentityForm({
 
   useEffect(() => {
     let current = true;
-    const missing = (error: unknown) => {
-      if (error instanceof ApiError && error.status === 404) return undefined;
-      throw error;
-    };
     (async () => {
       // The draft is of the whole resource: what an open draft would make it, or what it is now.
-      const [draft, deployed] = await Promise.all([
-        api.get<Stored>(`${root}/drafts/${row.path}`).catch(missing),
-        api.get<Stored>(`${root}/resources/${row.path}`).catch(missing),
-      ]);
+      const draft = await readDraft(root, row.path);
+      const deployed = await readDeployed<Stored>(root, row.path, draft);
       const found = draft ?? deployed;
       if (!current) return;
       if (!found) {

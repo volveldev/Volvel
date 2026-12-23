@@ -16,13 +16,13 @@ import {
   TextField,
 } from "@volvel/ui";
 import { useEffect, useRef, useState } from "react";
-import { type ApiError, api, useLoad } from "../api.ts";
+import { api, useLoad } from "../api.ts";
 import { failureText, notify, takenText } from "../ask.tsx";
 import { FieldAbout } from "../help/FieldAbout.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
-import { putDraft } from "../kit/draftApi.ts";
+import { putDraft, readDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { startPathIn } from "../kit/folderTree.ts";
 import { useShortcut } from "../kit/keys.ts";
@@ -297,18 +297,15 @@ export function ResourceEditor({
     // the save was on its way: reading its draft back would put the first save over it (#207).
     if (opened === savedAs.current && again === 0) return;
     (async () => {
-      try {
-        const draft = await api.get<{ body: Body; revision: number; deleted?: boolean }>(
-          `${root}/drafts/${opened}`,
-        );
+      const draft = await readDraft<Body>(root, opened);
+      if (draft) {
         if (draft.deleted) {
           // A draft that removes it holds no settings: what is shown is what is deployed, and
           // nothing is saved from here.
           const resource = await api.get<{ body: Body }>(`${root}/resources/${opened}`);
           open(resource.body, "removed", draft.revision);
         } else open(draft.body, "draft", draft.revision);
-      } catch (error) {
-        if ((error as ApiError).status !== 404) throw error;
+      } else {
         const resource = await api.get<{ ownership: string; body: Body }>(
           `${root}/resources/${opened}`,
         );

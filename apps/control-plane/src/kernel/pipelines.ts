@@ -25,7 +25,7 @@ import { changeMarks } from "./data/marks.js";
 import { plannedWindow, runModel, runReadsOf } from "./data/model-run.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import { instanceTriggersPaused } from "./execution/control.js";
-import { announceCanceled, cancelRun, takeCanceled } from "./execution/runs.js";
+import { announceCanceled, cancelRun, holdKey, takeCanceled } from "./execution/runs.js";
 import { folderTitles } from "./folders.js";
 import type { Kernel } from "./kernel.js";
 import { unsetSourceAbove, unsetSourceBlock, workspaceModelGraph } from "./models.js";
@@ -523,6 +523,7 @@ export async function startPipelineRun(
   start: PipelineStart,
 ): Promise<{ id: string; existing?: boolean } | { skipped: "overlap" }> {
   if (start.idempotencyKey) {
+    await holdKey(trx, start.workspaceId, start.idempotencyKey);
     const found = await trx
       .selectFrom("pipeline_run")
       .select("id")

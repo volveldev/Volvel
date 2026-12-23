@@ -6,10 +6,10 @@ import { createWorkerCredential, seeWorker } from "./kernel/execution/workers.js
 import { startTestApp, type TestApp } from "./testing.js";
 
 /**
- * A retry that is due at once can be claimed by another worker between the queue taking the
- * failure and the run being put back in line (#304). That attempt is the run's now: it is left
- * running, and its report is taken. Before, the run was put back in line under it, its report
- * was refused, and the run waited for its job to expire (`flows.test.ts` timed out on it in CI).
+ * A retry that is due at once cannot be claimed by another worker between the queue taking the
+ * failure and the run being put back in line (#304): both are one transaction. When they were two,
+ * the run was put back in line under the attempt that had claimed it, its report was refused, and
+ * the run waited for its job to expire (`flows.test.ts` timed out on it in CI).
  */
 let t: TestApp;
 
@@ -82,16 +82,16 @@ async function place() {
 }
 
 describe("a retry claimed while its failure is being recorded", () => {
-  test("is left running, and its report is taken", async () => {
+  test("waits until it is recorded, then runs, and its report is taken", async () => {
     const { scope, worker, run } = await place();
     const first = await worker();
     const second = await worker();
     expect((await claimRun(t.kernel, scope, first))?.run.attempt).toBe(1);
 
-    // The second worker claims the retry the moment the queue has taken the failure.
+    // The second worker asks for work the moment the queue has taken the failure.
     const queue = t.kernel.queue;
     const fail = queue.fail.bind(queue);
-    let between: Awaited<ReturnType<typeof claimRun>> = null;
+    let between: Awaited<ReturnType<typeof claimRun>> | undefined;
     queue.fail = async (...args: Parameters<typeof fail>) => {
       const taken = await fail(...args);
       between = await claimRun(t.kernel, scope, second);
@@ -103,7 +103,8 @@ describe("a retry claimed while its failure is being recorded", () => {
     } finally {
       queue.fail = fail;
     }
-    expect(between).not.toBeNull();
+    expect(between).toBeNull();
+    expect((await claimRun(t.kernel, scope, second))?.run.attempt).toBe(2);
 
     const row = await t.db
       .selectFrom("run")

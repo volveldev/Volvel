@@ -1,6 +1,7 @@
 import { Button } from "@volvel/ui";
 import { api, type Me, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
+import { listOf } from "../kit/format.ts";
 import { ListCollection } from "../kit/ListCollection.tsx";
 import { KeyValues } from "../kit/layout.tsx";
 import { MemberResetLink } from "../kit/MemberResetLink.tsx";
@@ -8,6 +9,7 @@ import { RowStrip } from "../kit/rowActions.tsx";
 import { StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { removeItem } from "../ListScreen.tsx";
+import { MAX_PASSWORD } from "../passwords.ts";
 import { AuditTable } from "./Audit.tsx";
 
 const OPERATOR_ROLE = "00000000-0000-7000-8000-000000000001";
@@ -18,7 +20,8 @@ interface MemberRow {
   email: string;
   createdAt: string;
   disabled?: boolean;
-  tenants?: { id: string; name: string }[];
+  /** `accessOpen`: whether you have operator access open to it now. */
+  tenants?: { id: string; name: string; accessOpen?: boolean }[];
 }
 
 /**
@@ -30,6 +33,10 @@ function MemberRowActions({ row, onDone }: { row: MemberRow; onDone: () => void 
   const me = useLoad<Me>("/me");
   const yourself = me.data?.principal.id === row.id;
   const toggle = () => void toggleMember(row, onDone);
+  // The server makes a member's link only for an operator with access open to each of their tenants.
+  const closed = (row.tenants ?? [])
+    .filter((one) => one.accessOpen === false)
+    .map((one) => one.name);
   return (
     <RowStrip
       label={row.email}
@@ -65,6 +72,9 @@ function MemberRowActions({ row, onDone }: { row: MemberRow; onDone: () => void 
           path={`/members/${row.id}/password-link`}
           email={row.email}
           needs={{ base: "/instance", permission: "member:write", what: "the members" }}
+          blocked={
+            closed.length > 0 ? `Open operator access to ${listOf(closed)} first.` : undefined
+          }
         />
       )}
     </RowStrip>
@@ -157,7 +167,8 @@ export function InstanceMembers() {
             name: "password",
             label: "Initial password",
             type: "password",
-            hint: "At least 12 characters. They can change it on their Account screen after signing in.",
+            maxLength: MAX_PASSWORD,
+            hint: "12 to 128 characters. They can change it on their Account screen after signing in.",
           },
         ],
         submit: (values) => api.post("/members", values),

@@ -63,7 +63,7 @@ import { useCan, useMay } from "../kit/Can.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
-import { putDraft } from "../kit/draftApi.ts";
+import { putDraft, readDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { useFlowContracts } from "../kit/flowContracts.ts";
 import { type RefusalItem, refusedCount, splitRefusal } from "../kit/flowRefusal.ts";
@@ -841,11 +841,9 @@ export function FlowEditor({
     }
     if (opened === savedAs.current && again === 0) return;
     (async () => {
-      try {
-        const found = await api.get<{ body: FlowBody; revision: number; deleted?: boolean }>(
-          `${root}/drafts/${opened}`,
-        );
-        if (!current) return;
+      const found = await readDraft<FlowBody>(root, opened);
+      if (!current) return;
+      if (found) {
         if (found.deleted) {
           // A draft that removes it holds no steps: what is shown is what is deployed, and
           // nothing is saved from here, so the removal is never undone by an autosave.
@@ -859,8 +857,7 @@ export function FlowEditor({
         open(found.body);
         draft.reset(null, found.revision);
         setState("draft");
-      } catch (error) {
-        if ((error as ApiError).status !== 404) throw error;
+      } else {
         const resource = await api.get<{ ownership: string; body: FlowBody }>(
           `${root}/resources/${opened}`,
         );

@@ -11,11 +11,11 @@ The tab is reached from **Members & access**, then **Access changes** (address `
 
 ## The list
 
-The newest 200 changes are listed. A change has a number, counted in the tenant.
+The changes that wait for approval are first, then the others, the newest first, 50 at a time. **Load more** adds the next ones, back to the first change of the tenant. A change has a number, counted in the tenant.
 
 | Column | What it shows |
 | --- | --- |
-| **#** | The number, as a button: **Open access change N**. It opens a dialog "Access change N" that lists every change in it, with any warnings, and **Close**. A link `?release=<id>` opens the same dialog. |
+| **#** | The number, as a button: **Open access change N**. It opens a dialog "Access change N" that shows its status and lists every change in it, with any warnings, and **Close**. Only a change that is **Applied** says "It changed:". A link `?release=<id>` opens the same dialog, for an old change too. |
 | **What** | The message, if one was given, or the changes in words ("Makes the group Finance team. Gives …"), up to three and "and N more". **All N changes** opens the dialog. A comment from whoever answered is shown in quotation marks. A warning is shown under the text. |
 | **Status** | **Applied**, **Waits for approval**, **Declined**, **Withdrawn** or **Superseded**. |
 | **By** | Who made it, how, and who answered it: **From the repository**, **Through the API**, **In the console** or **Going back**, then ", answered by <name>". |
