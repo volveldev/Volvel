@@ -3,7 +3,8 @@
  * #664: a fix comes with a test that failed before it. A test written after a fix often passes on
  * the broken code too: it tests the new code, not the bug. This settles it by running the tests:
  * the test files a fix adds or changes run on the fix, where they must pass, and on the commit
- * before it, with only those files taken from the fix, where at least one test must fail.
+ * before it, with only those files taken from the fix, where at least one test must fail. A helper
+ * of the tests that the fix adds, such as `testing-holds.ts`, is taken too (`helpersOf`).
  *
  *   node scripts/fix-test.mjs plan <base> <head>
  *     Prints what the run needs, as `name=value` lines for $GITHUB_OUTPUT: `base` (the commit the
@@ -47,6 +48,10 @@ export const LABEL = "no-failing-test";
 
 const UNIT = /\.test\.(?:ts|tsx|mjs)$/;
 const SUITE = /\.suite\.tsx?$/;
+/** What tests share, beside them: `testing.ts`, `testing-flows.ts`. */
+const HELPER = /(?:^|\/)testing(?:-[\w-]+)?\.tsx?$/;
+/** What a file imports, or gives on, by a relative path. */
+const IMPORT = /\b(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g;
 /** What decides which packages are installed. */
 const MANIFESTS = [
   "pnpm-lock.yaml",
@@ -67,7 +72,8 @@ const gitIn =
 
 /**
  * What the fix changes: `base`, the commit it starts from; `changed`, every path; `files`, the unit
- * test files and suites to take from the fix; and `added`, the lines it adds to each.
+ * test files and suites to take from the fix; `added`, the lines it adds to each; and `new`, the
+ * paths that were not there before it.
  */
 export function changeOf(root, base, head) {
   const git = gitIn(root);
@@ -84,6 +90,7 @@ export function changeOf(root, base, head) {
     base: from,
     changed: [...new Set(diff.flatMap(({ from: was, to }) => [was, to]).filter(Boolean))],
     files: tests.map(({ to }) => to),
+    new: diff.filter(({ from: was }) => was === null).map(({ to }) => to),
     added: Object.fromEntries(tests.map(({ to, added }) => [to, added.map(({ line }) => line)])),
   };
 }
@@ -98,6 +105,50 @@ export function runnersOf(git, head, files) {
       .filter((one) => UNIT.test(one) && git("show", `${head}:${one}`).includes(`./${name}.`));
   });
   return [...new Set(runners)].sort();
+}
+
+/** The files of `head` that import the file at `path`, each by a relative path. */
+function importersOf(git, head, path) {
+  const bare = (one) => one.replace(/\.[cm]?[jt]sx?$/, "");
+  let named;
+  try {
+    named = git("grep", "-lzF", "-e", `/${basename(bare(path))}`, head).split("\0");
+  } catch (error) {
+    // What `git grep` says when it finds nothing.
+    if (error.status === 1) return [];
+    throw error;
+  }
+  return named
+    .filter((one) => one !== "")
+    .map((one) => one.slice(head.length + 1))
+    .filter((one) =>
+      [...git("show", `${head}:${one}`).matchAll(IMPORT)].some(
+        ([, from]) => bare(join(dirname(one), from)) === bare(path),
+      ),
+    );
+}
+
+/**
+ * The helpers to take from the fix with its tests, `files`: those that it adds (`added` has every
+ * path it adds) and that one of these tests imports, itself or through another such helper. Without
+ * them the test would not start before the fix. A helper that was there stays as it was, and one
+ * that the product imports too is part of the fix: with either, the bug could be gone.
+ */
+export function helpersOf(git, head, added, files) {
+  const helpers = added
+    .filter((path) => HELPER.test(path) && !isTestFile(path))
+    .map((path) => ({ path, importers: importersOf(git, head, path) }))
+    .filter(({ importers }) => importers.every((one) => isTestFile(one) || HELPER.test(one)));
+  const taken = new Set(files);
+  let more = true;
+  while (more) {
+    const next = helpers.filter(
+      ({ path, importers }) => !taken.has(path) && importers.some((one) => taken.has(one)),
+    );
+    for (const { path } of next) taken.add(path);
+    more = next.length > 0;
+  }
+  return helpers.map(({ path }) => path).filter((path) => taken.has(path));
 }
 
 /** What Vitest's JSON report says of each test file: its tests by name, or why it did not load. */
@@ -287,7 +338,8 @@ export function runBoth(
     moveTo(change.base);
     // Before the fix's tests are there: they may not compile against the code before it.
     for (const step of steps) run(step);
-    git("checkout", "--quiet", head, "--", ...new Set([...change.files, ...runners]));
+    const taken = [...new Set([...change.files, ...runners])];
+    git("checkout", "--quiet", head, "--", ...taken, ...helpersOf(git, head, change.new, taken));
     const before = vitest(isolated, root, runners, args, stdio, limits);
     const entries = loadQuarantine(root);
     return compare(runners, after, before, change.added, (file, test) =>

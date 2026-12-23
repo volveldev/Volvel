@@ -17,6 +17,7 @@ import {
   changeOf,
   compare,
   HEADING,
+  helpersOf,
   LABEL,
   REASONS,
   reasonIn,
@@ -75,6 +76,86 @@ const RIGHT = "expect(add(2, 2)).toBe(4)";
 /** Where there is no process namespace to run them in: not Linux, or already in one (isolate.mjs). */
 const none = process.platform !== "linux" || Boolean(process.env.ISOLATED);
 const how = { builds: () => [], stdio: "ignore" };
+
+describe.skipIf(none)("a helper of the tests", () => {
+  /** A test that asks through a helper beside it. */
+  const asks = (helper, name) =>
+    lines(
+      'import { expect, test } from "vitest";',
+      `import { sum } from "./${helper}";`,
+      `test("${name}", () => expect(sum(2, 2)).toBe(4));`,
+    );
+  const sum = 'export { add as sum } from "./add.mjs";\n';
+  const kindsOf = ({ dir, base, head }) =>
+    Object.fromEntries(runBoth(dir, base, head, how).map((one) => [one.test, one.kind]));
+
+  test("that the fix adds is there before it too, with one that it needs", () => {
+    const made = repository(
+      { "scripts/add.mjs": BUG },
+      {
+        "scripts/add.mjs": FIXED,
+        "scripts/testing-sums.ts": 'export { sum } from "./testing-more.ts";\n',
+        "scripts/testing-more.ts": sum,
+        "scripts/add.test.mjs": asks("testing-sums.ts", "adds by a helper"),
+      },
+    );
+    expect(kindsOf(made)).toEqual({ "adds by a helper": "failed-then-passed" });
+    expect(made.git("status", "--porcelain")).toBe("");
+  });
+
+  test("that was there stays as it was, and a file that is no helper is not taken", () => {
+    const made = repository(
+      { "scripts/add.mjs": BUG, "scripts/testing-sums.ts": 'export const other = "x";\n' },
+      {
+        "scripts/add.mjs": FIXED,
+        "scripts/testing-sums.ts": sum,
+        "scripts/sums.ts": sum,
+        "scripts/changed.test.mjs": asks("testing-sums.ts", "adds by a changed helper"),
+        "scripts/other.test.mjs": asks("sums.ts", "adds by a new file"),
+      },
+    );
+    const kinds = kindsOf(made);
+    expect(kinds["adds by a new file"]).toBe("not-on-base");
+    expect(changeOf(made.dir, made.base, made.head).new).not.toContain("scripts/testing-sums.ts");
+  });
+
+  test("that needs a file of the fix leaves its test as one that did not run before it", () => {
+    const made = repository(
+      { "scripts/add.mjs": BUG },
+      {
+        "scripts/add.mjs": FIXED,
+        "scripts/new.mjs": 'export { add } from "./add.mjs";\n',
+        "scripts/testing-sums.ts": 'export { add as sum } from "./new.mjs";\n',
+        "scripts/add.test.mjs": asks("testing-sums.ts", "adds by a helper"),
+      },
+    );
+    const tests = runBoth(made.dir, made.base, made.head, how);
+    expect(tests).toMatchObject([{ test: "adds by a helper", kind: "not-on-base" }]);
+    expect(verdict(tests, {})).toMatchObject({ pass: false });
+  });
+});
+
+test("only a new helper that a taken test imports, and nothing but tests, is taken", () => {
+  const { dir, base, head } = repository(
+    { "a/testing-old.ts": "export const old = 1;\n" },
+    {
+      "a/testing-old.ts": "export const old = 2;\n",
+      "a/testing-used.ts": "export const used = 1;\n",
+      "a/testing-alone.ts": "export const alone = 1;\n",
+      "a/testing-shipped.ts": "export const shipped = 1;\n",
+      "a/index.ts": 'export { shipped } from "./testing-shipped.js";\n',
+      "b/testing-used.ts": "export const used = 1;\n",
+      "a/a.test.ts": lines(
+        'import { old } from "./testing-old.js";',
+        'import { used } from "./testing-used.js";',
+        'import { shipped } from "./testing-shipped.js";',
+      ),
+    },
+  );
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+  const change = changeOf(dir, base, head);
+  expect(helpersOf(git, head, change.new, change.files)).toEqual(["a/testing-used.ts"]);
+});
 
 describe.skipIf(none)("the fix's tests run on the fix and before it", () => {
   const { dir, git, base, head } = repository(
