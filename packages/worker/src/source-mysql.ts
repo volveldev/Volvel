@@ -28,6 +28,7 @@ import {
   columnChanged,
   FETCH_ROWS,
   fitted,
+  KEEP_ALIVE_MS,
   type ReadColumn,
   type ReadSummary,
   SELECT_MS,
@@ -118,6 +119,7 @@ export function openMysqlReader(
         // never fetched in the clear.
         ssl: { rejectUnauthorized: source.tls === "verify" },
         connectTimeout: CONNECT_MS,
+        keepAliveInitialDelay: KEEP_ALIVE_MS,
         connectAttributes: { program_name: "volvel-extract" },
         charset: "utf8mb4",
         // Every value as the server's text: nothing moves with the worker's zone, no digit is lost.

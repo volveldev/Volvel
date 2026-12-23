@@ -1,4 +1,5 @@
 import pg from "pg";
+import { KEEP_ALIVE, setConnection } from "./lost-connection.js";
 
 export interface Listener {
   /** The server process of the listening connection, while there is one. For tests. */
@@ -34,6 +35,7 @@ export async function listen(options: ListenOptions): Promise<Listener> {
     const next = new pg.Client({
       connectionString: options.connectionString,
       application_name: "volvel-events",
+      ...KEEP_ALIVE,
     });
     let lost = false;
     const onLost = (error?: Error) => {
@@ -53,6 +55,7 @@ export async function listen(options: ListenOptions): Promise<Listener> {
     next.on("error", (error) => onLost(error));
     next.on("end", () => onLost());
     await next.connect();
+    await setConnection(next, options.onError);
     for (const channel of options.channels) {
       await next.query(`listen ${pg.escapeIdentifier(channel)}`);
     }

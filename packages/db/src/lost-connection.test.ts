@@ -1,7 +1,17 @@
+import { type AddressInfo, connect, createServer, Socket } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
+import { type Kysely, sql } from "kysely";
 import pg from "pg";
-import { afterAll, beforeAll, expect, test } from "vitest";
-import { surviveLostConnections } from "./lost-connection.js";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+import { Database } from "./database.js";
+import { openExternalPostgres } from "./external.js";
+import {
+  endWhenSilent,
+  KEEP_ALIVE_MS,
+  setConnection,
+  surviveLostConnections,
+} from "./lost-connection.js";
+import type { PlatformSchema } from "./schema.js";
 import { createTestDatabase, type TestDatabase } from "./testing.js";
 
 let testDb: TestDatabase;
@@ -11,6 +21,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await testDb.drop();
 });
+afterEach(() => vi.restoreAllMocks());
 
 test("a connection lost between two statements of a transaction refuses the next, and the process goes on", async () => {
   const seen: string[] = [];
@@ -38,5 +49,156 @@ test("a connection lost between two statements of a transaction refuses the next
   } finally {
     await pool.end();
     await other.end();
+  }
+});
+
+/**
+ * A proxy that is alive but, once told to stall, takes every byte and passes none on. It closes
+ * nothing, so neither side is told: the answer of the system behind it is all there is to see.
+ */
+async function silentProxy(connectionString: string) {
+  const to = new URL(connectionString);
+  let stalled = false;
+  const open = new Set<Socket>();
+  const server = createServer((from) => {
+    const there = connect(Number(to.port), to.hostname);
+    // Only the connections there were are dead: one made after is passed on.
+    let dead = false;
+    open.add(from);
+    const pass = (other: Socket) => (data: Buffer) => {
+      dead ||= stalled;
+      if (!dead) other.write(data);
+    };
+    from.on("data", pass(there)).on("error", () => {});
+    there.on("data", pass(from)).on("error", () => {});
+    from.on("close", () => {
+      open.delete(from);
+      there.destroy();
+    });
+    there.on("close", () => !dead && from.destroy());
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const through = new URL(connectionString);
+  through.hostname = "127.0.0.1";
+  through.port = String((server.address() as AddressInfo).port);
+  return {
+    connectionString: through.toString(),
+    stall: (on: boolean) => {
+      stalled = on;
+    },
+    async close() {
+      for (const one of open) one.destroy();
+      await new Promise((done) => server.close(done));
+    },
+  };
+}
+
+test("a statement the database never answers ends, and the pool's next connection works", async () => {
+  const proxy = await silentProxy(testDb.connectionString);
+  const pool = surviveLostConnections(
+    new pg.Pool({
+      connectionString: proxy.connectionString,
+      max: 1,
+      onConnect: async (client) => endWhenSilent(client, 600),
+    }),
+  );
+  pool.on("error", () => {});
+  try {
+    // One that is answered in time is left alone, as is a connection that waits for longer.
+    const client = await pool.connect();
+    await client.query("select pg_sleep(0.3)");
+    await sleep(800);
+    await client.query("begin");
+    proxy.stall(true);
+    await expect(client.query("select 1")).rejects.toMatchObject({
+      code: "ETIMEDOUT",
+      message: "Connection terminated: the database gave no answer in 1 seconds.",
+    });
+    await expect(client.query("rollback")).rejects.toThrow();
+    client.release();
+    proxy.stall(false);
+    expect((await pool.query("select 1 as one")).rows[0]?.one).toBe(1);
+  } finally {
+    await pool.end();
+    await proxy.close();
+  }
+}, 15_000);
+
+test("every connection asks whether the other side is there, and has the server ask too", async () => {
+  const asks = vi.spyOn(Socket.prototype, "setKeepAlive");
+  const database = new Database({ connectionString: testDb.connectionString });
+  await database.migrate();
+  await database.queue.start();
+  const store = await database.openDataStore(Buffer.alloc(32, 7));
+  const listener = await database.listen({ channels: ["nothing"], onMessage: () => {} });
+  try {
+    const settings = async (db: Kysely<PlatformSchema>) =>
+      (
+        await sql<Record<string, string>>`
+          select current_setting('tcp_keepalives_idle') as idle,
+            current_setting('client_connection_check_interval') as looks,
+            current_setting('idle_in_transaction_session_timeout') as waits
+        `.execute(db)
+      ).rows[0];
+    const usual = { idle: "30", looks: "10s", waits: "0" };
+    expect(await settings(store.owner)).toEqual(usual);
+    expect(await settings(store.rows)).toEqual(usual);
+    // A model run holds its table's locks: between two statements it does not wait for long.
+    expect(await settings(store.models)).toEqual({ ...usual, waits: "5min" });
+    const lent = await store.landing();
+    lent?.release();
+    const { rows } = await sql<{ name: string }>`
+      select application_name as name from pg_stat_activity where datname = current_database()
+    `.execute(store.owner);
+    expect(new Set(rows.map((row) => row.name))).toEqual(
+      new Set([
+        "",
+        "volvel-queue",
+        "volvel-data",
+        "volvel-models",
+        "volvel-landing",
+        "volvel-events",
+      ]),
+    );
+    expect(asks.mock.calls.length).toBeGreaterThanOrEqual(rows.length);
+    for (const call of asks.mock.calls) expect(call).toEqual([true, KEEP_ALIVE_MS]);
+  } finally {
+    await listener.close();
+    await store.close();
+    await database.close();
+  }
+}, 60_000);
+
+test("a server that does not know a setting is used without it, which is said once", async () => {
+  const said: string[] = [];
+  const client = new pg.Client({ connectionString: testDb.connectionString });
+  await client.connect();
+  try {
+    for (const _ of [1, 2]) {
+      await setConnection(client, (error) => said.push(error.message), { no_such_setting: "1" });
+    }
+    expect((await client.query("select 1 as one")).rows[0]?.one).toBe(1);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/no_such_setting/);
+  } finally {
+    await client.end();
+  }
+});
+
+test("a data source's connection asks whether the source is there", async () => {
+  const asks = vi.spyOn(Socket.prototype, "setKeepAlive");
+  const at = new URL(testDb.connectionString);
+  const source = openExternalPostgres({
+    host: at.hostname,
+    port: Number(at.port),
+    database: at.pathname.slice(1),
+    user: decodeURIComponent(at.username),
+    password: decodeURIComponent(at.password),
+  });
+  try {
+    await sql`select 1`.execute(source);
+    expect(asks.mock.calls).toEqual([[true, KEEP_ALIVE_MS]]);
+  } finally {
+    await source.destroy();
   }
 });

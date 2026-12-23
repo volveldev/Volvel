@@ -128,6 +128,7 @@ export class DataStores {
   readonly #modelConnections: number;
   readonly #modelTempFileLimitMb: number;
   readonly #landingConnections: number;
+  readonly #modelStatementTimeoutMs: number | undefined;
 
   constructor(
     database: Database,
@@ -142,7 +143,10 @@ export class DataStores {
     modelTempFileLimitMb = 0,
     /** Owner connections for copying landed chunks in each dedicated database (decision 0016 §6). */
     landingConnections = 2,
+    /** The most a statement of a model run may take. */
+    modelStatementTimeoutMs?: number,
   ) {
+    this.#modelStatementTimeoutMs = modelStatementTimeoutMs;
     this.#landingConnections = landingConnections;
     this.#modelConnections = modelConnections;
     this.#modelTempFileLimitMb = modelTempFileLimitMb;
@@ -310,6 +314,9 @@ export class DataStores {
       maxConnections: 5,
       modelConnections: this.#modelConnections,
       modelTempFileLimitMb: this.#modelTempFileLimitMb,
+      ...(this.#modelStatementTimeoutMs
+        ? { modelStatementTimeoutMs: this.#modelStatementTimeoutMs }
+        : {}),
       landingConnections: this.#landingConnections,
       onConnectionError: (error) =>
         this.#log.warn({ err: error }, "a connection to a dedicated database failed"),

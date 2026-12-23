@@ -388,6 +388,11 @@ export const FETCH_ROWS = 5_000;
 export const SOURCE_STATEMENT_MS = 5 * 60_000;
 /** A source that does not answer a connection in this long is given up on. */
 export const CONNECT_MS = 10_000;
+/**
+ * A source that the network drops in silence is known to be gone 10 seconds after a connection
+ * was quiet for this long. Otherwise a read of it waits without end. A slow statement is not ended by it.
+ */
+export const KEEP_ALIVE_MS = 30_000;
 
 /** A name as Postgres reads it, whatever it holds. */
 const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
@@ -503,6 +508,8 @@ export function openSourceReader(
         ...(source.password !== undefined ? { password: source.password } : {}),
         ssl: source.ssl ? { rejectUnauthorized: true } : false,
         connectionTimeoutMillis: CONNECT_MS,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: KEEP_ALIVE_MS,
         application_name: "volvel-extract",
         types: asText,
         // Only ever TCP, every address checked: `pg` reads a host that starts with `/` as a

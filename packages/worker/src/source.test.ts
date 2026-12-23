@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
+import { Socket } from "node:net";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { openSourceReader, type ServedPostgres, type SourceRow } from "./source.js";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { KEEP_ALIVE_MS, openSourceReader, type ServedPostgres, type SourceRow } from "./source.js";
 
 /**
  * The worker's reader of a data source (decision 0018 §3), on a database of its own on the dev
@@ -107,6 +108,18 @@ describe("a worker's reader of a Postgres data source", () => {
       expect(column("tries")).toMatchObject({ type: "int4", domain: "positive_int" });
       expect(column("tags")).toMatchObject({ type: "_text", category: "A" });
     } finally {
+      await read.close();
+    }
+  });
+
+  test("asks whether a source that is quiet is still there", async () => {
+    const asks = vi.spyOn(Socket.prototype, "setKeepAlive");
+    const read = openSourceReader("old-records", source);
+    try {
+      await read.describe(["visits"]);
+      expect(asks.mock.calls).toEqual([[true, KEEP_ALIVE_MS]]);
+    } finally {
+      asks.mockRestore();
       await read.close();
     }
   });

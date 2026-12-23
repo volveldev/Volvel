@@ -3,7 +3,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { CompiledQuery, Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import copyStreams from "pg-copy-streams";
-import { surviveLostConnections } from "./lost-connection.js";
+import {
+  endWhenSilent,
+  KEEP_ALIVE,
+  setConnection,
+  surviveLostConnections,
+} from "./lost-connection.js";
 import { type PoolStats, statsOf } from "./pool-stats.js";
 import type { PlatformSchema } from "./schema.js";
 
@@ -303,14 +308,25 @@ export interface DataStoreOptions {
    * Postgres's own. Set on each model connection when Postgres lets the data role have it.
    */
   modelTempFileLimitMb?: number;
+  /** The most a statement of a model run may take, which the run sets as its `statement_timeout`. */
+  modelStatementTimeoutMs?: number;
   onConnectionError?: (error: Error) => void;
 }
+
+/** After a statement's own limit, how long its answer may take to arrive. */
+const ANSWER_MS = 30_000;
+/**
+ * The most a model run's transaction waits between two statements. Volvel writes a row of its own
+ * there at most. After it the server lets the table go, whatever became of its client.
+ */
+const MODEL_IDLE = "5min";
 
 function pool(
   connectionString: string,
   max: number,
   onError?: (error: Error) => void,
   name = "volvel-data",
+  onConnect: (client: pg.ClientBase) => Promise<void> = (client) => setConnection(client, onError),
 ) {
   const made = new pg.Pool({
     connectionString,
@@ -320,6 +336,8 @@ function pool(
     maxLifetimeSeconds: 60,
     connectionTimeoutMillis: 5_000,
     application_name: name,
+    ...KEEP_ALIVE,
+    onConnect,
   });
   // An idle connection the server closes must not take the control plane down.
   made.on("error", (error) => onError?.(error));
@@ -371,6 +389,16 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
           options.modelConnections ?? 2,
           options.onConnectionError,
           "volvel-models",
+          async (client) => {
+            if (options.modelStatementTimeoutMs) {
+              endWhenSilent(client, options.modelStatementTimeoutMs + ANSWER_MS);
+            }
+            await setConnection(client, options.onConnectionError, {
+              idle_in_transaction_session_timeout: MODEL_IDLE,
+              // Its answers are small, so one not taken in a minute has no reader.
+              tcp_user_timeout: "60s",
+            });
+          },
         ),
         // A model that spills to disk stops at the limit, not when the disk is full (#401). The
         // setting is Postgres's to allow: `temp_file_limit` is a superuser's unless it was granted

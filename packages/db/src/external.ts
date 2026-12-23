@@ -1,7 +1,7 @@
 import type { Socket } from "node:net";
 import { Kysely, PostgresDialect } from "kysely";
 import pg from "pg";
-import { surviveLostConnections } from "./lost-connection.js";
+import { KEEP_ALIVE, surviveLostConnections } from "./lost-connection.js";
 
 export interface ExternalPostgres {
   host: string;
@@ -38,6 +38,7 @@ export function openExternalPostgres(config: ExternalPostgres): Kysely<any> {
     connectionTimeoutMillis: 5_000,
     options: "-c statement_timeout=15000 -c TimeZone=UTC",
     application_name: "volvel",
+    ...KEEP_ALIVE,
     ...(config.stream ? { stream: config.stream } : {}),
   });
   // An idle connection the source closes must not take the control plane down.
