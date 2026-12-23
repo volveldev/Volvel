@@ -170,6 +170,8 @@ export const WHEN = {
     ".github/ISSUE_TEMPLATE/bug_report.yml",
     ".github/PULL_REQUEST_TEMPLATE.md",
   ],
+  // It runs a copy of the script in repositories it makes.
+  "scripts/migrations-lock.test.mjs": ["scripts/migrations-lock.mjs"],
   // They build, check or run the examples.
   "packages/cli/src/build.test.ts": ["examples/acme/", "packages/sdk/", "packages/widget-frame/"],
   "packages/cli/src/convert.test.ts": ["examples/", "packages/sdk/"],

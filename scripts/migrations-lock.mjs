@@ -3,8 +3,9 @@
 //   node scripts/migrations-lock.mjs                 check files against the lock
 //   node scripts/migrations-lock.mjs --update        record new migrations
 //   node scripts/migrations-lock.mjs --base <ref>    also require that every
-//                                                    migration locked at <ref>
-//                                                    is unchanged here
+//                                                    migration locked where HEAD
+//                                                    and <ref> parted is
+//                                                    unchanged here
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -20,6 +21,9 @@ const args = process.argv.slice(2);
 const update = args.includes("--update");
 const baseIndex = args.indexOf("--base");
 const base = baseIndex === -1 ? null : args[baseIndex + 1];
+
+/** What git says. A ref that it does not know ends the check: it must not pass unread. */
+const git = (...rest) => execFileSync("git", rest, { cwd: root, encoding: "utf8" });
 
 function readLock() {
   try {
@@ -62,18 +66,13 @@ if (update) {
 }
 
 if (base) {
-  let baseLock = {};
-  try {
-    baseLock = JSON.parse(
-      execFileSync("git", ["show", `${base}:${lockRelative}`], {
-        cwd: root,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }),
-    );
-  } catch {
-    // The base has no lock file yet, so nothing has shipped.
-  }
+  // From where this commit and the base parted, not from the base as it is now: a migration that
+  // the base got since then is not here, or is here as it was, and this commit changed neither.
+  // In the merge queue, the base is the commit the group is built on, so it is compared itself.
+  const from = git("merge-base", base, "HEAD").trim();
+  // Before the lock file, nothing had shipped.
+  const locked = git("ls-tree", "--name-only", from, lockRelative).trim() !== "";
+  const baseLock = locked ? JSON.parse(git("show", `${from}:${lockRelative}`)) : {};
   for (const [file, sum] of Object.entries(baseLock)) {
     if (current[file] !== sum) {
       problems.push(`${file} already shipped on ${base} and must not change. Add a new migration.`);
