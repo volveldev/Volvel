@@ -89,6 +89,7 @@ export const ALWAYS = [
   "packages/manifest/src/flow-scope.test.ts",
   "packages/manifest/src/manifest.test.ts",
   "packages/markup/src/markup.test.ts",
+  "packages/ui/src/chartBrand.test.ts",
   "packages/ui/src/chartEngine.test.ts",
   "packages/ui/src/contrast.test.ts",
   "packages/ui/src/docColors.test.ts",
