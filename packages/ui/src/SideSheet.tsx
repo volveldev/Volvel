@@ -146,6 +146,20 @@ function useKeepFocusInside(open: boolean, popup: React.RefObject<HTMLDivElement
   }, [open, popup]);
 }
 
+/** Messages stay above the foot of an open sheet, and never cover its buttons (#1259). */
+const liftMessages = (footer: HTMLDivElement | null) => {
+  if (!footer) return;
+  const root = document.documentElement;
+  const say = () => root.style.setProperty("--vx-toast-lift", `${footer.offsetHeight}px`);
+  say();
+  const watch = typeof ResizeObserver === "function" ? new ResizeObserver(say) : undefined;
+  watch?.observe(footer);
+  return () => {
+    watch?.disconnect();
+    root.style.removeProperty("--vx-toast-lift");
+  };
+};
+
 /**
  * A panel that slides over the right of the screen, for work that needs more
  * room than a dialog and should keep the page beneath in view. On a phone it
@@ -251,7 +265,10 @@ export function SideSheet({
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
             {footer ? (
-              <div className="flex flex-wrap items-center justify-end gap-2 border-line border-t px-5 py-3">
+              <div
+                ref={liftMessages}
+                className="flex flex-wrap items-center justify-end gap-2 border-line border-t px-5 py-3"
+              >
                 {footer}
               </div>
             ) : null}

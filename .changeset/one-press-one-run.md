@@ -12,3 +12,5 @@
 - **End access says when the access did not end.** An operator can open access to a tenant for a
   service account of the instance. If the request to end it failed, the page said nothing. The row
   now stays and says why.
+- **A message in the corner no longer covers the buttons of a side panel.** It now stays above them.
+  Before, you had to close a message about an error before you could click **Fire now** again.

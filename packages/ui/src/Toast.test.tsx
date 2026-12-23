@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Button } from "./Button.tsx";
+import { SideSheet } from "./SideSheet.tsx";
 import { ToastProvider, type Toasts, useToast } from "./Toast.tsx";
 
 afterEach(cleanup);
@@ -77,4 +78,22 @@ test("WLK-12f: the messages' right edge keeps clear of a panel that says how muc
   mount();
   const holder = document.querySelector<HTMLElement>(".layer-toast");
   expect(holder?.style.right).toBe("calc(1rem + var(--vx-toast-inset, 0px))");
+});
+
+test("#1259: messages stay above the foot of an open sheet, and come down when it is gone", async () => {
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(61);
+  const lift = () => document.documentElement.style.getPropertyValue("--vx-toast-lift");
+  const sheet = (open: boolean) => (
+    <SideSheet open={open} onClose={() => {}} title="A schedule" footer={<Button>Fire now</Button>}>
+      It fires each hour.
+    </SideSheet>
+  );
+  const { rerender } = render(<ToastProvider>{sheet(true)}</ToastProvider>);
+  await waitFor(() => expect(lift()).toBe("61px"));
+  expect(document.querySelector<HTMLElement>(".layer-toast")?.style.bottom).toBe(
+    "calc(1rem + var(--vx-toast-lift, 0px))",
+  );
+  rerender(<ToastProvider>{sheet(false)}</ToastProvider>);
+  await waitFor(() => expect(lift()).toBe(""));
+  height.mockRestore();
 });

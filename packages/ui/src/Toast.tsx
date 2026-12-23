@@ -239,9 +239,13 @@ export function ToastProvider({
       {/* biome-ignore lint/a11y/noStaticElementInteractions: holding the messages while they are pointed at is not an action */}
       <div
         // A panel docked at the right edge says how much room it takes (`--vx-toast-inset`): a
-        // message never covers the buttons of what it is about.
-        style={{ right: "calc(1rem + var(--vx-toast-inset, 0px))" }}
-        className="pointer-events-none fixed bottom-4 left-4 layer-toast flex flex-col items-end gap-2 md:items-center"
+        // message never covers the buttons of what it is about. A sheet over the page says how high
+        // its foot is (`--vx-toast-lift`).
+        style={{
+          right: "calc(1rem + var(--vx-toast-inset, 0px))",
+          bottom: "calc(1rem + var(--vx-toast-lift, 0px))",
+        }}
+        className="pointer-events-none fixed left-4 layer-toast flex flex-col items-end gap-2 md:items-center"
         onMouseEnter={hold}
         onMouseLeave={release}
         onFocus={hold}
