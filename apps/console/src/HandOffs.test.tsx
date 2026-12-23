@@ -113,6 +113,34 @@ test("a change that cannot be deployed alone says why, and deploys nothing", asy
   expect(calls.some((one) => one.method === "POST")).toBe(false);
 });
 
+test("a deploy whose check gave way to another change says to deploy again, and deploys nothing", async () => {
+  routes[`GET ${root}/changes/preview?paths=orders%2Fsync`] = () => [
+    200,
+    {
+      possible: false,
+      refusal: {
+        code: "busy",
+        detail: "Another change to this workspace is in progress. Check again in a moment.",
+        errors: [],
+      },
+    },
+  ];
+  show(
+    <DeployMenu
+      root={root}
+      link={link}
+      path="orders/sync"
+      draft={undefined}
+      onDeployed={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Deploy" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "This change only" }));
+  expect(await screen.findByText(/orders\/sync was not deployed\..*Deploy it again/)).toBeTruthy();
+  expect(screen.queryByText("orders/sync cannot be deployed alone")).toBeNull();
+  expect(calls.some((one) => one.method === "POST")).toBe(false);
+});
+
 test("the release step is in the address, and a promotion offers to run the failed run again on it", async () => {
   routes[`GET ${root}/promotion-preview`] = () => [
     200,

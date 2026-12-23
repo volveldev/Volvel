@@ -1,12 +1,13 @@
-import { newId, sql } from "@volvel/db";
+import { newId } from "@volvel/db";
 import { type Actor, type Audit, type Db, mutate, type Principal, type Trx } from "../audit.js";
 import { keepConsoleManaged } from "../authoring.js";
 import { check } from "../authorize.js";
-import { conflict, forbidden, HttpError } from "../errors.js";
+import { conflict, forbidden } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { carryBasis } from "./basis.js";
 import { deployBundle } from "./deploy.js";
+import { refusalOf, waitBriefly } from "./preview.js";
 
 /**
  * Makes a bundle of one workspace available in another, as that workspace's
@@ -218,23 +219,6 @@ export async function promote(
 
 class DryRun extends Error {}
 
-/** How long a preview waits for a lock in the workspace it would change. */
-const PREVIEW_LOCK_WAIT = "5s";
-
-/** A preview gives way to a deploy or a run that holds what it would change. */
-const waitBriefly = (trx: Trx) =>
-  sql`select set_config('lock_timeout', ${PREVIEW_LOCK_WAIT}, true)`.execute(trx);
-
-/** The refusal of a preview that gave way: lock_not_available, something else is changing it. */
-const busy = (error: unknown, place: string) =>
-  (error as { code?: unknown }).code === "55P03"
-    ? {
-        code: "busy",
-        detail: `Another change to ${place} is in progress. Check again in a moment.`,
-        errors: [],
-      }
-    : null;
-
 /**
  * What promoting would do, found by doing it and taking it all back. The
  * answer is therefore exactly what the promotion would then do, including
@@ -261,29 +245,25 @@ export async function previewPromotion(
   };
   let summary: Awaited<ReturnType<typeof deployBundle>>["summary"] | undefined;
   try {
-    await mutate(kernel.db, actor, async (trx, audit) => {
-      await waitBriefly(trx);
-      summary = (
-        await promote(kernel, trx, audit, source, actor.principal, {
-          dryRun: true,
-          ...(bundleId ? { bundleId } : {}),
-          ...(allowDelete ? { allowDelete } : {}),
-          ...(targetId ? { targetId } : {}),
-        })
-      ).summary;
-      throw new DryRun();
-    });
+    await mutate(
+      kernel.db,
+      actor,
+      async (trx, audit) => {
+        summary = (
+          await promote(kernel, trx, audit, source, actor.principal, {
+            dryRun: true,
+            ...(bundleId ? { bundleId } : {}),
+            ...(allowDelete ? { allowDelete } : {}),
+            ...(targetId ? { targetId } : {}),
+          })
+        ).summary;
+        throw new DryRun();
+      },
+      waitBriefly,
+    );
   } catch (error) {
-    if (error instanceof HttpError && error.statusCode < 500) {
-      return {
-        ...about,
-        possible: false,
-        refusal: { code: error.problemCode, detail: error.message, errors: error.issues ?? [] },
-        summary: null,
-      };
-    }
-    const gaveWay = busy(error, promotion.targetName);
-    if (gaveWay) return { ...about, possible: false, refusal: gaveWay, summary: null };
+    const refusal = refusalOf(error, promotion.targetName);
+    if (refusal) return { ...about, possible: false, refusal, summary: null };
     if (!(error instanceof DryRun)) throw error;
   }
   return { ...about, possible: true, refusal: null, summary: summary ?? null };
@@ -305,38 +285,35 @@ export async function previewDeployment(
 ) {
   let summary: Awaited<ReturnType<typeof deployBundle>>["summary"] | undefined;
   try {
-    await mutate(kernel.db, actor, async (trx, audit) => {
-      await waitBriefly(trx);
-      // As a deploy does: a bundle that says nothing about console resources keeps the workspace's.
-      const kept = await keepConsoleManaged(
-        kernel,
-        trx,
-        audit,
-        workspace,
-        actor.principal,
-        bundleId,
-      );
-      summary = (
-        await deployBundle(kernel, trx, audit, workspace, actor.principal, kept, {
-          // What would break is in the summary; only the deploy itself has to be told it may.
-          confirmBreaking: true,
-          ...(allowDelete ? { allowDelete } : {}),
-          // A preview is of a deploy from a repository, which is what it is held to.
-          repository: { force, ...(allowMove ? { allowMove } : {}) },
-        })
-      ).summary;
-      throw new DryRun();
-    });
+    await mutate(
+      kernel.db,
+      actor,
+      async (trx, audit) => {
+        // As a deploy does: a bundle that says nothing about console resources keeps the workspace's.
+        const kept = await keepConsoleManaged(
+          kernel,
+          trx,
+          audit,
+          workspace,
+          actor.principal,
+          bundleId,
+        );
+        summary = (
+          await deployBundle(kernel, trx, audit, workspace, actor.principal, kept, {
+            // What would break is in the summary; only the deploy itself has to be told it may.
+            confirmBreaking: true,
+            ...(allowDelete ? { allowDelete } : {}),
+            // A preview is of a deploy from a repository, which is what it is held to.
+            repository: { force, ...(allowMove ? { allowMove } : {}) },
+          })
+        ).summary;
+        throw new DryRun();
+      },
+      waitBriefly,
+    );
   } catch (error) {
-    if (error instanceof HttpError && error.statusCode < 500) {
-      return {
-        possible: false as const,
-        refusal: { code: error.problemCode, detail: error.message, errors: error.issues ?? [] },
-        summary: null,
-      };
-    }
-    const gaveWay = busy(error, "this workspace");
-    if (gaveWay) return { possible: false as const, refusal: gaveWay, summary: null };
+    const refusal = refusalOf(error, "this workspace");
+    if (refusal) return { possible: false as const, refusal, summary: null };
     if (!(error instanceof DryRun)) throw error;
   }
   return { possible: true as const, refusal: null, summary: summary ?? null };

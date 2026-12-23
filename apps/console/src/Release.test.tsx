@@ -78,6 +78,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test("a check of the drafts that gave way to another change says so, and checks again", async () => {
+  const free = preview;
+  preview = {
+    possible: false,
+    refusal: {
+      code: "busy",
+      detail: "Another change to this workspace is in progress. Check again in a moment.",
+      errors: [],
+    },
+    summary: null,
+  };
+  show(review());
+  expect(await screen.findByText(/Another change to this workspace is in progress/)).toBeTruthy();
+  expect(screen.queryByText("These changes cannot be deployed yet.")).toBeNull();
+  preview = free;
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await screen.findByText(/Deploying creates 1, changes 1 and removes 0\./);
+});
+
 test("drafts are listed with what deploying each would do, and deployed with a message", async () => {
   show(review());
   expect((await screen.findByRole("link", { name: "orders/sync" })).getAttribute("href")).toBe(

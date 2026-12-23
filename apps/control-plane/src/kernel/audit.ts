@@ -99,12 +99,14 @@ export async function writeAudit(db: Db | Trx, actor: Actor, input: AuditInput):
 /**
  * The one write path. Runs a change and its audit entries in one transaction:
  * if either fails, both roll back. A change that records no audit entry is
- * refused.
+ * refused. `first` is done before anything in the transaction waits for a lock: a limit set in
+ * `change` comes after the locks on access.
  */
 export async function mutate<T>(
   db: Db,
   actor: Actor,
   change: (trx: Trx, audit: Audit) => Promise<T>,
+  first?: (trx: Trx) => Promise<unknown>,
 ): Promise<T> {
   // The places this change takes the access lock of alone: found when a first run says it
   // changes access there (`AccessLockNeeded`), and then taken before anything else is locked.
@@ -113,6 +115,7 @@ export async function mutate<T>(
     try {
       return await transact(db, async (trx) => {
         mayRunAgain(trx);
+        await first?.(trx);
         // Who is changing things, for what the database stamps by itself, such as when
         // and by whom a credential was set. It lasts for this transaction only.
         await sql`select set_config('vx.actor_type', ${actor.principal.type}, true),

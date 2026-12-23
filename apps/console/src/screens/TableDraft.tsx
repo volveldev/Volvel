@@ -2,6 +2,7 @@ import { Button, Notice, Panel } from "@volvel/ui";
 import { History } from "lucide-react";
 import { useState } from "react";
 import { ApiError, useLoad } from "../api.ts";
+import { BusyNotice } from "../kit/BusyNotice.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftHistory } from "../kit/DraftHistory.tsx";
 import { type DraftRead, readDraft } from "../kit/draftApi.ts";
@@ -119,7 +120,7 @@ export function TableDraftNotice({
   );
   const preview = useLoad<{
     possible: boolean;
-    refusal: { detail: string; errors: { path: string; message: string }[] } | null;
+    refusal: { code?: string; detail: string; errors: { path: string; message: string }[] } | null;
     summary: { cautions?: { path: string; message: string }[] } | null;
   }>(onReview ? null : `${root}/changes/preview?paths=${encodeURIComponent(draft.path)}`);
   if (onReview) {
@@ -183,7 +184,9 @@ export function TableDraftNotice({
           ))}
         </ul>
       ) : null}
-      {preview.error ? null : preview.data?.refusal ? (
+      {preview.error ? null : preview.data?.refusal?.code === "busy" ? (
+        <BusyNotice detail={preview.data.refusal.detail} onRetry={() => void preview.reload()} />
+      ) : preview.data?.refusal ? (
         <Notice tone="danger">
           <p className="m-0">
             <strong>It cannot be deployed yet.</strong> {preview.data.refusal.detail}

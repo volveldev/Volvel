@@ -438,6 +438,12 @@ export class DataStores {
     if (!data) {
       data = (await store.owner.startTransaction().execute()) as unknown as ControlledTransaction;
       held.set(store, data);
+      // A limit on how long the platform's transaction waits for a lock is this one's too.
+      const limit = await sql<{ wait: string }>`
+        select current_setting('lock_timeout') as wait
+      `.execute(trx);
+      const wait = limit.rows[0]?.wait ?? "0";
+      if (wait !== "0") await sql`select set_config('lock_timeout', ${wait}, true)`.execute(data);
     }
     return { db: data, store };
   }

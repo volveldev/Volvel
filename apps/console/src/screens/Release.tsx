@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, api, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { type BatchAnswer, inSlices, useBatch } from "../kit/BatchResult.tsx";
+import { BusyNotice } from "../kit/BusyNotice.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { ChangeList } from "../kit/ChangeList.tsx";
 import { CheckResult, useCheck } from "../kit/Check.tsx";
@@ -743,7 +744,12 @@ function ReviewStep({
                     : undefined
                 }
               >
-                {verdict?.refusal ? (
+                {verdict?.refusal?.code === "busy" ? (
+                  <BusyNotice
+                    detail={verdict.refusal.detail}
+                    onRetry={() => void preview.retry()}
+                  />
+                ) : verdict?.refusal ? (
                   <Notice tone="danger">
                     <p className="m-0">
                       <strong>These changes cannot be deployed yet.</strong>
@@ -1223,25 +1229,6 @@ function PromoteStep({
       {/* Read again when the link moves or a promotion was refused: it compares with what is there. */}
       <DriftView key={`${linked.id}:${refused}`} root={root} hereName={workspace.name} />
     </div>
-  );
-}
-
-/**
- * A check that gave way to another change in the workspace: not a refusal of what is sent, so it
- * is said as a wait, with the way to check again (`onRetry`).
- */
-export function BusyNotice({ detail, onRetry }: { detail: string; onRetry?: () => void }) {
-  return (
-    <Notice tone="attention">
-      <p className="m-0">{detail}</p>
-      {onRetry ? (
-        <div className="mt-2">
-          <Button size="small" onClick={onRetry}>
-            Check again
-          </Button>
-        </div>
-      ) : null}
-    </Notice>
   );
 }
 

@@ -12,7 +12,7 @@ import {
   type TenantResource,
 } from "@volvel/manifest";
 import type { ApiReply, Io, RequestOptions, Settings } from "./cli.js";
-import { CliError } from "./errors.js";
+import { CliError, whyNot } from "./errors.js";
 import { insideFolder } from "./inside.js";
 
 /** Folders that are never a repository's own: nothing in them is read. */
@@ -138,7 +138,7 @@ export async function tenantAccess(
       if (!plan.body.possible) {
         throw new CliError(
           [
-            `It cannot be released. ${plan.body.refusal.detail}`,
+            whyNot("It cannot be released.", plan.body.refusal),
             ...(plan.body.refusal.errors as { message: string }[]).map(
               (one) => `  - ${one.message}`,
             ),

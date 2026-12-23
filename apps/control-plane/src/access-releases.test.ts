@@ -1,6 +1,7 @@
 import { newId } from "@volvel/db";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { lockAccess } from "./kernel/access-lock.js";
 import { membershipForProvider } from "./kernel/tenant/releases.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -97,6 +98,34 @@ describe("a tenant's access, released from a set", () => {
   test("a tenant that was just made has none, and what people are given is not part of it", async () => {
     expect(await current()).toEqual([]);
   });
+
+  test("the check of an access release waits at most 5 seconds", async () => {
+    // Another change holds the tenant's access, and is not done.
+    const other = await t.db.startTransaction().execute();
+    await lockAccess(other, tenant, "shared");
+    const asked = alice.post(`${at()}/plan`, { resources: all });
+    try {
+      const seen = await Promise.race([
+        asked,
+        new Promise<null>((done) => setTimeout(() => done(null), 9_000)),
+      ]);
+      expect(seen, "the check waited for the lock").not.toBeNull();
+      expect(seen?.status, JSON.stringify(seen?.body)).toBe(200);
+      expect(seen?.body).toMatchObject({
+        possible: false,
+        refusal: {
+          code: "busy",
+          detail: "Another change to this tenant's access is in progress. Check again in a moment.",
+          errors: [],
+        },
+        summary: null,
+        waits: false,
+      });
+    } finally {
+      await other.rollback().execute();
+      await asked;
+    }
+  }, 20_000);
 
   test("the plan says what a release would do, and changes nothing", async () => {
     const plan = await alice.post(`${at()}/plan`, { resources: all });
