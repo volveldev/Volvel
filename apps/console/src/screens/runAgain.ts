@@ -27,8 +27,8 @@ export interface RetryPlan {
   flow: string;
   bundleVersion: number;
   changed: string[];
-  /** Kept steps with a large value whose file is gone. */
-  missing: string[];
+  /** Kept steps with a large value whose file is gone. A server of before 0.15.0 does not say it. */
+  missing?: string[];
   kept: string[];
   again: string[];
   /** `decided` says who and how, in the words every list of decisions uses: "Ana decided via AI assistant". */
@@ -88,6 +88,7 @@ export async function flowFromFailed(
 ): Promise<void> {
   const plan = await planOf(run, bundle);
   if (!plan) return;
+  const missing = plan.missing ?? [];
   const approvals = plan.approvalsKept
     .map((one) => `${one.node}${one.decidedBy ? ` (${one.decided})` : ""}`)
     .join(", ");
@@ -101,8 +102,8 @@ export async function flowFromFailed(
       (plan.changed.length > 0
         ? ` That version draws ${plan.changed.join(", ")} differently, so this retry would be refused: retry from the start instead.`
         : "") +
-      (plan.missing.length > 0
-        ? ` The file storage does not have the large values of ${plan.missing.join(", ")} any more, so this retry would be refused: retry from the start instead.`
+      (missing.length > 0
+        ? ` The file storage does not have the large values of ${missing.join(", ")} any more, so this retry would be refused: retry from the start instead.`
         : ""),
     action: "Retry",
   });

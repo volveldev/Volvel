@@ -120,7 +120,6 @@ beforeEach(() => {
         flow: "orders/reorder",
         bundleVersion: 4,
         changed: [],
-        missing: [],
         kept: ["a"],
         again: ["b", "c"],
         approvalsKept: [
