@@ -21,6 +21,13 @@ import { upgradeBundle } from "../execution/bundles.js";
 import type { Kernel } from "../kernel.js";
 import { INSTANCE_ONLY_ROLE } from "../kinds.js";
 import { passwordSetBy } from "../members.js";
+import {
+  expectObjects,
+  keepObjects,
+  postponeRemoval,
+  removeObjects,
+  removeObjectsLater,
+} from "../object-removal.js";
 import { holdAccount, holdsAnyPlace, startOverIfUnproved } from "../sign-ins.js";
 import {
   EXPORT_FORMAT,
@@ -29,7 +36,6 @@ import {
   isWholeRow,
   manifestText,
 } from "./export.js";
-import { removeStored } from "./remove.js";
 import { CLOSED_ON_IMPORT, OF_A_MEMBER, OWNED_TABLES } from "./tables.js";
 import { type TarIndexEntry, tarIndex, tarRead } from "./tar.js";
 
@@ -1226,6 +1232,10 @@ export async function importTenant(
           throw refuse(`The export is refused: a row names the object ${key}, which is not in it.`);
         }
       }
+      // A tenant that was deleted here may come back under the keys it had. Files of it that are
+      // still to be removed are left alone while the import goes on, and one that is being
+      // removed now is waited for (#1324).
+      await postponeRemoval(kernel.db, [...offered]);
       // One object at a time is in memory: first every object is checked against what is stored
       // here, then the new ones are read again and written. Nothing is written until all agree.
       const fresh: TarIndexEntry[] = [];
@@ -1246,6 +1256,11 @@ export async function importTenant(
         }
       }
       const objects = incoming.length;
+      // Written down before they are stored: when Volvel stops part way, they are removed later.
+      await expectObjects(
+        kernel.db,
+        fresh.map((entry) => entry.path.slice("objects/".length)),
+      );
       for (const entry of fresh) {
         const key = entry.path.slice("objects/".length);
         written.push(key);
@@ -1337,6 +1352,14 @@ export async function importTenant(
         .where("tenant_id", "=", tenantId)
         .execute();
 
+      // From this commit on, rows name these files.
+      const nowNamed = await keepObjects(trx, [...offered]);
+      if (written.some((key) => !nowNamed.has(key))) {
+        throw conflict(
+          "The import took more than a day, and some of its files were removed. Import the file again.",
+        );
+      }
+
       const result: ImportReport = {
         tenant: { id: tenantId, slug, name: manifest.tenant.name, dataLocation: location },
         counts,
@@ -1384,7 +1407,11 @@ export async function importTenant(
     return report;
   } catch (error) {
     // Nothing was committed, so what reached the object store belongs to nothing.
-    await removeStored(kernel, written);
+    await removeObjectsLater(kernel.db, written)
+      .then(() => removeObjects(kernel, written))
+      .catch((failed) =>
+        kernel.log.warn({ err: failed }, "the files of a failed import are removed later"),
+      );
     throw error;
   } finally {
     await file.close();

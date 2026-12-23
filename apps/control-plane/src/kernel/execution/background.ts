@@ -11,6 +11,7 @@ import { sampleWaiting } from "../figures.js";
 import { removeOldLinks } from "../flows/approval-links.js";
 import { advanceDueFlows } from "../flows/engine.js";
 import type { Kernel } from "../kernel.js";
+import { removeDueObjects } from "../object-removal.js";
 import { checkFreshness, runModelJobs, startChangedModels } from "../pipelines.js";
 import { pruneRateLimits } from "../ratelimit.js";
 import { rekeyIfRotating } from "../rekey.js";
@@ -105,6 +106,13 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     erased = Date.now();
     await eraseReadRows(kernel);
   };
+  let removed = 0;
+  /** Every 15 seconds: files that could not be removed with their rows (#1324). */
+  const files = async () => {
+    if (Date.now() - removed < 15_000) return;
+    removed = Date.now();
+    await removeDueObjects(kernel);
+  };
   let counted = 0;
   /** Each minute: what is waiting is looked at, and what this replica counted is written (#30). */
   const figures = async () => {
@@ -132,6 +140,7 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["waiting for workers", waitingForWorkers],
     ["freshness", freshness],
     ["source rows", sourceRows],
+    ["files to remove", files],
     ["expired sign-ins", sweep],
     ["health", health],
     ["retention", retention],

@@ -144,5 +144,6 @@
   "0143_folder_files.sql": "300adf291e026fa1a59e2a95eab4dd41bba6da6fa819701cc108481f05b89fdf",
   "0144_event_time.sql": "54f9d63f1621e2851410d5bfd5fde409c7cea526d1d7b994c43ebf2506f28cb9",
   "0145_member_password_token_tenant.sql": "3334982abe1d69440660ce66845f903eec6331fc4b24f51f5695ea7416c44728",
-  "0146_assistant_action_masked.sql": "eb2e628d6bacee25eed1803b9cf27ce230c57313a51075690ac40f8d86b8f445"
+  "0146_assistant_action_masked.sql": "eb2e628d6bacee25eed1803b9cf27ce230c57313a51075690ac40f8d86b8f445",
+  "0147_object_removal.sql": "bd1f2944727175b74f4d27890f8842aae5ec90a5cbcb2254204c9bb4cc8aa300"
 }

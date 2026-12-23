@@ -4,13 +4,9 @@ import { Type } from "typebox";
 import { badRequest, conflict, notFound } from "../kernel/errors.js";
 import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import { removeObjects } from "../kernel/object-removal.js";
 import { requireToCloneAccess, runClone } from "../kernel/tenancy/clone.js";
-import {
-  deleteTenant,
-  deleteWorkspace,
-  deletingOnce,
-  removeStored,
-} from "../kernel/tenancy/remove.js";
+import { deleteTenant, deleteWorkspace, deletingOnce } from "../kernel/tenancy/remove.js";
 import { listOf } from "../pagination.js";
 import {
   AnyObject,
@@ -318,7 +314,7 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             deleteWorkspace(kernel, trx, audit, workspace, { production }),
           ),
         );
-        await removeStored(kernel, keys);
+        await removeObjects(kernel, keys);
         return reply.code(204).send(null);
       },
     );
@@ -366,7 +362,7 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           ),
         );
         kernel.data.forgetTenant(params.t);
-        await removeStored(kernel, keys);
+        await removeObjects(kernel, keys);
         return reply.code(204).send(null);
       },
     );

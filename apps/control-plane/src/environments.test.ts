@@ -769,6 +769,14 @@ describe("deleting a tenant", () => {
         .where("id", "=", file.body.id)
         .executeTakeFirstOrThrow()
     ).storage_key;
+    // The icons made from its logo are a list of keys in one column (#1324).
+    const icon = `branding/${otherTenant}/icon-192-${newId()}`;
+    await t.kernel.storage.put(icon, "png", "image/png");
+    const icons = JSON.stringify({ 192: icon });
+    await sql`
+      insert into tenant_portal (tenant_id, icons) values (${otherTenant}, ${icons}::jsonb)
+      on conflict (tenant_id) do update set icons = excluded.icons
+    `.execute(t.db);
 
     expect(
       (await gina.post(`/tenants/${otherTenant}/deletion`, { confirm: "globex" })).status,
@@ -793,6 +801,7 @@ describe("deleting a tenant", () => {
       );
     expect(schema.rows).toEqual([]);
     await expect(t.kernel.storage.get(key)).rejects.toThrow();
+    await expect(t.kernel.storage.get(icon)).rejects.toThrow();
     // Gina's account belongs to the instance and stays, but it was her last tenant: her session
     // and her password went with it, and the next tenant to add her starts from a link.
     expect((await gina.get("/me")).status).toBe(401);

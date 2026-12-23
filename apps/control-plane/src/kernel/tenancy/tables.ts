@@ -649,6 +649,8 @@ export const INSTANCE_TABLES = [
   "instance_secret",
   // Rate-limit counters, keyed by route and caller, shared by every replica.
   "rate_limit",
+  // Files to remove from the file storage, by their keys. The rows that named them are gone.
+  "object_removal",
   // In the platform database these hold every shared tenant's catalog. They are
   // handled with the tables they describe, which may be in another database.
   "data_table",
@@ -697,6 +699,14 @@ export async function storedKeys(
       `.execute(db);
       keys.push(...found.rows.map((row) => row.key));
     }
+  }
+  // The icons made from a tenant's logo: a map of keys in one column.
+  if ("tenantId" in scope) {
+    const icons = await sql<{ key: string }>`
+      select icon.value as key from tenant_portal p, jsonb_each_text(p.icons) icon
+      where p.tenant_id = ${scope.tenantId} and icon.value <> ''
+    `.execute(db);
+    keys.push(...icons.rows.map((row) => row.key));
   }
   return keys;
 }

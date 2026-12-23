@@ -6,6 +6,7 @@ import { workspaceSchema } from "../data/apply.js";
 import { querySchema } from "../data/query/views.js";
 import { conflict, HttpError } from "../errors.js";
 import type { Kernel } from "../kernel.js";
+import { removeObjectsLater } from "../object-removal.js";
 import { stripIfNoMembership } from "../sign-ins.js";
 import { deleteOwned, storedKeys } from "./tables.js";
 
@@ -131,20 +132,10 @@ async function dropTables(kernel: Kernel, trx: Trx, tenantId: string, workspaceI
   return Number(gone.numDeletedRows);
 }
 
-/** Removes objects from the store once the rows that pointed at them are gone for good. */
-export async function removeStored(kernel: Kernel, keys: string[]) {
-  for (const key of keys) {
-    await kernel.storage
-      .remove(key)
-      .catch((error) =>
-        kernel.log.warn({ err: error, key }, "a stored object could not be removed"),
-      );
-  }
-}
-
 /**
  * Deletes a workspace: its resources, bindings, secrets, history, custom
- * tables and files. Returns the stored objects to remove after the commit.
+ * tables and files. Returns the stored objects to remove after the commit: they are written down
+ * with the deletion, so that they go later when they cannot go now.
  *
  * A production workspace goes only when the caller says the person asking
  * holds the permission for exactly that, which no role has unless it was
@@ -191,6 +182,7 @@ export async function deleteWorkspace(
     .where("id", "=", workspace.id)
     .execute();
   const counts = await deleteOwned(trx, { workspaceId: workspace.id });
+  await removeObjectsLater(trx, keys);
   await audit({
     action: "workspace.deleted",
     targetType: "workspace",
@@ -273,6 +265,7 @@ export async function deleteTenant(
       .execute()
   ).map((row) => row.member_id);
   const counts = await deleteOwned(trx, { tenantId });
+  await removeObjectsLater(trx, keys);
   await trx.deleteFrom("tenant").where("id", "=", tenantId).execute();
   // A member who belonged to nothing else keeps nothing that can sign in. The tenant has no log
   // of its own any more, so the entries are the instance's.
