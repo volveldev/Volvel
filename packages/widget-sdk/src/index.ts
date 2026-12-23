@@ -596,6 +596,11 @@ export interface RowsData {
   /** A read narrowed by the newest `filtered` is on its way: the rows given are from before it. */
   filtering?: boolean;
   /**
+   * The rows could not be read under `filtered`, and why, in words. `rows` is empty and `columns` are
+   * still given, so that the view keeps its headings and the way to take a filter off.
+   */
+  filterProblem?: string;
+  /**
    * For a reference column: the name of the row each id points to. Under `"<reference>.<column>"`,
    * a column of that row the page's words read (`{clinic.code}`), as text.
    */
@@ -620,6 +625,11 @@ export interface SummaryData {
   rows: readonly Record<string, unknown>[];
   /** For a widget that compares: the same values for the period before. */
   previous?: readonly Record<string, unknown>[];
+  /**
+   * With `previous`: the days it is compared with, both ends. The period before is as long and ends
+   * the day before, and a day with no rows is in neither, so pair the two by date and not by place.
+   */
+  compared?: { from: string; to: string };
   /** The function each value is, by the value's name, when the query is a visual one: what a total of it can be made of. */
   measures?: Readonly<
     Record<string, "count" | "sum" | "avg" | "min" | "max" | "count_distinct" | undefined>

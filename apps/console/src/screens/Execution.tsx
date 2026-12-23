@@ -79,6 +79,8 @@ const _TONE: Record<RunState, BadgeTone> = {
 export interface Run {
   id: string;
   script: string;
+  /** On a run's own page: the script's path now, when it was moved or renamed since. */
+  scriptNow?: string;
   status: Status;
   state: RunState;
   attempt: number;
