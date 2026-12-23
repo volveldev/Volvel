@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { formatOfColumn, moneyFormatOf, moneyText, parseMoney } from "./index.js";
+import {
+  amountText,
+  formatOfColumn,
+  moneyFormatOf,
+  moneyText,
+  numberText,
+  parseMoney,
+  parseNumber,
+  readAmount,
+} from "./index.js";
 
 describe("moneyFormatOf", () => {
   it("knows a number held in cents from its definition", () => {
@@ -89,5 +98,70 @@ describe("moneyText", () => {
         value: cents,
       });
     }
+  });
+});
+
+describe("a currency without two decimals", () => {
+  const yen = { locale: "en-US", currency: "JPY", minorUnits: false };
+  const dinars = { locale: "en-US", currency: "KWD", minorUnits: false };
+  it("is written and read with its own decimals", () => {
+    expect(moneyText(1500, yen)).toBe("1500");
+    expect(parseMoney("1,500", yen)).toEqual({ ok: true, value: 1500 });
+    expect(parseMoney("1500.00", yen)).toEqual({ ok: true, value: 1500 });
+    expect(moneyText(1.234, dinars)).toBe("1.234");
+    expect(parseMoney("1.234", dinars)).toEqual({ ok: true, value: 1.234 });
+    expect(parseMoney("-0.5", dinars)).toEqual({ ok: true, value: -0.5 });
+  });
+  it("says how many it may have", () => {
+    expect(parseMoney("1500.5", yen)).toEqual({
+      ok: false,
+      message: "Write a whole amount, like 123.",
+    });
+    expect(parseMoney("1.2345", dinars)).toEqual({
+      ok: false,
+      message: "Write at most 3 decimal places, like 123.456.",
+    });
+  });
+  it("has two when it is kept in hundredths, and yen are still written whole", () => {
+    const kept = { ...yen, minorUnits: true };
+    expect(moneyText(150000, kept)).toBe("1500");
+    expect(moneyText(150050, kept)).toBe("1500.50");
+    expect(parseMoney("1500", kept)).toEqual({ ok: true, value: 150000 });
+    expect(moneyText(123, { ...dinars, minorUnits: true })).toBe("1.23");
+  });
+});
+
+describe("a plain number", () => {
+  it("is read with the marks of the reader", () => {
+    expect(parseNumber("12.5", "en-US")).toBe(12.5);
+    expect(parseNumber("12,5", "de-DE")).toBe(12.5);
+    expect(parseNumber("1.234,5 %", "de-DE")).toBe(1234.5);
+    expect(numberText(12.5, "de-DE")).toBe("12,5");
+    expect(numberText(1e-7, "en-US")).toBe("0.0000001");
+  });
+  it("is nothing for an empty text or a sign alone, and refuses what is no number", () => {
+    expect(parseNumber("%")).toBeUndefined();
+    expect(parseNumber(" ")).toBeUndefined();
+    for (const text of ["0x10", "1e5", "abc", "-", "5%%"]) {
+      expect(parseNumber(text, "en-US")).toBeNull();
+    }
+  });
+});
+
+describe("an amount in a format", () => {
+  it("is in whole units unless the format says cents, both ways", () => {
+    for (const format of [
+      { style: "currency" },
+      { style: "currency", minorUnits: false },
+    ] as const) {
+      expect(amountText(250, format)).toBe("250.00");
+      expect(readAmount("250", format)).toEqual({ value: 250 });
+    }
+    expect(amountText(250, { style: "currency", minorUnits: true })).toBe("2.50");
+    expect(readAmount("2.50", { style: "currency", minorUnits: true })).toEqual({ value: 250 });
+  });
+  it("reads a percent sign alone as nothing", () => {
+    expect(readAmount("%", { style: "percent" })).toEqual({ value: null });
+    expect(readAmount("0x10", { style: "percent" })).toEqual({ wrong: "Enter a number." });
   });
 });

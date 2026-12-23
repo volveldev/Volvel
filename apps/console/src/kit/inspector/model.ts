@@ -732,7 +732,6 @@ export function insertFilterWidget(
   return { widgets: bindHolderFilters([added, ...moved], named, catalog), id };
 }
 
-/** The filters every Search and filter widget of `widgets` declares (the platform's own definition). */
 /** How the page's number filters are typed: as the columns they narrow are shown. */
 export const formatsFrom = (
   catalog: Catalog,
@@ -742,6 +741,7 @@ export const formatsFrom = (
     catalog.tables.find((one) => one.name === table)?.columns.find((one) => one.name === name),
   );
 
+/** The filters every Search and filter widget of `widgets` declares (the platform's own definition). */
 function filtersOfWidgets(widgets: readonly PageWidget[]): PageFilter[] {
   return widgets
     .filter((one) => one.type === FILTER_WIDGET)

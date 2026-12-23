@@ -61,7 +61,27 @@ const CURRENCY_WORDS: Record<string, string> = {
 };
 
 const escaped = (mark: string) => mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const exampleOf = (options: MoneyOptions) => `123${marks(options.locale).decimal}45`;
+
+/** How many decimals a currency is written with: 2 for dollars, none for yen, 3 for dinars. */
+function decimalsOf(currency: string | undefined): number {
+  try {
+    const { maximumFractionDigits } = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: currency ?? "USD",
+    }).resolvedOptions();
+    return maximumFractionDigits ?? 2;
+  } catch {
+    return 2;
+  }
+}
+
+/** How many decimals an amount may have: money kept in hundredths has two in every currency. */
+const placesOf = (options: MoneyOptions) =>
+  options.minorUnits === false ? decimalsOf(options.currency) : 2;
+const exampleOf = (options: MoneyOptions) => {
+  const places = placesOf(options);
+  return places === 0 ? "123" : `123${marks(options.locale).decimal}${"4567890".slice(0, places)}`;
+};
 const notAnAmount = (options: MoneyOptions): { ok: false; message: string } => ({
   ok: false,
   message: `Enter an amount like ${exampleOf(options)}.`,
@@ -74,6 +94,44 @@ const trimEnd = (text: string, drop: (character: string) => boolean) => {
   return text.slice(0, end);
 };
 
+/** The sign, whole part and decimals of a number typed with the reader's own marks, or nothing. */
+function partsOf(
+  text: string,
+  locale: string | undefined,
+): { sign: 1 | -1; whole: string; fraction: string } | undefined {
+  const { decimal, group } = marks(locale);
+  const shape = new RegExp(
+    `^([-+]?)((?:\\d{1,3}(?:${escaped(group)}\\d{3})+|\\d*)(?:${escaped(decimal)}\\d*)?)$`,
+  );
+  const found = shape.exec(text);
+  if (!found || !/\d/.test(found[2] as string)) return undefined;
+  const [whole = "", fraction = ""] = (found[2] as string)
+    .replace(new RegExp(escaped(group), "g"), "")
+    .split(decimal);
+  return { sign: found[1] === "-" ? -1 : 1, whole: whole === "" ? "0" : whole, fraction };
+}
+
+/**
+ * A plain number a person typed with the marks of their locale: "12.5", or "12,5" where a comma is
+ * written. A percent sign after it is not part of it. Nothing typed is `undefined`, and what is no
+ * number ("abc", "0x10") is `null`.
+ */
+export function parseNumber(text: string, locale?: string): number | null | undefined {
+  const bare = text.replace(/\s/g, "").replace(/%$/, "");
+  if (bare === "") return undefined;
+  const found = partsOf(bare, locale);
+  if (!found) return null;
+  const value = found.sign * Number(`${found.whole}.${found.fraction || "0"}`);
+  return Number.isFinite(value) ? value + 0 : null;
+}
+
+/** A number as `parseNumber` reads it back: every digit, the reader's decimal mark, no grouping. */
+export function numberText(value: number, locale?: string): string {
+  return new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 17 })
+    .format(Number(value.toPrecision(15)))
+    .replace(".", marks(locale).decimal);
+}
+
 /**
  * An amount a person typed, read as the column keeps it, with no float error: "123.45" or, where
  * a comma is written, "123,45", is 12345 cents. Empty is no amount. More than two decimals, or
@@ -83,39 +141,43 @@ export function parseMoney(
   text: string,
   options: MoneyOptions = {},
 ): { ok: true; value: number | undefined } | { ok: false; message: string } {
-  const { decimal, group } = marks(options.locale);
   // A symbol or code typed with the amount ("$", "USD") is not part of it.
   const bare = trimEnd(
     text.replace(/[\s  ]/g, "").replace(/^([-+]?)[^\d.,\-+]+/, "$1"),
     (character) => !/[\d.,\-+]/.test(character),
   );
   if (text.trim() === "") return { ok: true, value: undefined };
-  const shape = new RegExp(
-    `^([-+]?)((?:\\d{1,3}(?:${escaped(group)}\\d{3})+|\\d*)(?:${escaped(decimal)}\\d*)?)$`,
-  );
-  const found = shape.exec(bare);
-  if (!found || !/\d/.test(found[2] as string)) return notAnAmount(options);
-  const sign = found[1] === "-" ? -1 : 1;
-  const [whole = "", fraction = ""] = (found[2] as string)
-    .replace(new RegExp(escaped(group), "g"), "")
-    .split(decimal);
-  if (fraction.length > 2) {
-    const words = CURRENCY_WORDS[options.currency ?? "USD"] ?? "two decimal places";
-    return {
-      ok: false,
-      message: `Write at most two decimal places (${words}), like ${exampleOf(options)}.`,
-    };
+  const found = partsOf(bare, options.locale);
+  if (!found) return notAnAmount(options);
+  const places = placesOf(options);
+  if (/[1-9]/.test(found.fraction.slice(places))) {
+    const words =
+      places === 0
+        ? "Write a whole amount"
+        : places === 2
+          ? `Write at most two decimal places (${CURRENCY_WORDS[options.currency ?? "USD"] ?? "hundredths"})`
+          : `Write at most ${places} decimal places`;
+    return { ok: false, message: `${words}, like ${exampleOf(options)}.` };
   }
-  const minor = Number(`${whole === "" ? "0" : whole}${fraction.padEnd(2, "0")}`);
-  if (!Number.isSafeInteger(minor)) return notAnAmount(options);
-  const value = sign * (options.minorUnits === false ? minor / 100 : minor);
+  const smallest = Number(`${found.whole}${found.fraction.slice(0, places).padEnd(places, "0")}`);
+  if (!Number.isSafeInteger(smallest)) return notAnAmount(options);
+  const value = found.sign * (options.minorUnits === false ? smallest / 10 ** places : smallest);
   return { ok: true, value: value === 0 ? 0 : value };
 }
 
-/** A stored amount as it is typed: 12345 cents is "123.45" ("123,45" where a comma is written). */
+/**
+ * A stored amount as it is typed: 12345 cents is "123.45", with the decimal mark of the locale and
+ * the decimals of the currency ("1500" yen, "1.234" dinars). `minorUnits` left out means cents
+ * here, and whole units in a `ValueFormat`: give it, as `amountText` does.
+ */
 export function moneyText(value: number, options: MoneyOptions = {}): string {
-  const minor = options.minorUnits === false ? Math.round(value * 100) : Math.round(value);
-  const abs = Math.abs(minor);
-  const fraction = String(abs % 100).padStart(2, "0");
-  return `${minor < 0 ? "-" : ""}${Math.trunc(abs / 100)}${marks(options.locale).decimal}${fraction}`;
+  const cents = options.minorUnits !== false;
+  const places = placesOf(options);
+  const smallest = Math.round(cents ? value : value * 10 ** places);
+  const abs = Math.abs(smallest);
+  const unit = 10 ** places;
+  const whole = `${smallest < 0 ? "-" : ""}${Math.trunc(abs / unit)}`;
+  // Yen kept in hundredths are whole yen, unless the column holds a part of one.
+  if (places === 0 || (abs % unit === 0 && decimalsOf(options.currency) === 0)) return whole;
+  return `${whole}${marks(options.locale).decimal}${String(abs % unit).padStart(places, "0")}`;
 }

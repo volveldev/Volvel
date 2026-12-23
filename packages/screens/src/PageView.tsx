@@ -43,7 +43,7 @@ import {
 } from "./actions.tsx";
 import type { ConfirmFacts } from "./confirmWords.ts";
 import { Frame, nameOf } from "./Frame.tsx";
-import { useFilterHost } from "./filterHost.ts";
+import { KeptReads, useFilterHost } from "./filterHost.ts";
 import {
   duplicated,
   fitContainers,
@@ -1379,6 +1379,13 @@ export function PageView({
   // What decides whether a widget is shown, as far as the browser knows it.
   const shownNow = (conditions: readonly Condition[] | undefined) =>
     holds(conditions, { this: record ? thisRow : null }, user);
+  // Another page's client is another page's rows.
+  const kept = useRef(new KeptReads());
+  const keptFor = useRef(client);
+  if (keptFor.current !== client) {
+    keptFor.current = client;
+    kept.current = new KeptReads();
+  }
   // What each Search and filter widget is given: the filters are drawn where the widget sits.
   const hostFor = useFilterHost({
     filters,
@@ -1387,6 +1394,8 @@ export function PageView({
     client,
     given: filterOptions,
     formats: filterFormats,
+    widgets,
+    kept: kept.current,
   });
   const roles = useMemo<Roles>(
     () => ({ get: (type: string) => registry.get(type)?.definition }),
@@ -1453,14 +1462,6 @@ export function PageView({
     setFolds((now) => ({ ...now, [container]: folded }));
     if (foldKey) foldKept(`volvel.fold.${foldKey}.${container}`, folded);
   };
-
-  // Another page's client is another page's rows.
-  const kept = useRef(new Map<string, { of: string; inputs: Record<string, WireData> }>());
-  const keptFor = useRef(client);
-  if (keptFor.current !== client) {
-    keptFor.current = client;
-    kept.current = new Map();
-  }
 
   // Every change the page makes to its widgets: containers kept as tall as what they hold.
   const change = (next: PageWidget[], label: string, pin?: string) => {

@@ -468,7 +468,11 @@ function bundle(): Bundle {
                 data: {
                   rows: {
                     source: { visual: { table: "costs", columns: ["cost"] } },
-                    filters: [{ filter: "cost", column: "cost" }],
+                    filters: [
+                      { filter: "cost", column: "cost" },
+                      { filter: "nights", column: "cost" },
+                      { filter: "fee", column: "cost" },
+                    ],
                   },
                 },
               },

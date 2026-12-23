@@ -566,7 +566,7 @@ export function symbolOf(currency: string): string {
  * An amount of money: typed as the person writes it ("123.45", or "123,45" where a comma is
  * written), with the currency beside the box. It keeps the amount as the column holds it, exactly
  * (12345 for 123.45 in cents), and says in words what is wrong with text that is not an amount
- * or has more than two decimals.
+ * or has more decimals than the currency.
  */
 export function MoneyField(props: MoneyFieldProps) {
   const {

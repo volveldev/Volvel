@@ -1,8 +1,15 @@
-import type { PageFilter } from "@volvel/manifest";
-import type { Choice, FilterHost, ValueFormat } from "@volvel/widgets";
+import type { PageFilter, PageWidget } from "@volvel/manifest";
+import {
+  type Choice,
+  type ColumnOf,
+  type FilterHost,
+  type FormatColumn,
+  knownFormats,
+  type ValueFormat,
+} from "@volvel/widgets";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { valueFor } from "./filters.ts";
-import type { FilterValues, PageDataClient } from "./types.ts";
+import type { FilterValues, PageDataClient, WireData } from "./types.ts";
 
 /** The words of a choice: its own, or else its value. */
 const choiceOf = (one: string | Choice): Choice =>
@@ -33,28 +40,102 @@ const othersOf = (values: FilterValues, name: string): FilterValues => {
   return rest;
 };
 
-/** How the page's number filters are typed: as the host says (`known`), or read once for a client. */
+/** How long a page waits for how its number filters are typed, before it says that it does not know. */
+const FORMATS_WAIT_MS = 5000;
+
+/**
+ * What the page's widgets read last, by widget: their columns say what they hold. A filter that
+ * waits to know how it is typed listens for the next read.
+ */
+export class KeptReads extends Map<string, { of: string; inputs: Record<string, WireData> }> {
+  heard: (() => void) | undefined;
+  override set(widget: string, read: { of: string; inputs: Record<string, WireData> }) {
+    super.set(widget, read);
+    this.heard?.();
+    return this;
+  }
+}
+
+/** A column as the rows that the page has read describe it. */
+function columnFrom(widgets: readonly PageWidget[], kept: KeptReads): ColumnOf {
+  const found = new Map<string, FormatColumn>();
+  for (const widget of widgets) {
+    for (const [name, input] of Object.entries(widget.data ?? {})) {
+      const read = kept.get(widget.id)?.inputs[name];
+      if (!("visual" in input.source) || (read?.shape !== "rows" && read?.shape !== "record")) {
+        continue;
+      }
+      const { table, groupBy, measures } = input.source.visual;
+      // A group or a sum is not the column it is made from.
+      if ((groupBy?.length ?? 0) > 0 || (measures?.length ?? 0) > 0) continue;
+      for (const column of read.columns) found.set(`${table}\n${column.name}`, column);
+    }
+  }
+  return (table, column) => found.get(`${table}\n${column}`);
+}
+
+/**
+ * How the page's number filters are typed: as the host says (`known`), or read once for a client.
+ * Until that answer comes, or when it does not, a filter is open when the page can tell by itself
+ * how it is typed, from its widgets and from the rows that it has read. Only the others wait.
+ */
 function useFormats(
   filters: readonly PageFilter[],
   client: PageDataClient,
   known: Readonly<Record<string, ValueFormat>> | undefined,
-): FilterHost["formats"] {
-  const [read, setRead] = useState<{ of: PageDataClient; found: FilterHost["formats"] }>();
+  widgets: readonly PageWidget[],
+  kept: KeptReads,
+): Pick<FilterHost, "formats" | "retryFormats"> {
+  const [read, setRead] = useState<{
+    of: PageDataClient;
+    found: Readonly<Record<string, ValueFormat>> | "failed";
+  }>();
+  const [attempt, setAttempt] = useState(0);
   const wanted =
     known === undefined &&
     client.formats !== undefined &&
     filters.some((one) => one.type === "number");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` asks again
   useEffect(() => {
     if (!wanted) return;
     let live = true;
-    const tell = (found: FilterHost["formats"]) => live && setRead({ of: client, found });
-    client.formats?.().then(tell, () => tell("failed"));
+    const tell = (found: Readonly<Record<string, ValueFormat>> | "failed") => {
+      if (live) setRead({ of: client, found });
+    };
+    const late = setTimeout(() => tell("failed"), FORMATS_WAIT_MS);
+    // An answer after the wait is still the answer.
+    const settle = (found: Readonly<Record<string, ValueFormat>> | "failed") => {
+      clearTimeout(late);
+      tell(found);
+    };
+    client.formats?.().then(settle, () => settle("failed"));
     return () => {
       live = false;
+      clearTimeout(late);
     };
-  }, [wanted, client]);
-  if (!wanted) return known;
-  return read?.of === client ? read.found : "reading";
+  }, [wanted, client, attempt]);
+  const retry = useCallback(() => {
+    setRead(undefined);
+    setAttempt((count) => count + 1);
+  }, []);
+  const found = read?.of === client ? read.found : undefined;
+  const waits = wanted && typeof found !== "object";
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    if (!waits) return;
+    const hear = () => redraw((count) => count + 1);
+    kept.heard = hear;
+    // A widget may have read between the drawing and now.
+    hear();
+    return () => {
+      kept.heard = undefined;
+    };
+  }, [waits, kept]);
+  if (!wanted) return known === undefined ? {} : { formats: known };
+  if (typeof found === "object") return { formats: found };
+  const own = knownFormats(widgets, filters, columnFrom(widgets, kept));
+  const waiting = Object.fromEntries(own.unread.map((name) => [name, found ?? "reading"] as const));
+  return { formats: { ...own.formats, ...waiting }, retryFormats: retry };
 }
 
 /**
@@ -75,9 +156,12 @@ export function useFilterHost(options: {
   given?: Readonly<Record<string, readonly (string | Choice)[]>> | undefined;
   /** How each number filter is typed, when the host knows. */
   formats?: Readonly<Record<string, ValueFormat>> | undefined;
+  widgets: readonly PageWidget[];
+  /** What the page's widgets read last. */
+  kept: KeptReads;
 }): (own: readonly PageFilter[]) => FilterHost {
   const { filters, values, onValues, client, given } = options;
-  const formats = useFormats(filters, client, options.formats);
+  const formats = useFormats(filters, client, options.formats, options.widgets, options.kept);
   const latest = useRef(values);
   latest.current = values;
   const told = useRef(onValues);
@@ -109,7 +193,7 @@ export function useFilterHost(options: {
     };
     return {
       values: shown,
-      ...(formats === undefined ? {} : { formats }),
+      ...formats,
       set: (name, value) =>
         write((now) => {
           const next = { ...now };

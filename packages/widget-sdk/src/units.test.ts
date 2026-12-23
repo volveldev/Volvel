@@ -59,6 +59,15 @@ describe("how a page's number filters are typed", () => {
     expect(of(widget("stays", "owner.debt"))).toEqual(usd);
   });
 
+  test("a column that the caller may not read is not looked at", () => {
+    const seen = (...widgets: PageWidget[]) =>
+      filterFormats(widgets, filter, (table, column) =>
+        table === "bills" ? null : columns[`${table}.${column}`],
+      ).least;
+    expect(seen(widget("stays", "fee"), widget("bills", "total"))).toEqual(usd);
+    expect(seen(widget("bills", "total"))).toBeUndefined();
+  });
+
   test("a plain number when its columns are kept in different ways, or it fills a parameter", () => {
     expect(of(widget("stays", "fee"), widget("bills", "total"))).toBeUndefined();
     expect(of(widget("stays", "fee"), widget("stays", "nights"))).toBeUndefined();

@@ -885,10 +885,13 @@ export interface FilterHost {
   options?: (name: string, search: string) => Promise<readonly Choice[]>;
   /**
    * How a number filter is typed, by its name: as the columns it narrows are shown, such as dollars
-   * for a column kept in cents. The value stays the number the column keeps. `"reading"` until that
-   * is known, and `"failed"` when it could not be read: a number typed then could be misread.
+   * for a column kept in cents. The value stays the number the column keeps. A filter left out is a
+   * plain number. `"reading"` until its format is known, and `"failed"` when that could not be read:
+   * a number typed then could be misread.
    */
-  formats?: Readonly<Record<string, ValueFormat>> | "reading" | "failed";
+  formats?: Readonly<Record<string, ValueFormat | "reading" | "failed">>;
+  /** Reads the formats again, after they could not be read. */
+  retryFormats?: () => void;
 }
 
 /** What the inspector writes as a measure, a breakdown and a condition. The manifest checks them. */

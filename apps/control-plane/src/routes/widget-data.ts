@@ -248,7 +248,7 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       {
         config: {
           access: access.custom(
-            "Needs what the widget data of the page needs. A table the caller may not read (`data:read`) says nothing of its columns.",
+            "Needs what the widget data of the page needs. A format that a widget of the page gives is returned. What the definition of a table says of its columns is used only where the caller may read that table (`data:read`).",
           ),
           rateLimit: guestLimit,
         },
@@ -259,13 +259,12 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "from a widget's own format or from what the table's definition says, such as money " +
             "kept in cents. The filter's value is always the number the column keeps: 10000 for " +
             "$100.00, 0.25 for 25%. A filter is left out when it is a plain number, when its " +
-            "columns are kept in different ways, or when it fills a query's parameter. " +
+            "columns are kept in different ways, or when it fills a query's parameter. A column of " +
+            "a table that the caller may not read is not looked at. " +
             "Authorized as the widget data of the page is.",
           tags: ["apps", "dashboards"],
           params: Type.Object({ t: Id, w: Id }),
-          querystring: Type.Object({
-            ...PageAsked,
-          }),
+          querystring: Type.Object(PageAsked),
           response: { 200: Type.Object({ formats: Type.Record(Type.String(), AnyObject) }) },
         },
       },
@@ -286,11 +285,14 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ]),
         );
         const readable = new Set<string>();
+        const refused = new Set<string>();
         for (const path of read) {
           const resourceId = catalog.tables.get(path)?.resourceId ?? undefined;
-          if (await ctx.allowed("data:read", { ...at, resourceId })) readable.add(path);
+          const may = await ctx.allowed("data:read", { ...at, resourceId });
+          (may ? readable : refused).add(path);
         }
-        const columnOf = (path: string, name: string): FormatColumn | undefined => {
+        const columnOf = (path: string, name: string): FormatColumn | null | undefined => {
+          if (refused.has(path)) return null;
           if (!readable.has(path)) return undefined;
           const column = catalog.tables
             .get(path)
