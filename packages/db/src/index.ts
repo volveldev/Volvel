@@ -70,6 +70,7 @@ export type {
   ModelRunTable,
   Ownership,
   PipelineRunStatus,
+  PipelineRunTable,
   PlatformSchema,
   PrincipalType,
   PromotionRequestTable,

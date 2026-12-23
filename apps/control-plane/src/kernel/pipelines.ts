@@ -1,4 +1,11 @@
-import { type ModelRunStatus, newId, type PipelineRunStatus, sql } from "@volvel/db";
+import {
+  type ModelRunStatus,
+  newId,
+  type PipelineRunStatus,
+  type PipelineRunTable,
+  type Selectable,
+  sql,
+} from "@volvel/db";
 import {
   isCodeModel,
   keepParts,
@@ -511,6 +518,93 @@ async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
   return { workspace, graph, asked, paths, resources, held, range, count, sliced, slicesFor };
 }
 
+/** A pipeline run as it is read. */
+type EarlierRun = Selectable<PipelineRunTable>;
+
+/**
+ * Whether a start asks for what an earlier pipeline run was asked for (#1216). What was sent is
+ * compared, not what it came to: a model added to the pipeline since does not make a repeat another
+ * request. A model is compared by its resource, so a renamed one is the same, and another at its
+ * old path is not.
+ */
+async function askedTheSame(trx: Trx, earlier: EarlierRun, start: PipelineStart): Promise<boolean> {
+  if (
+    earlier.pipeline !== (start.pipeline ?? null) ||
+    earlier.downstream !== (start.downstream ?? false) ||
+    earlier.upstream !== (start.upstream ?? false) ||
+    earlier.full_refresh !== (start.fullRefresh ?? false) ||
+    !sameRange(earlier, start.range)
+  ) {
+    return false;
+  }
+  // A pipeline's models are what its folder held then, not what was sent.
+  const pairs: [ran: string[], sent: string[]][] = [
+    [earlier.to_models, start.to ?? []],
+    ...(start.pipeline === undefined
+      ? [[earlier.models, start.models] as [string[], string[]]]
+      : []),
+  ];
+  const ran = pairs.flatMap(([paths]) => paths);
+  const sent = pairs.flatMap(([, paths]) => paths);
+  if (ran.length === 0 || sent.length === 0) return ran.length === sent.length;
+  const then = await trx
+    .selectFrom("model_run")
+    .select(["model_path as path", "resource_id as id"])
+    .distinct()
+    .where("pipeline_run_id", "=", earlier.id)
+    .where("model_path", "in", ran)
+    .execute();
+  const now = await trx
+    .selectFrom("resource")
+    .select(["path", "id"])
+    .where("workspace_id", "=", start.workspaceId)
+    .where("kind", "=", MODEL_KIND)
+    .where("path", "in", sent)
+    .execute();
+  const idThen = new Map(then.map((one) => [one.path, one.id]));
+  const idNow = new Map(now.map((one) => [one.path, one.id]));
+  const same = (one: string, other: string) => {
+    const [a, b] = [idThen.get(one), idNow.get(other)];
+    return a && b ? a === b : one === other;
+  };
+  return pairs.every(
+    ([one, other]) =>
+      one.every((path) => other.some((sentPath) => same(path, sentPath))) &&
+      other.every((sentPath) => one.some((path) => same(path, sentPath))),
+  );
+}
+
+/** Whether a start's range is the one an earlier pipeline run was asked for. */
+function sameRange(earlier: EarlierRun, sent: StartRange | undefined): boolean {
+  const ran = rangeOf(earlier);
+  if (!ran || !sent) return !ran && !sent;
+  const asked = earlier.trigger_detail.askedRange as StartRange | undefined;
+  if (asked) {
+    return asked.from === sent.from && asked.to === sent.to && asked.slice === sent.slice;
+  }
+  // A run from before the range was kept as sent: one that its range, perhaps widened, covers.
+  return ran.from <= sent.from && sent.to <= ran.to && (!sent.slice || sent.slice === ran.slice);
+}
+
+/** What a pipeline run was asked to run, in words. */
+function startWords(run: EarlierRun): string {
+  const range = (run.trigger_detail.askedRange as StartRange | undefined) ?? rangeOf(run);
+  return [
+    run.pipeline !== null
+      ? `the pipeline "${run.pipeline}"`
+      : `the model ${run.models.map((path) => `"${path}"`).join(", ")}`,
+    ...(run.upstream ? ["with every model it reads"] : []),
+    ...(run.downstream ? ["with every model that reads it"] : []),
+    ...(run.to_models.length > 0
+      ? [`up to ${run.to_models.map((path) => `"${path}"`).join(", ")}`]
+      : []),
+    ...(range
+      ? [`from ${range.from} to ${range.to}${range.slice ? ` by ${range.slice}` : ""}`]
+      : []),
+    ...(run.full_refresh ? ["as a full refresh"] : []),
+  ].join(", ");
+}
+
 /**
  * Starts a pipeline run in the caller's transaction. Its model runs wait until `advancePipelineRun`
  * is called once the transaction commits. A start that is automatic (a schedule, inputs changed)
@@ -526,11 +620,19 @@ export async function startPipelineRun(
     await holdKey(trx, start.workspaceId, start.idempotencyKey);
     const found = await trx
       .selectFrom("pipeline_run")
-      .select("id")
+      .selectAll()
       .where("workspace_id", "=", start.workspaceId)
       .where("idempotency_key", "=", start.idempotencyKey)
       .executeTakeFirst();
-    if (found) return { id: found.id, existing: true };
+    if (found) {
+      // A trigger's key names the trigger and its time, which start one thing.
+      if (start.from !== "trigger" && !(await askedTheSame(trx, found, start))) {
+        throw conflict(
+          `This idempotency key already started another pipeline run in this workspace: ${startWords(found)} (run ${found.id}). Nothing was started. To start this one, send a new key.`,
+        );
+      }
+      return { id: found.id, existing: true };
+    }
   }
   const automatic = start.trigger.type === "schedule" || start.trigger.type === "inputs";
   if (automatic) {
@@ -570,6 +672,8 @@ export async function startPipelineRun(
       trigger_detail: JSON.stringify({
         ...(start.trigger.detail ?? {}),
         ...(pipelineTitle ? { pipelineTitle } : {}),
+        // The range as it was sent, for a repeat: the columns have it as it runs, widened.
+        ...(start.idempotencyKey && start.range ? { askedRange: start.range } : {}),
       }),
       started_by_type: start.startedBy.type,
       started_by_id: start.startedBy.id,

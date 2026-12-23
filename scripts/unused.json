@@ -868,7 +868,6 @@
       "MemberTable",
       "ModelFreshnessTable",
       "ModelPartitionTable",
-      "PipelineRunTable",
       "PlatformMigrationTable",
       "PrincipalGroupTable",
       "RateLimitTable",

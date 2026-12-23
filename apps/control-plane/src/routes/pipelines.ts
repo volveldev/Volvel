@@ -715,6 +715,9 @@ export const pipelineRoutes =
             "succeeded; one that reads a model that did not is Blocked. A run started by a " +
             "person always runs, even when one is waiting or the model is paused. The CLI says " +
             "it is the CLI in the `x-volvel-client` header, and the run records it.\n\n" +
+            "The same request with the same `idempotencyKey` returns the first pipeline run. The " +
+            "key counts for all models and pipelines of the workspace: a different request with " +
+            "it is refused with 409, and nothing starts.\n\n" +
             "With `range`, a backfill: `range.from` and `range.to` are days, both included, and the range is " +
             "cut into `slice`s (a day unless it says `week` or `month`). Only an incremental " +
             "model that reads by a timestamp or a date is backfilled. Each slice is a model run " +
