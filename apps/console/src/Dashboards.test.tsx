@@ -563,6 +563,19 @@ test("QSD-MP2: it can be named, described and removed; a removal can be taken ba
   await waitFor(() => expect(sent("DELETE")).toHaveLength(1));
 });
 
+test("when the draft that renamed a dashboard is deleted, the page goes to the path it is deployed at", async () => {
+  const draft = { ...draftOf("boards/loans"), renamedFrom: "boards/lending", change: "rename" };
+  keeping({ "boards/loans": draft });
+  routes[`GET ${api}/drafts/boards/loans`] = () => [200, draft];
+  routes[`DELETE ${api}/drafts/boards/loans`] = () => [204, null];
+  show(<DashboardView root={root} link="/t/t1/workspaces/w1" id="at/boards/loans" editable />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete draft" }));
+  await answer("Delete draft", undefined);
+  await waitFor(() =>
+    expect(location.pathname).toBe("/t/t1/workspaces/w1/dashboards/at/boards/lending"),
+  );
+});
+
 test("QSD-MP2: a dashboard removed in a draft says so and offers to keep it", async () => {
   keeping({ "boards/lending": draftOf("boards/lending", { deleted: true, body: {} }) });
   show(<DashboardView root={root} link="/t/t1/workspaces/w1" id="at/boards/lending" editable />);

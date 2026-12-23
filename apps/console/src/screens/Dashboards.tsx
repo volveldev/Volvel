@@ -93,6 +93,8 @@ interface Dashboard extends Summary {
   problems?: { path: string; message: string }[];
   /** For a resource, in a dev workspace: its draft is read with it. */
   stand?: Stand;
+  /** The path it is deployed at, when its draft renames it. */
+  renamedFrom?: string;
 }
 
 /** A draft of a dashboard, as the list of drafts gives it. */
@@ -548,6 +550,7 @@ export function DashboardView({
       updatedAt: kept?.updatedAt ?? new Date().toISOString(),
       body: shown,
       stand,
+      ...(draft?.renamedFrom ? { renamedFrom: draft.renamedFrom } : {}),
     };
   }, [root, id, editable]);
 
@@ -968,6 +971,12 @@ export function DashboardView({
                 onDone={(did) => {
                   if (did === "discarded" && stand === "new")
                     navigate(`${link}/dashboards`, { kept: true });
+                  // Without the draft that renamed it, it is at the path it is deployed at.
+                  else if (did === "discarded" && resource.renamedFrom)
+                    navigate(resourceAddress(link, resource.renamedFrom), {
+                      replace: true,
+                      kept: true,
+                    });
                   else setAttempt((n) => n + 1);
                 }}
               />

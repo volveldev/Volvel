@@ -500,12 +500,17 @@ describe("what the Queries screen offers, and what it says of one that is not th
   test("discarding the draft of a renamed query goes back to the path it has deployed (P31)", async () => {
     const before = globalThis.fetch;
     let discarded = false;
+    let listAgain: () => void = () => {};
+    const held = new Promise<void>((done) => {
+      listAgain = done;
+    });
     vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
       // Who else is in a draft (#276) is not a write of it: answered, and not counted.
       if (address.includes("/presence/"))
         return Response.json({ people: [], heartbeatMs: 10_000, expiryMs: 30_000 });
       const method = init.method ?? "GET";
       const path = address.split("?")[0] as string;
+      if (path === `${api}/queries` && discarded) await held;
       if (method === "DELETE" && path.startsWith(`${api}/drafts/reports/costs`)) {
         discarded = true;
         return new Response(null, { status: 204 });
@@ -555,7 +560,12 @@ describe("what the Queries screen offers, and what it says of one that is not th
     await waitFor(() =>
       expect(decodeURIComponent(window.location.search)).toContain("reports/fees"),
     );
-    expect(screen.queryByText(/There is no saved query at/)).toBeNull();
+    // The list is still being read: the query is on its way, and is not said to be missing.
+    expect(screen.queryByText(/There is no (saved )?query at/)).toBeNull();
+    expect(screen.getByRole("heading", { name: "reports/fees" })).toBeTruthy();
+    listAgain();
+    expect(await screen.findByRole("button", { name: "More for reports/fees" })).toBeTruthy();
+    expect(screen.queryByText(/There is no (saved )?query at/)).toBeNull();
   }, 30_000);
 });
 

@@ -270,6 +270,8 @@ export function Queries({
   const [took, setTook] = useState<number>();
   const [reveal, setReveal] = useState<{ line: number; column?: number; at: number }>();
 
+  /** The query that opens once the list has been read again, after the draft that renamed it went. */
+  const [coming, setComing] = useState<string>();
   const listed = saved.data?.items.find((one) => one.path === open);
   useTitleObject(listed ? (listed.title ?? listed.path) : undefined);
   // Saving is offered to whoever may do it, in a workspace where queries are kept.
@@ -605,8 +607,10 @@ export function Queries({
       }
       // The draft that renamed it is gone: the query is at the path it has deployed.
       if (did === "discarded" && current.renamedFrom) {
-        saved.reload();
-        setOpen(current.renamedFrom);
+        const from = current.renamedFrom;
+        setComing(from);
+        setOpen(from);
+        void saved.reload().finally(() => setComing(undefined));
         return;
       }
       // A discarded draft or a removal taken back: the query is as it is deployed, and
@@ -615,10 +619,15 @@ export function Queries({
     },
   });
 
-  // An address that names a query this workspace does not have. One just saved is not that: its
-  // list has not yet come back with it.
+  // An address that names a query this workspace does not have. One just saved is not that, nor one
+  // whose draft was deleted: its list has not yet come back with it.
+  const awaited = open !== undefined && !listed && coming === open;
   const gone =
-    open !== undefined && saved.data !== undefined && !listed && savedAs.current !== open;
+    open !== undefined &&
+    saved.data !== undefined &&
+    !listed &&
+    !awaited &&
+    savedAs.current !== open;
   // A refusal that points into the SQL is marked on its line (F6).
   const markers: Marker[] = refusal?.line
     ? [
@@ -660,7 +669,9 @@ export function Queries({
     ? (current.title ?? current.path)
     : gone
       ? `There is no query at ${open}.`
-      : "A new query";
+      : awaited
+        ? open
+        : "A new query";
   // Why Save ▾'s choices cannot be taken now, said under each (F12).
   const saveRefusal =
     text.trim() === ""
@@ -669,9 +680,11 @@ export function Queries({
         ? "It is removed in your drafts."
         : heldByCode
           ? "The repository owns it: take it over first."
-          : !ready
-            ? "Its draft is being read."
-            : undefined;
+          : awaited
+            ? "The query is being read."
+            : !ready
+              ? "Its draft is being read."
+              : undefined;
   const modelRefusal =
     text.trim() === ""
       ? "Write the query first."
