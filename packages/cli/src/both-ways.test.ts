@@ -1128,9 +1128,7 @@ test("resources that are edited, removed and added", async () => {
   );
 });
 
-// Skipped until #1592: `volvel deploy` refuses a file that says `key:`, as if its old path were
-// deleted.
-test.skip("a resource that is renamed", async () => {
+test("a resource that is renamed", async () => {
   await both.sameBothWays(
     {
       resources: [settings("limits/least", { default: "1" }, "Least"), invoices],

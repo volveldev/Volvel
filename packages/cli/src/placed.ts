@@ -35,7 +35,8 @@ export interface PlacedFiles {
 }
 
 const FOLDER_END = "/folder.yaml";
-const kindOf = (file: string) =>
+/** The kind of the resource that a file is for, by the file's name. */
+export const kindOf = (file: string) =>
   file.endsWith(".md")
     ? "doc"
     : file.endsWith(FOLDER_END)
