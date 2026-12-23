@@ -420,3 +420,26 @@ describe("a full refresh", () => {
     }
   });
 });
+
+test("a full refresh of a merge names the keys its SELECT repeats, as an ordinary run does (#1067)", async () => {
+  await insert([
+    { ref: "twice", amount: 1, note: "repeats" },
+    { ref: "twice", amount: 2, note: "repeats" },
+  ]);
+  await deploy([
+    manifest("model", "full/repeats", {
+      sql: "select ref, amount from events where note = 'repeats'",
+      writeMode: "merge",
+      mergeKey: ["ref"],
+    }),
+  ]);
+  const ordinary = await run("full/repeats");
+  expect(ordinary).toMatchObject({ status: "failed", error: { code: "repeated_key" } });
+  const started = await alice.post(`${ws()}/models/run`, { model: "full/repeats", full: true });
+  expect(started.status, JSON.stringify(started.body)).toBe(201);
+  await drain();
+  const detail = (await alice.get(`${ws()}/pipeline-runs/${started.body.pipelineRun.id}`)).body;
+  expect(detail.modelRuns[0].error).toEqual(ordinary.error);
+  // It still wrote as a replace, on no key.
+  expect(detail.modelRuns[0]).toMatchObject({ writeMode: "replace", reads: { key: [] } });
+});
