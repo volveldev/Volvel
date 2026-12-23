@@ -26,17 +26,27 @@ export interface ObjectStore {
   close(): void;
 }
 
+/**
+ * How long nothing may be sent or received before a request is given up. It counts silence and not
+ * the whole request, so a large file on a slow line is not cut off. The client tries three times
+ * in all; a file that stops part way is not asked for again.
+ *
+ * A reader that pauses counts as silence too. So `get` takes the whole file before anybody gets
+ * it: a person with a slow line never holds the store's connection.
+ */
+const SILENCE_MS = 60_000;
+
 export class S3ObjectStore implements ObjectStore {
   readonly #client: S3Client;
   readonly #bucket: string;
 
-  constructor(config: Config["s3"]) {
+  constructor(config: Config["s3"], silenceMs = SILENCE_MS) {
     this.#bucket = config.bucket;
     this.#client = new S3Client({
       region: config.region,
       forcePathStyle: config.forcePathStyle,
       // A store that accepts and never answers must not hold a pass, a lock or a probe for ever.
-      requestHandler: { connectionTimeout: 5_000, requestTimeout: 60_000 },
+      requestHandler: { connectionTimeout: 5_000, socketTimeout: silenceMs },
       credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
       ...(config.endpoint ? { endpoint: config.endpoint } : {}),
     });
