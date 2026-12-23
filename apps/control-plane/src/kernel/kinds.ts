@@ -30,6 +30,11 @@ export interface AppliedResource {
   body: Record<string, unknown>;
   /** Where the resource is managed, when the caller knows (a removal does). */
   ownership?: string;
+  /**
+   * The caller applies many resources, and calls `reconcileReferences` once after the last. Done
+   * after each table, a deploy takes longer by the square of its tables.
+   */
+  referencesLater?: boolean;
 }
 
 /**

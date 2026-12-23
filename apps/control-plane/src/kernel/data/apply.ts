@@ -278,7 +278,7 @@ export async function applyTable(
   }
   await reconcileIndexes(trx, resource.workspaceId, resource.path, body.indexes ?? []);
   await reconcileKey(trx, resource.workspaceId, resource.path, derived?.key ?? null);
-  await reconcileReferences(trx, resource.workspaceId, false);
+  if (!resource.referencesLater) await reconcileReferences(trx, resource.workspaceId, false);
   return plan.steps;
 }
 

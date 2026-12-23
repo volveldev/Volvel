@@ -30,7 +30,7 @@ export const script = (path: string, more: Record<string, unknown> = {}) =>
   });
 export const manual = { type: "trigger", trigger: { type: "manual" } };
 
-function bundle(manifests: BundleManifest[]): Bundle {
+export function bundle(manifests: BundleManifest[]): Bundle {
   const unsigned = {
     formatVersion: formatFor(1, manifests),
     sdkVersion: "0.5.0",
