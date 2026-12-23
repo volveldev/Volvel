@@ -9,3 +9,4 @@
 - **A form does not change a long number in JSON when you save.** The console and the forms of an app show the number as the table has it. Before, a change of another key in the same JSON stored the rounded number. The form now says which number has too many digits. You can put it in quotes, or save the other fields.
 - **A CSV file has the long numbers in JSON as the table has them.** This applies to the export of a table and to the download of a widget. Before, they were rounded.
 - **A table's file is refused when the default of a `json` column has such a number.** The message names the column and the number. Put the number in quotes.
+- **A cell in a table's rows shows the whole reason that it was not saved.** Before, a long reason was cut at the edge of the column.
