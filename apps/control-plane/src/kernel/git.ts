@@ -1552,7 +1552,7 @@ export async function pull(
       if (leftThere.length > 0) {
         return {
           ...(await stopped(
-            `Nothing was changed. The branch still has these files, but Volvel does not read them now, so this pull would delete what they hold: ${firstOf(leftThere.map((one) => one.file))}. To keep it: ${howToRead(
+            `Nothing was changed. The branch still has these files, but Volvel does not read them now, so this pull would delete what they hold: ${firstOf(leftThere.map((one) => one.file))}. ${howToRead(
               leftThere.map((one) => one.file),
               {
                 ...repository.config,
