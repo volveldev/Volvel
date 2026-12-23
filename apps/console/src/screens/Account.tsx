@@ -12,6 +12,7 @@ import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { CopyButton, type FormField, ListScreen, Page, removeItem } from "../ListScreen.tsx";
+import { PASSWORD_HINT, passwordProblem } from "../passwords.ts";
 
 export interface KeyRow {
   id: string;
@@ -172,8 +173,6 @@ export function RecoveryCodes() {
   );
 }
 
-const MIN_PASSWORD = 12;
-
 /**
  * Changes the password of the person signed in. Their other sessions end with it: someone who
  * had the old password should not stay in.
@@ -186,8 +185,8 @@ export function ChangePassword() {
   const [problem, setProblem] = useState<string>();
   const [done, setDone] = useState(false);
   const mismatch = again !== "" && again !== next;
-  const short = next !== "" && next.length < MIN_PASSWORD;
-  const ready = current !== "" && next.length >= MIN_PASSWORD && next === again;
+  const wrongLength = passwordProblem(next);
+  const ready = current !== "" && next !== "" && !wrongLength && next === again;
 
   return (
     <Panel role="region" aria-label="Password" className="flex max-w-xl flex-col gap-4 p-4 md:p-5">
@@ -217,9 +216,7 @@ export function ChangePassword() {
           } catch (error) {
             const refused = error as ApiError;
             setProblem(
-              refused instanceof ApiError &&
-                (refused.status === 400 || refused.status === 401) &&
-                /password/i.test(`${refused.code} ${refused.message}`)
+              refused instanceof ApiError && refused.code === "invalid_password"
                 ? "The current password is not right."
                 : refused.message,
             );
@@ -244,8 +241,8 @@ export function ChangePassword() {
           value={next}
           required
           autoComplete="new-password"
-          hint={`At least ${MIN_PASSWORD} characters.`}
-          error={short ? `Use at least ${MIN_PASSWORD} characters.` : undefined}
+          hint={PASSWORD_HINT}
+          error={wrongLength}
           onChange={setNext}
         />
         <TextField

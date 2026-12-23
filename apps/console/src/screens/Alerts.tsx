@@ -98,7 +98,11 @@ export function Alerts({
         },
       });
       settings.reload();
-      notify.success("Alerts will go there from the next failure.");
+      notify.success(
+        script || notifyPath
+          ? "Alerts will go there from the next failure."
+          : "This workspace sends no alert by default now. A script's own onFailure still applies.",
+      );
     } catch (error) {
       notify.error(error);
     } finally {

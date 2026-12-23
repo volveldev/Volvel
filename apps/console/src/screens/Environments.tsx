@@ -9,9 +9,9 @@ import {
   TextField,
 } from "@volvel/ui";
 import { type ReactNode, useEffect, useState } from "react";
-import { ApiError, api, apiFetch, useLoad, useLoadOf } from "../api.ts";
+import { ApiError, api, apiFetch, askForAccess, useLoad, useLoadOf } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
-import { Can, useNeeds } from "../kit/Can.tsx";
+import { Can, useLacking, useNeeds } from "../kit/Can.tsx";
 import { count, counted, endSentence } from "../kit/format.ts";
 import { ListCollection } from "../kit/ListCollection.tsx";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
@@ -139,7 +139,7 @@ export function WorkspaceControls({
           }
         >
           A new dev workspace with what is deployed here, and its rows and files if you choose. With
-          Safety on it gets no connection, data source, group member or secret value until you set
+          Safety on it gets no connections, data sources, group members or secrets until you set
           them up. With Safety off it gets this workspace's.
         </SettingsRow>
         <SettingsRow
@@ -569,6 +569,15 @@ function CloneDialog({
     return () => clearInterval(timer);
   }, [clone, base, misses]);
 
+  // What the server asks for Safety off: a copy of production also asks what a promotion asks.
+  const lacking = useLacking(open ? `${base}/workspaces/${workspace.id}` : null, [
+    "secret:write",
+    "connection:write",
+    "data_source:write",
+    ...(workspace.type === "dev" ? [] : ["promotion:write"]),
+  ]);
+  const chosen = lacking.length > 0 ? "on" : safety;
+
   const field = (path: string) =>
     problem instanceof ApiError
       ? problem.fields.find((entry) => entry.path === `/body/${path}`)?.message
@@ -611,8 +620,12 @@ function CloneDialog({
             </p>
           ) : clone.status === "failed" ? (
             <Notice tone="danger">
-              The clone failed, and nothing was copied. {clone.error} The empty workspace it left
-              can be deleted.
+              The clone failed, and nothing was copied. {clone.error} The new workspace {name} is
+              empty. To delete it, open{" "}
+              <Link to={`/t/${tenantId}/workspaces/${clone.workspaceId}/settings`}>
+                its settings
+              </Link>{" "}
+              and select Delete workspace.
             </Notice>
           ) : (
             <p className="m-0" role="status">
@@ -625,12 +638,12 @@ function CloneDialog({
               clone.report.dataSources ||
               clone.report.connectionGroupMembers
                 ? "Its connections, data sources, group members and secrets were copied: it can reach the same systems as the original. A connection that signs in with OAuth is not signed in: connect it again."
-                : "It has no connections, data sources or secret values, so it cannot reach a real system until you set it up."}
+                : "It has no connections, data sources, group members or secrets, so it cannot reach a real system until you set it up."}
             </p>
           )}
           <div className="flex justify-end gap-2">
             <Button onClick={onClose}>Close</Button>
-            {clone.status === "running" || clone.status === "queued" ? null : (
+            {clone.status !== "succeeded" ? null : (
               <Button
                 variant="primary"
                 onClick={() => {
@@ -659,7 +672,7 @@ function CloneDialog({
                   name,
                   slug,
                   withData: data === "yes",
-                  safe: safety === "on",
+                  safe: chosen === "on",
                 }),
               );
             } catch (error) {
@@ -697,16 +710,25 @@ function CloneDialog({
           <SelectField
             label="Safety"
             name="safety"
-            value={safety}
+            value={chosen}
             onChange={setSafety}
             hint={
-              safety === "on"
-                ? "The copy gets no connection, data source or secret value."
-                : "The copy gets this workspace's connections, data source passwords and secrets. This is recorded in the audit log."
+              chosen === "off"
+                ? "The copy gets this workspace's connections, data sources, group members and secrets. The audit log records this."
+                : `The copy gets no connections, data sources, group members or secrets until you set them up.${
+                    lacking.length > 0
+                      ? ` To turn Safety off, you need ${new Intl.ListFormat("en-GB").format(lacking)} in ${workspace.name}. ${askForAccess()}`
+                      : ""
+                  }`
             }
+            // Short enough to be read whole in the closed field on a phone.
             options={[
-              { value: "on", label: "On: the copy cannot reach real systems" },
-              { value: "off", label: "Off: the copy can act on the same systems" },
+              { value: "on", label: "On: no access to real systems" },
+              {
+                value: "off",
+                label: "Off: same access as the original",
+                disabled: lacking.length > 0,
+              },
             ]}
           />
           {problem ? (
@@ -1030,6 +1052,10 @@ function LocationTenants({ name }: { name: string }) {
   );
 }
 
+/** Where a location is, in its row and its inspector. */
+const whereItIs = (row: Location) =>
+  row.host ? `${row.database} on ${row.host}` : "Its address cannot be read";
+
 export function DatabaseLocations() {
   return (
     <ListCollection<Location>
@@ -1045,12 +1071,12 @@ export function DatabaseLocations() {
         {
           header: "For",
           priority: 3,
-          cell: (row) => <span className="text-ink-muted">{row.description}</span>,
+          cell: (row) => <span className="text-ink-muted">{row.description || "Not said"}</span>,
         },
         {
           header: "Database",
           priority: 2,
-          cell: (row) => (row.host ? `${row.database} on ${row.host}` : ""),
+          cell: whereItIs,
         },
         { header: "Tenants", priority: 3, cell: (row) => row.tenants, align: "end" },
         {
@@ -1121,7 +1147,7 @@ export function DatabaseLocations() {
                 { label: "For", value: row.description || "Not said" },
                 {
                   label: "Database",
-                  value: row.host ? `${row.database} on ${row.host}` : "Its address cannot be read",
+                  value: whereItIs(row),
                 },
                 {
                   label: "Status",
@@ -1148,7 +1174,7 @@ interface ImportReport {
   counts: Record<string, number>;
   members: { created: number; linked: number; withPassword?: number; withoutPassword?: number };
   objects: number;
-  cancelled: { runs: number; flowRuns: number };
+  cancelled: { runs: number; flowRuns: number; pipelineRuns: number };
   pausedWorkspaces: number;
   notCarried: string[];
   /** Links and pushed records of accounts already here, which the import left out. */
@@ -1416,6 +1442,16 @@ export function TenantImport() {
     setPassphrase("");
     setCheckedWith(undefined);
   };
+  /** What was still going on in the export, each kind that had any. */
+  const unfinished = report
+    ? [
+        report.cancelled.runs > 0 ? counted(report.cancelled.runs, "run") : "",
+        report.cancelled.flowRuns > 0 ? counted(report.cancelled.flowRuns, "flow run") : "",
+        report.cancelled.pipelineRuns > 0
+          ? counted(report.cancelled.pipelineRuns, "pipeline run")
+          : "",
+      ].filter(Boolean)
+    : [];
 
   return (
     <Page
@@ -1465,11 +1501,10 @@ export function TenantImport() {
             ) : (
               <li>The tenant had no workspaces, so there are no triggers to resume.</li>
             )}
-            {report.cancelled.runs + report.cancelled.flowRuns > 0 ? (
+            {unfinished.length > 0 ? (
               <li>
-                {report.cancelled.runs} {report.cancelled.runs === 1 ? "run" : "runs"} and{" "}
-                {report.cancelled.flowRuns} flow {report.cancelled.flowRuns === 1 ? "run" : "runs"}{" "}
-                were unfinished in the export, and are recorded as canceled.
+                Not finished in the export, and recorded here as canceled:{" "}
+                {new Intl.ListFormat("en-GB").format(unfinished)}.
               </li>
             ) : null}
             {report.notCarried.map((line) => (

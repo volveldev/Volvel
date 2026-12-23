@@ -24,6 +24,7 @@ import { type MysqlColumnFacts, type MysqlType, mysqlColumnType } from "./source
 
 import { type SqlServerType, sqlserverColumnType } from "./source-types-sqlserver.js";
 
+export * from "./source-floats.js";
 export * from "./source-types-mysql.js";
 export * from "./source-types-sqlserver.js";
 export * from "./source-zones.js";

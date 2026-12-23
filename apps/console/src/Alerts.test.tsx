@@ -238,3 +238,13 @@ test("leaving the alerts with a choice that is not saved asks first", async () =
   expect(await answer("Stay")).toContain("Your changes to the alerts are not saved.");
   expect(location.pathname).not.toBe("/elsewhere");
 });
+
+test("#1046: with no script and no connection chosen, the page says no alert is sent", async () => {
+  show(<Alerts root={root} link={link} workspaceRoot={root} editable />);
+  const post = (await screen.findByLabelText("Post to a connection")) as HTMLSelectElement;
+  await waitFor(() => expect(post.value).toBe("chat"));
+  fireEvent.change(post, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.some((one) => one.method === "PATCH")).toBe(true));
+  await waitFor(() => expect(document.body.textContent).toContain("sends no alert by default now"));
+});

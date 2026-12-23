@@ -392,3 +392,17 @@ describe("a tenant's schema is compiled to a check, never to code kept or run el
     expect(found.sort()).toEqual([...KNOWN_AJV].sort());
   });
 });
+
+test("a schema nested thousands deep is refused in words", () => {
+  for (const key of ["not", "additionalProperties", "anyOf", "zz"]) {
+    let schema: unknown = {};
+    for (let i = 0; i < 20_000; i++) schema = { [key]: key === "anyOf" ? [schema] : schema };
+    expect(patternProblems(schema, "/body")).toEqual([
+      expect.stringMatching(/^\/body.* is nested too deeply to be checked$/),
+    ]);
+    if (key === "anyOf") continue;
+    expect(schemaCostProblems({ input: schema }, "/body")).toEqual([
+      expect.stringMatching(/^\/body.* is nested too deeply to be checked$/),
+    ]);
+  }
+});

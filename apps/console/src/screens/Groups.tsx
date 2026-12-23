@@ -5,7 +5,7 @@ import { ask, failureText, notify } from "../ask.tsx";
 import { AttributeNameField } from "../kit/attributeNames.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { focusFirstInvalid } from "../kit/focus.ts";
-import { ErrorState } from "../kit/LoadState.tsx";
+import { ErrorState, Pending } from "../kit/LoadState.tsx";
 import { usePagedList } from "../kit/paged.tsx";
 import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { Code, Mono, Tag } from "../kit/status.tsx";
@@ -101,11 +101,13 @@ function MembersDialog({
               placeholder="Search by email"
               hint={hasMore && options.length > 0 && !typed ? "Type to find others." : undefined}
               empty={
-                finding || loadingMore || hasMore
-                  ? "Loading…"
-                  : typed
-                    ? `No ${noun} matches that, or the ones that do are in the group already.`
-                    : `Every ${noun} of this tenant is already in the group.`
+                everyone.error
+                  ? `The ${noun}s could not be read.`
+                  : finding || loadingMore || hasMore
+                    ? "Loading…"
+                    : typed
+                      ? `No ${noun} matches that, or the ones that do are in the group already.`
+                      : `Every ${noun} of this tenant is already in the group.`
               }
               onChange={setAdding}
               onSearch={setTyped}
@@ -116,9 +118,21 @@ function MembersDialog({
           </Button>
         </form>
         {problem ? <Notice tone="danger">{problem}</Notice> : null}
-        {detail.error ? <ErrorState error={detail.error} onRetry={detail.reload} /> : null}
+        {everyone.error ? (
+          <ErrorState
+            error={everyone.error}
+            what={`the ${noun}s to add`}
+            onRetry={everyone.reload}
+          />
+        ) : null}
+        {detail.error || !detail.data ? (
+          // Not read is not the same as nobody (#1055).
+          <Pending of={detail} what="who is in the group" />
+        ) : null}
         {members.length === 0 ? (
-          <EmptyState title={detail.loading ? "Loading…" : "Nobody is in this group yet"} />
+          detail.data && !detail.error ? (
+            <EmptyState title="Nobody is in this group yet" />
+          ) : null
         ) : (
           <ul className="m-0 max-h-[40vh] list-none overflow-y-auto rounded-control border border-line p-0">
             {members.map((person) => (

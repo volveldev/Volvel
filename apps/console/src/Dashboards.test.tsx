@@ -470,6 +470,7 @@ function keeping(drafts: Record<string, Any> = {}, deployed: Any = kept) {
   routes[`GET ${api}/resources/boards/lending`] = () => [200, deployed];
   routes[`GET ${api}/drafts/boards/lending`] = () =>
     drafts["boards/lending"] ? [200, drafts["boards/lending"]] : [404, { detail: "none" }];
+  routes[`GET ${api}/drafts`] = () => [200, { items: Object.values(drafts) }];
   routes[`PUT ${api}/drafts/boards/lending`] = (body) => {
     const sent = body as Any;
     drafts["boards/lending"] = draftOf("boards/lending", {

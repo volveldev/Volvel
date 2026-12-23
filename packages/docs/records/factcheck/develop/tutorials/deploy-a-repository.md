@@ -11,6 +11,7 @@ Code as of commit `5ebf1c80`, 2026-11-23. Written by the page's writer; run 2026
 | `setup.mjs` needs `VOLVEL_URL`, `VOLVEL_EMAIL`, `VOLVEL_PASSWORD`; students' password | `setup/setup.mjs:1-30,100` | writer, run | holds |
 | The review flow asks the group `tech-desk` and a laptop waits | `examples/higher-ed-devices/src/flows.ts:12-52` | writer, run | holds |
 | The Tech Desk is mailed a link `/approve/<token>` | run (mail capture) | writer, run | holds |
+| The script reads the students' invitations from `MAIL_CAPTURE_DIR`, and stops before it writes when it cannot | `examples/captured-mail.mjs`, `packages/cli/src/example-setup.test.ts`, run on 2026-12-22 | #1027 | holds |
 | `@volvel/*` is not on npm | `docs/documentation/inventory/tutorials-and-style.md` section 2; D62 | writer | holds |
 | Account's API keys screen is `/account/api-keys` | `apps/console/src/App.tsx:200` | writer, run | holds |
 
