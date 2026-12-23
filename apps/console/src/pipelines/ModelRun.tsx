@@ -11,6 +11,7 @@ import { ChevronDown, Play } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
+import { sayDeployFailed, sayNotDeployed } from "../kit/DeployMenu.tsx";
 import { readDraft } from "../kit/draftApi.ts";
 import type { DeploysDraft } from "../kit/draftSave.ts";
 import { counted } from "../kit/format.ts";
@@ -392,36 +393,38 @@ const planOf = (checked: Checked | undefined): RunPlan | undefined =>
 
 /**
  * Deploy draft: deploys this model's draft alone, after a question that says what it does. What
- * else is drafted stays a draft. `draft` is the editor's save. Resolves to whether it was deployed.
+ * else is drafted stays a draft. `draft` is the editor's save, and `onDeployed` is called once it is
+ * known to be deployed, which can be later when the answer was lost.
  */
 export async function deployDraft(
   root: string,
   path: string,
   changes: string,
   draft: DeploysDraft,
-): Promise<boolean> {
+  onDeployed: () => void,
+): Promise<void> {
   const sure = await ask.confirm({
     title: `Deploy ${path}?`,
     text: `${changes} It becomes a version of this workspace, alone: your other drafts stay drafts. Its next run runs it.`,
     action: "Deploy",
   });
-  if (!sure) return false;
-  try {
-    const result = await draft.deploying(
-      () => readDraft(root, path),
-      async (deployed) => {
-        const done = await api.post<{ bundleVersion: number }>(`${root}/changes/deploy`, {
-          paths: [path],
-        });
-        deployed();
-        return done;
-      },
+  if (!sure) return;
+  /** `version` is not known when the answer of the deploy was lost. */
+  const afterDeploy = (version?: number) => {
+    onDeployed();
+    notify.success(
+      version === undefined ? `Deployed ${path}.` : `Deployed ${path} as version ${version}.`,
     );
-    if (!result) return false;
-    notify.success(`Deployed ${path} as version ${result.bundleVersion}.`);
-    return true;
+  };
+  try {
+    const result = await draft.deploying({
+      read: () => readDraft(root, path),
+      deploy: () =>
+        api.post<{ bundleVersion: number }>(`${root}/changes/deploy`, { paths: [path] }),
+      found: (deployed) => (deployed ? afterDeploy() : sayNotDeployed(path)),
+    });
+    if (result) afterDeploy(result === "deployed" ? undefined : result.bundleVersion);
   } catch (error) {
-    notify.error(error);
-    return false;
+    sayDeployFailed(error, draft);
   }
 }

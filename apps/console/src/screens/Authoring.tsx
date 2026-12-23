@@ -1096,10 +1096,14 @@ export function ScriptEditor({
                     deployedVersion={deployedVersion}
                     dirty={dirty}
                     busy={working}
+                    draft={draft}
                     onRenamed={(next) => {
                       if (next !== opened) navigate(`${link}/${about.edit}/${next}`);
-                      // The dialog saved the draft: it is read again, with its revision.
-                      else setAgain((n) => n + 1);
+                      // Only the title changed: what is on the screen stays, with what was typed since.
+                      else {
+                        setState("draft");
+                        setSavedAt(new Date().toISOString());
+                      }
                     }}
                     onRemoved={(did) =>
                       navigate(`${link}/${did === "discarded" ? about.list : "changes"}`)

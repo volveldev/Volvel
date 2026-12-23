@@ -907,7 +907,7 @@ function OpenModel({
           : changes.length > 0
             ? `It changes ${listOf(changes)}.`
             : "";
-    if (await deployDraft(root, path, said, keep)) void load("untyped");
+    await deployDraft(root, path, said, keep, () => void load("untyped"));
   };
 
   // ----- The header: the pipeline and the name, its status, its draft or where it is kept. -----
@@ -1007,9 +1007,11 @@ function OpenModel({
                 pencil
                 unsaved={keep.dirty}
                 removing={removing}
+                draft={keep}
                 onDone={(next) => {
                   if (next !== path) navigate(`${link}/pipelines/edit/${next}`);
-                  else void load();
+                  // Only the title changed: what is on the screen stays, with what was typed since.
+                  else void load(false);
                 }}
               />
             ) : null}

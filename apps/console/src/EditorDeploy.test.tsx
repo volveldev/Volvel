@@ -6,6 +6,7 @@ import { ScriptEditor } from "./screens/Authoring.tsx";
 import { AppBuilder } from "./screens/builder/AppBuilder.tsx";
 import { FlowEditor } from "./screens/FlowEditor.tsx";
 import { ModelEditor } from "./screens/ModelEditor.tsx";
+import { Queries } from "./screens/Queries.tsx";
 import { ResourceEditor } from "./screens/ResourceEditor.tsx";
 import { answer, show } from "./testing.tsx";
 
@@ -28,6 +29,14 @@ let puts: Body[];
 /** Set to hold the answer of a deploy until `letDeployGo` is called. */
 let holdDeploy: boolean;
 let letDeployGo: () => void;
+/** How the answer of a deploy that went through is lost on its way. */
+let loseAnswer: "network" | "proxy" | undefined;
+/** Set to have every read of the draft fail, as when the connection is gone. */
+let offline: boolean;
+/** Set to hold each read of the draft until it is let go. */
+let holdReads: (() => void)[] | undefined;
+/** Runs while the checks of a deploy are made. */
+let duringPreview: () => void;
 
 beforeEach(() => {
   history.replaceState(null, "", "/");
@@ -37,6 +46,10 @@ beforeEach(() => {
   puts = [];
   holdDeploy = false;
   letDeployGo = () => {};
+  loseAnswer = undefined;
+  offline = false;
+  holdReads = undefined;
+  duringPreview = () => {};
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: /min-width/.test(query),
     media: query,
@@ -51,6 +64,11 @@ beforeEach(() => {
     if (at.includes("/presence/"))
       return Response.json({ people: [], heartbeatMs: 10_000, expiryMs: 30_000 });
     if (at === `${api}/drafts/${path}`) {
+      if (offline) throw new TypeError("Failed to fetch");
+      if (method === "GET" && holdReads) {
+        const reads = holdReads;
+        await new Promise<void>((done) => reads.push(done));
+      }
       if (method === "GET")
         return draft ? Response.json({ path, kind, deleted: false, ...draft }) : missing();
       if (sent.revision !== draft?.revision) {
@@ -62,11 +80,30 @@ beforeEach(() => {
       }
       draft = { revision: (draft?.revision ?? 0) + 1, body: sent.body };
       puts.push(sent.body);
+      // What the editor reads of its own once the title is saved comes late.
+      if (sent.title !== undefined) holdReads = [];
       return Response.json({ path, kind, deleted: false, ...draft });
     }
+    if (at === `${api}/queries`)
+      return Response.json({
+        items: [
+          {
+            path,
+            description: "",
+            sql: "",
+            parameters: [],
+            ...deployed,
+            ownership: "ui",
+            draft: draft ? "changed" : null,
+          },
+        ],
+      });
     if (at === `${api}/drafts`)
       return Response.json({ items: draft ? [{ path, kind, deleted: false }] : [] });
-    if (at === `${api}/changes/preview`) return Response.json({ possible: true, refusal: null });
+    if (at === `${api}/changes/preview`) {
+      duringPreview();
+      return Response.json({ possible: true, refusal: null });
+    }
     if (at === `${api}/changes/deploy`) {
       deployed = draft?.body;
       deploys.push(deployed as Body);
@@ -75,6 +112,9 @@ beforeEach(() => {
         await new Promise<void>((done) => {
           letDeployGo = done;
         });
+      if (loseAnswer === "network") throw new TypeError("Failed to fetch");
+      if (loseAnswer === "proxy")
+        return new Response("<h1>504 Gateway Time-out</h1>", { status: 504 });
       return Response.json({ bundleVersion: 7 });
     }
     if (at === `${api}/resources/${path}` || at === `${api}/interfaces/${path}`)
@@ -204,6 +244,29 @@ const editors: Editor[] = [
   resource("trigger", { type: "event", event: "a/b", script: "a/b" }, about, "description"),
 ];
 
+/** Name and path, with another title only. */
+const retitle = async (editor: Editor) => {
+  if (editor.name === "script") {
+    fireEvent.click(await screen.findByRole("button", { name: `More for ${path}` }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Rename or move/ }));
+  } else fireEvent.click(await screen.findByRole("button", { name: "Name and path" }));
+  const title = await screen.findByLabelText(/^Title/);
+  fireEvent.change(title, { target: { value: "Another title" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save as a draft" }));
+  await waitFor(() => expect(puts).toHaveLength(1));
+};
+
+/** What the editor asked for after the dialog, if anything, arrives now. */
+const lateReads = async () => {
+  await settle(50);
+  const late = holdReads ?? [];
+  holdReads = undefined;
+  await act(async () => {
+    for (const go of late) go();
+  });
+  await settle(50);
+};
+
 const noClash = () =>
   expect(screen.queryByRole("button", { name: "Load their version" })).toBeNull();
 
@@ -253,7 +316,132 @@ describe.each(editors)("the $name editor", (editor) => {
     await settle(3300);
     expect(draft).toEqual(theirs);
   }, 20_000);
+
+  test.each(["network", "proxy"] as const)(
+    "a deploy whose answer is lost (%s) is found to have gone through, and the next change is a new draft",
+    async (how) => {
+      loseAnswer = how;
+      await editor.deploy();
+      await waitFor(() => expect(deploys).toHaveLength(1));
+      await screen.findByText(/^(Deployed orders\/thing|Published)\./);
+      await editor.type("changed after");
+      await waitFor(() => expect(puts).toHaveLength(1), { timeout: 6000 });
+      expect(editor.saved(puts[0] as Body)).toBe("changed after");
+      expect(refused).toBe(0);
+      noClash();
+    },
+    20_000,
+  );
 });
+
+// The app has no Name and path of its own; the query editor has it and no Deploy.
+const query: Editor = {
+  name: "query",
+  kind: "query",
+  body: { sql: "select 1" },
+  ui: <Queries root={root} link={link} />,
+  type: typeIn("The query"),
+  shown: shownIn("The query"),
+  saved: (one) => one.sql,
+  deploy: async () => {},
+};
+describe.each([...editors.filter((one) => one.name !== "app"), query])(
+  "Name and path in the $name editor",
+  (editor) => {
+    /** The query editor does not save by itself. */
+    const saveNow = async () => {
+      if (editor.name !== "query") return;
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: /^Save query/ }));
+    };
+    beforeEach(async () => {
+      kind = editor.kind;
+      draft = { revision: 3, body: editor.body };
+      if (editor.name === "query") history.replaceState(null, "", `/?query=${path}`);
+      show(editor.ui);
+      if (editor.name === "query") await waitFor(() => expect(editor.shown()).toBe("select 1"));
+    });
+
+    test("what is typed right after another title is saved stays, and is saved over it", async () => {
+      await retitle(editor);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await editor.type("typed right after");
+      await lateReads();
+      expect(editor.shown()).toBe("typed right after");
+      await saveNow();
+      await waitFor(() => expect(puts).toHaveLength(2), { timeout: 6000 });
+      expect(editor.saved(puts[1] as Body)).toBe("typed right after");
+      expect(refused).toBe(0);
+      noClash();
+    }, 20_000);
+
+    test("a title saved over another tab's draft does not make that draft this editor's", async () => {
+      draft = { revision: 4, body: { ...editor.body, description: "theirs" } };
+      await retitle(editor);
+      expect(await screen.findByRole("button", { name: "Load their version" })).toBeTruthy();
+      await editor.type("mine");
+      await saveNow();
+      await settle(3300);
+      expect(draft?.body).toEqual({ ...editor.body, description: "theirs" });
+    }, 20_000);
+  },
+);
+
+test("another title leaves a flow's Undo as it was", async () => {
+  kind = "flow";
+  const flow = editors.find((one) => one.name === "flow") as Editor;
+  draft = { revision: 3, body: flow.body };
+  show(flow.ui);
+  const undo = (await screen.findByRole("button", { name: "Undo" })) as HTMLButtonElement;
+  await flow.type("first words");
+  await waitFor(() => expect(puts).toHaveLength(1), { timeout: 6000 });
+  puts = [];
+  await retitle(flow);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await lateReads();
+  expect(undo.disabled).toBe(false);
+  expect(flow.shown()).toBe("first words");
+}, 20_000);
+
+test("a draft saved in another tab while the checks of a deploy run is not deployed", async () => {
+  kind = "schedule";
+  const schedule = editors.find((one) => one.name === "schedule") as Editor;
+  draft = { revision: 3, body: schedule.body };
+  show(schedule.ui);
+  duringPreview = () => {
+    draft = { revision: 4, body: { ...schedule.body, description: "theirs" } };
+  };
+  await schedule.deploy();
+  expect(await screen.findByRole("button", { name: "Load their version" })).toBeTruthy();
+  expect(deploys).toHaveLength(0);
+}, 20_000);
+
+test.each(["schedule", "model", "app"])(
+  "when nothing can be read after a lost answer, the %s editor says so, keeps what is typed, and Check again finds out",
+  async (name) => {
+    const editor = editors.find((one) => one.name === name) as Editor;
+    kind = editor.kind;
+    draft = { revision: 3, body: editor.body };
+    show(editor.ui);
+    loseAnswer = "network";
+    holdDeploy = true;
+    await editor.deploy();
+    await waitFor(() => expect(deploys).toHaveLength(1));
+    offline = true;
+    await act(async () => letDeployGo());
+    expect((await screen.findAllByText(/does not know if the deploy went through/)).length).toBe(1);
+    await editor.type("typed since");
+    const again = await screen.findByRole("button", { name: "Check again" });
+    offline = false;
+    fireEvent.click(again);
+    await screen.findByText(/^(Deployed orders\/thing|Published)\./);
+    await waitFor(() => expect(puts).toHaveLength(1), { timeout: 6000 });
+    expect(editor.saved(puts[0] as Body)).toBe("typed since");
+    expect(refused).toBe(0);
+    noClash();
+  },
+  20_000,
+);
 
 test("the model editor's read after a save does not take another tab's revision as its own (#1090)", async () => {
   kind = "model";

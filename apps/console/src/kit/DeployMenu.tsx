@@ -5,7 +5,7 @@ import { api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { navigate, useUrlParam } from "../router.tsx";
 import { readDraft } from "./draftApi.ts";
-import type { DeploysDraft } from "./draftSave.ts";
+import { type DeploysDraft, DeployUnknown } from "./draftSave.ts";
 import { type RefusalItem, splitRefusal } from "./flowRefusal.ts";
 import { RefusalList } from "./RefusalList.tsx";
 
@@ -29,6 +29,31 @@ export function usePromotesTo(root: string): WorkspaceRef | undefined {
 /** The address of the release screen's promote step, carrying the run a fix came from. */
 export function promoteStep(link: string, fromRun: string | undefined) {
   return `${link}/release?step=promote${fromRun ? `&fromRun=${encodeURIComponent(fromRun)}` : ""}`;
+}
+
+/**
+ * Says that a deploy failed. When it is not known whether it went through, it offers to look again:
+ * the editor's `found` says what came of it.
+ */
+export function sayDeployFailed(error: unknown, draft: DeploysDraft | undefined) {
+  if (!draft || !(error instanceof DeployUnknown)) {
+    notify.error(error);
+    return;
+  }
+  notify.error(error, {
+    action: {
+      label: "Check again",
+      onClick: () =>
+        void draft.checkAgain().then((known) => {
+          if (!known) sayDeployFailed(error, draft);
+        }),
+    },
+  });
+}
+
+/** Says that a look at the draft found it still there, after the answer of its deploy was lost. */
+export function sayNotDeployed(path: string) {
+  notify.error(new Error(`${path} was not deployed. The draft is still here. Deploy it again.`));
 }
 
 /**
@@ -75,18 +100,32 @@ export function DeployMenu({
     possible: boolean;
     refusal: { detail: string; errors: RefusalItem[] } | null;
   };
-  /** Checks it and deploys it, or gives the check's answer when it is refused. */
-  const checkAndDeploy = async (deployed: () => void) => {
+  /** The checks a full deploy makes, when they refuse it. */
+  const check = async () => {
     const preview = await api.get<Preview>(
       `${root}/changes/preview?paths=${encodeURIComponent(path)}`,
     );
-    if (!preview.possible) return { refused: preview };
-    const done = await api.post<{ bundleVersion: number }>(`${root}/changes/deploy`, {
-      paths: [path],
-    });
-    deployed();
+    return preview.possible ? undefined : { refused: preview };
+  };
+  const deploy = async () => ({
+    version: (
+      await api.post<{ bundleVersion: number }>(`${root}/changes/deploy`, { paths: [path] })
+    ).bundleVersion,
+  });
+  /** `version` is not known when the answer of the deploy was lost. */
+  const afterDeploy = (version?: number) => {
     onDeployed();
-    return { version: done.bundleVersion };
+    notify.success(
+      version === undefined ? `Deployed ${path}.` : `Deployed ${path} as version ${version}.`,
+      target
+        ? {
+            action: {
+              label: `Promote to ${target.name}`,
+              onClick: () => navigate(promoteStep(link, fromRun)),
+            },
+          }
+        : undefined,
+    );
   };
 
   const sayRefused = async (preview: Preview) => {
@@ -123,27 +162,20 @@ export function DeployMenu({
     setBusy(true);
     try {
       const outcome = draft
-        ? await draft.deploying(() => readDraft(root, path), checkAndDeploy)
-        : await checkAndDeploy(() => {});
+        ? await draft.deploying({
+            check,
+            read: () => readDraft(root, path),
+            deploy,
+            found: (deployed) => (deployed ? afterDeploy() : sayNotDeployed(path)),
+          })
+        : ((await check()) ?? (await deploy()));
       // Not the draft on the screen: the editor's own notice says so.
       if (!outcome) return;
-      if (outcome.refused) {
-        await sayRefused(outcome.refused);
-        return;
-      }
-      notify.success(
-        `Deployed ${path} as version ${outcome.version}.`,
-        target
-          ? {
-              action: {
-                label: `Promote to ${target.name}`,
-                onClick: () => navigate(promoteStep(link, fromRun)),
-              },
-            }
-          : undefined,
-      );
+      if (outcome === "deployed") afterDeploy();
+      else if ("refused" in outcome) await sayRefused(outcome.refused);
+      else afterDeploy(outcome.version);
     } catch (error) {
-      notify.error(error);
+      sayDeployFailed(error, draft);
     } finally {
       setBusy(false);
     }

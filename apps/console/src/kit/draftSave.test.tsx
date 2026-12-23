@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { ApiError } from "../api.ts";
-import { useDraftSave } from "./draftSave.ts";
+import { DeployUnknown, useDraftSave } from "./draftSave.ts";
 
 afterEach(cleanup);
 
@@ -145,16 +145,16 @@ test("a deploy takes the draft: saves wait for it, and the next one makes a new 
   let answer = () => {};
   let done: Promise<string | undefined> = Promise.resolve(undefined);
   act(() => {
-    done = result.current.deploying(
-      async () => ({ revision: 4 }),
-      async (deployed) => {
+    done = result.current.deploying({
+      read: async () => ({ revision: 4 }),
+      deploy: async () => {
         await new Promise<void>((resolve) => {
           answer = resolve;
         });
-        deployed();
         return "version 7";
       },
-    );
+      found: () => {},
+    });
   });
   let forced: Promise<boolean> = Promise.resolve(false);
   await act(async () => {
@@ -179,17 +179,22 @@ test("a forced save of what a deploy took sends nothing, and a refused deploy le
     useDraftSave<string, { revision: number }>({ send: api.send }),
   );
   act(() => result.current.reset("body", 4));
-  const now = async () => ({ revision: 4 });
+  const read = async () => ({ revision: 4 });
+  const found = () => {};
   await act(async () => {
     await expect(
-      result.current.deploying(now, async () => {
-        throw new Error("refused");
+      result.current.deploying({
+        read,
+        found,
+        deploy: async () => {
+          throw new ApiError(409, { code: "deploy_refused", detail: "refused" });
+        },
       }),
     ).rejects.toThrow("refused");
   });
   expect(result.current.revision).toBe(4);
   await act(async () => {
-    const deploy = result.current.deploying(now, async (deployed) => deployed());
+    const deploy = result.current.deploying({ read, found, deploy: async () => "done" });
     expect(await result.current.save(true)).toBe(true);
     await deploy;
   });
@@ -206,15 +211,95 @@ test("a draft that is not the one the editor holds is a clash, and is not deploy
     let ran = false;
     await act(async () => {
       expect(
-        await result.current.deploying(
-          async () => now,
-          async () => {
+        await result.current.deploying({
+          read: async () => now,
+          deploy: async () => {
             ran = true;
           },
-        ),
+          found: () => {},
+        }),
       ).toBeUndefined();
     });
     expect(ran).toBe(false);
     expect(result.current.clashed).toBe(true);
   }
+});
+
+const lost = async () => {
+  throw new TypeError("Failed to fetch");
+};
+
+test("a deploy that did not go through before its answer was lost leaves the draft, and says the failure", async () => {
+  const { result } = renderHook(() =>
+    useDraftSave<string, { revision: number }>({ send: async () => ({ revision: 1 }) }),
+  );
+  act(() => result.current.reset("mine", 4));
+  await act(async () => {
+    await expect(
+      result.current.deploying({
+        read: async () => ({ revision: 4 }),
+        deploy: lost,
+        found: () => {},
+      }),
+    ).rejects.toThrow("Failed to fetch");
+  });
+  expect(result.current.revision).toBe(4);
+});
+
+test("while it is not known whether a deploy went through, a save finds out first", async () => {
+  const api = server();
+  const failed = vi.fn();
+  const found = vi.fn();
+  let connected = true;
+  let there: { revision: number } | undefined = { revision: 4 };
+  const read = async () => {
+    if (!connected) throw new TypeError("Failed to fetch");
+    return there;
+  };
+  const { result } = renderHook(() =>
+    useDraftSave<string, { revision: number }>({ send: api.send, failed }),
+  );
+  act(() => result.current.reset("mine", 4));
+  await act(async () => {
+    await expect(
+      result.current.deploying({
+        read,
+        found,
+        deploy: async () => {
+          connected = false;
+          there = undefined;
+          return lost();
+        },
+      }),
+    ).rejects.toThrow(DeployUnknown);
+  });
+  act(() => result.current.edit("typed since"));
+  await act(async () => {
+    expect(await result.current.save()).toBe(false);
+  });
+  expect(api.sent).toEqual([]);
+  expect(failed).toHaveBeenCalledWith(expect.any(DeployUnknown));
+  expect(result.current.dirty).toBe(true);
+  connected = true;
+  await act(async () => {
+    expect(await result.current.checkAgain()).toBe(true);
+  });
+  expect(found).toHaveBeenCalledExactlyOnceWith(true);
+  expect(api.sent).toEqual([{ value: "typed since", revision: undefined }]);
+  await act(async () => api.answer());
+});
+
+test("Name and path gives the editor its revision, unless it was saved over someone else's draft", () => {
+  const { result } = renderHook(() =>
+    useDraftSave<string, { revision: number }>({ send: async () => ({ revision: 1 }) }),
+  );
+  act(() => result.current.reset("mine", 4));
+  act(() => result.current.edit("typed"));
+  act(() => result.current.renamed(4, 5));
+  expect(result.current.revision).toBe(5);
+  expect(result.current.dirty).toBe(true);
+  expect(result.current.clashed).toBe(false);
+  act(() => result.current.renamed(6, 7));
+  expect(result.current.revision).toBe(5);
+  expect(result.current.clashed).toBe(true);
 });
