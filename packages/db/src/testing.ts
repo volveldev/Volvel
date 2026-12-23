@@ -87,3 +87,32 @@ export async function dropTestDatabases(prefix: string): Promise<number> {
     await client.end();
   }
 }
+
+/**
+ * Lets a statement go through and loses its answer, for each one `lose` says so of: Postgres has
+ * done it, and whoever asked is told that the connection ended. What they do next is what a repeat
+ * must be safe for (#659). For every connection of this process, until the function it returns is
+ * called.
+ */
+export function loseAnswers(lose: (statement: string) => boolean): () => void {
+  const { prototype } = pg.Client;
+  const query = prototype.query as (...args: unknown[]) => unknown;
+  prototype.query = function (this: pg.Client, ...args: unknown[]) {
+    const [asked] = args as [string | { text?: string } | undefined];
+    const statement = typeof asked === "string" ? asked : asked?.text;
+    // One that is given a callback, or streams, is left alone: none of ours that write do.
+    const plain = statement !== undefined && typeof args.at(-1) !== "function";
+    if (!plain || !lose(statement)) return query.apply(this, args);
+    return (query.apply(this, args) as Promise<unknown>).then(() => {
+      const { connection } = this as unknown as { connection: { stream: { destroy(): void } } };
+      connection.stream.destroy();
+      throw new Error("Connection terminated unexpectedly");
+    });
+  } as typeof prototype.query;
+  return () => {
+    prototype.query = query as typeof prototype.query;
+  };
+}
+
+/** Whether a statement is a commit. */
+export const isCommit = (statement: string) => statement.trim().toLowerCase() === "commit";
