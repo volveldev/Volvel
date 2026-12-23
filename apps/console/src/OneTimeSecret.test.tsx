@@ -51,6 +51,7 @@ test("a value shown once asks before it is closed uncopied, and not once it is c
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   await answer("Close it");
   await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
   fireEvent.click(screen.getByRole("button", { name: "Copy the key" }));
   await waitFor(() => expect(copied).toEqual(["vx_live_abc"]));

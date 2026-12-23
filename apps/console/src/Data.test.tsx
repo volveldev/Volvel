@@ -1741,6 +1741,7 @@ test("a file in the inspector is replaced and removed after asking, and the old 
   const input = (await screen.findByLabelText("New file for attachment")) as HTMLInputElement;
   const file = new File(["hello"], "new.txt", { type: "text/plain" });
   fireEvent.change(input, { target: { files: [file] } });
+  await screen.findByText(/old file stays in this row's history/);
   const said = await answer("Replace");
   expect(said).toMatch(/old file stays in this row's history/);
   await waitFor(() => {
@@ -1750,7 +1751,12 @@ test("a file in the inspector is replaced and removed after asking, and the old 
     expect(calls.find((call) => call.method === "PATCH")?.body).toEqual({ attachment: "f2" });
   });
 
-  fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+  // Remove is off until the new file is saved.
+  const remove = await screen.findByRole("button", { name: "Remove" });
+  await waitFor(() => expect(remove.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(remove);
+  // The row's own sheet has a Remove too: the question is waited for before it is answered.
+  await screen.findByText(/old file stays in this row's history/);
   expect(await answer("Remove")).toMatch(/old file stays in this row's history/);
   await waitFor(() =>
     expect(calls.filter((call) => call.method === "PATCH").at(-1)?.body).toEqual({
@@ -3988,7 +3994,8 @@ test("#856: the inspector of a row that left the page shown closes, and asks fir
   };
   close();
   expect(await answer("Stay")).toContain("Your changes to this row are not saved.");
-  await waitFor(() => expect(screen.queryByText("Leave without saving?")).toBeNull());
+  // Gone, not only answered: while it closes, the last Close on the page is still its own.
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(value()).toBe("A-1 changed");
   // Leave closes it, and the address loses the row.
   close();

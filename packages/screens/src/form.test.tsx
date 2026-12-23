@@ -902,7 +902,7 @@ describe("a form whose submit asks to confirm", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Yes, create" }));
     await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("is taken")).toBeTruthy();
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect((screen.getByLabelText(/Number/) as HTMLInputElement).value).toBe("INV-9");
   });
 });
