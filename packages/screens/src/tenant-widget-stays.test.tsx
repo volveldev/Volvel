@@ -95,13 +95,27 @@ function show(registry: ViewRegistry) {
   return { asked, settle, refresh: (key: number) => rerender(page(key)) };
 }
 
-test("a tenant's widget is mounted once through its first read, a failed refresh and the next good one", async () => {
-  const { asked, settle, refresh } = show(
+/** The widget drawn by a view of this file, with what it is told and what a person typed in it. */
+function notes() {
+  const shown = show(
     viewRegistry({ definitions: [definition], views: { "x/notes": Notes as never } }),
   );
-  const says = (words: string) =>
-    waitFor(() => expect(screen.getByTestId("told").textContent).toBe(words));
-  const draft = () => screen.getByLabelText("Draft") as HTMLInputElement;
+  return {
+    ...shown,
+    says: (words: string) =>
+      waitFor(() => expect(screen.getByTestId("told").textContent).toBe(words)),
+    draft: () => screen.getByLabelText("Draft") as HTMLInputElement,
+    mountedOnce: () => {
+      expect(mounts).toHaveBeenCalledTimes(1);
+      expect(unmounts).not.toHaveBeenCalled();
+    },
+  };
+}
+const away = () => new Error("The database is away.");
+const refused = () => Object.assign(new Error("No."), { status: 403 });
+
+test("a tenant's widget is mounted once through its first read, a failed refresh and the next good one, and keeps its rows while a read fails", async () => {
+  const { asked, settle, refresh, says, draft, mountedOnce } = notes();
   await says("loading, no rows");
   fireEvent.change(draft(), { target: { value: "typed" } });
 
@@ -110,7 +124,7 @@ test("a tenant's widget is mounted once through its first read, a failed refresh
   expect(draft().value).toBe("typed");
 
   refresh(1);
-  await settle((read) => read.fail(new Error("The database is away.")));
+  await settle((read) => read.fail(away()));
   await says("failed, 1 rows");
   expect(draft().value).toBe("typed");
 
@@ -119,17 +133,30 @@ test("a tenant's widget is mounted once through its first read, a failed refresh
   await settle((read) => read.answer(rows()));
   await says("empty, 0 rows");
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(draft().value).toBe("typed");
+  mountedOnce();
+});
+
+test("a tenant's widget whose read is refused stays mounted and has no rows, also when the next read fails", async () => {
+  const { settle, refresh, says, draft, mountedOnce } = notes();
+  await settle((read) => read.answer(rows("a")));
+  await says("ready, 1 rows");
+  fireEvent.change(draft(), { target: { value: "typed" } });
+
+  refresh(1);
+  await settle((read) => read.fail(refused()));
+  await says("forbidden, no rows");
 
   refresh(2);
-  await settle((read) => read.fail(Object.assign(new Error("No."), { status: 403 })));
-  await says("forbidden, 0 rows");
+  await says("loading, no rows");
+  await settle((read) => read.fail(away()));
+  await says("failed, no rows");
 
   refresh(3);
   await settle((read) => read.answer(rows("a", "b")));
   await says("ready, 2 rows");
   expect(draft().value).toBe("typed");
-  expect(mounts).toHaveBeenCalledTimes(1);
-  expect(unmounts).not.toHaveBeenCalled();
+  mountedOnce();
 });
 
 test("its frame is the same one, not a new page", async () => {
@@ -146,6 +173,10 @@ test("its frame is the same one, not a new page", async () => {
   await screen.findByRole("button", { name: "Try again" });
   expect(document.querySelector("iframe")).toBe(first);
   refresh(2);
+  await settle((read) => read.fail(refused()));
+  await screen.findByRole("button", { name: "Try again" });
+  expect(document.querySelector("iframe")).toBe(first);
+  refresh(3);
   await settle((read) => read.answer(rows("a", "b")));
   expect(document.querySelector("iframe")).toBe(first);
 });
