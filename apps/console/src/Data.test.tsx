@@ -2450,7 +2450,7 @@ test("#1521: a default written with an offset can be changed to the same hour in
   expect(field.value).toMatch(/Mar 4, 2026, 11:00\sAM/);
   fireEvent.change(field, { target: { value: "2026-03-04T03:00" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(saved()?.body.columns.seen.default).toBe("2026-03-04T03:00:00.000Z"));
+  await waitFor(() => expect(saved()?.body.columns.seen?.default).toBe("2026-03-04T03:00:00.000Z"));
 });
 
 test("#1521: a default is read as UTC, whatever the reader's zone", () => {

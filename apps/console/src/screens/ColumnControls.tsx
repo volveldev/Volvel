@@ -15,6 +15,7 @@ import {
 import { useState } from "react";
 import { useLoad } from "../api.ts";
 import { failureText } from "../ask.tsx";
+import { utcTime } from "../kit/format.ts";
 import { leftOutHint, type MaybeDerived, writableTables } from "../kit/pipelines.tsx";
 
 /** What a column can hold, as people read it. */
@@ -65,10 +66,7 @@ export const readDefault = (type: string, text: string): unknown =>
 export function shownDefault(type: string, value: unknown): string {
   if (type === "timestamp" && typeof value === "string") {
     const at = new Date(defaultMoment(value));
-    if (!Number.isNaN(at.getTime())) {
-      const said = { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" } as const;
-      return `${at.toLocaleString(undefined, said)} UTC`;
-    }
+    if (!Number.isNaN(at.getTime())) return utcTime(at);
   }
   return showValue(type, value);
 }
