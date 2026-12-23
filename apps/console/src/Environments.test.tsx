@@ -262,7 +262,9 @@ test("an export that the instance ends part-way says so, and downloads nothing",
   }
   fireEvent.click(screen.getByRole("button", { name: "Export tenant" }));
   await screen.findByText(/The export stopped before the file was complete/);
-  expect(screen.getByText(/Read the reason in this tenant's audit log, and then export again/)).toBeTruthy();
+  expect(
+    screen.getByText(/Read the reason in this tenant's audit log, and then export again/),
+  ).toBeTruthy();
   expect(click).not.toHaveBeenCalled();
   expect(screen.queryByText(/The export was downloaded/)).toBeNull();
   click.mockRestore();
