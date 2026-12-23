@@ -155,6 +155,8 @@ import {
   IndexDialog,
   MAX_INDEXES,
   MoreColumnsField,
+  readDefault,
+  shownDefault,
   typesFrom,
 } from "./ColumnControls.tsx";
 import { filterNode, toFilter } from "./gridFilter.ts";
@@ -3222,7 +3224,7 @@ export function ColumnsTable({
     row.default === null || row.default === undefined ? (
       ""
     ) : (
-      <Code>{showValue(row.type, row.default)}</Code>
+      <Code>{shownDefault(row.type, row.default)}</Code>
     );
   return (
     <DataTable<TableColumn>
@@ -4245,7 +4247,7 @@ function Definition({
                   ...(required === "yes" ? { required: true } : {}),
                   ...(unique === "yes" ? { unique: true } : {}),
                   ...(fallback && !hasNoDefault(type)
-                    ? { default: parseValue(type, fallback) }
+                    ? { default: readDefault(type, fallback) }
                     : {}),
                 };
               },
