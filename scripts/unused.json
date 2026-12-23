@@ -437,7 +437,6 @@
     "apps/control-plane/src/kernel/assistant/tools.ts": ["asks", "unlistedOf"],
     "apps/control-plane/src/kernel/assistant/turns.ts": ["BEAT_MS", "unseenAfter"],
     "apps/control-plane/src/kernel/assistant/words.ts": ["MODEL_NAMES", "nextMonthStarts"],
-    "apps/control-plane/src/kernel/audit.ts": ["transact"],
     "apps/control-plane/src/kernel/auth.ts": ["SIGN_IN_ATTEMPTS_PER_MINUTE"],
     "apps/control-plane/src/kernel/authoring.ts": [
       "CONTRACT_PARTS",
