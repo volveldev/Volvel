@@ -1,7 +1,8 @@
 import { Button, Dialog, type JsonSchema, Notice, SchemaForm } from "@volvel/ui";
 import { useState } from "react";
-import type { ApiError } from "./api.ts";
+import type { ApiError, Loaded } from "./api.ts";
 import { failureText } from "./ask.tsx";
+import { ErrorState, Loading } from "./kit/LoadState.tsx";
 
 /**
  * What the server refused, by place in the input: its `/input/...` paths made
@@ -146,6 +147,7 @@ export function InputDialog({
   title,
   action,
   schema,
+  schemaFrom,
   initial,
   timing,
   onSame,
@@ -157,6 +159,12 @@ export function InputDialog({
   /** The button that starts it: "Run", "Start flow". */
   action: string;
   schema?: Record<string, unknown> | undefined;
+  /**
+   * The read that `schema` comes from, when it can still be going on as the dialog opens. A form is
+   * made once, from the schema it is given then, so the dialog waits for the read. When it fails,
+   * the dialog says so and asks for JSON.
+   */
+  schemaFrom?: Pick<Loaded<unknown>, "data" | "error"> | undefined;
   /** What the fields start with, such as the input of a run being run again. */
   initial?: unknown;
   /** Asks when it starts and with what priority; `onSubmit` is given the choice as a second argument. */
@@ -170,15 +178,26 @@ export function InputDialog({
       {/* A new form each time it opens, from what it is given then. */}
       {open && onSame && isStoredInput(initial) ? (
         <TooLarge action={action} onCancel={onClose} onSame={onSame} />
+      ) : open && schemaFrom && !schemaFrom.data && !schemaFrom.error ? (
+        <Loading what="the fields" />
       ) : open ? (
-        <MaskedAware
-          schema={schema}
-          initial={initial}
-          action={action}
-          timing={timing}
-          onCancel={onClose}
-          onSubmit={onSubmit}
-        />
+        <div className="flex flex-col gap-3">
+          {schemaFrom?.error && !schemaFrom.data ? (
+            <ErrorState
+              error={schemaFrom.error}
+              what="the fields"
+              help="You can give the input as JSON."
+            />
+          ) : null}
+          <MaskedAware
+            schema={schema}
+            initial={initial}
+            action={action}
+            timing={timing}
+            onCancel={onClose}
+            onSubmit={onSubmit}
+          />
+        </div>
       ) : null}
     </Dialog>
   );

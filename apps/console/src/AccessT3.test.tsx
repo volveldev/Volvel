@@ -310,7 +310,7 @@ test("ACC-MP10, ACC-MP11: an end user is renamed, and a link is built on the add
   await answer("Rename", "Patricia");
   await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
   expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ name: "Patricia" });
-  fireEvent.click(await screen.findByRole("button", { name: "Password reset link" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Create a password reset link" }));
   const dialog = await screen.findByRole("dialog");
   const choices = within(dialog).getByLabelText("On which address") as HTMLSelectElement;
   expect([...choices.options].map((o) => o.text)).toEqual([
@@ -318,7 +318,7 @@ test("ACC-MP10, ACC-MP11: an end user is renamed, and a link is built on the add
     "portal.acme.test",
   ]);
   fireEvent.change(choices, { target: { value: "d1" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Create link" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create a password reset link" }));
   await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
   expect(calls.find((c) => c.method === "POST")?.body).toEqual({
     purpose: "reset",

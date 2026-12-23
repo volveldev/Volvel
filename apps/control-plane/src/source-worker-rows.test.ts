@@ -3,7 +3,7 @@ import { Database, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { callTool } from "./kernel/assistant/loop.js";
 import { NO_WORKER_GUIDANCE, readTools } from "./kernel/assistant/read-tools.js";
 import type { Caller } from "./kernel/assistant/tools.js";
@@ -389,6 +389,58 @@ describe("rows of a source only workers reach", () => {
       );
     } finally {
       await sql`alter table visit rename column remark to note`.execute(there());
+    }
+  });
+
+  test("when the first who asked goes away before a worker takes the read, the others still get their rows", async () => {
+    // Seen a moment ago, so its pool counts as online, and it takes nothing until started again.
+    await stopWorker();
+    const query = `${ws()}/source-rows/visit/old-records?sort=pet&limit=13`;
+    const waiting = async (count: number) =>
+      vi.waitFor(async () => expect((await selects()).length).toBe(count), { timeout: 5000 });
+    const before = (await selects()).length;
+    // Over HTTP, as a browser asks: a closed tab closes its connection.
+    const signedIn = await fetch(`${url}/api/v1/auth/sign-in/email`, {
+      method: "POST",
+      headers: { origin: t.config.publicUrl, "content-type": "application/json" },
+      body: JSON.stringify({ email: "alice@clinic.example", password: PASSWORD }),
+    });
+    const cookie = signedIn.headers
+      .getSetCookie()
+      .map((one) => one.split(";")[0])
+      .join("; ");
+    const askAndLeave = () => {
+      const tab = new AbortController();
+      const asked = fetch(`${url}/api/v1${query}`, {
+        headers: { cookie },
+        signal: tab.signal,
+      }).catch(() => undefined);
+      return { close: () => tab.abort(), asked };
+    };
+    try {
+      const first = askAndLeave();
+      await waiting(before + 1);
+      const second = askAndLeave();
+      await sleep(300);
+      const others = [alice.get(query), alice.get(query), alice.get(query)];
+      // Each of them waits for the first one's read.
+      await sleep(500);
+      expect((await selects()).length).toBe(before + 1);
+      first.close();
+      await first.asked;
+      // One of them asks again, for all; and again when that one leaves too.
+      await waiting(before + 2);
+      second.close();
+      await second.asked;
+      await sleep(500);
+      startWorker();
+      const answers = await Promise.all(others);
+      expect(answers.map((one) => one.status)).toEqual([200, 200, 200]);
+      expect(answers[0]?.body.items).toHaveLength(13);
+      // Three at most: the second who left had asked again, or one of the others had.
+      expect((await selects()).length).toBeLessThanOrEqual(before + 3);
+    } finally {
+      if (!worker) startWorker();
     }
   });
 

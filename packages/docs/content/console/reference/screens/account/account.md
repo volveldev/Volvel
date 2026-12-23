@@ -39,7 +39,7 @@ One field, **Name**, and **Save name**. It is shown "to the people you work with
 | Field | What it takes |
 | --- | --- |
 | **Current password** | Your password now. A wrong one answers "The current password is not right." |
-| **New password** | At least 12 characters. The field says "Use at least 12 characters." as you type, and **Change password** stays off until all three fields are filled, the new password is long enough and the two match. |
+| **New password** | 12 to 128 characters. The field says "Use at least 12 characters." or "Use at most 128 characters." as you type, and **Change password** stays off until all three fields are filled, the new password has a length that is accepted and the two match. |
 | **New password again** | Must match: "The two do not match." |
 
 When it works: "Your password is changed. Your other sessions were signed out." If an administrator made you a password reset link, you set your new password on the page the link opens, not here.

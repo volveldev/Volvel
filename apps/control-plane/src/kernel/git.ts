@@ -1152,9 +1152,12 @@ async function sidesOf(
     },
     keys: myKey,
     unread: (files, after) => {
+      // By its file too: a page that was renamed says no key, is read under its path, and is
+      // matched with its resource by that path when it is deployed (`matchByKey`).
+      const read = new Set(after.files.values());
       const lost = files.filter((file) => {
         const key = myKey.get(file.path);
-        return key !== undefined && !after.files.has(key);
+        return key !== undefined && !after.files.has(key) && !read.has(file.path);
       });
       if (lost.length === 0) return undefined;
       const some = lost.slice(0, 5).map((file) => file.path);

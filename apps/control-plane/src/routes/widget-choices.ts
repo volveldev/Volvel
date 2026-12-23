@@ -7,7 +7,7 @@ import { badRequest, forbiddenBecause, notFound } from "../kernel/errors.js";
 import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { locatePage, UUID } from "../kernel/pages/locate.js";
-import { Id } from "./shared.js";
+import { Id, PageAsked } from "./shared.js";
 
 /** The most choices one answer holds. */
 const MAX_CHOICES = 50;
@@ -41,15 +41,12 @@ export function widgetChoicesRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           tags: ["apps", "dashboards"],
           params: Type.Object({ t: Id, w: Id }),
           querystring: Type.Object({
-            of: Type.Union([Type.Literal("interface"), Type.Literal("dashboard")]),
-            path: Type.String({ minLength: 1, maxLength: 255 }),
-            page: Type.Optional(Type.String({ maxLength: 40 })),
+            ...PageAsked,
             widget: Type.String({ minLength: 1, maxLength: 40 }),
             input: Type.String({ minLength: 1, maxLength: 40 }),
             column: Type.String({ minLength: 1, maxLength: 100 }),
             search: Type.Optional(Type.String({ maxLength: 200 })),
             record: Type.Optional(Type.String({ maxLength: 80 })),
-            draft: Type.Optional(Type.String({ maxLength: 5 })),
             chosen: Type.Optional(
               Type.String({
                 maxLength: 37 * MAX_CHOICES,
