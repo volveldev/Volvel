@@ -118,7 +118,7 @@ function TableButtons({
   buttons: readonly TableButton[];
   props: Pick<WidgetViewProps, "act" | "can" | "why" | "building" | "viewing">;
 }) {
-  const { running, run } = useRunning();
+  const { run, stateOf } = useRunning();
   if (buttons.length === 0) return null;
   return (
     <OnHeading>
@@ -136,8 +136,7 @@ function TableButtons({
               key={one.id}
               size="small"
               variant={VARIANT[one.tone ?? (at === 0 ? "primary" : "default")]}
-              disabled={!allowed || running !== undefined}
-              loading={running === one.id}
+              {...stateOf(one.id, allowed)}
               tooltip={
                 !allowed && (!props.building || props.viewing)
                   ? (props.why?.(where) ?? CANNOT_NOW)
@@ -186,7 +185,7 @@ function ChosenBar({
   onClear: () => void;
   onDone: () => void;
 }) {
-  const { running, run } = useRunning();
+  const { run, stateOf } = useRunning();
   const offered = actions
     .map((item, at) => ({ item, where: `config/rowActions/${at}/action` }))
     .filter(
@@ -210,8 +209,7 @@ function ChosenBar({
           key={item.id}
           size="small"
           variant={item.tone === "danger" ? "danger" : "quiet"}
-          disabled={running !== undefined}
-          loading={running === item.id}
+          {...stateOf(item.id)}
           onClick={() =>
             void run(item.id, async () => {
               const ids = rows.map((row, at) => rowId(row, at));
