@@ -394,6 +394,53 @@ describe("edit", () => {
     });
   });
 
+  test("a letter added to a text of several lines keeps its line breaks", async () => {
+    const notes = "Line one\r\nLine two";
+    const { act } = draw({ ...record, notes }, edit);
+    await ready();
+    fireEvent.change(screen.getByLabelText(/Notes/), { target: { value: "Line one\nLine two!" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(act).toHaveBeenCalledTimes(1));
+    expect(act).toHaveBeenCalledWith("config/submit", {
+      record: "r1",
+      inputs: { notes: `${notes}!` },
+    });
+  });
+
+  test("a text that has several lines gets a box that keeps them, whatever its column says", async () => {
+    const number = "Line one\r\nLine two";
+    const { act } = draw({ ...record, number }, edit);
+    await ready();
+    const box = () => screen.getByLabelText(/Number/);
+    expect(box().tagName).toBe("TEXTAREA");
+    // It is the same box when the last line break is taken out.
+    type(/Number/, "Line one");
+    expect(box().tagName).toBe("TEXTAREA");
+    type(/Number/, "Line one\nLine two!");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(act).toHaveBeenCalledTimes(1));
+    expect(act).toHaveBeenCalledWith("config/submit", {
+      record: "r1",
+      inputs: { number: `${number}!` },
+    });
+  });
+
+  test("a letter typed in it and taken out again is no change, also with the line breaks of Windows", async () => {
+    const { act } = draw({ ...record, notes: "Line one\r\nLine two" }, edit);
+    await ready();
+    type(/Notes/, "Line one\nLine two!");
+    type(/Notes/, "Line one\nLine two");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Nothing has changed yet.");
+    type(/Number/, "INV-2");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(act).toHaveBeenCalledTimes(1));
+    expect(act).toHaveBeenCalledWith("config/submit", {
+      record: "r1",
+      inputs: { number: "INV-2" },
+    });
+  });
+
   test("an emptied optional field is sent as nothing", async () => {
     const { act } = draw(record, edit);
     await ready();
