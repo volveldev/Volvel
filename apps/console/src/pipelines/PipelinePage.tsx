@@ -57,6 +57,7 @@ import { useGrowInPlace } from "../kit/motion.ts";
 import { objectHref } from "../kit/objects.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import {
+  HeldSinceCopy,
   ImpactPreview,
   type ImpactTable,
   ModelStatusPill,
@@ -1954,6 +1955,7 @@ function ModelPanel({
           {failing && node.facts?.lastError ? (
             <p className="m-0 text-danger">{node.facts.lastError}</p>
           ) : null}
+          {node.facts?.heldSinceCopy ? <HeldSinceCopy /> : null}
         </div>
       ) : null}
       <section aria-label="How it works" className="flex flex-col">
@@ -2094,7 +2096,7 @@ function PanelFooter({
               ]
             : []
         }
-        full={Boolean(node.incremental)}
+        full={node.writeMode === "append" ? "adds" : Boolean(node.incremental)}
       />
       {more.length > 0 ? (
         <span className="ml-auto">

@@ -38,7 +38,7 @@ import {
 import { badRequest, forbidden, HttpError, notFound } from "../kernel/errors.js";
 import { contentHash, setBasisTo } from "../kernel/execution/basis.js";
 import { bundleManifest, storeBundle } from "../kernel/execution/bundles.js";
-import { readPayload, startRun } from "../kernel/execution/runs.js";
+import { startRun } from "../kernel/execution/runs.js";
 import { downstreamOf, keptNodes, kickFlow, startFlowRun } from "../kernel/flows/engine.js";
 import { MOVE_LIMIT, plannedChanges, saveFolderMove } from "../kernel/folder-move.js";
 import { folderTitles, placeOf } from "../kernel/folders.js";
@@ -48,9 +48,19 @@ import type { Kernel } from "../kernel/kernel.js";
 import { requireStanding } from "../kernel/pages/standing.js";
 import { dashboardProblems, interfaceProblems } from "../kernel/pages.js";
 import { keepsRepository, withoutMark } from "../kernel/repository-draft.js";
+import { valueToStartFrom } from "../kernel/stored-values.js";
 import { listOf } from "../pagination.js";
 import { ProblemIssue } from "../problem.js";
-import { AnyObject, Id, iso, ModelReviews, NullableId, Time, WorkspaceParams } from "./shared.js";
+import {
+  AnyObject,
+  DeployWarnings,
+  Id,
+  iso,
+  ModelReviews,
+  NullableId,
+  Time,
+  WorkspaceParams,
+} from "./shared.js";
 
 const PathParams = Type.Object({ t: Id, w: Id, "*": Type.String() });
 const pathPattern = new RegExp(PATH_PATTERN);
@@ -174,7 +184,7 @@ const Summary = Type.Object({
   deleted: Type.Integer(),
   models: Type.Optional(ModelReviews),
   data: Type.Array(Type.String()),
-  warnings: Type.Optional(Type.Array(Type.Object({ path: Type.String(), message: Type.String() }))),
+  warnings: Type.Optional(DeployWarnings),
   changes: Type.Array(
     Type.Object({
       change: Type.String(),
@@ -1507,7 +1517,12 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       return {
         flowRunId: earlier.id,
         triggerNode: earlier.trigger_node,
-        input: await readPayload(kernel, earlier.input, earlier.input_ref),
+        input: await valueToStartFrom(
+          kernel,
+          earlier.input,
+          earlier.input_ref,
+          "The input of that run is not in the file storage any more. Test the whole flow with a new input.",
+        ),
         // The same input, so the same sample, when the earlier run was started with one.
         sample: (earlier.trigger_detail as { sample?: unknown } | null)?.sample,
       };

@@ -16,6 +16,7 @@ import {
   takeCanceled,
 } from "./execution/runs.js";
 import { failureLocation } from "./execution/sourcemap.js";
+import { workerHeardSince } from "./execution/workers.js";
 import type { Kernel } from "./kernel.js";
 import { traceFor } from "./trace.js";
 
@@ -335,7 +336,7 @@ export const PREVIEW_SECONDS = 60;
 
 /**
  * The background step `waiting for workers`: a code model's run that no worker has taken in ten
- * minutes is canceled, and its model run fails, saying so (decision 0017 §4); its downstream
+ * minutes, with no worker of its pool heard from in that time, is canceled, and its model run fails, saying so (decision 0017 §4); its downstream
  * models are then Blocked, as for any failure. A preview no worker took in thirty seconds is
  * canceled, saying so (§8).
  */
@@ -350,6 +351,8 @@ export async function failUntakenModelRuns(kernel: Kernel, now = new Date()): Pr
         eb.and([
           eb("model_run_id", "is not", null),
           eb("created_at", "<", new Date(now.getTime() - NO_WORKER_MS)),
+          // With one there, it waits for its turn: behind the workspace's limit, or a busy worker.
+          eb.not(workerHeardSince("run", new Date(now.getTime() - NO_WORKER_MS))),
         ]),
         eb.and([
           eb("trigger_type", "=", PREVIEW_TRIGGER),

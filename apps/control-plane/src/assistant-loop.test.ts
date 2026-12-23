@@ -11,6 +11,7 @@ import {
   type ScriptTurn,
   scriptedAdapter,
 } from "@volvel/assistant";
+import { sql } from "@volvel/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import {
   fitHistory,
@@ -1133,6 +1134,71 @@ describe("limits", () => {
     const replies = await people.uma?.client.get(`/tenants/${tenant}/assistant/replies`);
     expect(replies?.body.items).toContainEqual(expect.objectContaining({ id, state: "ready" }));
     expect((await ask(id, "hello").done()).status).toBe(200);
+  });
+
+  test("a lost reply whose tidy-up write fails is kept to retry, not dropped", async () => {
+    await settled();
+    const id = await conversation();
+    // What a replica that went away left: a turn being written, its last beat long ago.
+    const turnId = crypto.randomUUID();
+    await t.db
+      .updateTable("assistant_conversation")
+      .set({
+        turn_id: turnId,
+        turn_from_seq: 0,
+        replying_since: new Date(Date.now() - 120_000),
+        replying_beat: new Date(Date.now() - 60_000),
+      })
+      .where("id", "=", id)
+      .execute();
+    await t.db
+      .insertInto("assistant_turn_event")
+      .values(
+        [
+          ["text", { delta: "Half " }],
+          ["usage", { input: 1, output: 1 }],
+          ["text", { delta: "a story" }],
+        ].map(([type, data], i) => ({
+          tenant_id: tenant,
+          conversation_id: id,
+          turn_id: turnId,
+          seq: i + 1,
+          type: type as string,
+          data: JSON.stringify(data),
+        })),
+      )
+      .execute();
+    // A database write fails while tidying up: a trigger makes keeping the cut-off message reject.
+    await sql`drop trigger if exists lost_boom on assistant_message`.execute(t.db);
+    await sql`create or replace function lost_boom() returns trigger language plpgsql as
+      $$ begin raise exception 'write failed'; end $$`.execute(t.db);
+    await sql`create trigger lost_boom before insert on assistant_message
+      for each row execute function lost_boom()`.execute(t.db);
+    // closeLost logs a failed tidy-up and goes on, so it resolves either way.
+    await t.kernel.assistantTurns.closeLost({ conversationId: id });
+    // The reply is not dropped: the turn is left for the next closeLost, and nothing half-written
+    // was committed.
+    const during = await t.db
+      .selectFrom("assistant_conversation")
+      .select("replying_since")
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    expect(during.replying_since).not.toBeNull();
+    expect(await stored(id)).toEqual([]);
+    // The write works again: the next closeLost keeps the text and clears the claim.
+    await sql`drop trigger lost_boom on assistant_message`.execute(t.db);
+    await sql`drop function lost_boom()`.execute(t.db);
+    await t.kernel.assistantTurns.closeLost({ conversationId: id });
+    const after = await t.db
+      .selectFrom("assistant_conversation")
+      .select(["replying_since", "unseen"])
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    expect(after.replying_since).toBeNull();
+    expect(after.unseen).toBe("ready");
+    const kept = (await stored(id)).at(-1) as Any;
+    expect(kept).toMatchObject({ stop: "cut_off", stop_message: CUT_OFF_WORDS });
+    expect(kept.parts).toEqual([{ type: "text", text: "a story" }]);
   });
 
   test("seen takes a reply off the list; a reply waiting on the person says so (#725)", async () => {

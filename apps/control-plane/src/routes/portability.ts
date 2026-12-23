@@ -558,6 +558,13 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   pipelineRuns: Type.Integer(),
                 }),
                 pausedWorkspaces: Type.Integer(),
+                heldModels: Type.Array(
+                  Type.Object({ workspace: Type.String(), model: Type.String() }),
+                  {
+                    description:
+                      "The models that start when their inputs change, and that do not start by themselves for the rows they came with: Volvel does not know if they had read these rows before the export was made. Each by its workspace's slug and its path. Look at the rows of their tables before you resume the triggers.",
+                  },
+                ),
                 notCarried: Type.Array(Type.String()),
                 leftOut: Type.Union([
                   Type.Object(

@@ -18,7 +18,7 @@ import { failureText, takenText } from "../ask.tsx";
 import { CodeEditor, type CodeEditorHandle, type Marker } from "../editor/CodeEditor.tsx";
 import { CodeProblemList } from "../editor/CodeProblems.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
-import { inputErrors, withoutMasked } from "../InputDialog.tsx";
+import { inputErrors, isMissingInput, withoutMasked } from "../InputDialog.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
@@ -550,6 +550,8 @@ export function ScriptEditor({
     version: number;
     run: string;
     masked: string[];
+    /** Its input is not in the file storage any more: there is nothing to carry. */
+    gone: boolean;
   }>();
   const [formKey, setFormKey] = useState(0);
   useEffect(() => {
@@ -566,14 +568,18 @@ export function ScriptEditor({
     ]).then(
       ([run, workspace]) => {
         if (!live) return;
-        const { value, masked } = withoutMasked(run.input);
-        setTestInput(value);
-        setFormKey((n) => n + 1);
+        const gone = isMissingInput(run.input);
+        const { value, masked } = withoutMasked(gone ? undefined : run.input);
+        if (!gone) {
+          setTestInput(value);
+          setFormKey((n) => n + 1);
+        }
         setCarried({
           workspace: workspace.name,
           version: run.bundleVersion,
           run: `${tenantRoot.replace(/^\/tenants\//, "/t/")}/workspaces/${workspaceId}/runs/${runId}`,
           masked,
+          gone,
         });
       },
       (error) => live && setProblem(failureText(error)),
@@ -1099,9 +1105,14 @@ export function ScriptEditor({
                     deployedVersion={deployedVersion}
                     dirty={dirty}
                     busy={working}
+                    draft={draft}
                     onRenamed={(next) => {
                       if (next !== opened) navigate(`${link}/${about.edit}/${next}`);
-                      else setState("draft");
+                      // Only the title changed: what is on the screen stays, with what was typed since.
+                      else {
+                        setState("draft");
+                        setSavedAt(new Date().toISOString());
+                      }
                     }}
                     onRemoved={(did) =>
                       navigate(`${link}/${did === "discarded" ? about.list : "changes"}`)
@@ -1130,11 +1141,11 @@ export function ScriptEditor({
                     root={root}
                     link={link}
                     path={opened}
+                    draft={draft}
                     primary
                     disabled={working || dirty}
                     onDeployed={() => {
                       setState("deployed");
-                      draft.know(undefined);
                       setDeploys((n) => n + 1);
                     }}
                   />
@@ -1271,8 +1282,10 @@ export function ScriptEditor({
       {problem ? <Notice tone="danger">{problem}</Notice> : null}
       {carried ? (
         <Notice tone="attention">
-          The input of <Link to={carried.run}>the run in {carried.workspace}</Link> is in the test
-          pane
+          The input of <Link to={carried.run}>the run in {carried.workspace}</Link>{" "}
+          {carried.gone
+            ? "is not in the file storage any more. Give a new input in the test pane"
+            : "is in the test pane"}
           {carried.masked.length > 0
             ? ` (masked when shown, enter again: ${carried.masked.join(", ")})`
             : ""}

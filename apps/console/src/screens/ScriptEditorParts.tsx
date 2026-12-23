@@ -25,6 +25,7 @@ import { api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { CodeEditor } from "../editor/CodeEditor.tsx";
 import { useNeeds } from "../kit/Can.tsx";
+import type { RenamesDraft } from "../kit/draftSave.ts";
 import { ago, between } from "../kit/format.ts";
 import { formatCombo, keysOf } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
@@ -178,6 +179,7 @@ export function EditorMenu({
   deployedVersion,
   dirty,
   busy,
+  draft,
   onRenamed,
   onRemoved,
 }: {
@@ -191,6 +193,8 @@ export function EditorMenu({
   deployedVersion: number | undefined;
   dirty: boolean;
   busy: boolean;
+  /** The editor's save, which takes the revision that a rename saved. */
+  draft: RenamesDraft;
   onRenamed: (path: string) => void;
   onRemoved: (result: RemoveResult) => void;
 }) {
@@ -311,6 +315,7 @@ export function EditorMenu({
         open={renaming}
         onClose={() => setRenaming(false)}
         opener={opener}
+        draft={draft}
         onDone={onRenamed}
       />
       {kind === "script" && deployed ? (

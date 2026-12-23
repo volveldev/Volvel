@@ -45,6 +45,7 @@ import {
   useFlip,
   utcOf,
   ValueChip,
+  withItsBreaks,
 } from "@volvel/ui";
 import { Download, Ellipsis, Keyboard, Lock } from "lucide-react";
 import {
@@ -487,6 +488,8 @@ function RowsBrowser(
   // Rows saved in place since this page was loaded. They are shown as saved without loading again.
   const [saved, setSaved] = useState<{ of: unknown; rows: Record<string, DataRow> }>();
   const changed = saved && saved.of === pageData ? saved.rows : {};
+  const pageNow = useRef(pageData);
+  pageNow.current = pageData;
   const rows = (pageData?.items ?? []).map((row) => changed[keyOf(row)] ?? row);
   const toFirst = { page: undefined, back: [] as string[] };
   // How many rows the filters leave, from the totals of a custom table. A source has none.
@@ -507,7 +510,9 @@ function RowsBrowser(
   // Edits typed in the inspector and not saved: another row, or closing it, asks first.
   const unsaved = useRef(false);
   const choose = async (next: string | undefined) => {
-    if (next !== url.row && unsaved.current) {
+    // The open row again: it stays, with what is typed in it.
+    if (next === url.row) return;
+    if (unsaved.current) {
       const leave = await ask.confirm({
         title: "Leave without saving?",
         text: "Your changes to this row are not saved.",
@@ -549,7 +554,11 @@ function RowsBrowser(
   const saveRow = async (row: DataRow, values: Record<string, unknown>) => {
     if (!rowPath) return;
     const now = await api.patch<DataRow>(rowPath(keyOf(row)), values);
-    setSaved({ of: pageData, rows: { ...changed, [keyOf(row)]: now } });
+    // Two rows can be saved at the same time: each is added to what is there when it ends.
+    setSaved((held) => ({
+      of: pageNow.current,
+      rows: { ...(held?.of === pageNow.current ? held?.rows : {}), [keyOf(row)]: now },
+    }));
   };
   const deleteChecked = async () => {
     const ids = [...checked];
@@ -792,7 +801,7 @@ function RowsBrowser(
             onSort={(column, additive) => {
               setUrl({ sort: nextSort(sort, column, additive), ...toFirst });
             }}
-            editor={({ column: edited, value, save, cancel }) => {
+            editor={({ column: edited, value, save, cancel, changed }) => {
               const meta = columns.find((one) => one.name === edited.name);
               return meta && CELL_CONTROLS.has(meta.type) ? (
                 <CellControl
@@ -801,9 +810,11 @@ function RowsBrowser(
                   rowsPath={props.rowsPath}
                   save={save}
                   cancel={cancel}
+                  changed={changed}
                 />
               ) : undefined;
             }}
+            onEditLost={(column, lost) => sayLost(column, lost)}
             filters={typed}
             filterErrors={filterErrors}
             onFilter={(column, text) => {
@@ -994,8 +1005,39 @@ const listOf = (text: string) =>
     .map((one) => one.trim())
     .filter(Boolean);
 
+/** Whether the list of a select is open, where the browser can say it. */
+const listIsOpen = (select: HTMLSelectElement) => {
+  try {
+    return select.matches(":open");
+  } catch {
+    return false;
+  }
+};
+
 /** The types whose cell is changed in the grid by a control of its own, not by typing the raw value. */
 const CELL_CONTROLS = new Set(["enum", "enum_list", "reference", "date", "timestamp"]);
+
+/**
+ * Says that a change to a cell was not saved because its row left the list, and offers the text.
+ * Where the browser gives no clipboard, the message comes back with the whole text to copy by hand.
+ */
+function sayLost(column: string, lost: string, whole = false) {
+  const text = lost.length > 80 && !whole ? `${lost.slice(0, 80)}…` : lost;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(lost);
+      notify.success("Copied what you entered.");
+    } catch {
+      sayLost(column, lost, true);
+    }
+  };
+  notify.error(
+    new Error(
+      `Your change to ${column} was not saved, because its row is not in this list any more.${text ? ` You entered: ${text}` : ""}`,
+    ),
+    lost && !whole ? { action: { label: "Copy what I entered", onClick: () => void copy() } } : {},
+  );
+}
 
 /**
  * The control that changes one cell of the grid, where a value is chosen and not typed: a list's
@@ -1008,12 +1050,15 @@ function CellControl({
   rowsPath,
   save,
   cancel,
+  changed,
 }: {
   column: RowColumn;
   value: unknown;
   rowsPath: string;
   save: (next: unknown) => Promise<void>;
   cancel: () => void;
+  /** Told what was chosen and not saved yet, in words. */
+  changed: (chosen: string) => void;
 }) {
   const held = Array.isArray(value) ? value.map(String) : value == null ? [] : [String(value)];
   const [text, setText] = useState(
@@ -1025,33 +1070,73 @@ function CellControl({
           ? ""
           : String(value),
   );
+  const choose = (next: string) => {
+    setText(next);
+    // An ID says nothing to a person: that a row was chosen is said without it.
+    changed(column.type === "reference" ? "" : next.split(",").join(", "));
+  };
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // An arrow key in a closed select changes its value at once, on the way to the one that is meant:
+  // it is kept here, and saved by Enter or by leaving the cell. A press on a choice saves it.
+  const byKey = useRef(false);
+  const ended = useRef(false);
+  /** The choice the person made, and the one the cell held then. Someone else can change the row meanwhile. */
+  const [chosen, setChosen] = useState<string>();
+  const from = useRef(held[0] ?? "");
+  if (chosen === undefined) from.current = held[0] ?? "";
   // The dialog is put on the page shut and opened, so that it arrives with its motion.
   const [arrived, setArrived] = useState(false);
   useEffect(() => setArrived(true), []);
   if (column.type === "enum") {
+    const keep = (next: string | undefined) => {
+      if (ended.current) return;
+      if (next === undefined || next === from.current) {
+        cancel();
+        return;
+      }
+      ended.current = true;
+      setBusy(true);
+      void save(next === "" ? null : next)
+        // Refused: the cell says why, and it can be chosen again.
+        .catch(() => {
+          ended.current = false;
+        })
+        .finally(() => setBusy(false));
+    };
     return (
       <select
         // biome-ignore lint/a11y/noAutofocus: the person just asked to change this cell
         autoFocus
         aria-label={column.name}
-        value={text}
+        value={chosen ?? held[0] ?? ""}
         disabled={busy}
         className="-mx-1.5 h-7 w-[calc(100%+0.75rem)] min-w-24 rounded-inner border border-action bg-surface px-1.5 text-ink"
         onChange={(event) => {
           const next = event.currentTarget.value;
-          setText(next);
-          setBusy(true);
-          void save(next === "" ? null : next)
-            .catch(() => undefined)
-            .finally(() => setBusy(false));
+          setChosen(next);
+          changed(event.currentTarget.selectedOptions[0]?.textContent ?? next);
+          if (!byKey.current) keep(next);
         }}
-        onBlur={cancel}
+        onPointerDown={() => {
+          byKey.current = false;
+        }}
+        onBlur={() => keep(chosen)}
         onKeyDown={(event) => {
           // The grid's own keys are not for a cell being changed; the page's go on.
           if (keepsKey(event)) event.stopPropagation();
-          if (event.key === "Escape") cancel();
+          byKey.current = true;
+          // Firefox tells the page of the keys of its open list too: Enter and Escape are the list's.
+          if (listIsOpen(event.currentTarget)) return;
+          if (event.key === "Enter") {
+            event.preventDefault();
+            keep(chosen);
+          }
+          if (event.key === "Escape") {
+            // The blur that follows as the select goes must not save what the arrows reached.
+            ended.current = true;
+            cancel();
+          }
         }}
       >
         {valueOptions(column, held[0] ?? "").map((one) => (
@@ -1097,10 +1182,10 @@ function CellControl({
               inline
               value={listOf(text)}
               options={options}
-              onChange={(next) => setText(next.join(","))}
+              onChange={(next) => choose(next.join(","))}
             />
           ) : column.type === "reference" ? (
-            <ReferenceField column={column} rowsPath={rowsPath} value={text} onChange={setText} />
+            <ReferenceField column={column} rowsPath={rowsPath} value={text} onChange={choose} />
           ) : (
             <DateField
               name={column.name}
@@ -1108,7 +1193,7 @@ function CellControl({
               value={text}
               required={false}
               {...(column.type === "timestamp" ? { withTime: true, hint: "Your time zone." } : {})}
-              onChange={setText}
+              onChange={choose}
             />
           )}
           {error ? <Notice tone="danger">{error}</Notice> : null}
@@ -1495,7 +1580,7 @@ function RowEditor({
           const column = columns.find((one) => one.name === name);
           if (!column) continue;
           try {
-            values[name] = parseValue(column.type, typed);
+            values[name] = parseValue(column.type, withItsBreaks(typed, row[name]));
           } catch (error) {
             wrong[name] = (error as Error).message;
           }
@@ -1506,7 +1591,12 @@ function RowEditor({
         try {
           await onSave(values);
           notify.success("Row saved.");
-          setText({});
+          // What was typed while the row was saved is not saved yet: it stays in its field.
+          setText((current) =>
+            Object.fromEntries(
+              Object.entries(current).filter(([name, typed]) => typed !== text[name]),
+            ),
+          );
         } catch (error) {
           // A refusal that names fields says so under each; one that names none is a toast.
           const named = fieldMessages(error);

@@ -244,9 +244,14 @@ function OpenModel({
     failed: (error) => setSaveFailure(failureText(error)),
   });
 
-  /** What is saved at the path now, put on the screen in place of what is there. */
+  /**
+   * What is saved at the path now. It is put on the screen in place of what is there, or only
+   * where nothing was typed since (`untyped`), or not at all: then the header alone takes it, and
+   * the revision stays that of this editor's own last save.
+   */
   const load = useCallback(
-    async (show = true) => {
+    async (show: boolean | "untyped" = true) => {
+      const before = keep.value();
       try {
         const draft = await readDraft<ModelBody>(root, path);
         const deployed = await readModel(root, path, draft);
@@ -255,19 +260,17 @@ function OpenModel({
           return;
         }
         setOpened({ deployed, draft });
-        if (show) {
+        if (show === true || (show && !keep.isDirty() && keep.value() === before)) {
           const now = draft && !draft.deleted ? draft.body : (deployed?.body ?? { sql: "" });
           setBody(now);
           keep.reset(now, draft?.revision);
           setVersion((n) => n + 1);
-        } else if (draft) {
-          keep.know(draft.revision);
         }
       } catch (error) {
         setLoadError(error);
       }
     },
-    [root, path, keep.reset, keep.know],
+    [root, path, keep.reset, keep.isDirty, keep.value],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: read once for the path; the key remounts for another
   useEffect(() => {
@@ -901,7 +904,7 @@ function OpenModel({
           : changes.length > 0
             ? `It changes ${listOf(changes)}.`
             : "";
-    if (await deployDraft(root, path, said)) void load();
+    await deployDraft(root, path, said, keep, () => void load("untyped"));
   };
 
   // ----- The header: the pipeline and the name, its status, its draft or where it is kept. -----
@@ -1001,16 +1004,18 @@ function OpenModel({
                 pencil
                 unsaved={keep.dirty}
                 removing={removing}
+                draft={keep}
                 onDone={(next) => {
                   if (next !== path) navigate(`${link}/pipelines/edit/${next}`);
-                  else void load();
+                  // Only the title changed: what is on the screen stays, with what was typed since.
+                  else void load(false);
                 }}
               />
             ) : null}
             {/* Said once its runs are read: "Never built" is not said of one whose runs are loading. */}
             {deployed && statusAnswer.data ? (
               <span className="shrink-0 text-body-sm" data-model-status={status}>
-                <ModelStatusPill status={status} built={Boolean(facts?.last)} />
+                <ModelStatusPill status={status} built={Boolean(facts?.last || facts?.copied)} />
               </span>
             ) : null}
             {badge}
@@ -1029,6 +1034,7 @@ function OpenModel({
               deployed={deployed !== undefined && !removing}
               drafted={draft !== undefined}
               may={mayRun}
+              full={(deployed?.body as ModelBody | undefined)?.writeMode === "append" && "adds"}
             />
             {tablet && draft && maySave ? (
               <Button size="small" variant="primary" onClick={() => void deploy()}>
