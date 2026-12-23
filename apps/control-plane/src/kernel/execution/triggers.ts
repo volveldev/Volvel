@@ -1691,6 +1691,16 @@ async function calledStart<T extends Called>(trx: Trx, called: T, ends: number):
 const overtaken = (error: unknown) =>
   error instanceof StartChanged || (error as { code?: string }).code === "55P03";
 
+/** A form that started nothing because of a deploy. The message is for the person who sent it. */
+export class SendAgain extends Error {
+  constructor(
+    readonly statusCode: 409 | 503,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 /** "Last fired" of a start that was called. By its address: its step can have a new name by now. */
 async function markCalled(kernel: Kernel, called: Called): Promise<void> {
   await kernel.db
@@ -1745,7 +1755,12 @@ export async function submitForm(
   });
   const started = await starting.catch((error) => {
     // Who may send the form, and what it asks, was checked before: the person sends it again.
-    if (overtaken(error)) throw conflict("The form changed while it was sent. Send it again.");
+    if (error instanceof StartChanged) {
+      throw new SendAgain(409, "The form changed while it was sent. Send it again.");
+    }
+    if (overtaken(error)) {
+      throw new SendAgain(503, "The app is being updated. Send the form again in a moment.");
+    }
     throw error;
   });
   await markCalled(kernel, found.state);

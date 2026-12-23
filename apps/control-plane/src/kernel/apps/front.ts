@@ -55,7 +55,7 @@ import {
 } from "../endusers.js";
 import { HttpError } from "../errors.js";
 import { loadBundle } from "../execution/bundles.js";
-import { findForm, submitForm } from "../execution/triggers.js";
+import { findForm, SendAgain, submitForm } from "../execution/triggers.js";
 import type { Kernel } from "../kernel.js";
 import { logoAddress, logoVersion } from "../logo.js";
 import { resolvePrincipal } from "../principal.js";
@@ -735,6 +735,7 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
       try {
         await submitForm(kernel, found, input, by, key);
       } catch (error) {
+        if (error instanceof SendAgain) return again(error.message, error.statusCode);
         if (!(error instanceof HttpError)) throw error;
         kernel.log.warn(
           { form: found.state.path, reason: error.message },

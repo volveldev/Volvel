@@ -9,4 +9,5 @@
   refused requests are now kept under the new name.
 - **A webhook that a deploy holds for more than 5 seconds answers 503 with the code
   `webhook_changing`.** The request started nothing, and the sender must send it again. Before, the
-  request waited until the deploy ended.
+  request waited until the deploy ended. A person who sends a form at such a moment is asked to
+  send it again, and the form keeps their answers.

@@ -154,7 +154,7 @@ describe.each(["webhook", "form"] as const)("a %s", (kind) => {
         .where("enabled", "=", true)
         .executeTakeFirst());
     const answer = await at.during(letters(kind), gone as never);
-    expect(answer.statusCode).toBe(kind === "form" ? 502 : 404);
+    expect(answer.statusCode).toBe(kind === "form" ? 409 : 404);
     expect((await at.rows()).flows).toEqual([]);
   });
 });
@@ -237,7 +237,10 @@ describe("a call is checked against the start that it runs", () => {
   test("a form that asks for a sign-in from that moment is not sent without one", async () => {
     const at = await called("form");
     const answer = await at.during(letters("form", "arrived", { access: "signed_in" }));
-    expect(answer.statusCode).toBe(502);
+    expect(answer.statusCode).toBe(409);
+    expect(answer.body).toContain("The form changed while it was sent. Send it again.");
+    // What the person wrote is still in it.
+    expect(answer.body).toContain('value="a"');
     expect((await at.rows()).flows).toEqual([]);
   });
 
@@ -254,6 +257,21 @@ describe("a call is checked against the start that it runs", () => {
     deploy.open();
     await deployed;
     expect((await at.call()).statusCode).toBe(202);
+    expect((await at.rows()).flows).toEqual(["arrived"]);
+  });
+
+  test("a form waits a few seconds for a deploy, and then keeps what the person wrote", async () => {
+    const at = await called("form");
+    const deploy = holds.beforeStarts();
+    const deployed = at.p.deploy(letters("form", "arrived"));
+    await deploy.reached;
+    const answer = await at.call();
+    expect(answer.statusCode).toBe(503);
+    expect(answer.body).toContain("The app is being updated. Send the form again in a moment.");
+    expect(answer.body).toContain('value="a"');
+    deploy.open();
+    await deployed;
+    expect((await at.call()).statusCode).toBe(200);
     expect((await at.rows()).flows).toEqual(["arrived"]);
   });
 });
