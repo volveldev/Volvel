@@ -137,7 +137,7 @@
   "apps/control-plane/src/routes/apps.ts apps/control-plane/src/routes/branding.ts": 33,
   "apps/control-plane/src/routes/apps.ts apps/control-plane/src/routes/endusers.ts": 11,
   "apps/control-plane/src/routes/apps.ts apps/control-plane/src/routes/icons.ts": 9,
-  "apps/control-plane/src/routes/assistant-replies.ts apps/control-plane/src/routes/assistant-replies.ts": 69,
+  "apps/control-plane/src/routes/assistant-replies.ts apps/control-plane/src/routes/assistant-replies.ts": 61,
   "apps/control-plane/src/routes/authoring.ts apps/control-plane/src/routes/execution.ts": 31,
   "apps/control-plane/src/routes/authoring.ts apps/control-plane/src/routes/presence.ts": 8,
   "apps/control-plane/src/routes/batch.ts apps/control-plane/src/routes/batch.ts": 25,
