@@ -209,6 +209,234 @@ describe("a workspace that never had a deploy from a repository", () => {
   });
 });
 
+/** A code-managed variable: one the repository's TypeScript defines. */
+const inCode = (path: string, value: string): BundleManifest => ({
+  ...variable(path, value),
+  ownership: "code",
+});
+/** The bundle the workspace runs now. */
+const running = async (id: string) =>
+  (await alice.get(`${ws(id)}/deployments`)).body.items[0].bundleId as string;
+/** What the console's "Roll back to this version" and `volvel rollback` do. */
+const choose = (id: string, bundleId: string, extra: Record<string, unknown> = {}) =>
+  alice.post(`${ws(id)}/deployments`, { bundleId, ...extra });
+const markOf = async (id: string, path: string) =>
+  (
+    await t.db
+      .selectFrom("resource")
+      .select("meta")
+      .where("workspace_id", "=", id)
+      .where("path", "=", path)
+      .executeTakeFirstOrThrow()
+  ).meta;
+/** A resource saved at another path in the console, and deployed. */
+async function renameInConsole(id: string, from: string, to: string, value: string) {
+  const saved = await alice.put(`${ws(id)}/drafts/${from}`, {
+    kind: "variable",
+    schemaVersion: 1,
+    path: to,
+    body: { default: value },
+  });
+  expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+  const done = await alice.post(`${ws(id)}/changes/deploy`, { paths: [to] });
+  expect(done.status, JSON.stringify(done.body)).toBe(201);
+}
+const model = (sql: string): BundleManifest => ({
+  kind: "model",
+  schemaVersion: 1,
+  path: "daily",
+  ownership: "ui",
+  body: { sql },
+});
+
+describe("a version chosen from the workspace's own", () => {
+  test("rolled back and forward, what the console changed is still the console's (#1082)", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [variable("limit", "5"), variable("tier", "a")])).status).toBe(201);
+    const first = await running(id);
+    const had = await basisOf(id, "limit");
+    await editInConsole(id, "limit", "9");
+    const second = await running(id);
+    expect((await choose(id, first, { force: true })).status).toBe(201);
+    expect((await choose(id, second)).status).toBe(201);
+    expect(await valueAt(id, "limit")).toBe("9");
+    expect(await basisOf(id, "limit")).toBe(had);
+    const refused = await deploy(id, [variable("limit", "5"), variable("tier", "a")]);
+    expect([refused.status, refused.body.code]).toEqual([409, "console_changed"]);
+    // What the repository has of that version is not held back.
+    expect(refused.body.errors.map((one: { path: string }) => one.path)).toEqual(["limit"]);
+  });
+
+  test("rolled back to a version of the repository, the next deploy of the repository passes", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [variable("limit", "1")])).status).toBe(201);
+    const first = await running(id);
+    expect((await deploy(id, [variable("limit", "2")])).status).toBe(201);
+    expect((await choose(id, first)).status).toBe(201);
+    expect((await deploy(id, [variable("limit", "3")])).status).toBe(201);
+    expect(await valueAt(id, "limit")).toBe("3");
+  });
+
+  test("a model the console changed is not marked as kept in the repository", async () => {
+    const id = await workspace();
+    const one = "select 1 as n\n";
+    expect((await deploy(id, [model(one), variable("limit", "1")])).status).toBe(201);
+    const first = await running(id);
+    await editInConsole(id, "limit", "2");
+    const second = await running(id);
+    const saved = await alice.put(`${ws(id)}/drafts/daily`, {
+      kind: "model",
+      schemaVersion: 1,
+      body: { sql: "select 2 as n\n" },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await alice.post(`${ws(id)}/changes/deploy`, {})).status).toBe(201);
+    const third = await running(id);
+    expect((await choose(id, first, { force: true })).status).toBe(201);
+    expect((await markOf(id, "daily")).keptIn).toBe("repository");
+    expect((await choose(id, third)).status).toBe(201);
+    expect((await markOf(id, "daily")).keptIn).toBeUndefined();
+    // The version between them has the repository's model, unchanged.
+    expect((await choose(id, second, { force: true })).status).toBe(201);
+    expect((await markOf(id, "daily")).keptIn).toBe("repository");
+  });
+
+  test("a takeover rolled back and forward is still refused, and still named as defined in code", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [inCode("limit", "1"), inCode("tier", "a")])).status).toBe(201);
+    const first = await running(id);
+    await editInConsole(id, "limit", "9");
+    const second = await running(id);
+    expect((await choose(id, first, { force: true })).status).toBe(201);
+    expect((await choose(id, second)).status).toBe(201);
+    expect((await markOf(id, "limit")).inCode).toBeDefined();
+    const refused = await deploy(id, [inCode("limit", "1"), inCode("tier", "b")]);
+    expect([refused.status, refused.body.code]).toEqual([409, "console_changed"]);
+  });
+
+  test("a folder the console moved is still named as moved, rolled back and forward", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [inCode("stock/limit", "1"), inCode("tier", "a")])).status).toBe(201);
+    const first = await running(id);
+    const moved = await alice.post(`${ws(id)}/drafts/batch`, {
+      move: { from: "stock", to: "store" },
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect((await alice.post(`${ws(id)}/changes/deploy`, {})).status).toBe(201);
+    const second = await running(id);
+    expect((await choose(id, first, { allowMove: ["stock/limit"] })).status).toBe(201);
+    expect((await markOf(id, "stock/limit")).moved).toBeUndefined();
+    expect((await choose(id, second)).status).toBe(201);
+    expect((await markOf(id, "store/limit")).moved).toMatchObject({ from: "stock/limit" });
+    const refused = await deploy(id, [inCode("stock/limit", "2"), inCode("tier", "a")]);
+    expect([refused.status, refused.body.code]).toEqual([409, "moved_back"]);
+  });
+
+  test("a rename the repository made is not taken for one of the console", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [inCode("limit", "1")])).status).toBe(201);
+    await editInConsole(id, "extra", "1");
+    const before = await running(id);
+    const renamed = { ...inCode("cap", "1"), key: "limit" };
+    expect((await deploy(id, [renamed])).status).toBe(201);
+    const after = await running(id);
+    expect((await choose(id, before)).status).toBe(201);
+    expect((await markOf(id, "limit")).moved).toBeUndefined();
+    expect((await choose(id, after)).status).toBe(201);
+    expect((await markOf(id, "cap")).moved).toBeUndefined();
+    expect((await deploy(id, [{ ...renamed, body: { default: "2" } }])).status).toBe(201);
+  });
+
+  test("marks the workspace ahead of its branch, and a deploy of code alone does not (#1081)", async () => {
+    const id = await workspace();
+    await t.db
+      .insertInto("workspace_git")
+      .values({ workspace_id: id, tenant_id: tenant, branch: "main", state: "synced" })
+      .execute();
+    const state = async () => {
+      const row = await t.db
+        .selectFrom("workspace_git")
+        .select("state")
+        .where("workspace_id", "=", id)
+        .executeTakeFirstOrThrow();
+      await t.db
+        .updateTable("workspace_git")
+        .set({ state: "synced" })
+        .where("workspace_id", "=", id)
+        .execute();
+      return row.state;
+    };
+    expect((await deploy(id, [variable("limit", "1"), inCode("tier", "a")])).status).toBe(201);
+    const first = await running(id);
+    expect(await state()).toBe("ahead");
+    await editInConsole(id, "limit", "2");
+    await state();
+    expect((await choose(id, first, { force: true })).status).toBe(201);
+    expect(await state()).toBe("ahead");
+    expect((await deploy(id, [inCode("tier", "b")])).status).toBe(201);
+    expect(await state()).toBe("synced");
+  });
+
+  test("a version made in the console that the repository then uploads is the repository's", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [variable("limit", "1")])).status).toBe(201);
+    await editInConsole(id, "limit", "2");
+    // `volvel pull`, then a deploy whose bundle is the very one the workspace runs.
+    const row = await t.db
+      .selectFrom("bundle")
+      .select("storage_key")
+      .where("id", "=", await running(id))
+      .executeTakeFirstOrThrow();
+    const same = JSON.parse((await t.kernel.storage.get(row.storage_key)).toString("utf8"));
+    const uploaded = await alice.post(`${ws(id)}/bundles`, same);
+    expect(uploaded.body.id).toBe(await running(id));
+    expect((await choose(id, uploaded.body.id)).status).toBe(201);
+    expect((await deploy(id, [variable("limit", "3")])).status).toBe(201);
+  });
+});
+
+describe("a repository that has only code, beside what the console made", () => {
+  test("does not make the console's resources its own", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [inCode("tier", "a"), variable("limit", "1")])).status).toBe(201);
+    await editInConsole(id, "extra", "1");
+    expect((await deploy(id, [inCode("tier", "b")])).status).toBe(201);
+    expect(await basisOf(id, "extra")).toBeNull();
+    // Its next deploy has files again, and none for what the console made.
+    const refused = await deploy(id, [inCode("tier", "b"), variable("limit", "1")]);
+    expect([refused.status, refused.body.code]).toEqual([409, "console_changed"]);
+    expect(refused.body.errors.map((one: { path: string }) => one.path)).toEqual(["extra"]);
+  });
+
+  test("is refused when it defines what the console took over and renamed (#1083)", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [inCode("limit", "1"), inCode("tier", "a")])).status).toBe(201);
+    await editInConsole(id, "limit", "9");
+    await renameInConsole(id, "limit", "cap", "9");
+    const refused = await deploy(id, [inCode("limit", "1"), inCode("tier", "b")]);
+    expect([refused.status, refused.body.code]).toEqual([409, "console_changed"]);
+    expect(refused.body.errors.map((one: { path: string }) => one.path)).toEqual(["cap"]);
+    expect(await valueAt(id, "tier")).toBe("a");
+    // Forced, the code takes it back, as the same resource.
+    const forced = await deploy(id, [inCode("limit", "1"), inCode("tier", "b")], { force: true });
+    expect(forced.status, JSON.stringify(forced.body)).toBe(201);
+    expect(await valueAt(id, "limit")).toBe("1");
+    expect((await alice.get(`${ws(id)}/resources?kind=variable`)).body.items).toHaveLength(2);
+  });
+
+  test("is refused when it defines at its path what the console made", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [variable("limit", "1")])).status).toBe(201);
+    await editInConsole(id, "extra", "console");
+    const refused = await deploy(id, [variable("limit", "1"), variable("extra", "file")]);
+    expect([refused.status, refused.body.code]).toEqual([409, "console_changed"]);
+    expect(refused.body.errors).toEqual([
+      { path: "extra", message: expect.stringContaining("would replace it") },
+    ]);
+    expect(await valueAt(id, "extra")).toBe("console");
+  });
+});
+
 describe("the write path", () => {
   test("every change was audited", () => {
     expect(t.unaudited).toEqual([]);

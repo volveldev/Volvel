@@ -32,7 +32,7 @@ import {
 } from "@volvel/manifest";
 import type { HttpClient } from "isomorphic-git";
 import git from "isomorphic-git";
-import type { Actor, Db } from "./audit.js";
+import type { Actor, Db, Trx } from "./audit.js";
 import { mutate } from "./audit.js";
 import { activeConsoleManaged, deployConsoleManaged, RunsAnother, whatRuns } from "./authoring.js";
 import { guardedFetch } from "./egress.js";
@@ -45,6 +45,7 @@ import { sameOrigin } from "./origin.js";
 import { keepsRepository } from "./repository-draft.js";
 import { storable, storableJson } from "./storable.js";
 import { currentAccess } from "./tenant/releases.js";
+import { lockWorkspace } from "./workspace-lock.js";
 
 /**
  * isomorphic-git's HTTP client, through the egress guard: a repository is an
@@ -1858,7 +1859,7 @@ async function pullOnce(
 }
 
 /** Marks a workspace as holding something its branch does not, after a deploy. */
-export async function markAhead(db: Db, workspaceId: string) {
+export async function markAhead(db: Db | Trx, workspaceId: string) {
   await db
     .updateTable("workspace_git")
     .set({ state: "ahead", updated_at: new Date() })
@@ -1954,6 +1955,33 @@ export async function checkRepository(kernel: Kernel, actor: Actor, tenantId: st
     });
     return { ok: problem === null, problem, repository: row };
   });
+}
+
+/**
+ * Carries out a deploy that is not a sync's, and marks the workspace ahead of its branch when what
+ * the branch has a file for is different after it. A deploy of code alone changes no file.
+ */
+export async function markingAhead<T>(
+  trx: Trx,
+  workspaceId: string,
+  deploy: () => Promise<T>,
+): Promise<T> {
+  const content = async () =>
+    (
+      await sql<{ hash: string | null }>`
+        select md5(jsonb_agg(
+          jsonb_build_array(key, kind, path, title, body) order by key
+        )::text) as hash
+        from resource
+        where workspace_id = ${workspaceId} and ownership = 'ui' and path not like 'core/%'
+      `.execute(trx)
+    ).rows[0]?.hash;
+  // Held as the deploy will hold it, so that no other deploy or pull comes between the two reads.
+  await lockWorkspace(trx, workspaceId);
+  const before = await content();
+  const result = await deploy();
+  if ((await content()) !== before) await markAhead(trx, workspaceId);
+  return result;
 }
 
 export interface CompareFile {

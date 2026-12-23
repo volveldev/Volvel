@@ -1052,6 +1052,8 @@ export async function importTenant(
 
       // Workspaces point at each other and at their bundles, which are not loaded yet.
       const links: { id: string; active: string | null; linked: string | null }[] = [];
+      /** An export from before a version kept what of it is the console's (#1082). */
+      let versionsUnmarked = false;
       for (const entry of OWNED_TABLES) {
         if (entry.export === "never") continue;
         if (entry.table === "member_dashboard") await findHeir(trx);
@@ -1075,6 +1077,9 @@ export async function importTenant(
                   row.triggers_paused = true;
                 }
               : (row) => {
+                  if (entry.table === "bundle" && !("console_changes" in row)) {
+                    versionsUnmarked = true;
+                  }
                   // Nothing waits here, and the run it waited for can be in a later batch.
                   if (entry.table === "model_run") row.waiting_for = null;
                   // A domain was proved to the instance it came from. It is proved again here, and
@@ -1108,6 +1113,8 @@ export async function importTenant(
             : undefined,
         );
       }
+      // As the upgrade of an instance does for its own versions.
+      if (versionsUnmarked) await sql`select mark_unknown_versions(${tenantId}::uuid)`.execute(trx);
       // Nothing here may point at another tenant's rows: a role is this tenant's own or one
       // every tenant has, and who or what a binding or a link names is in this export.
       const stray = await sql<{ what: string }>`

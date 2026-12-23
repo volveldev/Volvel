@@ -9,7 +9,7 @@ import {
   startTestApp,
   type TestApp,
 } from "@volvel/control-plane/testing";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { run, settingsPath } from "./cli.js";
 
 /**
@@ -164,6 +164,81 @@ test("rollback puts an earlier version back, and says when it cannot (CLI-MP3)",
   );
   expect((await cli(["rollback", "999", ...target])).err).toContain("has no version 999");
   expect((await cli(["rollback", "last", ...target])).err).toContain("Say which version");
+});
+
+describe("what the console changed", () => {
+  const made: string[] = [];
+  /** A workspace and a repository in step, at `limit` 5, and then 9 in the console. */
+  async function changed(slug: string) {
+    const dir = await mkdtemp(join(tmpdir(), "cli-release-kept-"));
+    made.push(dir);
+    await mkdir(join(dir, "src"));
+    await mkdir(join(dir, "platform"));
+    await mkdir(join(dir, "node_modules", "@volvel"), { recursive: true });
+    await symlink(
+      join(example, "node_modules", "@volvel", "sdk"),
+      join(dir, "node_modules", "@volvel", "sdk"),
+    );
+    await writeFile(join(dir, "package.json"), '{"type":"module"}');
+    await writeFile(join(dir, "src", "index.ts"), source("one"));
+    const file = join(dir, "platform", "limit.variable.yaml");
+    await writeFile(file, 'schemaVersion: 1\nbody:\n  default: "5"\n');
+    const tenant = base.split("/")[2];
+    const created = await alice.post(`/tenants/${tenant}/workspaces`, {
+      slug,
+      name: slug,
+      type: "dev",
+    });
+    const at = `/tenants/${tenant}/workspaces/${created.body.id}`;
+    const on = ["--tenant", "acme", "--workspace", slug];
+    const first = await cli(["deploy", ...on, "--dir", dir]);
+    expect(first.code, first.err).toBe(0);
+    const saved = await alice.put(`${at}/drafts/limit`, {
+      kind: "variable",
+      schemaVersion: 1,
+      body: { default: "9" },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await alice.post(`${at}/changes/deploy`, {})).status).toBe(201);
+    const value = async () => (await alice.get(`${at}/resources/limit`)).body.body.default;
+    return { at, id: created.body.id as string, dir, file, on, value };
+  }
+  afterAll(async () => {
+    for (const dir of made) await rm(dir, { recursive: true });
+  });
+
+  test("a rollback over it is refused, says --force, and takes it", async () => {
+    const { on, value } = await changed("rolled");
+    const refused = await cli(["rollback", "1", ...on]);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("limit: changed in the console");
+    expect(refused.err).toContain("--force");
+    expect(await value()).toBe("9");
+    const forced = await cli(["rollback", "1", ...on, "--force"]);
+    expect(forced.code, forced.err).toBe(0);
+    expect(await value()).toBe("5");
+  });
+
+  test("a pull keeps it, where a rollback before 0.15 marked it as the repository's", async () => {
+    const { at, id, dir, file, on, value } = await changed("marked");
+    // What that rollback, and going forward again, left behind.
+    const files = await alice.get(`${at}/resource-files?drafts=false`);
+    const { hash } = files.body.basis.find((one: { path: string }) => one.path === "limit");
+    await t.db
+      .updateTable("resource")
+      .set({ basis_hash: hash })
+      .where("workspace_id", "=", id)
+      .where("path", "=", "limit")
+      .execute();
+    const pulled = await cli(["pull", ...on, "--dir", dir]);
+    expect(pulled.err + pulled.out).toContain("limit.variable.yaml");
+    const forced = pulled.code === 0 ? pulled : await cli(["pull", ...on, "--dir", dir, "--force"]);
+    expect(forced.code, forced.err).toBe(0);
+    expect(await readFile(file, "utf8")).toContain("9");
+    const deployed = await cli(["deploy", ...on, "--dir", dir]);
+    expect(deployed.code, deployed.err).toBe(0);
+    expect(await value()).toBe("9");
+  });
 });
 
 test("--json gives one JSON document and nothing else (CLI-MP6)", async () => {

@@ -143,7 +143,13 @@ describe("a resource's file is a path inside the repository", () => {
       ),
     };
     const digest = bundleDigest(unsigned);
-    const older = { ...row, id: newId(), version: row.version + 1, digest };
+    const older = {
+      ...row,
+      id: newId(),
+      version: row.version + 1,
+      digest,
+      console_changes: null,
+    };
     older.storage_key = `${row.storage_key}-${older.id}`;
     await t.kernel.storage.put(
       older.storage_key,

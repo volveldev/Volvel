@@ -24,7 +24,7 @@ The list of every command is [The volvel command](../cli), drawn from the same s
 | `dev [app]` | `--tenant`, `--workspace` (both required), `--port <n>`, `--no-strict`, `--dir`, `--entry`, `--resources`. The port is a whole number from 1 to 65535 and defaults to 5174; a port that is taken is replaced by the next free one. |
 | `deploy` | `--tenant`, `--workspace`, `--preview`, `--message <text>`, `--json`, `--allow-delete <path>` (repeat it), `--allow-move <path>` (repeat it), `--force`, `--dir`, `--entry`, `--resources`. |
 | `promote` | `--tenant`, `--workspace`, `--preview`, `--confirm-breaking`, `--message <text>`, `--json`, `--allow-delete <path>` (repeat it), `--dir`. `--dir` only says where to read the commit for `--message`: there is no `--entry` or `--resources`. |
-| `rollback <version>` | `--tenant`, `--workspace`, `--message <text>`, `--json`. No `--dir`: the commit for `--message` is read from the current folder. |
+| `rollback <version>` | `--tenant`, `--workspace`, `--message <text>`, `--json`, `--allow-delete <path>` (repeat it), `--allow-move <path>` (repeat it), `--force`. No `--dir`: the commit for `--message` is read from the current folder. |
 | `pull` | `--tenant`, `--workspace`, `--deployed`, `--force`, `--dir`, `--resources`. No `--entry`. |
 | `logs <run id>` | `--tenant`, `--workspace`, `-f` or `--follow`. |
 | `runs [run id]` | `--tenant`, `--workspace`, `--script <path>`, `--json`. |

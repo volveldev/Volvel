@@ -1,13 +1,15 @@
 import { newId, sql } from "@volvel/db";
-import { type Bundle, bundleDigest } from "@volvel/manifest";
+import { type Bundle, bundleDigest, keyOf } from "@volvel/manifest";
 import { type Actor, type Audit, type Db, mutate, type Principal, type Trx } from "../audit.js";
 import { keepConsoleManaged } from "../authoring.js";
 import { check } from "../authorize.js";
 import { conflict, forbidden, HttpError } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
-import { carryBasis } from "./basis.js";
+import { lockWorkspace } from "../workspace-lock.js";
+import { loadUpgradedBundle } from "./bundles.js";
 import { deployBundle } from "./deploy.js";
+import { type Standing, standingNow, standingOf } from "./standing.js";
 
 /**
  * Makes a bundle of one workspace available in another, as that workspace's
@@ -31,6 +33,9 @@ export async function adoptBundle(
     made?: Omit<Bundle, "digest">;
   } = {},
 ) {
+  // First, as in a deploy: a roll back there takes the workspace, then writes on the version it
+  // replaces, which may be this one. It also makes version numbers one after another.
+  await lockWorkspace(trx, target.id);
   const source = await trx
     .selectFrom("bundle")
     .selectAll()
@@ -46,10 +51,20 @@ export async function adoptBundle(
     .where("workspace_id", "=", target.id)
     .where("digest", "=", digest)
     .executeTakeFirst();
-  if (existing) return existing;
+  // What is made here says what the source has now, which its version may not say.
+  const standing = made
+    ? await standingNow(trx, source.workspace_id)
+    : await standingOf(trx, source);
+  // The copy is what the version is where it comes from, now and once its original is gone.
+  const kept = {
+    origin: made ? ("compose" as const) : source.origin,
+    console_changes: standing.marks ? JSON.stringify(standing.marks) : null,
+  };
+  if (existing) {
+    await trx.updateTable("bundle").set(kept).where("id", "=", existing.id).execute();
+    return { bundle: existing, standing };
+  }
 
-  // Serializes version numbers within the workspace.
-  await trx.selectFrom("workspace").select("id").where("id", "=", target.id).forUpdate().execute();
   const latest = await trx
     .selectFrom("bundle")
     .select((eb) => eb.fn.max("version").as("version"))
@@ -81,6 +96,7 @@ export async function adoptBundle(
       storage_key: storageKey,
       size_bytes: text?.length ?? source.size_bytes,
       manifest_count: made?.manifests.length ?? source.manifest_count,
+      ...kept,
       created_by_type: principal.type,
       created_by_id: principal.id,
     })
@@ -94,7 +110,7 @@ export async function adoptBundle(
     workspaceId: target.id,
     details: { version: row.version, digest: row.digest, fromWorkspaceId: source.workspace_id },
   });
-  return row;
+  return { bundle: row, standing };
 }
 
 /**
@@ -208,7 +224,8 @@ export async function promote(
       `This workspace runs version ${promotion.version} now, not the one checked. Check the promotion again, then promote.`,
     );
   }
-  const bundle = await adoptBundle(
+  // Production has the resources as the repository last had them, as the workspace promoted from does.
+  const { bundle, standing } = await adoptBundle(
     kernel,
     trx,
     audit,
@@ -219,13 +236,12 @@ export async function promote(
   );
   const result = await deployBundle(kernel, trx, audit, promotion.target, principal, bundle.id, {
     promotedFrom: source.id,
+    standing,
     ...(options.message ? { message: options.message } : {}),
     ...(options.allowDelete ? { allowDelete: options.allowDelete } : {}),
     // A preview shows what would break. Only the promotion itself has to be told it may.
     confirmBreaking: options.dryRun === true || options.confirmBreaking === true,
   });
-  // Production has the resources as the repository last had them, as the workspace promoted from does.
-  await carryBasis(trx, source.id, promotion.target.id);
   return { ...result, target: promotion.target };
 }
 
@@ -302,6 +318,28 @@ export async function previewPromotion(
   return { ...about, possible: true, refusal: null, summary: summary ?? null };
 }
 
+/** How the version asked for stands, when `deployed` is that one with the console's resources on it. */
+export async function standingToDeploy(
+  kernel: Kernel,
+  trx: Trx,
+  workspaceId: string,
+  bundleId: string,
+  deployed: string,
+): Promise<Standing | undefined> {
+  const asked = await trx
+    .selectFrom("bundle")
+    .selectAll()
+    .where("workspace_id", "=", workspaceId)
+    .where("id", "=", bundleId)
+    .executeTakeFirst();
+  // There is none: the deploy says so.
+  if (!asked) return undefined;
+  const standing = await standingOf(trx, asked);
+  if (asked.id === deployed) return standing;
+  const { manifests } = await loadUpgradedBundle(kernel, asked);
+  return { ...standing, said: new Set(manifests.map(keyOf)) };
+}
+
 /**
  * What deploying a bundle here would do, found as a promotion's preview is: by deploying it
  * and taking it all back. The answer is what the deploy would then do, refusals included.
@@ -336,6 +374,7 @@ export async function previewDeployment(
           ...(allowDelete ? { allowDelete } : {}),
           // A preview is of a deploy from a repository, which is what it is held to.
           repository: { force, ...(allowMove ? { allowMove } : {}) },
+          standing: await standingToDeploy(kernel, trx, workspace.id, bundleId, kept),
         })
       ).summary;
       throw new DryRun();

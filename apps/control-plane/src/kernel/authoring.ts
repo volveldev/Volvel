@@ -48,6 +48,7 @@ import {
 } from "./execution/bundles.js";
 import { deployBundle, dropDrafts } from "./execution/deploy.js";
 import type { ScriptBody } from "./execution/runs.js";
+import { keepMarks } from "./execution/standing.js";
 import { onTaskEnded, queueTask } from "./execution/tasks.js";
 import { folderMoveOf } from "./folder-move.js";
 import { isAccessKind } from "./grant-limits.js";
@@ -1563,7 +1564,10 @@ export async function keepConsoleManaged(
           },
         });
   if (!prepared) return bundleId;
-  return (await recordBundle(kernel, trx, audit, workspace, principal, prepared)).bundle.id;
+  const { bundle } = await recordBundle(kernel, trx, audit, workspace, principal, prepared);
+  // A preview is asked about by this version alone: what it only carries along is kept on it.
+  if (bundle.origin === "preview") await keepMarks(trx, workspace.id, bundle.id, uploaded);
+  return bundle.id;
 }
 
 /** A bundle with the console's resources the workspace runs. Undefined when there are none to add. */
@@ -1581,9 +1585,13 @@ async function withConsoleManaged(
       )
     : [];
   if (managed.length === 0) return undefined;
-  // What the repository now defines itself is the repository's again.
-  const defined = new Set(uploaded.manifests.map((manifest) => manifest.path));
-  const kept = managed.filter((manifest) => !defined.has(manifest.path));
+  // What the repository now defines itself is the repository's again: by its key, wherever the
+  // console moved it (#1083), or by its path. The deploy then asks before it replaces a change.
+  const paths = new Set(uploaded.manifests.map((manifest) => manifest.path));
+  const keys = new Set(uploaded.manifests.map(keyOf));
+  const kept = managed.filter(
+    (manifest) => !paths.has(manifest.path) && !keys.has(keyOf(manifest)),
+  );
   if (kept.length === 0) return undefined;
   const composite = await composeBundle(uploaded, kept, { sdkEntry });
   return await prepareBundle(kernel, trx, workspace, composite, origin);

@@ -211,6 +211,64 @@ describe("a deploy of code alone", () => {
   });
 });
 
+describe("a deploy of the repository to a clone, after access changed through the API in its original", () => {
+  const answerOf = async (at: string, manifests: BundleManifest[]) => {
+    const { id: bundleId } = ok(await alice.post(`${ws(at)}/bundles`, bundle(manifests)));
+    const { status, body } = await alice.post(`${ws(at)}/deployments`, { bundleId });
+    return status === 201
+      ? "deployed"
+      : [body.code, ...body.errors.map((one: Any) => `${one.path}: ${one.message}`).sort()];
+  };
+
+  test("asks about what was changed, as in the original, and about nothing else", async () => {
+    const id = await workspace("ui");
+    await takeAway(id, "ui");
+    const copy = await clone(id);
+    const original = await answerOf(id, repository("ui"));
+    expect(original).toEqual([
+      "console_changed",
+      expect.stringMatching(/^bindings\/four: changed in the console/),
+      expect.stringMatching(/^roles\/narrowed: changed in the console/),
+    ]);
+    const inCopy = await answerOf(copy, repository("ui"));
+    expect(inCopy).toEqual(original);
+    expect(await whoCan(copy)).toEqual(["five"]);
+  });
+
+  test("asks the same where the clone was promoted to, and after a rollback in the clone", async () => {
+    const id = await workspace("ui");
+    await takeAway(id, "ui");
+    const copy = await clone(id);
+    const first = ok(await alice.get(`${ws(copy)}/deployments`)).items[0].bundleId;
+    const next = ok(
+      await alice.post(`/tenants/${tenant}/workspaces`, {
+        slug: `next-${made}`,
+        name: "Next",
+        type: "dev",
+      }),
+    ).id;
+    ok(await alice.patch(ws(copy), { linkedWorkspaceId: next }));
+    ok(await alice.post(`${ws(copy)}/promotions`, {}));
+    await draft(copy, "variable", "later", { default: "x" });
+    ok(await alice.post(`${ws(copy)}/changes/deploy`, { paths: ["later"] }));
+    ok(await alice.post(`${ws(copy)}/deployments`, { bundleId: first, force: true }));
+    const original = await answerOf(id, repository("ui"));
+    expect(original[0]).toBe("console_changed");
+    expect.soft(await answerOf(next, repository("ui"))).toEqual(original);
+    expect.soft(await answerOf(copy, repository("ui"))).toEqual(original);
+  });
+
+  test("does what it does in the original with a role that was only removed", async () => {
+    const id = await workspace("ui");
+    ok(await alice.delete(`${ws(id)}/resources/bindings/three`));
+    ok(await alice.delete(`${ws(id)}/resources/roles/deleted`));
+    const copy = await clone(id);
+    const said = [await answerOf(id, repository("ui")), await answerOf(copy, repository("ui"))];
+    expect(said[1]).toEqual(said[0]);
+    expect(await whoCan(copy)).toEqual(await whoCan(id));
+  });
+});
+
 test("a clone of a workspace whose access is as deployed runs the same version", async () => {
   const id = await workspace("ui");
   expect(await digestOf(await clone(id))).toBe(await digestOf(id));

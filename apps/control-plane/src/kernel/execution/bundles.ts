@@ -300,6 +300,9 @@ async function needsAssets(trx: Trx, workspace: WorkspaceRef, bundle: Bundle) {
   }
 }
 
+/** An upload says it is all the repository's. Of a composed version it is kept when it is left. */
+const changesOf = (origin: PreparedBundle["origin"]) => (origin === "compose" ? null : "{}");
+
 /** Makes a prepared bundle the workspace's next version, or finds the version it already is. */
 export async function recordBundle(
   kernel: Kernel,
@@ -327,9 +330,15 @@ export async function recordBundle(
     .executeTakeFirst();
   if (existing) {
     // A bundle first made to try a draft out, and now deployed or uploaded, is no longer a preview.
-    if (existing.origin === "preview" && origin !== "preview") {
-      await trx.updateTable("bundle").set({ origin }).where("id", "=", existing.id).execute();
+    // One composed in the console, and now uploaded, is what the repository has (#1082).
+    if (existing.origin === "preview" || origin === "upload") {
+      await trx
+        .updateTable("bundle")
+        .set({ origin, console_changes: changesOf(origin) })
+        .where("id", "=", existing.id)
+        .execute();
       existing.origin = origin;
+      existing.console_changes = origin === "compose" ? null : {};
     }
     await audit({
       action: "bundle.uploaded",
@@ -366,6 +375,7 @@ export async function recordBundle(
       size_bytes: Buffer.byteLength(text),
       manifest_count: bundle.manifests.length,
       origin,
+      console_changes: changesOf(origin),
       created_by_type: principal.type,
       created_by_id: principal.id,
     })
