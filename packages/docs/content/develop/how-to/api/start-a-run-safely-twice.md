@@ -52,7 +52,7 @@ A repeat that sends a different `input` with the same key does not start a run w
 | --- | --- | --- |
 | A webhook (`POST /api/v1/hooks/<token>`) | The `idempotency-key` header, 1 to 200 characters. The key counts for that webhook only. | A repeated delivery answers 202 with the same `runId`. See [Start a run from a webhook](start-a-run-from-a-webhook). |
 | An agent's tool call (MCP) | An `idempotencyKey` argument on each script and flow tool. | A repeated call answers with the first run. See [Connect an agent](connect-an-agent). |
-| A start of a model or a pipeline (`POST $WS/models/run`) | The same body field. The key counts for all models and pipelines of the workspace. | The same request answers 201 with the first pipeline run. A different request with the key answers 409, and nothing starts. |
+| A start of a model or a pipeline (`POST $WS/models/run`) | The same body field. The key counts for all models and pipelines of the workspace. | The same request answers 200 with the first pipeline run. A different request with the key answers 409, and nothing starts. |
 | Batch | Not taken. | Each item is done by its own route as it would be alone. See [Act on many runs at once](act-on-many-runs-at-once). |
 
 A form's submission is kept by the form's own key. A schedule, a poll and an event start their runs with keys of their own, so the same time or the same event does not start a second run.

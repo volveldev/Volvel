@@ -473,6 +473,7 @@ async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
   // A backfill: the range checked, and which models run in its slices (decision 0019 §6). A
   // partitioned model's slices are its partitions, whole (decision 0021 §3).
   let range: BackfillRange | undefined;
+  let sliceLeftOut: SliceGrain = "day";
   let count = 0;
   let sliced = new Set<string>();
   if (start.range) {
@@ -508,6 +509,8 @@ async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
       asked,
     );
     count = checkRange(range, kernel.config.limits.backfillSlicesMost);
+    // A partitioned model takes no slice but its own, so the one it runs by is the one left out.
+    sliceLeftOut = [...sliced].some((path) => bodies.get(path)?.partition) ? range.slice : "day";
   }
   /** The slices of a model this run makes, oldest first: one, with none, for a model run whole. */
   const slicesFor = (path: string): (number | null)[] => {
@@ -515,7 +518,19 @@ async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
     const chosen = start.slices?.[path] ?? Array.from({ length: count }, (_, at) => at);
     return [...new Set(chosen)].filter((at) => at >= 0 && at < count).sort((a, b) => a - b);
   };
-  return { workspace, graph, asked, paths, resources, held, range, count, sliced, slicesFor };
+  return {
+    workspace,
+    graph,
+    asked,
+    paths,
+    resources,
+    held,
+    range,
+    sliceLeftOut,
+    count,
+    sliced,
+    slicesFor,
+  };
 }
 
 /** A pipeline run as it is read. */
@@ -574,13 +589,17 @@ async function askedTheSame(trx: Trx, earlier: EarlierRun, start: PipelineStart)
   );
 }
 
+/** A backfill's range as it was sent, and the slice it has when it says none. */
+type AskedRange = StartRange & { sliceLeftOut: SliceGrain };
+
 /** Whether a start's range is the one an earlier pipeline run was asked for. */
 function sameRange(earlier: EarlierRun, sent: StartRange | undefined): boolean {
   const ran = rangeOf(earlier);
   if (!ran || !sent) return !ran && !sent;
-  const asked = earlier.trigger_detail.askedRange as StartRange | undefined;
+  const asked = earlier.trigger_detail.askedRange as AskedRange | undefined;
   if (asked) {
-    return asked.from === sent.from && asked.to === sent.to && asked.slice === sent.slice;
+    const slice = (range: StartRange) => range.slice ?? asked.sliceLeftOut;
+    return asked.from === sent.from && asked.to === sent.to && slice(asked) === slice(sent);
   }
   // A run from before the range was kept as sent: one that its range, perhaps widened, covers.
   return ran.from <= sent.from && sent.to <= ran.to && (!sent.slice || sent.slice === ran.slice);
@@ -645,7 +664,7 @@ export async function startPipelineRun(
       .executeTakeFirst();
     if (waiting) return { skipped: "overlap" };
   }
-  const { workspace, graph, asked, paths, resources, held, range, slicesFor } =
+  const { workspace, graph, asked, paths, resources, held, range, sliceLeftOut, slicesFor } =
     await planPipelineRun(kernel, trx, start);
   const id = newId();
   // A run of a whole pipeline keeps the title its folder had when it started (#812): its title
@@ -673,7 +692,9 @@ export async function startPipelineRun(
         ...(start.trigger.detail ?? {}),
         ...(pipelineTitle ? { pipelineTitle } : {}),
         // The range as it was sent, for a repeat: the columns have it as it runs, widened.
-        ...(start.idempotencyKey && start.range ? { askedRange: start.range } : {}),
+        ...(start.idempotencyKey && start.range
+          ? { askedRange: { ...start.range, sliceLeftOut } }
+          : {}),
       }),
       started_by_type: start.startedBy.type,
       started_by_id: start.startedBy.id,
@@ -771,12 +792,36 @@ export async function startPipelineRun(
   return { id };
 }
 
-/** Starts a pipeline run and moves it on: the start for a route or the CLI. */
+/** Undoes a change that started nothing: a repeat finds the first run, and records no start. */
+class RanBefore extends Error {}
+
+/**
+ * Makes a change that starts a pipeline run. A repeat of an earlier start says so with `repeated`:
+ * the change is then undone, its audit entry with it, and this is true.
+ */
+export async function wasRepeated(
+  change: (repeated: () => never) => Promise<unknown>,
+): Promise<boolean> {
+  try {
+    await change(() => {
+      throw new RanBefore();
+    });
+    return false;
+  } catch (error) {
+    if (error instanceof RanBefore) return true;
+    throw error;
+  }
+}
+
+/**
+ * Starts a pipeline run and moves it on: the start for a route or the CLI. `existing` when the
+ * request's key had started it before.
+ */
 export async function runModels(kernel: Kernel, start: PipelineStart) {
   const made = await kernel.db.transaction().execute((trx) => startPipelineRun(kernel, trx, start));
   if ("skipped" in made) throw conflict("A run of the model is already waiting to start.");
   await advancePipelineRun(kernel, made.id);
-  return made.id;
+  return { id: made.id, existing: made.existing ?? false };
 }
 
 /** What a check of a start says it would run (#530): the plan, with nothing made. */
@@ -1393,7 +1438,7 @@ export async function retryPipelineRun(
   }
   const range = rangeOf(run);
   if (!choice.only && !choice.model) {
-    return runModels(kernel, {
+    const whole = await runModels(kernel, {
       workspaceId: run.workspace_id,
       // A pipeline's run, again, runs the models in its folder now (#673).
       models: run.pipeline !== null ? [] : run.models,
@@ -1408,6 +1453,7 @@ export async function retryPipelineRun(
       range,
       ...by,
     });
+    return whole.id;
   }
   const models = await kernel.db
     .selectFrom("model_run")
@@ -1463,7 +1509,7 @@ export async function retryPipelineRun(
   for (const one of picked) {
     if (one.slice !== null) slices[one.model_path] = [...(slices[one.model_path] ?? []), one.slice];
   }
-  return runModels(kernel, {
+  const part = await runModels(kernel, {
     workspaceId: run.workspace_id,
     models: chosen,
     trigger: {
@@ -1482,6 +1528,7 @@ export async function retryPipelineRun(
     ...(range ? { range, slices } : {}),
     ...by,
   });
+  return part.id;
 }
 
 /** The model runs this process is running, for its limit (decision 0014 §4). */

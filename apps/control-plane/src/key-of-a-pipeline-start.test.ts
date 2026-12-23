@@ -33,11 +33,13 @@ afterAll(async () => {
 let keys = 0;
 const newKey = () => `key-${++keys}`;
 const send = (body: object) => t.admin.post(`${p.ws}/models/run`, body);
-async function first(body: object) {
+async function started(body: object, status: 200 | 201) {
   const made = await send(body);
-  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  expect(made.status, JSON.stringify(made.body)).toBe(status);
   return made.body.pipelineRun.id as string;
 }
+const first = (body: object) => started(body, 201);
+const again = (body: object) => started(body, 200);
 const count = async () => (await t.db.selectFrom("pipeline_run").select("id").execute()).length;
 
 const june = { from: "2026-06-01", to: "2026-06-03" };
@@ -65,7 +67,7 @@ test.each(REQUESTS)(
     const idempotencyKey = newKey();
     const id = await first({ ...body, idempotencyKey });
     const before = await count();
-    expect(await first({ ...body, idempotencyKey })).toBe(id);
+    expect(await again({ ...body, idempotencyKey })).toBe(id);
     for (const [name, other] of REQUESTS) {
       if (other === body) continue;
       const refused = await send({ ...other, idempotencyKey });
@@ -81,7 +83,7 @@ test("a repeat is the same request after a model was added to the pipeline", asy
   const idempotencyKey = newKey();
   const id = await first({ pipeline: "clinic", idempotencyKey });
   await p.deploy([...base, model("clinic/b")]);
-  expect(await first({ pipeline: "clinic", idempotencyKey })).toBe(id);
+  expect(await again({ pipeline: "clinic", idempotencyKey })).toBe(id);
 });
 
 test("a renamed model is the same, and another at its old path is not", async () => {
@@ -89,11 +91,11 @@ test("a renamed model is the same, and another at its old path is not", async ()
   const idempotencyKey = newKey();
   const id = await first({ model: "old", idempotencyKey });
   await p.deploy([...base, model("new", "visit", "old")]);
-  expect(await first({ model: "new", idempotencyKey })).toBe(id);
-  expect(await first({ model: "old", idempotencyKey })).toBe(id);
+  expect(await again({ model: "new", idempotencyKey })).toBe(id);
+  expect(await again({ model: "old", idempotencyKey })).toBe(id);
   await p.deploy([...base, model("new", "visit", "old"), model("old", "visit", "old-again")]);
   expect((await send({ model: "old", idempotencyKey })).status).toBe(409);
-  expect(await first({ model: "new", idempotencyKey })).toBe(id);
+  expect(await again({ model: "new", idempotencyKey })).toBe(id);
 });
 
 test("a backfill from before its range was kept as sent is still found", async () => {
@@ -104,7 +106,7 @@ test("a backfill from before its range was kept as sent is still found", async (
     .set({ trigger_detail: "{}" })
     .where("id", "=", id)
     .execute();
-  expect(await first({ model: "daily", range: june, idempotencyKey })).toBe(id);
+  expect(await again({ model: "daily", range: june, idempotencyKey })).toBe(id);
   const later = { from: "2026-07-01", to: "2026-07-02" };
   expect((await send({ model: "daily", range: later, idempotencyKey })).status).toBe(409);
 });
@@ -123,4 +125,45 @@ test("a trigger's key is its own: its time starts one run", async () => {
     );
   const made = await fire("one");
   expect(await fire("two")).toEqual({ ...made, existing: true });
+});
+
+test("a repeat records no second start", async () => {
+  const body = { model: "one", idempotencyKey: newKey() };
+  const id = await first(body);
+  await again(body);
+  const entries = await t.db
+    .selectFrom("audit_entry")
+    .select("action")
+    .where("target_id", "=", id)
+    .execute();
+  expect(entries).toEqual([{ action: "pipeline_run.started" }]);
+});
+
+test("a slice left out is the day it means, or a partitioned model's own", async () => {
+  await p.deploy([
+    ...base,
+    manifest("model", "monthly", {
+      sql: "select at, count(*) as visits from visit group by at",
+      incremental: { by: "at" },
+      partition: "month",
+    }),
+  ]);
+  for (const [model, slice] of [
+    ["daily", "day"],
+    ["monthly", "month"],
+  ] as const) {
+    const said = { model, range: june, slice };
+    const unsaid = { model, range: june };
+    for (const [one, two] of [
+      [said, unsaid],
+      [unsaid, said],
+    ] as const) {
+      const idempotencyKey = newKey();
+      const id = await first({ ...one, idempotencyKey });
+      expect(await again({ ...two, idempotencyKey })).toBe(id);
+    }
+  }
+  const idempotencyKey = newKey();
+  await first({ model: "daily", range: june, slice: "week", idempotencyKey });
+  expect((await send({ model: "daily", range: june, idempotencyKey })).status).toBe(409);
 });

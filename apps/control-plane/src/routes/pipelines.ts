@@ -27,6 +27,7 @@ import {
   retryPipelineRun,
   runModels,
   type StartedFrom,
+  wasRepeated,
 } from "../kernel/pipelines.js";
 import { pipelineTitleOf } from "../kernel/run-title.js";
 import { PipelineSchema } from "./models.js";
@@ -715,7 +716,7 @@ export const pipelineRoutes =
             "succeeded; one that reads a model that did not is Blocked. A run started by a " +
             "person always runs, even when one is waiting or the model is paused. The CLI says " +
             "it is the CLI in the `x-volvel-client` header, and the run records it.\n\n" +
-            "The same request with the same `idempotencyKey` returns the first pipeline run. The " +
+            "The same request with the same `idempotencyKey` answers 200 with the first pipeline run. The " +
             "key counts for all models and pipelines of the workspace: a different request with " +
             "it is refused with 409, and nothing starts.\n\n" +
             "With `range`, a backfill: `range.from` and `range.to` are days, both included, and the range is " +
@@ -799,7 +800,13 @@ export const pipelineRoutes =
             ),
           }),
           response: {
-            200: Type.Object({ plan: PlanSchema }),
+            200: Type.Union([
+              Type.Object({ plan: PlanSchema }, { description: "A check." }),
+              Type.Object(
+                { pipelineRun: PipelineRunSchema },
+                { description: "A repeat: the first run of its `idempotencyKey`." },
+              ),
+            ]),
             201: Type.Object({ pipelineRun: PipelineRunSchema }),
           },
         },
@@ -863,38 +870,44 @@ export const pipelineRoutes =
           ctx.principal.id ?? ctx.principal.type,
           body.idempotencyKey,
         );
-        await ctx.mutate(async (_trx, audit) => {
-          id = await runModels(kernel, {
-            workspaceId: params.w,
-            ...asked,
-            ...(body.downstream ? { downstream: true } : {}),
-            ...(toModels ? { to: toModels } : {}),
-            ...(range ? { range } : {}),
-            trigger: { type: "manual" },
-            startedBy: { type: ctx.principal.type, id: ctx.principal.id },
-            from,
-            idempotencyKey,
-            ...(body.full ? { fullRefresh: true } : {}),
-          });
-          await audit({
-            action: "pipeline_run.started",
-            targetType: "pipeline_run",
-            targetId: id,
-            tenantId: params.t,
-            workspaceId: params.w,
-            details: {
-              ...(body.model !== undefined ? { model: body.model } : {}),
-              ...(body.pipeline !== undefined ? { pipeline: body.pipeline } : {}),
-              ...(body.upstream ? { upstream: true } : {}),
+        const again = await wasRepeated((repeated) =>
+          ctx.mutate(async (_trx, audit) => {
+            const run = await runModels(kernel, {
+              workspaceId: params.w,
+              ...asked,
               ...(body.downstream ? { downstream: true } : {}),
               ...(toModels ? { to: toModels } : {}),
               ...(range ? { range } : {}),
-              ...(body.full ? { full: true } : {}),
+              trigger: { type: "manual" },
+              startedBy: { type: ctx.principal.type, id: ctx.principal.id },
               from,
-            },
-          });
-        });
-        return reply.code(201).send({ pipelineRun: await onePipelineRun(params.w, id) });
+              idempotencyKey,
+              ...(body.full ? { fullRefresh: true } : {}),
+            });
+            id = run.id;
+            if (run.existing) repeated();
+            await audit({
+              action: "pipeline_run.started",
+              targetType: "pipeline_run",
+              targetId: id,
+              tenantId: params.t,
+              workspaceId: params.w,
+              details: {
+                ...(body.model !== undefined ? { model: body.model } : {}),
+                ...(body.pipeline !== undefined ? { pipeline: body.pipeline } : {}),
+                ...(body.upstream ? { upstream: true } : {}),
+                ...(body.downstream ? { downstream: true } : {}),
+                ...(toModels ? { to: toModels } : {}),
+                ...(range ? { range } : {}),
+                ...(body.full ? { full: true } : {}),
+                from,
+              },
+            });
+          }),
+        );
+        return reply
+          .code(again ? 200 : 201)
+          .send({ pipelineRun: await onePipelineRun(params.w, id) });
       },
     );
 

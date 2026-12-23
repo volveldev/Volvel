@@ -23,6 +23,7 @@ import {
   pipelineModels,
   runModels,
   selection,
+  wasRepeated,
 } from "../pipelines.js";
 import { pipelineRunTitleText } from "../run-title.js";
 import type { Tool } from "./tool.js";
@@ -326,35 +327,39 @@ export async function modelRunner(
           await ctx.authorize("model_run:write", target);
           const key = options?.idempotencyKey;
           let id = "";
-          await ctx.mutate(async (_trx, audit) => {
-            id = await runModels(kernel, {
-              workspaceId: workspace.id,
-              ...(whole ? { models: [], pipeline: path } : { models: [path] }),
-              ...(downstream ? { downstream: true } : {}),
-              ...(upstream ? { upstream: true } : {}),
-              ...(to ? { to } : {}),
-              ...(range ? { range } : {}),
-              trigger: { type: "manual", detail: { via: "assistant", ...contextNow() } },
-              startedBy: { type: ctx.principal.type, id: ctx.principal.id },
-              from: "assistant",
-              ...(key ? { idempotencyKey: `assistant:${ctx.principal.id}:${key}` } : {}),
-            });
-            await audit({
-              action: "pipeline_run.started",
-              targetType: "pipeline_run",
-              targetId: id,
-              tenantId: workspace.tenantId,
-              workspaceId: workspace.id,
-              details: {
-                ...(whole ? { pipeline: path } : { model: path }),
+          await wasRepeated((repeated) =>
+            ctx.mutate(async (_trx, audit) => {
+              const run = await runModels(kernel, {
+                workspaceId: workspace.id,
+                ...(whole ? { models: [], pipeline: path } : { models: [path] }),
                 ...(downstream ? { downstream: true } : {}),
                 ...(upstream ? { upstream: true } : {}),
                 ...(to ? { to } : {}),
                 ...(range ? { range } : {}),
+                trigger: { type: "manual", detail: { via: "assistant", ...contextNow() } },
+                startedBy: { type: ctx.principal.type, id: ctx.principal.id },
                 from: "assistant",
-              },
-            });
-          });
+                ...(key ? { idempotencyKey: `assistant:${ctx.principal.id}:${key}` } : {}),
+              });
+              id = run.id;
+              if (run.existing) repeated();
+              await audit({
+                action: "pipeline_run.started",
+                targetType: "pipeline_run",
+                targetId: id,
+                tenantId: workspace.tenantId,
+                workspaceId: workspace.id,
+                details: {
+                  ...(whole ? { pipeline: path } : { model: path }),
+                  ...(downstream ? { downstream: true } : {}),
+                  ...(upstream ? { upstream: true } : {}),
+                  ...(to ? { to } : {}),
+                  ...(range ? { range } : {}),
+                  from: "assistant",
+                },
+              });
+            }),
+          );
           const [run, runs] = await Promise.all([
             kernel.db
               .selectFrom("pipeline_run")
