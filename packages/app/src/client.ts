@@ -216,6 +216,7 @@ export type Filter =
         | "lt"
         | "lte"
         | "in"
+        | "has"
         | "contains"
         | "not_contains"
         | "is_null";

@@ -5,6 +5,7 @@ import {
   ApiError,
   type AppContext,
   appContext,
+  type Filter,
   HelpPanel,
   logoUrl,
   RunError,
@@ -101,6 +102,7 @@ test("a table reads and writes rows through the public API", async () => {
     { status: 404, body: { code: "not_found", detail: "The row was not found." } },
     { status: 200, body: { id: "2", number: "A-3" } },
     { status: 204, body: null },
+    { status: 200, body: { items: [], nextCursor: null } },
   ];
   // `find()` answers the rows, as a script's does; `page()` the page and the next cursor.
   const found = await orders.find({
@@ -116,6 +118,13 @@ test("a table reads and writes rows through the public API", async () => {
   expect(await orders.get("missing")).toBeNull();
   expect((await orders.update("2", { number: "A-3" })).number).toBe("A-3");
   await orders.delete("2");
+
+  // Each operator the API has is one that `Filter` knows: this does not compile without `has`.
+  const listed: Filter = { column: "tags", op: "has", value: "urgent" };
+  await orders.find({ filter: listed });
+  expect(calls.pop()?.url).toBe(
+    `/api/v1/tenants/t1/workspaces/w1/rows/orders?filter=${encodeURIComponent('{"column":"tags","op":"has","value":"urgent"}')}`,
+  );
 
   const base = "/api/v1/tenants/t1/workspaces/w1";
   expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
