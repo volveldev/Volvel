@@ -17,7 +17,7 @@ import { scopeFor } from "../kernel/data/rows.js";
 import { badRequest, forbiddenBecause, notFound } from "../kernel/errors.js";
 import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { locatePage, UUID } from "../kernel/pages/locate.js";
+import { locatePage, UUID, widgetGone } from "../kernel/pages/locate.js";
 import { isTimeZone, todayIn } from "../kernel/zones.js";
 import { AnyObject, Id, PageAsked } from "./shared.js";
 
@@ -215,7 +215,7 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         );
 
         const widget = widgets.find((one) => one.id === query.widget);
-        if (!widget) throw notFound("The widget");
+        if (!widget) throw widgetGone();
         const values = resolveFilters(filters, given, todayIn(query.zone));
         const inputs = await readWidget(kernel, {
           ...at,

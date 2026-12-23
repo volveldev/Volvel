@@ -561,6 +561,30 @@ describe("a button's action, run for someone who may only open the app", () => {
     expect((await rowOf(id)).status).toBe("open");
   });
 
+  test("a tab opened before a deploy removed its page or its button is told to reload, and to keep what was typed", async () => {
+    const id = await invoice();
+    // Nothing typed: a reload is all there is to do.
+    const page = await press(ivy, "pay", id, { page: "removed" });
+    expect(page.status).toBe(404);
+    expect(page.body.detail).toBe(
+      "This page is not in the app any more. Reload to see the app as it is now.",
+    );
+    const button = await press(ivy, "removed", id);
+    expect(button.status).toBe(404);
+    expect(button.body.detail).toBe(
+      "This part of the page is not there any more. Reload to see the page as it is now.",
+    );
+    // A form's words are only in the tab: a reload would lose them.
+    const typed = await press(ivy, "note", id, { page: "removed", inputs: { note: "x" } });
+    expect(typed.status).toBe(404);
+    expect(typed.body.detail).toBe(
+      "This page is not in the app any more. Nothing was saved. Copy what you typed, then reload to see the app as it is now.",
+    );
+    // What a guest may not open is still said not to be there, and nothing more.
+    const guest = await press(browser(), "pay", id, { page: "removed" });
+    expect(guest.body.detail).toBe("The interface was not found.");
+  });
+
   test("the browser's steps come back in order, with each record named by its ID", async () => {
     const id = await invoice();
     const done = await press(ivy, "again", id);

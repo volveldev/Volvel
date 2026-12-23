@@ -1,5 +1,7 @@
 import { Button, Notice } from "@volvel/ui";
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, type ErrorInfo, type ReactNode, useEffect, useState } from "react";
+import { confirmLeave } from "../router.tsx";
+import { isNotLoaded, wasUpdated } from "./notLoaded.ts";
 
 /**
  * Keeps one failing part of the console from emptying the whole page. What it
@@ -43,6 +45,9 @@ export class ErrorBoundary extends Component<
   override render() {
     const { error } = this.state;
     if (!error) return this.props.children;
+    if (isNotLoaded(error)) {
+      return <NotLoaded what={this.props.what} compact={this.props.compact === true} />;
+    }
     const retry = (
       <span className="flex flex-wrap gap-2">
         <Button
@@ -73,4 +78,52 @@ export class ErrorBoundary extends Component<
       </div>
     );
   }
+}
+
+/**
+ * A part of the console that did not load. Trying again does not help, so it offers a reload, which
+ * asks first when a screen holds unsaved work.
+ */
+function NotLoaded({ what, compact }: { what: string; compact: boolean }) {
+  const [updated, setUpdated] = useState<boolean>();
+  useEffect(() => {
+    let live = true;
+    void wasUpdated().then((found) => live && setUpdated(found));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const reload = async () => {
+    if (await confirmLeave()) location.reload();
+  };
+  return (
+    <div className={compact ? "" : "p-4 md:p-8"}>
+      <Notice
+        tone={updated ? "attention" : "danger"}
+        action={
+          <span className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="small" onClick={() => void reload()}>
+              Reload
+            </Button>
+            {compact ? null : (
+              <Button variant="quiet" size="small" onClick={() => history.back()}>
+                Go back
+              </Button>
+            )}
+          </span>
+        }
+      >
+        <p className="m-0 font-medium">
+          {updated ? "Volvel was updated." : `${what} could not be loaded.`}
+        </p>
+        {updated === undefined ? null : (
+          <p className="m-0 text-meta">
+            {updated
+              ? `Reload to use the new version. ${what} could not be loaded in this tab.`
+              : "Make sure that you are connected, then reload."}
+          </p>
+        )}
+      </Notice>
+    </div>
+  );
 }

@@ -1,6 +1,6 @@
 import type { ActingUser, Page } from "@volvel/manifest";
 import { filtersOf } from "@volvel/manifest/parts";
-import { Button, Closing, Dialog, pageIconOf, SideSheet, Tabs } from "@volvel/ui";
+import { Button, Closing, Dialog, Notice, pageIconOf, SideSheet, Tabs } from "@volvel/ui";
 import { columnsKey } from "@volvel/widgets";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import type { NavigateTo } from "./actions.tsx";
@@ -215,8 +215,19 @@ export function AppView({
   const back = menu.find((one) => one.id === cameFrom.current) ?? menu[0];
   const sheet = address.sheet ? pages.find((one) => one.id === address.sheet?.page) : undefined;
   const modal = address.modal ? pages.find((one) => one.id === address.modal?.page) : undefined;
+  // A link can name a page that a later deploy removed: the first page opens, and it is said.
+  const missing = (id: string | undefined) =>
+    id !== undefined && pages.length > 0 && !pages.some((one) => one.id === id);
+  const gone = missing(address.page);
+  const overGone = missing(address.sheet?.page) || missing(address.modal?.page);
   return (
     <>
+      {gone || overGone ? (
+        <Notice tone="attention">
+          The page that this link opens is not in the app any more.
+          {gone ? " This is the first page of the app." : ""}
+        </Notice>
+      ) : null}
       {pages.length === 0 ? (
         (empty ?? <p className="m-0 text-ink-muted">This app has no pages yet.</p>)
       ) : open && !inMenu(open) ? (

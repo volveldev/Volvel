@@ -2,7 +2,12 @@ import { linkKind, type ProfileName } from "@volvel/markup";
 import { lazy, Suspense } from "react";
 import { Skeleton } from "./Surfaces.tsx";
 
-const Body = lazy(() => import("./MarkdownBody.tsx"));
+// When the reader cannot be loaded, as in a tab from before an upgrade, the text is shown as written.
+const Body = lazy(() => import("./MarkdownBody.tsx").catch(() => ({ default: AsWritten })));
+
+function AsWritten({ text }: { text: string; profile?: ProfileName }) {
+  return <pre className="m-0 whitespace-pre-wrap font-sans">{text}</pre>;
+}
 
 /**
  * Markdown, drawn as a page of documentation is and by the same reader:
@@ -28,7 +33,7 @@ export function Markdown({ text, profile = "result" }: { text: string; profile?:
             label="Loading the text"
           />
         ) : (
-          <pre className="m-0 whitespace-pre-wrap font-sans">{text}</pre>
+          <AsWritten text={text} />
         )
       }
     >

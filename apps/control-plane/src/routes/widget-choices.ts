@@ -6,7 +6,7 @@ import { describeTable, findRows, scopeFor, withData } from "../kernel/data/rows
 import { badRequest, forbiddenBecause, notFound } from "../kernel/errors.js";
 import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { locatePage, UUID } from "../kernel/pages/locate.js";
+import { locatePage, UUID, widgetGone } from "../kernel/pages/locate.js";
 import { Id, PageAsked } from "./shared.js";
 
 /** The most choices one answer holds. */
@@ -84,7 +84,7 @@ export function widgetChoicesRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           query,
         );
         const widget = widgets.find((one) => one.id === query.widget);
-        if (!widget) throw notFound("The widget");
+        if (!widget) throw widgetGone();
         const input = widget.data?.[query.input];
         if (!input) throw notFound(`The data "${query.input}" of the widget`);
         const tableName =
