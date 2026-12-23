@@ -191,6 +191,11 @@ export function AppBuilder({
     api.get<DraftAnswer>(`${root}/drafts/${path}`).then(
       (opened) => {
         if (!current) return;
+        // The path of an app, or of anything else, holds no page to build.
+        if (opened.kind !== undefined && opened.kind !== "interface") {
+          setNoDraft(true);
+          return;
+        }
         if ((opened as { deleted?: boolean }).deleted) {
           setRemoval(true);
           return;
@@ -218,7 +223,12 @@ export function AppBuilder({
       }
       let current = true;
       api.get<DraftAnswer>(`${root}/drafts/${path}`).then(
-        (draft) => current && setBody(draft.body),
+        (draft) => {
+          if (!current) return;
+          if (draft.kind !== undefined && draft.kind !== "interface")
+            setMissing(deployed.error?.message);
+          else setBody(draft.body);
+        },
         (error: ApiError) => current && setMissing(error.message),
       );
       return () => {

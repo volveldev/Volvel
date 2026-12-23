@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { readDeployed, readDraft } from "./draftApi.ts";
+import { readDeployed, readDraft, readResource } from "./draftApi.ts";
 
 // #936: a resource is opened without asking for an address that is not there. The browser logs each
 // 404 as an error, on every load.
 
 const root = "/tenants/t1/workspaces/w1";
-let drafts: Record<string, { change: string; revision: number }>;
+let drafts: Record<string, { change: string; revision: number; kind?: string }>;
 let deployed: string[];
 let missed: string[];
 let asked: string[];
@@ -29,7 +29,8 @@ beforeEach(() => {
       }
       const draft = drafts[path.replace("/drafts/", "")];
       if (path.startsWith("/drafts/") && draft) return { ...draft, body: { from: "draft" } };
-      if (deployed.includes(path.replace("/resources/", ""))) return { body: { from: "deployed" } };
+      if (deployed.includes(path.replace("/resources/", "")))
+        return { kind: "table", body: { from: "deployed" } };
       return undefined;
     };
     const found = answer();
@@ -97,4 +98,18 @@ test("a failure that is not a missing address is not taken for no draft", async 
     async () => new Response(JSON.stringify({ detail: "Busy" }), { status: 503 }),
   );
   await expect(readDraft(root, "billing/fee")).rejects.toThrow("Busy");
+});
+
+test("the draft and the resource of another kind are not there for an editor", async () => {
+  drafts = { visits: { change: "create", revision: 1, kind: "table" } };
+  deployed = ["orders"];
+  expect(await readDraft(root, "visits", "flow")).toBeUndefined();
+  expect((await readDraft(root, "visits", "table"))?.revision).toBe(1);
+  await expect(readResource(root, "orders", "script")).rejects.toMatchObject({
+    status: 404,
+    message: "The resource was not found.",
+  });
+  expect(await readResource(root, "orders", "table")).toMatchObject({ body: { from: "deployed" } });
+  // The draft of the other kind is not even asked for.
+  expect(asked.filter((one) => one === "/drafts/visits")).toHaveLength(1);
 });

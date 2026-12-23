@@ -846,7 +846,7 @@ function ScriptSettingsPanel({
   useEffect(() => {
     if (production) return;
     let current = true;
-    readDraft<ScriptBody>(root, path)
+    readDraft<ScriptBody>(root, path, "script")
       .then((one) => {
         if (!current) return;
         setDraft(one && !one.deleted ? { body: one.body, revision: one.revision } : undefined);

@@ -24,7 +24,7 @@ import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
-import { draftListed, putDraft, readDeployed, readDraft } from "../kit/draftApi.ts";
+import { draftListed, putDraft, readDeployed, readDraft, readResource } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { startPathIn } from "../kit/folderTree.ts";
@@ -461,7 +461,7 @@ export function ScriptEditor({
     }
     if (opened === savedAs.current && again === 0) return;
     (async () => {
-      const found = await readDraft<ScriptBody>(root, opened);
+      const found = await readDraft<ScriptBody>(root, opened, kind);
       if (found) {
         if (found.deleted) {
           // A draft that removes it holds no code: what is shown is what is deployed. Nothing is
@@ -473,8 +473,10 @@ export function ScriptEditor({
           if (current) setSavedAt(found.updatedAt);
         }
       } else {
-        const resource = await api.get<{ ownership: string; body: ScriptBody }>(
-          `${root}/resources/${opened}`,
+        const resource = await readResource<{ ownership: string; body: ScriptBody }>(
+          root,
+          opened,
+          kind,
         );
         open(resource.body, resource.ownership === "ui" ? "deployed" : "repository");
       }
@@ -482,7 +484,7 @@ export function ScriptEditor({
     return () => {
       current = false;
     };
-  }, [root, opened, about, draft.reset, again]);
+  }, [root, opened, kind, about, draft.reset, again]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again after a deploy or a reload
   useEffect(() => {

@@ -65,7 +65,7 @@ import { useCan, useMay } from "../kit/Can.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
-import { putDraft, readDraft } from "../kit/draftApi.ts";
+import { putDraft, readDraft, readResource } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { useFlowContracts } from "../kit/flowContracts.ts";
 import { type RefusalItem, refusedCount, splitRefusal } from "../kit/flowRefusal.ts";
@@ -848,7 +848,7 @@ export function FlowEditor({
     if (opened === savedAs.current && again === 0) return;
     setLayoutHidden(false);
     (async () => {
-      const found = await readDraft<FlowBody>(root, opened);
+      const found = await readDraft<FlowBody>(root, opened, "flow");
       if (!current) return;
       if (found) {
         if (found.deleted) {
@@ -865,8 +865,10 @@ export function FlowEditor({
         draft.reset(null, found.revision);
         setState("draft");
       } else {
-        const resource = await api.get<{ path: string; ownership: string; body: FlowBody }>(
-          `${root}/resources/${opened}`,
+        const resource = await readResource<{ path: string; ownership: string; body: FlowBody }>(
+          root,
+          opened,
+          "flow",
         );
         if (!current) return;
         // Where the flow was arranged on its page since is newer than the positions in its body.

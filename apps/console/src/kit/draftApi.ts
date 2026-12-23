@@ -32,7 +32,7 @@ export interface DraftRead<B = Record<string, unknown>> {
 }
 
 /** A draft as the list of drafts gives it. */
-type DraftListed = Pick<DraftRead, "path" | "change">;
+type DraftListed = Pick<DraftRead, "path" | "change"> & { kind?: string };
 
 /** Whether the server refused a save because the draft is not the one the save was based on. */
 export function isDraftClash(error: unknown): error is ApiError {
@@ -58,14 +58,33 @@ export async function draftListed(root: string, path: string): Promise<DraftList
   return list?.items?.find((one) => one.path === path);
 }
 
-/** The draft at a path as it is now, or nothing when there is none. */
+/**
+ * The draft at a path as it is now, or nothing when there is none. For an editor of one `kind`, the
+ * draft of another kind is not there.
+ */
 export async function readDraft<B = Record<string, unknown>>(
   root: string,
   path: string,
+  kind?: string,
 ): Promise<DraftRead<B> | undefined> {
-  if (!(await draftListed(root, path))) return undefined;
+  const listed = await draftListed(root, path);
+  if (!listed || isOther(listed, kind)) return undefined;
   // Deployed or discarded since the list was read: there is none.
   return api.get<DraftRead<B>>(`${root}/drafts/${path}`).catch(noneAt);
+}
+
+/** Whether what is at a path is of another kind than the one asked for. */
+const isOther = (found: { kind?: string }, kind: string | undefined) =>
+  kind !== undefined && found.kind !== undefined && found.kind !== kind;
+
+/**
+ * What is deployed at a path, for an editor of one kind. A resource of another kind is not there
+ * for that editor, and is refused in the server's words for a path that holds nothing.
+ */
+export async function readResource<T>(root: string, path: string, kind: string): Promise<T> {
+  const found = await api.get<T & { kind?: string }>(`${root}/resources/${path}`);
+  if (isOther(found, kind)) throw new ApiError(404, { detail: "The resource was not found." });
+  return found;
 }
 
 /**

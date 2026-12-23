@@ -434,7 +434,7 @@ export function DashboardView({
     const path = byPath ?? (base?.kind === "resource" ? base.path : null);
     if (!path || (!editable && base)) return base as Dashboard;
     // A dashboard the workspace keeps: what is deployed, and the draft over it.
-    const draft = editable ? await readDraft<DashboardBody>(root, path) : undefined;
+    const draft = editable ? await readDraft<DashboardBody>(root, path, "dashboard") : undefined;
     const deployed = await readDeployed<{
       id: string;
       kind: string;

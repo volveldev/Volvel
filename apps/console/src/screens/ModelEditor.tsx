@@ -253,7 +253,7 @@ function OpenModel({
     async (show: boolean | "untyped" = true) => {
       const before = keep.value();
       try {
-        const draft = await readDraft<ModelBody>(root, path);
+        const draft = await readDraft<ModelBody>(root, path, MODEL.kind);
         const deployed = await readModel(root, path, draft);
         if (!deployed && !draft) {
           setOpened("missing");
@@ -357,7 +357,7 @@ function OpenModel({
       setReadingFailed(task.error?.message ?? "The worker could not read it.");
       return;
     }
-    void readDraft<ModelBody>(root, path)
+    void readDraft<ModelBody>(root, path, MODEL.kind)
       .then((read) => {
         if (!read || read.revision !== keep.known() || keep.isDirty()) return;
         const next: ModelBody = { ...latest.current };
