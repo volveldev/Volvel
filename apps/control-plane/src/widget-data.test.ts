@@ -308,6 +308,17 @@ const board = {
       },
     },
     {
+      id: "sql_noted",
+      type: "core/table",
+      at,
+      data: {
+        rows: {
+          // SQL that ends in a comment, with no line after it.
+          source: { sql: "select number, team from invoices order by number -- by number" },
+        },
+      },
+    },
+    {
       id: "days_as_text",
       type: "core/table",
       at,
@@ -318,17 +329,6 @@ const board = {
               from (values (1, '2026-01-30'), (2, '2026-01-31'), (3, '2026-02-01'), (4, 'soon')) as v (n, day)
               order by n`,
           },
-        },
-      },
-    },
-    {
-      id: "sql_noted",
-      type: "core/table",
-      at,
-      data: {
-        rows: {
-          // SQL that ends in a comment, with no line after it.
-          source: { sql: "select number, team from invoices order by number -- by number" },
         },
       },
     },
@@ -1476,6 +1476,31 @@ describe("a reader's filters by column (#731)", () => {
     ]);
   });
 
+  test("a day on text that a saved query makes is compared as the text says it", async () => {
+    // What `to_char` gives reads as a date in the table, so its reader is offered days to filter by.
+    const read = async (column: string, op: string, value: string | string[]) =>
+      (
+        await rowsOf(alice, {
+          of: "dashboard",
+          path: "boards/by-team",
+          widget: "days_as_text",
+          filter: [{ column, op, value }],
+        })
+      ).rows.map((row: Any) => row.n);
+    const all = await rowsOf(alice, {
+      of: "dashboard",
+      path: "boards/by-team",
+      widget: "days_as_text",
+    });
+    const types = Object.fromEntries(all.columns.map((one: Any) => [one.name, one.type]));
+    expect(types).toMatchObject({ day: "date", at: "timestamp", doc: "date" });
+    for (const column of ["day", "at", "doc"]) {
+      expect(await read(column, "gte", "2026-01-31"), column).toEqual([2, 3]);
+      expect(await read(column, "lte", "2026-01-31"), column).toEqual([1, 2]);
+      expect(await read(column, "between", ["2026-01-31", "2026-01-31"]), column).toEqual([2]);
+    }
+  });
+
   test("SQL that ends in a comment keeps its filters and its count", async () => {
     const noted = (filter: object[]) =>
       rowsOf(alice, { of: "dashboard", path: "boards/by-team", widget: "sql_noted", filter });
@@ -1506,31 +1531,6 @@ describe("a reader's filters by column (#731)", () => {
     expect((await dated([{ column: "created_at", op: "gte", value: "2999-01-01" }])).rows).toEqual(
       [],
     );
-  });
-
-  test("a day on text that a saved query makes is compared as the text says it", async () => {
-    // What `to_char` gives reads as a date in the table, so its reader is offered days to filter by.
-    const read = async (column: string, op: string, value: string | string[]) =>
-      (
-        await rowsOf(alice, {
-          of: "dashboard",
-          path: "boards/by-team",
-          widget: "days_as_text",
-          filter: [{ column, op, value }],
-        })
-      ).rows.map((row: Any) => row.n);
-    const all = await rowsOf(alice, {
-      of: "dashboard",
-      path: "boards/by-team",
-      widget: "days_as_text",
-    });
-    const types = Object.fromEntries(all.columns.map((one: Any) => [one.name, one.type]));
-    expect(types).toMatchObject({ day: "date", at: "timestamp", doc: "date" });
-    for (const column of ["day", "at", "doc"]) {
-      expect(await read(column, "gte", "2026-01-31"), column).toEqual([2, 3]);
-      expect(await read(column, "lte", "2026-01-31"), column).toEqual([1, 2]);
-      expect(await read(column, "between", ["2026-01-31", "2026-01-31"]), column).toEqual([2]);
-    }
   });
 
   test("what is not a filter, or a column the widget does not read, is refused", async () => {
