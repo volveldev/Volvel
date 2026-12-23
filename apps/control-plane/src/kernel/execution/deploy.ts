@@ -617,7 +617,11 @@ export async function deployBundle(
       row.basis_hash === UNKNOWN_BASIS || (row.basis_hash === null && !known);
     for (const [manifest, row] of matched) {
       if (row.ownership !== "ui") continue;
-      if (chosen && (row.basis_hash === null || unsure(row))) continue;
+      // What the repository never had: a version from before the change would undo it. One put
+      // back after a rollback does not, so it does not ask.
+      if (chosen && (unsure(row) || (row.basis_hash === null && !options.standing?.earlier))) {
+        continue;
+      }
       const inBody = (manifest.body as { title?: unknown }).title;
       const title = manifest.title ?? (typeof inBody === "string" && inBody ? inBody : null);
       const replaced =

@@ -319,7 +319,16 @@ export async function standingToDeploy(
     .executeTakeFirst();
   // There is none: the deploy says so.
   if (!asked) return undefined;
-  const standing = await standingOf(trx, asked);
+  const running = await trx
+    .selectFrom("workspace")
+    .innerJoin("bundle", "bundle.id", "workspace.active_bundle_id")
+    .select("bundle.version")
+    .where("workspace.id", "=", workspaceId)
+    .executeTakeFirst();
+  const standing = {
+    ...(await standingOf(trx, asked)),
+    earlier: running !== undefined && asked.version < running.version,
+  };
   if (asked.id === deployed) return standing;
   const { manifests } = await loadUpgradedBundle(kernel, asked);
   return { ...standing, said: new Set(manifests.map(keyOf)) };

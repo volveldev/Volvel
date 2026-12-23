@@ -24,6 +24,8 @@ export interface Standing {
   marks: ConsoleMarks | undefined;
   /** An earlier version of the workspace that someone chose, not a deploy of the repository. */
   chosen: boolean;
+  /** It is older than the version that runs: what it says otherwise was changed after it. */
+  earlier?: boolean;
   /** The keys the uploaded version has, where it was completed with the console's resources. */
   said?: ReadonlySet<string>;
 }

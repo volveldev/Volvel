@@ -843,10 +843,14 @@ describe("deploying drafts", () => {
     // Roll dev back to the bundle before `orders/second` existed: it goes, as code would.
     const earlier = deployments.at(-4)?.bundleId as string;
     // It was made in the console and no repository has it, so that is asked first: the deploy of
-    // code alone that came after it does not make it the repository's.
+    // code alone that came after it does not make it the repository's. `orders/hello` was made there
+    // too, and changed since that version.
     const asked = await alice.post(`${ws()}/deployments`, { bundleId: earlier });
     expect([asked.status, asked.body.code]).toEqual([409, "console_changed"]);
-    expect(asked.body.errors.map((one: { path: string }) => one.path)).toEqual(["orders/second"]);
+    expect(asked.body.errors.map((one: { path: string }) => one.path)).toEqual([
+      "orders/hello",
+      "orders/second",
+    ]);
     const rolled = await alice.post(`${ws()}/deployments`, { bundleId: earlier, force: true });
     expect(rolled.status, JSON.stringify(rolled.body)).toBe(201);
     const after = await resources();
