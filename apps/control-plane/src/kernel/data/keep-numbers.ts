@@ -42,17 +42,31 @@ interface Spot {
   before: unknown;
   /** Whether it, or something in it, is not as the stored value has it. */
   changed?: boolean;
+  /** The way to it, kept when something in it asked. */
+  way?: { path?: string; length: number };
 }
 
-const pathOf = (spot: Spot): string => {
+/** The way to a spot, and its length as written: no words when it is too long to say. */
+const wayTo = (spot: Spot): { path?: string; length: number } => {
   const keys: string[] = [];
   let length = 0;
-  for (let at: Spot | undefined = spot; at?.above; at = at.above) {
+  let at: Spot = spot;
+  while (at.above && !at.way) {
     keys.push(`/${escapedKey(at.key)}`);
     length += at.key.length + 1;
-    if (length > TOLD.path) return "";
+    if (length > TOLD.path) return { length };
+    at = at.above;
   }
-  return keys.reverse().join("");
+  const start = at.way ?? { path: "", length: 0 };
+  length += start.length;
+  if (start.path === undefined || length > TOLD.path) return { length };
+  return { path: start.path + keys.reverse().join(""), length };
+};
+
+/** A spot's path, or nothing when it is too long. What is in one list or object shares the way to it. */
+const pathOf = (spot: Spot): string => {
+  if (spot.above && !spot.above.way) spot.above.way = wayTo(spot.above);
+  return wayTo(spot).path ?? "";
 };
 
 const own = (value: unknown, key: string): unknown =>
