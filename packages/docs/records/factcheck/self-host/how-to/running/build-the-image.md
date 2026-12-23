@@ -27,3 +27,9 @@ Lines are those of the working tree of the branch, before its commit.
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The instance's image holds the control plane and the worker host; `docker build --target worker` builds the worker's own image. | `Dockerfile` (stages `worker-files` and `worker`, the last stage unnamed) | writer, code and a local build, 2026-12-07 | holds |
+
+## Changed on 2026-12-22: the images named are the release's (#1146)
+
+| Claim | Where it was checked | By | Result |
+| --- | --- | --- | --- |
+| The image the page names is the one of the current release, 0.14.0 now, and it is on Docker Hub. | `scripts/release-version.mjs` (writes it at each release); `packages/docs/src/versions.test.ts`; `docker manifest inspect` | writer, 2026-12-22 | holds |
