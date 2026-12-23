@@ -98,8 +98,10 @@ beforeEach(() => {
           },
         ],
       });
-    if (at === `${api}/drafts`)
+    if (at === `${api}/drafts`) {
+      if (offline) throw new TypeError("Failed to fetch");
       return Response.json({ items: draft ? [{ path, kind, deleted: false }] : [] });
+    }
     if (at === `${api}/changes/preview`) {
       duringPreview();
       return Response.json({ possible: true, refusal: null });
