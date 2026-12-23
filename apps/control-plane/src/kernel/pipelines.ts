@@ -1442,15 +1442,16 @@ async function runJob(kernel: Kernel, jobId: string, modelRunId: string, session
     Math.max(1000, (kernel.queue.heartbeatSeconds * 1000) / 3),
   );
   beat.unref?.();
-  let finished: { id: string; tenant_id: string; pipeline_run_id: string | null } | undefined;
+  let finished: Awaited<ReturnType<typeof runModel>>;
   try {
     // A landed run's write reads the rows its worker landed (decision 0016 §5).
     finished = await runModel(kernel, modelRunId, session ? { session } : undefined);
   } finally {
     clearInterval(beat);
   }
-  // The run's record says how it ended now: what the write left beside the table is not needed.
-  await forgetWrite(kernel, finished).catch(() => undefined);
+  // The run's record says how it ended now: what the write left beside the table is not needed. A
+  // job that found the run in another's hands leaves it: that write may need it still.
+  if (ENDED.includes(finished.status)) await forgetWrite(kernel, finished).catch(() => undefined);
   await kernel.queue.complete(MODELS_QUEUE, jobId).catch(() => false);
   await refreshFreshness(kernel, modelRunId).catch(() => undefined);
   await afterModelRun(kernel, finished);

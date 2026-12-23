@@ -26,7 +26,10 @@ import { Id, NoContent } from "./shared.js";
 
 const Landing = Type.Object({
   session: Id,
-  status: Type.String(),
+  status: Type.String({
+    description:
+      "`open` takes rows. Anything else answers an opening when an earlier attempt committed the run's rows: there is nothing to land.",
+  }),
   columns: Type.Array(
     Type.Object({
       name: Type.String({ description: "The column's name: the CSV header's, in this order." }),

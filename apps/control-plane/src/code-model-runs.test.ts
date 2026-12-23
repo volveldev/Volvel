@@ -1,10 +1,10 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
-import { Worker } from "@volvel/worker";
+import { httpLanding, landRows, Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { failUntakenModelRuns, startModelPreview } from "./kernel/code-models.js";
 import { sweepLanding } from "./kernel/data/landing.js";
-import { queueName, reapDeadRuns } from "./kernel/execution/runs.js";
+import { queueName, reapDeadRuns, requeueLostRuns } from "./kernel/execution/runs.js";
 import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -237,6 +237,10 @@ beforeAll(async () => {
     codeModel("shop/mismatch", "mismatch"),
     codeModel("shop/slow", "slow"),
     codeModel("shop/flaky", "flaky", { retries: { limit: 1, delaySeconds: 0, backoff: false } }),
+    codeModel("shop/again", "flaky", {
+      retries: { limit: 1, delaySeconds: 0, backoff: false },
+      writeMode: "append",
+    }),
     codeModel("shop/writer", "writer"),
     codeModel("shop/stray", "stray", { reads: [] }),
   ]);
@@ -379,6 +383,71 @@ describe("before any worker runs", () => {
       .where("model_run_id", "=", running.id)
       .execute();
     expect(sessions.map((one) => one.status)).toEqual(["dropped"]);
+  });
+
+  test("a worker that dies after its commit has landed the rows: the next attempt lands none, before the write and after it", async () => {
+    const claim = async () =>
+      (
+        await asWorker("POST", "/claim", {
+          workerId: "0190a0b0-0000-7000-8000-000000000001",
+          waitSeconds: 0,
+          kinds: ["run"],
+        })
+      ).body.job as Any;
+    const land = (job: Any, rows: () => Iterable<Record<string, unknown>>) =>
+      landRows(
+        httpLanding({ url, token, holder: `/runs/${job.runId}`, attempt: job.attempt }),
+        rows(),
+      );
+    for (const written of [false, true]) {
+      const before = await tableRows("shop/again");
+      const asked = await start({ model: "shop/again" });
+      // The job of the first attempt is asked for, then taken.
+      await runModelJobs(t.kernel);
+      await settleModelJobs(t.kernel);
+      const job = await claim();
+      await land(job, () => [{ region: "first", amount: 1 }]);
+      if (written) {
+        await runModelJobs(t.kernel);
+        await settleModelJobs(t.kernel);
+      }
+      // It says nothing more, and its run goes to the next attempt.
+      const run = await t.db
+        .selectFrom("run")
+        .select(["queue_job_id", "workspace_id"])
+        .where("id", "=", job.runId)
+        .executeTakeFirstOrThrow();
+      await t.kernel.queue.fail(queueName(run.workspace_id), run.queue_job_id as string, {});
+      await t.db
+        .updateTable("run")
+        .set({ last_heartbeat_at: new Date(Date.now() - 60 * 60_000) })
+        .where("id", "=", job.runId)
+        .execute();
+      await requeueLostRuns(t.kernel);
+      const next = await claim();
+      expect(next).toMatchObject({ runId: job.runId, attempt: 2 });
+      let read = 0;
+      const said = await land(next, function* () {
+        read += 1;
+        yield { region: "second", amount: 2 };
+        yield { region: "second", amount: 3 };
+      });
+      // Its code did not run, and it says what was landed.
+      expect({ said, read }).toEqual({ said: { chunks: 1, rows: 1 }, read: 0 });
+      const completed = await asWorker("POST", `/runs/${next.runId}/complete`, {
+        attempt: next.attempt,
+        output: said,
+      });
+      expect(completed.status, JSON.stringify(completed.body)).toBeLessThan(300);
+      const ended = await finished(asked.id);
+      expect(ended.pipelineRun.status).toBe("succeeded");
+      expect(byPath(ended.modelRuns)["shop/again"]).toMatchObject({
+        status: "succeeded",
+        rows: { given: 1, inserted: 1 },
+        work: { status: "succeeded", attempt: 2 },
+      });
+      expect(await tableRows("shop/again")).toEqual([...before, { region: "first", amount: 1 }]);
+    }
   });
 });
 

@@ -92,7 +92,8 @@ async function storeAt(kernel: Kernel, location: string | null): Promise<DataSto
 /**
  * Opens the session of one attempt, or returns the one it has (decision 0016 §1). The model run
  * must be under way, and its model deployed with a table. Another attempt's open session of the
- * same model run is dropped: rows of two attempts are never mixed (§4).
+ * same model run is dropped: rows of two attempts are never mixed (§4). When an earlier attempt
+ * committed its rows, its session is answered, which is not open: this one has nothing to land.
  */
 export async function openLanding(
   kernel: Kernel,
@@ -104,6 +105,8 @@ export async function openLanding(
     if (mine.status !== "open") throw ended(mine);
     return mine;
   }
+  const landed = await landedOf(kernel.db, opening);
+  if (landed) return landed;
   const run = await kernel.db
     .selectFrom("model_run")
     .selectAll()
@@ -144,7 +147,7 @@ export async function openLanding(
     .execute(async (trx) => {
       await openRun(trx, run.id, "This model run has ended, so it takes no more rows.");
       // Asked at the same moment: the first to have the lock made it.
-      const first = await sessionOf(trx, holder);
+      const first = (await sessionOf(trx, holder)) ?? (await landedOf(trx, opening));
       if (first) return first;
       const later = await trx
         .selectFrom("landing_session")
@@ -198,9 +201,78 @@ export async function openLanding(
       throw error;
     });
   if (session.id !== id) await unused();
-  if (session.status !== "open") throw ended(session);
+  if (session.status !== "open" && session.attempt === holder.attempt) throw ended(session);
   return session;
 }
+
+/**
+ * The session of a model run whose rows were committed, if there is one: what is written, or was,
+ * or could not be. One that was committed keeps its job, and one that a cancel dropped is over.
+ */
+function landedOf(
+  db: Kysely<PlatformSchema>,
+  of: { tenantId: string; workspaceId: string; modelRunId: string },
+  but?: string,
+): Promise<LandedRows | undefined> {
+  return db
+    .selectFrom("landing_session")
+    .selectAll()
+    .where("model_run_id", "=", of.modelRunId)
+    .where("tenant_id", "=", of.tenantId)
+    .where("workspace_id", "=", of.workspaceId)
+    .where("job_id", "is not", null)
+    .where("status", "in", ["committed", "writing", "written", "failed"])
+    .$if(but !== undefined, (query) => query.where("id", "<>", but as string))
+    .orderBy("id")
+    .executeTakeFirst();
+}
+
+/**
+ * Takes a committed session for its model run's write, once (decision 0016 §4). None when it was
+ * taken before, and when the rows of another session of the run were: those of two attempts are
+ * never both written, whatever let the second be committed.
+ */
+export async function takeForWrite(
+  kernel: Kernel,
+  modelRunId: string,
+  sessionId: string,
+): Promise<LandedRows | undefined> {
+  return kernel.db.transaction().execute(async (trx) => {
+    await trx
+      .selectFrom("model_run")
+      .select("id")
+      .where("id", "=", modelRunId)
+      .forUpdate()
+      .executeTakeFirst();
+    const mine = trx
+      .updateTable("landing_session")
+      .where("id", "=", sessionId)
+      .where("model_run_id", "=", modelRunId)
+      .where("status", "=", "committed");
+    const other = await trx
+      .selectFrom("landing_session")
+      .select("id")
+      .where("model_run_id", "=", modelRunId)
+      .where("id", "<>", sessionId)
+      .where("job_id", "is not", null)
+      .where("status", "in", ["writing", "written", "failed"])
+      .executeTakeFirst();
+    if (other) {
+      // The `landing` step drops what it staged.
+      await mine
+        .set({ status: "dropped", ended_at: new Date(), error: JSON.stringify(TWICE) })
+        .execute();
+      return undefined;
+    }
+    return mine.set({ status: "writing" }).returningAll().executeTakeFirst();
+  });
+}
+
+/** What the session of a second attempt says, when the rows of another are the run's. */
+const TWICE = {
+  code: "superseded",
+  message: "The rows of another attempt of the run were committed first, so these were dropped.",
+};
 
 /**
  * Locks a model run that takes rows, or says that it has ended. What changes a model run and its
@@ -567,6 +639,16 @@ export async function commitLanding(
       session.model_run_id,
       "This model run has ended, so its rows are not written.",
     );
+    const other = await landedOf(
+      trx,
+      {
+        tenantId: session.tenant_id,
+        workspaceId: session.workspace_id,
+        modelRunId: session.model_run_id,
+      },
+      session.id,
+    );
+    if (other) throw conflict(TWICE.message);
     const done = (await trx
       .updateTable("landing_session")
       .set({ status: "committed", chunks: said.chunks, rows, bytes })
