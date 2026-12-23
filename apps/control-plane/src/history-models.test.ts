@@ -465,7 +465,7 @@ describe("a history with settings", () => {
     expect(early.status).toBe("failed");
     expect(early.error?.code).toBe("dated_early");
     expect(early.error?.message).toBe(
-      "The change of (code 1) is dated 2 Dec 2026, 08:00 UTC, before its current version began (3 Dec 2026, 08:00 UTC). Versions are written in time order, so it cannot be placed. Nothing was written.",
+      "The change of (code 1) is dated 2 Dec 2026, 08:00 UTC, which is not after the date of its current version (3 Dec 2026, 08:00 UTC). Versions are written in time order, so it cannot be placed. Nothing was written.",
     );
     expect((await versionsOf("dim/dated")).filter((one) => one.code === 1)).toHaveLength(2);
     await change("region = 'south', changed = '2026-12-03T08:00:00Z'", "code = 1");
@@ -630,5 +630,212 @@ describe("an incremental history", () => {
       "is what an incremental model reads new rows by",
     );
     models.set("dim/recent", RECENT);
+  });
+});
+
+describe("one version of a key is true at a time (decision 0035)", () => {
+  const model = (path: string, codes: string, history: Record<string, unknown>) =>
+    manifest("model", path, {
+      sql: `select code, name, region, changed from customers where code in (${codes})`,
+      writeMode: "history",
+      mergeKey: ["code"],
+      history,
+    });
+  const add = async (rows: Record<string, unknown>[]) => {
+    const made = await alice.post(`${ws()}/rows/customers`, { rows });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+  };
+
+  test("a key that comes back with its old `at` starts where its last version ended", async () => {
+    const old = { code: 70, name: "Gu", region: "north", changed: "2020-01-01T00:00:00Z" };
+    await add([old, { ...old, code: 71 }]);
+    await deploy([model("dim/back", "70, 71", { at: "changed" })]);
+    await run("dim/back");
+    // It goes and comes back twice, each time dated years before it was closed.
+    for (const _ of [1, 2]) {
+      await remove("code = 70");
+      expect(await run("dim/back")).toMatchObject({ status: "succeeded", rows_gone: "1" });
+      await add([old]);
+      expect(await run("dim/back")).toMatchObject({ status: "succeeded", rows_inserted: "1" });
+    }
+    const versions = (await versionsOf("dim/back")).filter((one) => one.code === 70);
+    expect(versions).toHaveLength(3);
+    expect(versions[0].valid_from).toBe("2020-01-01T00:00:00.000Z");
+    expect(versions[1].valid_from).toBe(versions[0].valid_to);
+    expect(versions[2].valid_from).toBe(versions[1].valid_to);
+    expect(versions.map((one) => one.is_current)).toEqual([false, false, true]);
+
+    // An `at` after its last version ended is its start: the key was gone in between.
+    await remove("code = 70");
+    await run("dim/back");
+    const now = new Date().toISOString();
+    await add([{ ...old, changed: now }]);
+    await run("dim/back");
+    const last = (await versionsOf("dim/back")).filter((one) => one.code === 70).at(-1);
+    expect(last).toMatchObject({ valid_from: now, is_current: true });
+  });
+
+  /** A key that went and came back with its old date, so its version begins when it had gone. */
+  const cameBack = async (path: string, code: number, at: string) => {
+    const old = { code, name: "Ida", region: "north", changed: "2020-01-01T00:00:00Z" };
+    await add([old]);
+    await deploy([
+      manifest("model", path, {
+        sql: `select code, name, region, ${at} as changed from customers where code = ${code}`,
+        writeMode: "history",
+        mergeKey: ["code"],
+        history: { at: "changed" },
+      }),
+    ]);
+    await run(path);
+    await remove(`code = ${code}`);
+    await run(path);
+    await add([old]);
+    expect(await run(path)).toMatchObject({ status: "succeeded", rows_inserted: "1" });
+    const [closed, back] = await versionsOf(path);
+    expect(back.valid_from).toBe(closed.valid_to);
+    return { closed, back };
+  };
+
+  test("a change of today, after a key came back today, is made in place when `at` is a day", async () => {
+    const { closed, back } = await cameBack("dim/back-day", 73, "changed::date");
+    const today = new Date().toISOString().slice(0, 10);
+    await change(`name = 'Ivy', changed = '${today}T00:00:00Z'`, "code = 73");
+    const next = await run("dim/back-day");
+    expect(next, JSON.stringify(next.error)).toMatchObject({
+      status: "succeeded",
+      rows_inserted: "0",
+      rows_closed: "0",
+      rows_updated: "1",
+    });
+    expect(await versionsOf("dim/back-day")).toEqual([
+      closed,
+      { ...back, name: "Ivy", changed: today, updated_at: expect.anything() },
+    ]);
+    // A second change of one day has the date its version has: it cannot be placed, whether the
+    // key came back or not.
+    await change("name = 'Iris'", "code = 73");
+    expect(await run("dim/back-day")).toMatchObject({
+      status: "failed",
+      error: { code: "dated_early" },
+    });
+    // The next day's can, once the version has begun.
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    await change(`changed = '${tomorrow}T00:00:00Z'`, "code = 73");
+    expect(await run("dim/back-day")).toMatchObject({ status: "succeeded", rows_closed: "1" });
+    const last = (await versionsOf("dim/back-day")).slice(-2);
+    expect(last.map((one) => [one.name, one.valid_from, one.valid_to])).toEqual([
+      ["Ivy", back.valid_from, `${tomorrow}T00:00:00.000Z`],
+      ["Iris", `${tomorrow}T00:00:00.000Z`, null],
+    ]);
+  });
+
+  test("two changes on one day of a key that never went: the second is refused, as before", async () => {
+    await add([{ code: 75, name: "Kai", region: "north", changed: "2020-01-01T00:00:00Z" }]);
+    await deploy([
+      manifest("model", "dim/one-day", {
+        sql: "select code, name, changed::date as changed from customers where code = 75",
+        writeMode: "history",
+        mergeKey: ["code"],
+        history: { at: "changed" },
+      }),
+    ]);
+    await run("dim/one-day");
+    await change("name = 'Kit', changed = '2026-12-05T08:00:00Z'", "code = 75");
+    expect(await run("dim/one-day")).toMatchObject({ status: "succeeded", rows_closed: "1" });
+    await change("name = 'Kim', changed = '2026-12-05T09:00:00Z'", "code = 75");
+    expect(await run("dim/one-day")).toMatchObject({
+      status: "failed",
+      error: { code: "dated_early" },
+    });
+  });
+
+  test("a change dated between the old `at` and the closing is made in place, and an early one refused", async () => {
+    const { closed, back } = await cameBack("dim/back-time", 74, "changed");
+    for (const [name, changed] of [
+      ["Jo", "2023-05-01T00:00:00.000Z"],
+      ["Jay", "2024-05-01T00:00:00.000Z"],
+    ]) {
+      await change(`name = '${name}', changed = '${changed}'`, "code = 74");
+      const next = await run("dim/back-time");
+      expect(next, JSON.stringify(next.error)).toMatchObject({
+        status: "succeeded",
+        rows_updated: "1",
+      });
+      expect(await versionsOf("dim/back-time")).toEqual([
+        closed,
+        { ...back, name, changed, updated_at: expect.anything() },
+      ]);
+    }
+    await change("name = 'Jim', changed = '2024-01-01T00:00:00Z'", "code = 74");
+    const early = await run("dim/back-time");
+    expect(early).toMatchObject({ status: "failed", error: { code: "dated_early" } });
+    expect((early.error as Any).message).toContain(
+      "The change of (code 74) is dated 1 Jan 2024, 00:00 UTC, which is not after the date of its current version (1 May 2024, 00:00 UTC).",
+    );
+    // One dated after the key came back opens a version, and closes that one, at its own time.
+    const now = new Date().toISOString();
+    await change(`changed = '${now}'`, "code = 74");
+    expect(await run("dim/back-time")).toMatchObject({ rows_closed: "1", rows_inserted: "1" });
+    const [, before, after] = await versionsOf("dim/back-time");
+    expect([before.valid_to, after.valid_from, after.name]).toEqual([now, now, "Jim"]);
+  });
+
+  test("a merge that became a history takes a change dated before the deploy in place", async () => {
+    await add([{ code: 77, name: "Mia", region: "north", changed: "2020-01-01T00:00:00Z" }]);
+    const model = (how: Record<string, unknown>) =>
+      manifest("model", "dim/was-merge", {
+        sql: "select code, name, changed from customers where code = 77",
+        mergeKey: ["code"],
+        ...how,
+      });
+    await deploy([model({ writeMode: "merge" })]);
+    await run("dim/was-merge");
+    await deploy([model({ writeMode: "history", history: { at: "changed" } })]);
+    const [was] = await versionsOf("dim/was-merge");
+    // It is valid from the deploy, and its row is dated 2020.
+    expect(was.valid_from > "2026").toBe(true);
+    await change("name = 'Max', changed = '2023-01-01T00:00:00Z'", "code = 77");
+    const next = await run("dim/was-merge");
+    expect(next, JSON.stringify(next.error)).toMatchObject({
+      status: "succeeded",
+      rows_updated: "1",
+      rows_inserted: "0",
+    });
+    expect(await versionsOf("dim/was-merge")).toEqual([
+      { ...was, name: "Max", changed: "2023-01-01T00:00:00.000Z", updated_at: expect.anything() },
+    ]);
+  });
+
+  test("a version with no `at` of its own is dated by its start, as before", async () => {
+    await add([{ code: 76, name: "Lea", region: "north", changed: "2020-01-01T00:00:00Z" }]);
+    const dated = (name: string) =>
+      manifest("model", "dim/renamed", {
+        sql: `select code, name, changed as ${name} from customers where code = 76`,
+        writeMode: "history",
+        mergeKey: ["code"],
+        history: { at: name },
+      });
+    await deploy([dated("changed_on")]);
+    await run("dim/renamed");
+    // Another name is another column, empty in the versions there are.
+    await deploy([dated("moved_on")]);
+    await change("name = 'Lou', changed = '2019-01-01T00:00:00Z'", "code = 76");
+    expect(await run("dim/renamed")).toMatchObject({ status: "failed" });
+    await change("changed = '2021-01-01T00:00:00Z'", "code = 76");
+    expect(await run("dim/renamed")).toMatchObject({ status: "succeeded", rows_closed: "1" });
+  });
+
+  test("a key given twice is refused, also when both rows match the current version", async () => {
+    await add([{ code: 72, name: "Hal", region: "north" }]);
+    await deploy([model("dim/twice", "72", { track: ["region"] })]);
+    await run("dim/twice");
+    await add([{ code: 72, name: "Hel", region: "north" }]);
+    const refused = await run("dim/twice");
+    expect(refused).toMatchObject({ status: "failed", error: { code: "repeated_key" } });
+    expect((refused.error as Any).message).toContain(
+      "The key (code) is given more than once by the SELECT: one key, in 2 rows, such as (72).",
+    );
+    expect((await versionsOf("dim/twice")).map((one) => one.name)).toEqual(["Hal"]);
   });
 });

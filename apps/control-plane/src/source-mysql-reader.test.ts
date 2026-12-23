@@ -530,6 +530,59 @@ describe.skipIf(missing)("a MySQL source, read on a worker", () => {
     }
   });
 
+  test("Next through a worker reaches every row, whatever a source's table is sorted by", async () => {
+    if (!db) throw new Error("no MySQL");
+    await db.query(`
+      create table paged (
+        id int primary key, big bigint, amount decimal(38, 10), at datetime(6),
+        stage enum('wait', 'open', 'held', 'done'), days set('sun', 'mon', 'fri')
+      );
+      insert into paged values
+        (1, 1152921504606846977, 22925735115.8606511881, '2026-01-01 00:00:00.000001', 'wait', 'sun'),
+        (2, 1152921504606846978, 22925735115.8606511882, '2026-01-01 00:00:00.000002', 'open', 'mon'),
+        (3, 1152921504606846979, 22925735115.8606511883, '2026-01-01 00:00:00.000003', 'open', 'sun,mon'),
+        (4, 1152921504606846980, 22925735115.8606511884, '2026-01-01 00:00:00.000004', 'held', 'fri'),
+        (5, 1152921504606846981, 22925735115.8606511885, '2026-01-01 00:00:00.000005', 'done', 'mon,fri'),
+        (6, null, null, null, null, null);
+    `);
+    const { database } = db;
+    const read = await withReader(async (reader) => {
+      const [described] = await reader.describe(["paged"]);
+      // As the control plane keeps a worker's answer.
+      const kept = describedTable(described);
+      if (!kept) throw new Error("not kept");
+      const target = describedRowTarget(kept, "mysql", database);
+      const through = relayedDb("mysql", async (statement) =>
+        rowsOfAnswer(
+          await reader.select(
+            { ...statement, parameters: [...statement.parameters], table: "paged" },
+            { rows: 201, bytes: 240 * 1024 },
+          ),
+          target,
+        ),
+      );
+      const met: Record<string, unknown[]> = {};
+      for (const sort of ["big", "amount", "at", "stage", "days"]) {
+        const ids: unknown[] = [];
+        let after: unknown[] | undefined;
+        for (let page = 0; page < 5; page += 1) {
+          const found = await findRows(through, target, {
+            sort: [sort],
+            limit: 2,
+            ...(after ? { after } : {}),
+          });
+          ids.push(...found.items.map((row) => Number(row.id)));
+          if (!found.nextAfter) break;
+          after = JSON.parse(JSON.stringify(found.nextAfter));
+        }
+        met[sort] = ids;
+      }
+      return met;
+    });
+    const every = [1, 2, 3, 4, 5, 6];
+    expect(read).toEqual({ big: every, amount: every, at: every, stage: every, days: every });
+  });
+
   test("its tables say about how many rows they hold, and the copy that suits them (#672)", async () => {
     await db?.query(`
       create table stamped (
