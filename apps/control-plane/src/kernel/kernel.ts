@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import type { Database, JobQueue, TenantRouter } from "@volvel/db";
+import type { Database, JobQueue, Session, TenantRouter } from "@volvel/db";
 import { KindRegistry } from "@volvel/manifest";
 import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../config.js";
@@ -41,6 +41,8 @@ export interface Kernel {
   version: string;
   /** Whether the platform database takes no writes now, such as when its disk is full. */
   readOnly(): Promise<boolean>;
+  /** A connection to the platform database outside the pool, for locks that are held for long. */
+  openSession(onLost: () => void): Promise<Session>;
   /** The highest database migration applied. An export can only be imported at the same level. */
   migrationLevel(): Promise<number>;
   log: FastifyBaseLogger;
@@ -110,11 +112,12 @@ export function createKernel(
     version,
     migrationLevel: () => database.migrationLevel(),
     readOnly: () => database.readOnly(),
+    openSession: (onLost) => database.openSession(onLost),
     log,
     hosts: new Hosts(db, config),
     mail: new Mailer(config, log),
     stream: new StreamHub(database, log),
-    assistantTurns: new AssistantTurns(db),
+    assistantTurns: new AssistantTurns(db, log),
     metrics: new Metrics(),
     figures: new Figures(db, (error) =>
       log.warn({ err: error }, "figures could not be written: kept for the next try"),

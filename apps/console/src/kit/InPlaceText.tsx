@@ -6,6 +6,7 @@
  */
 import { Pencil } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useLater } from "./later.ts";
 
 export function InPlaceText({
   value,
@@ -28,6 +29,7 @@ export function InPlaceText({
   const [draft, setDraft] = useState(value);
   const field = useRef<HTMLTextAreaElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  const { onFrame } = useLater();
   useEffect(() => {
     if (!editing) return;
     const at = field.current;
@@ -38,7 +40,7 @@ export function InPlaceText({
   const close = (keep: boolean) => {
     if (keep && draft.trim() !== value.trim()) onSave(draft.trim());
     setEditing(false);
-    requestAnimationFrame(() => opener.current?.focus());
+    onFrame(() => opener.current?.focus());
   };
   if (readOnly) {
     return value.trim() === "" ? null : (

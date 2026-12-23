@@ -9,6 +9,7 @@ import {
   TextAreaField,
   TextField,
 } from "./Fields.tsx";
+import { stopAtHalfTyped } from "./halfTyped.ts";
 import { Notice } from "./Notice.tsx";
 
 /** One field of a form: the part of JSON Schema the form understands. */
@@ -179,7 +180,8 @@ export interface FormProps {
 
 /** A form drawn from a JSON Schema. It checks what was typed before it submits. */
 export function Form({ schema, value, onSubmit, submitLabel, errors, disabled }: FormProps) {
-  const [draft, setDraft] = useState(() => startDraft(schema, value));
+  const [opened] = useState(() => ({ value, draft: startDraft(schema, value) }));
+  const [draft, setDraft] = useState(opened.draft);
   const [found, setFound] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -194,7 +196,7 @@ export function Form({ schema, value, onSubmit, submitLabel, errors, disabled }:
 
   const submit = async (event: { preventDefault(): void }) => {
     event.preventDefault();
-    if (off) return;
+    if (off || stopAtHalfTyped(form.current)) return;
     const checked = checkForm(schema, draft);
     setFound(checked.errors);
     const first = Object.keys(checked.errors)[0];
@@ -203,10 +205,16 @@ export function Form({ schema, value, onSubmit, submitLabel, errors, disabled }:
       if (control instanceof HTMLElement) control.focus();
       return;
     }
+    // A date field shows a moment to its minute. One that nobody changed keeps its seconds.
+    const values = { ...checked.values };
+    for (const [name, property] of Object.entries(schema.properties)) {
+      if (property.format === "date-time" && name in values && draft[name] === opened.draft[name])
+        values[name] = opened.value?.[name] ?? property.default;
+    }
     setBusy(true);
     setFailure(undefined);
     try {
-      await onSubmit(checked.values);
+      await onSubmit(values);
     } catch (caught) {
       setFailure(caught instanceof Error ? caught.message : String(caught));
     } finally {

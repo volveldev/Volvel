@@ -1,4 +1,5 @@
 import { type NamedRow, NamedRows, ResultTag, useMapRows } from "./FlowRows.tsx";
+import type { RefusedNames } from "./flow/refusedNames.ts";
 
 /**
  * The Set values step's panel: rows of a name and the expression it is worked out from, each with
@@ -18,10 +19,15 @@ const READABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const valueName = (typed: string) => typed.toLowerCase().replace(/[^a-z0-9_]/g, "_");
 
 /** Why a value's name cannot be used, or nothing. A name kept from before that is not a word is said under the row, not refused. */
-export function setNameProblem(rows: readonly NamedRow[], at: number): string | undefined {
+export function setNameProblem(
+  rows: readonly NamedRow[],
+  at: number,
+  /** The name each row is stored under: the row that asks for another's is the one refused. */
+  stored?: readonly string[],
+): string | undefined {
   const name = rows[at]?.name ?? "";
   if (name.trim() === "") return "A name is needed.";
-  if (rows.some((row, other) => other < at && row.name === name))
+  if (stored ? stored[at] !== name : rows.some((row, other) => other < at && row.name === name))
     return `The name "${name}" is used twice. Each needs its own.`;
   return undefined;
 }
@@ -42,14 +48,17 @@ const freshName = (rows: readonly NamedRow[]) => {
 export function SetValues({
   step,
   values,
+  refused,
   onChange,
 }: {
   /** The step's name: what later steps read the values under. */
   step: string;
   values: Record<string, string>;
-  onChange: (values: Record<string, string>) => void;
+  refused?: RefusedNames | undefined;
+  onChange: (values: Record<string, string>, refused: RefusedNames) => void;
 }) {
-  const [rows, setRows] = useMapRows(values, onChange);
+  const [rows, setRows, stored] = useMapRows(values, onChange, undefined, refused);
+  const field = (at: number) => `values/${stored[at]}`;
   return (
     <NamedRows
       rows={rows}
@@ -59,11 +68,14 @@ export function SetValues({
       addLabel="Value"
       max={MAX_SET_VALUES}
       fewest={1}
-      nameProblem={setNameProblem}
+      nameProblem={(list, at) => {
+        const problem = setNameProblem(list, at, stored);
+        return problem && `${problem} Until then, this value is saved as "${stored[at]}".`;
+      }}
       normalise={valueName}
       fresh={(list) => ({ name: freshName(list), value: "" })}
-      expressionOf={(row) => ({ field: `values/${row.name}`, label: "Worked out from" })}
-      meta={(row) => <ResultTag value={row.value} field={`values/${row.name}`} />}
+      expressionOf={(_, at) => ({ field: field(at), label: "Worked out from" })}
+      meta={(row, at) => <ResultTag value={row.value} field={field(at)} />}
       below={(row) =>
         row.name !== "" && !VALUE_NAME.test(row.name) ? (
           <p className="m-0 break-words text-meta text-attention">

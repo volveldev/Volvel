@@ -36,8 +36,15 @@ import {
   renamedQuery,
 } from "./dashboard-queries.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
-import { loadUpgradedBundle, storeBundle } from "./execution/bundles.js";
-import { deployBundle } from "./execution/deploy.js";
+import {
+  dropPrepared,
+  loadUpgradedBundle,
+  type PreparedBundle,
+  prepareBundle,
+  recordBundle,
+  storeBundle,
+} from "./execution/bundles.js";
+import { deployBundle, dropDrafts } from "./execution/deploy.js";
 import type { ScriptBody } from "./execution/runs.js";
 import { onTaskEnded, queueTask } from "./execution/tasks.js";
 import { folderMoveOf } from "./folder-move.js";
@@ -46,6 +53,7 @@ import type { Kernel } from "./kernel.js";
 import { keyForNew, sourceWithKey } from "./keys.js";
 import { INSTANCE_ROLES } from "./kinds.js";
 import { keepsRepository, withoutMark } from "./repository-draft.js";
+import { holdWorkspace, lockWorkspace } from "./workspace-lock.js";
 
 /**
  * Resources written in the console.
@@ -97,6 +105,11 @@ export interface DraftInput {
    * by a route's caller.
    */
   replace?: boolean | undefined;
+  /**
+   * This save is all that its transaction does. Of a draft that is there already, it then takes
+   * the draft alone and not the workspace, so nobody who types waits for a deploy.
+   */
+  alone?: boolean | undefined;
   /**
    * The key it had, for a draft that comes back from its history. Read when nothing has it now:
    * a new resource gets it back when it is still free.
@@ -444,6 +457,71 @@ export async function flowContracts(
   };
 }
 
+/**
+ * What a workspace runs, as one text that is another after every deploy and every write of a
+ * resource. What was made from what a workspace runs still holds while this is the same.
+ */
+export async function whatRuns(db: Db | Trx, workspaceId: string): Promise<string> {
+  const { rows } = await sql<{ stamp: string }>`
+    select concat(w.active_bundle_id, ' ', (
+      select md5(string_agg(r.id || ' ' || r.version, ',' order by r.id))
+      from resource r where r.workspace_id = w.id
+    )) as stamp
+    from workspace w where w.id = ${workspaceId}
+  `.execute(db);
+  return rows[0]?.stamp ?? "";
+}
+
+/** The workspace runs something else than what a bundle was made from: it has to be made again. */
+export class RunsAnother extends Error {
+  constructor() {
+    super("The workspace was deployed to while a bundle was made from what it ran.");
+  }
+}
+
+/** How often a bundle is made with the workspace free, before it is made with the workspace held. */
+const MADE_FREE = 3;
+
+/**
+ * Makes something from what the workspace runs, and takes the workspace for the deploy of it. It
+ * is made before the workspace is taken, because it is slow (code is compiled, the object store is
+ * written) and others write there meanwhile. Once the workspace is taken, what it runs is compared
+ * with what it ran: after another deploy it is made again, so that no deploy undoes another
+ * (#1076). After a few times it is made with the workspace held, so that it ends.
+ *
+ * `make` changes nothing in the database but what a savepoint takes back. `still` says whether
+ * what it read beside what runs, such as the drafts, still holds. `drop` removes what a try that
+ * is given up left outside the database.
+ */
+async function onWhatRuns<T>(
+  trx: Trx,
+  workspaceId: string,
+  make: () => Promise<T>,
+  {
+    still = async () => true,
+    drop,
+  }: { still?: (made: T) => Promise<boolean>; drop: (made: T) => Promise<void> },
+): Promise<T> {
+  for (let tried = 1; tried <= MADE_FREE; tried += 1) {
+    await sql`savepoint made_free`.execute(trx);
+    const ran = await whatRuns(trx, workspaceId);
+    try {
+      const made = await make();
+      await lockWorkspace(trx, workspaceId);
+      if ((await whatRuns(trx, workspaceId)) === ran && (await still(made))) return made;
+      await drop(made);
+    } catch (error) {
+      // Read halfway through another deploy, it may be wrong for that alone.
+      if (!(error instanceof HttpError)) throw error;
+      if ((await whatRuns(trx, workspaceId)) === ran) throw error;
+    }
+    // Lets the workspace go again, with everything else taken since.
+    await sql`rollback to savepoint made_free`.execute(trx);
+  }
+  await lockWorkspace(trx, workspaceId);
+  return await make();
+}
+
 /** A base for a workspace with no bundle yet: no resources and no code. */
 const emptyBase = (): UnsignedBundle => ({
   formatVersion: 1,
@@ -452,21 +530,6 @@ const emptyBase = (): UnsignedBundle => ({
   manifests: [],
   code: "",
 });
-
-/**
- * Takes the workspace row's key-share lock before any draft row is touched. A draft's history
- * row takes it anyway, through its foreign key; taken first, a draft write waits behind a deploy
- * that holds the workspace, instead of holding a draft row the deploy then waits for (a deadlock
- * found by the phase 22 walk: a discard while a deploy settled its drafts).
- */
-export async function holdWorkspace(trx: Trx, workspaceId: string) {
-  await trx
-    .selectFrom("workspace")
-    .select("id")
-    .where("id", "=", workspaceId)
-    .forKeyShare()
-    .execute();
-}
 
 /** The refusal of a create at a path that holds something, in the editor's words. */
 export function pathTaken(path: string, kind: string): HttpError {
@@ -545,6 +608,27 @@ export function checkedDraftBody(
   return body;
 }
 
+/**
+ * Takes the draft at a path when it is at this revision still, and says whether it was. Where it is
+ * not, nothing stays taken: a draft that this waited for, and that another save changed meanwhile,
+ * is no answer to the query and is locked by it all the same. Kept, that lock would stop a deploy
+ * that removes the draft, while the save waits for that deploy.
+ */
+async function heldAt(trx: Trx, workspaceId: string, path: string, revision: number) {
+  await sql`savepoint vx_draft`.execute(trx);
+  const draft = await trx
+    .selectFrom("resource_draft")
+    .select("key")
+    .where("workspace_id", "=", workspaceId)
+    .where("path", "=", path)
+    .where("revision", "=", revision)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!draft) await sql`rollback to savepoint vx_draft`.execute(trx);
+  await sql`release savepoint vx_draft`.execute(trx);
+  return draft !== undefined;
+}
+
 export async function saveDraft(
   kernel: Kernel,
   trx: Trx,
@@ -553,7 +637,15 @@ export async function saveDraft(
   principal: Principal,
   input: DraftInput,
 ) {
-  await holdWorkspace(trx, workspace.id);
+  const free =
+    input.alone &&
+    input.revision !== undefined &&
+    !input.deleted &&
+    (input.moveTo ?? input.path) === input.path &&
+    (await heldAt(trx, workspace.id, input.path, input.revision));
+  // A deploy that runs removes the draft at the revision it deploys, which this is no more. One
+  // that has removed it already was waited for above, and this save is refused below.
+  if (!free) await holdWorkspace(trx, workspace.id);
   await devWorkspace(trx, workspace);
   // A draft that kept its resource the repository's (a folder's move), saved again from an editor,
   // is the console's change: it takes the resource over, as any other draft of it does.
@@ -1081,6 +1173,9 @@ export async function draftsUsedBy(
   return [...used];
 }
 
+/** A draft as a bundle was composed with it. */
+type ComposedDraft = { key: string; revision: number; body: Record<string, unknown> };
+
 /**
  * The bundle the workspace would run if the drafts were deployed: its active
  * bundle's repository-managed part, and its console-managed resources with
@@ -1091,7 +1186,7 @@ export async function composeDrafts(
   db: Db | Trx,
   workspace: WorkspaceRef,
   paths?: readonly string[],
-): Promise<{ bundle: Bundle; applied: string[]; removes: string[] }> {
+): Promise<{ bundle: Bundle; applied: string[]; removes: string[]; drafts: ComposedDraft[] }> {
   const active = await activeBundle(kernel, db, workspace.id);
   const { digest: _digest, ...base } = active?.content ?? { ...emptyBase(), digest: "" };
   // By key: a draft that renames a resource is still a draft of that resource.
@@ -1189,7 +1284,7 @@ export async function composeDrafts(
   }
   try {
     const bundle = await composeBundle(composedBase, [...managed.values()], { sdkEntry });
-    return { bundle, applied: drafts.map((draft) => draft.path), removes };
+    return { bundle, applied: drafts.map((draft) => draft.path), removes, drafts };
   } catch (error) {
     if (!(error instanceof ComposeError)) throw error;
     throw badRequest(
@@ -1260,7 +1355,8 @@ export function resourceManifest(
 /**
  * Deploys a whole set of console-managed resources in place of the one the
  * workspace has: what a pull from the repository does. The repository-managed
- * part of the workspace's bundle is kept as it is.
+ * part of the workspace's bundle is kept as it is. Throws `RunsAnother` when the workspace was
+ * deployed to since `manifests` were worked out: they would take that deploy back.
  */
 export async function deployConsoleManaged(
   kernel: Kernel,
@@ -1270,7 +1366,9 @@ export async function deployConsoleManaged(
   principal: Principal,
   manifests: readonly BundleManifest[],
   message: string,
-  allowDelete: readonly string[] = [],
+  allowDelete: readonly string[],
+  /** What the workspace ran (`whatRuns`) when `manifests` were worked out from it. */
+  ran: string,
 ) {
   await devWorkspace(trx, workspace);
   const active = await activeBundle(kernel, trx, workspace.id);
@@ -1288,7 +1386,13 @@ export async function deployConsoleManaged(
       }),
     );
   }
-  const stored = await storeBundle(kernel, trx, audit, workspace, principal, bundle, "compose");
+  const prepared = await prepareBundle(kernel, trx, workspace, bundle, "compose");
+  await lockWorkspace(trx, workspace.id);
+  if ((await whatRuns(trx, workspace.id)) !== ran) {
+    await dropPrepared(kernel, prepared);
+    throw new RunsAnother();
+  }
+  const stored = await recordBundle(kernel, trx, audit, workspace, principal, prepared);
   return deployBundle(kernel, trx, audit, workspace, principal, stored.bundle.id, {
     message,
     allowDelete,
@@ -1297,7 +1401,10 @@ export async function deployConsoleManaged(
   });
 }
 
-/** Composes the drafts into a bundle, activates it, and clears the drafts it carried. */
+/**
+ * Composes the drafts into a bundle, activates it, and clears the drafts it carried. A draft
+ * saved again since it was composed stays a draft: only what was deployed is cleared (#1077).
+ */
 export async function deployDrafts(
   kernel: Kernel,
   trx: Trx,
@@ -1307,8 +1414,20 @@ export async function deployDrafts(
   options: { paths?: readonly string[] | undefined; message?: string | undefined } = {},
 ) {
   await devWorkspace(trx, workspace);
-  const { bundle, applied, removes } = await composeDrafts(kernel, trx, workspace, options.paths);
-  const stored = await storeBundle(kernel, trx, audit, workspace, principal, bundle, "compose");
+  const { prepared, applied, removes, drafts } = await onWhatRuns(
+    trx,
+    workspace.id,
+    async () => {
+      const { bundle, ...composed } = await composeDrafts(kernel, trx, workspace, options.paths);
+      const prepared = await prepareBundle(kernel, trx, workspace, bundle, "compose");
+      return { ...composed, prepared };
+    },
+    {
+      still: (composed) => draftsStand(trx, workspace.id, composed.drafts),
+      drop: (composed) => dropPrepared(kernel, composed.prepared),
+    },
+  );
+  const stored = await recordBundle(kernel, trx, audit, workspace, principal, prepared);
   const result = await deployBundle(kernel, trx, audit, workspace, principal, stored.bundle.id, {
     ...(options.message ? { message: options.message } : {}),
     // What a deploy of drafts removes was each deleted by name in the console.
@@ -1317,12 +1436,29 @@ export async function deployDrafts(
     // A model whose draft this deploys was changed in the console, and is kept there (#485).
     drafted: applied,
   });
-  await trx
-    .deleteFrom("resource_draft")
-    .where("workspace_id", "=", workspace.id)
-    .where("path", "in", applied)
-    .execute();
+  await dropDrafts(trx, workspace.id, drafts);
   return { ...result, applied };
+}
+
+/**
+ * Whether drafts that were composed can be deployed as they were. One deleted meanwhile is not
+ * deployed after all. One whose schema a worker read from its code meanwhile, which leaves its
+ * revision, is composed again with it. One saved again is a newer draft, and stays one.
+ */
+async function draftsStand(trx: Trx, workspaceId: string, composed: readonly ComposedDraft[]) {
+  const rows = await trx
+    .selectFrom("resource_draft")
+    .select(["key", "revision", "body"])
+    .where("workspace_id", "=", workspaceId)
+    .execute();
+  const now = new Map(rows.map((row) => [row.key, row]));
+  return composed.every((draft) => {
+    const there = now.get(draft.key);
+    if (!there) return false;
+    return (
+      there.revision !== draft.revision || JSON.stringify(there.body) === JSON.stringify(draft.body)
+    );
+  });
 }
 
 /**
@@ -1358,18 +1494,40 @@ export async function keepConsoleManaged(
     (manifest) => manifest.ownership === "ui" && !manifest.path.startsWith(CORE_PREFIX),
   );
   if (uploaded.formatVersion >= 3 && saysWhatIsManaged) return bundleId;
+  const compose = () => withConsoleManaged(kernel, trx, workspace, uploaded, origin);
+  // A preview's bundle activates nothing, so there is nothing that it could undo.
+  const prepared =
+    origin === "preview"
+      ? await compose()
+      : await onWhatRuns(trx, workspace.id, compose, {
+          drop: async (made) => {
+            if (made) await dropPrepared(kernel, made);
+          },
+        });
+  if (!prepared) return bundleId;
+  return (await recordBundle(kernel, trx, audit, workspace, principal, prepared)).bundle.id;
+}
+
+/** A bundle with the console's resources the workspace runs. Undefined when there are none to add. */
+async function withConsoleManaged(
+  kernel: Kernel,
+  trx: Trx,
+  workspace: WorkspaceRef,
+  uploaded: UnsignedBundle,
+  origin: "compose" | "preview",
+): Promise<PreparedBundle | undefined> {
   const active = await activeBundle(kernel, trx, workspace.id);
   const managed =
     active?.content.manifests.filter(
       (manifest) => manifest.ownership === "ui" && !manifest.path.startsWith(CORE_PREFIX),
     ) ?? [];
-  if (managed.length === 0) return bundleId;
+  if (managed.length === 0) return undefined;
   // What the repository now defines itself is the repository's again.
   const defined = new Set(uploaded.manifests.map((manifest) => manifest.path));
   const kept = managed.filter((manifest) => !defined.has(manifest.path));
-  if (kept.length === 0) return bundleId;
+  if (kept.length === 0) return undefined;
   const composite = await composeBundle(uploaded, kept, { sdkEntry });
-  return (await storeBundle(kernel, trx, audit, workspace, principal, composite, origin)).bundle.id;
+  return await prepareBundle(kernel, trx, workspace, composite, origin);
 }
 
 /** The largest schema read from code that a draft keeps. */

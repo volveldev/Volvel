@@ -146,5 +146,9 @@
   "0145_member_password_token_tenant.sql": "3334982abe1d69440660ce66845f903eec6331fc4b24f51f5695ea7416c44728",
   "0146_assistant_action_masked.sql": "eb2e628d6bacee25eed1803b9cf27ce230c57313a51075690ac40f8d86b8f445",
   "0147_source_answer_pending.sql": "6b0e20554440013a6b3da30a567f18b48d6ce17086b166ed8f7a554e5496a050",
-  "0148_object_removal.sql": "9d72bd8595ccc48754e1b809fbd0d720461f900f533b4a681f6bc258f01a55cd"
+  "0148_model_run_version.sql": "73d07de21a382581cef1658e8b25b5cb69dbe4899d2e9d1db994df2ec1e72f06",
+  "0149_model_copied.sql": "753b855697cf42f47da41e121f84652d78e3c3ec9b38034283c62d6f92831d21",
+  "0150_worker_kinds.sql": "8d922bf1d2de0dca41c7a875c712b53fcf2be8aa905788c7ae5890634f33d285",
+  "0151_model_run_table_marks.sql": "0b31daca13f0453a1388990d7cbfdde7f23e1055a1624953d567a35258fad0b5",
+  "0152_object_removal.sql": "9d72bd8595ccc48754e1b809fbd0d720461f900f533b4a681f6bc258f01a55cd"
 }

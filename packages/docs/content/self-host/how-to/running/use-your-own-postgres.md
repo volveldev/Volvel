@@ -44,7 +44,7 @@ By the end the instance keeps its records, its queue and its tenants' tables in 
 ## If it does not work
 
 - **The instance does not start and names the database.** The log says why. The user must own the database and be allowed to create roles.
-- **Connections run out.** Add up `DATABASE_POOL_SIZE + DATA_POOL_SIZE + 3` for each replica, and more for dedicated databases and data sources. See [Sizing and scaling](../../explanation/running/sizing-and-scaling).
+- **Connections run out.** Add up `DATABASE_POOL_SIZE + DATA_POOL_SIZE + 3` for each replica, 1 more while it clones a workspace, and more for dedicated databases and data sources. See [Sizing and scaling](../../explanation/running/sizing-and-scaling).
 - **A tenant's tables answer 503 after a restore or a move.** See [Restore an instance](restore-an-instance).
 
 Related: [Upgrade Postgres to a newer major version](upgrade-postgres), [Dedicated databases](give-a-tenant-its-own-database).

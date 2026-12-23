@@ -13,6 +13,7 @@ import * as fuzzy from "@volvel/markup/fuzzy";
 import { counted, hm } from "../kit/format.ts";
 import { kindName, objectHref } from "../kit/objects.tsx";
 import type { Reference } from "../kit/references.tsx";
+import { rowsWritten } from "./DerivedTable.tsx";
 import type { Pipeline, PipelineNode } from "./graph.ts";
 import { pipelineHref } from "./pipelineRows.ts";
 
@@ -212,7 +213,7 @@ export function testsLine(node: PipelineNode): string {
 
 /**
  * The status card's sentence: when its table was last built and what the run wrote. "Built at
- * 03:00. Rewrote 44 rows." Nothing when it never ran, or its runs are not known.
+ * 03:00. 4 new and 40 changed." Nothing when it never ran, or its runs are not known.
  */
 export function builtWords(node: PipelineNode): string | undefined {
   const facts = node.facts;
@@ -220,14 +221,9 @@ export function builtWords(node: PipelineNode): string | undefined {
   const at = hm(facts.lastFinishedAt);
   if (facts.last?.status !== "succeeded") return `Its last run ended at ${at}.`;
   const rows = facts.lastRows;
-  const written = rows
-    ? rows.inserted + (rows.updated ?? 0) + (rows.deleted ?? 0) + (rows.closed ?? 0)
-    : undefined;
-  return `Built at ${at}.${
-    written === undefined
-      ? ""
-      : ` ${written === 0 ? "Wrote no rows" : `Rewrote ${counted(written, "row")}`}.`
-  }`;
+  if (!rows) return `Built at ${at}.`;
+  // By kind, as the table's history says it: a sum of them can be more rows than the table holds.
+  return `Built at ${at}. ${rowsWritten({ ...rows, updated: rows.updated ?? 0, deleted: rows.deleted ?? 0 })}.`;
 }
 
 /**

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { TextAreaField, TextField } from "./Fields.tsx";
+import { MoneyField, TextAreaField, TextField } from "./Fields.tsx";
 
 afterEach(cleanup);
 
@@ -50,4 +50,15 @@ test("a label that already says (optional) is not marked optional a second time"
     (one) => one.textContent === "optional",
   );
   expect(marks).toHaveLength(1);
+});
+
+// #1319: a currency with no sign of its own showed its code before the box and after it.
+test.each([
+  ["KWD", "KWD"],
+  ["kwd", "kwd"],
+  ["USD", "$USD"],
+  ["EUR", "€EUR"],
+])("a money field in %s shows %s beside its box", (currency, beside) => {
+  render(<MoneyField name="price" label="Price" currency={currency} />);
+  expect(screen.getByLabelText("Price").parentElement?.textContent).toBe(beside);
 });

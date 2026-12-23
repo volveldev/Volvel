@@ -18,7 +18,16 @@ import {
   takeOverDashboard,
 } from "../kernel/member-dashboards.js";
 import { unknownTables } from "../kernel/pages.js";
-import { AnyObject, Id, iso, NoContent, NullableString, Time, WorkspaceParams } from "./shared.js";
+import {
+  AnyObject,
+  Id,
+  iso,
+  NoContent,
+  NullableString,
+  nameOf,
+  Time,
+  WorkspaceParams,
+} from "./shared.js";
 
 const Summary = Type.Object({
   id: Id,
@@ -271,7 +280,7 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "in one workspace.",
           tags: ["dashboards"],
           params: WorkspaceParams,
-          body: Type.Object({ title: Type.String({ minLength: 1, maxLength: 100 }) }),
+          body: Type.Object({ title: nameOf(100) }),
           response: { 201: Dashboard },
         },
       },
@@ -327,7 +336,7 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           tags: ["dashboards"],
           params: Params,
           body: Type.Object({
-            title: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+            title: Type.Optional(nameOf(100)),
             body: Type.Optional(AnyObject),
             shared: Type.Optional(Type.Boolean()),
             sharedWith: Type.Optional(

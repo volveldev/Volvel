@@ -4,7 +4,6 @@ import { createWriter } from "./writer.js";
 vi.mock("./kernel/bootstrap.js", () => ({ bootstrapAdmin: async () => {} }));
 vi.mock("./kernel/execution/runs.js", () => ({ forgiveSilentRuns: async () => {} }));
 vi.mock("./kernel/rekey.js", () => ({ rekeyIfRotating: async () => {} }));
-vi.mock("./kernel/tenancy/clone.js", () => ({ failInterruptedClones: async () => {} }));
 
 function setup(readOnly: () => boolean, queueMs = 0) {
   const stops: number[] = [];

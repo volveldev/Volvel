@@ -9,6 +9,7 @@ import { keyForNew } from "./keys.js";
 import type { KindHook } from "./kinds.js";
 import { renamePathState } from "./rename.js";
 import { dropAlias, leaveAlias } from "./resolve.js";
+import { holdWorkspace } from "./workspace-lock.js";
 
 export interface ResourceInput {
   path: string;
@@ -85,6 +86,7 @@ export async function putResource(
     ]);
   }
 
+  await holdWorkspace(trx, workspace.id);
   const lookupPath = input.renameFrom ?? input.path;
   const existing = await trx
     .selectFrom("resource")
@@ -281,6 +283,7 @@ export async function deleteResource(
   path: string,
   hooks?: Map<string, KindHook>,
 ) {
+  await holdWorkspace(trx, workspace.id);
   const existing = await trx
     .selectFrom("resource")
     .selectAll()

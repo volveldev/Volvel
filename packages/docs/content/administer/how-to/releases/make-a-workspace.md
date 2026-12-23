@@ -48,7 +48,7 @@ A common shape is a dev workspace that promotes to a production workspace. A sec
 
 With **Safety** on, the sheet adds that the copy has no connections, data sources, group members or secrets, and cannot reach a real system until you set it up. With **Safety** off and something to copy, it says the connections, data sources, group members and secrets were copied and the copy can reach the same systems as the original.
 
-The copy is a dev workspace that promotes to the workspace it was made from, and its triggers start paused. A connection that signs in with OAuth is not signed in, even with Safety off: connect it again.
+The copy is a dev workspace that promotes to the workspace it was made from, and its triggers start paused. It has the same time zone and run limits as that workspace. A trigger, model or pipeline that was paused by itself is also paused in the copy, and stays paused when you resume the triggers. The copy has no failure alert. A connection that signs in with OAuth is not signed in, even with Safety off: connect it again.
 
 ## Delete a workspace
 
@@ -68,9 +68,9 @@ The Workspaces list shows the new workspace, with its type and what it promotes 
 - **"That already exists."** The slug belongs to another workspace of the tenant. Use another.
 - **"Use only lowercase letters, digits and hyphens."** Under **Slug**. A slug is lowercase letters, digits and single hyphens, at most 63 characters.
 - **"That link would lead back to this workspace."** A chain of links cannot return to where it started.
-- **"A clone of this workspace is still being made."** Wait until it has finished.
+- **"A clone of this workspace is still being made."** Wait until it has finished. If the instance restarts meanwhile, Volvel ends the clone soon after the start, and then you can delete the workspace.
 - **"N runs, N flow runs and N model runs are still in progress."** Pause the triggers, let them finish or cancel them, then try again.
 - **Deleting a production workspace is refused** with "This needs the workspace_production:write permission. …". It needs `workspace_production:write`, which no role holds until it is added to one by name. An administrator does not have it either.
 - **"Waiting for another clone to finish copying."** One clone copies rows at a time. It gives up after an hour.
-- **"The clone failed, and nothing was copied."** The next sentence gives the reason. When the copy starts, Volvel checks your permissions again. If someone removed one of them while the clone waited, the clone stops and names that permission. If the reason is "An unexpected error stopped it", the instance's log has the details. Select **its settings** in the message to delete the empty workspace, then clone again.
+- **"The clone failed, and nothing was copied."** The next sentence gives the reason. When the copy starts, Volvel checks your permissions again. If someone removed one of them while the clone waited, the clone stops and names that permission. If the reason is "An unexpected error stopped it", the instance's log has the details. If the reason is "The instance restarted, or lost its database, while this clone was being made", nothing is wrong with the workspace that you copied. Select **its settings** in the message to delete the empty workspace, then clone again.
 - **"A copy of the workspace gets this role too."** A copy also gets the roles and bindings of the workspace. To make them in a new workspace, you need `role:write` and `binding:write` in the tenant, and every permission that they give. Volvel refuses the clone before it makes a workspace. Ask someone who has these permissions to clone it.

@@ -14,6 +14,16 @@ import {
   tableList,
 } from "../kernel/data/enter.js";
 import {
+  ExactJson,
+  exactText,
+  keepBodies,
+  keptNumbers,
+  RoundedValues,
+  refuseRounded,
+  roundedIn,
+  sayRounded,
+} from "../kernel/data/exact-json.js";
+import {
   deleteRowKeepingFiles,
   deleteRowsKeepingFiles,
   filesOfPurge,
@@ -59,7 +69,11 @@ export const RowsQuery = Type.Object({
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000, default: 50 })),
   cursor: Type.Optional(Type.String()),
 });
-export const RowsPage = Type.Object({ items: Type.Array(AnyObject), nextCursor: NullableString });
+export const RowsPage = Type.Object({
+  items: Type.Array(AnyObject),
+  nextCursor: NullableString,
+  roundedNumbers: Type.Optional(RoundedValues),
+});
 
 export function parseRowsQuery(query: {
   filter?: string;
@@ -150,9 +164,11 @@ export function csvCell(value: unknown): string {
   const list = Array.isArray(value) && value.every((one) => typeof one === "string");
   let text = list
     ? (value as string[]).join(";")
-    : typeof value === "object"
-      ? JSON.stringify(value)
-      : String(value);
+    : value instanceof ExactJson
+      ? value.text
+      : typeof value === "object"
+        ? JSON.stringify(value)
+        : String(value);
   if (/^[=+\-@\t\r]/.test(text) && typeof value === "string") text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
@@ -168,6 +184,7 @@ export const toRowsPage = (found: {
     : found.nextOffset === null
       ? null
       : Buffer.from(String(found.nextOffset)).toString("base64url"),
+  ...roundedIn(found.items),
 });
 
 const Column = Type.Object({
@@ -256,6 +273,25 @@ const DerivedModel = Type.Object(
     }),
     keptIn: Type.Union([Type.Literal("repository"), Type.Literal("console")], {
       description: "Where the model is kept: where it was last deployed from.",
+    }),
+    copied: Type.Boolean({
+      description:
+        "The model has not run in this workspace: the table's rows came with a copy of it, an import or a clone.",
+    }),
+    inputsChanged: Type.Boolean({
+      description: "An input changed after its last good run read it.",
+    }),
+    heldSinceCopy: Type.Boolean({
+      description:
+        "An input changed before this workspace was copied, and it is not known if the model had read the change. That change does not start the model by itself. A new change, a schedule or a person does.",
+    }),
+    heldAfterRename: Type.Boolean({
+      description:
+        "An input was renamed, and it is not known if the model's last good run, which is older than Volvel 0.15, had read its newest rows. They do not start the model by themselves. A new change, a schedule or a person does.",
+    }),
+    heldForRows: Type.Boolean({
+      description:
+        "It adds rows on each run, it has no successful run, and its table has rows already, as when a model was deleted and made again. A change of an input does not start it, because a run would add all its rows again. A full refresh makes the table again.",
     }),
     runs: Type.Array(
       Type.Object({
@@ -360,6 +396,7 @@ export async function announceScriptRows(
 
 export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
   return async (app) => {
+    keepBodies(app);
     const { db } = kernel;
     const base = "/tenants/:t/workspaces/:w";
 
@@ -950,12 +987,11 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 201: Type.Object({ items: Type.Array(AnyObject) }) },
         },
       },
-      async ({ ctx, params, body }, reply) => {
+      async ({ ctx, params, body, raw }, reply) => {
         const { target, scope } = await enter(ctx, params, wildPath(params), "write");
-        const rows =
-          Array.isArray(body.rows) && Object.keys(body).length === 1
-            ? (body.rows as unknown[])
-            : [body];
+        const batch = Array.isArray(body.rows) && Object.keys(body).length === 1;
+        const rows = batch ? (body.rows as unknown[]) : [body];
+        refuseRounded(raw, target, batch);
         if (rows.length === 0 || rows.length > 1000)
           throw badRequest("Send between 1 and 1,000 rows.");
         const items = await withData(
@@ -1012,11 +1048,12 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 200: AnyObject },
         },
       },
-      async ({ ctx, params }) => {
+      async ({ ctx, params }, reply) => {
         const { target, scope } = await enter(ctx, params, wildPath(params), "read");
-        return withData(kernel, { tenantId: params.t, workspaceId: params.w }, scope, (data) =>
-          getRow(data, target, params.id),
-        );
+        const at = { tenantId: params.t, workspaceId: params.w };
+        const row = await withData(kernel, at, scope, (data) => getRow(data, target, params.id));
+        sayRounded(reply, row);
+        return row;
       },
     );
 
@@ -1039,8 +1076,10 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 200: AnyObject },
         },
       },
-      async ({ ctx, params, body }) => {
+      async ({ ctx, params, body, raw }, reply) => {
         const { target, scope } = await enter(ctx, params, wildPath(params), "write");
+        refuseRounded(raw, target, false);
+        const numbers = keptNumbers();
         const row = await withData(
           kernel,
           { tenantId: params.t, workspaceId: params.w },
@@ -1055,10 +1094,13 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               params.id,
               body,
               ctx,
+              numbers.onNumbers,
             ),
         );
         ctx.mutated = true;
         await announceRows(kernel, params.t, params.w, target.name, "updated", [params.id]);
+        sayRounded(reply, row);
+        numbers.say(reply);
         return row;
       },
     );
@@ -1120,7 +1162,7 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           let page = first;
           while (true) {
             for (const row of page.items)
-              yield `${names.map((name) => csvCell(row[name])).join(",")}\r\n`;
+              yield `${names.map((name) => csvCell(exactText(row, name))).join(",")}\r\n`;
             sent += page.items.length;
             if (page.nextAfter) after = page.nextAfter;
             else if (page.nextOffset !== null) offset = page.nextOffset;

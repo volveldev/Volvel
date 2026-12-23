@@ -2,7 +2,7 @@ import { sql } from "@volvel/db";
 import type { Db, Trx } from "../audit.js";
 import { HttpError } from "../errors.js";
 import type { Kernel } from "../kernel.js";
-import { tenantKey } from "../tenant-keys.js";
+import { sealingKey, tenantKey } from "../tenant-keys.js";
 
 /**
  * What a binding keeps sealed (a connection's credential, its OAuth tokens, a
@@ -81,7 +81,7 @@ export async function sealRow(
   row: SealedRow,
   value: string,
 ): Promise<Buffer> {
-  const key = await tenantKey(db, kernel.vault, row.tenantId);
+  const key = await sealingKey(db, kernel.vault, row.tenantId);
   return kernel.vault.encrypt(
     key,
     { tenantId: row.tenantId, workspaceId: row.workspaceId, name: sealedName(kind, row.rowId) },

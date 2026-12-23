@@ -1,13 +1,16 @@
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
-import { type DataStore, openDataStore } from "./datastore.js";
+import { type DataStore, type DataStoreOptions, openDataStore } from "./datastore.js";
 import { type Listener, type ListenOptions, listen } from "./listener.js";
 import { surviveLostConnections } from "./lost-connection.js";
 import { type MigrationResult, runMigrations } from "./migrate.js";
+import { closeOpenTransactions } from "./open-transaction.js";
 import { type PoolStats, statsOf } from "./pool-stats.js";
 import { JobQueue, type QueueTuning } from "./queue.js";
 import { TenantRouter } from "./router.js";
 import type { PlatformSchema } from "./schema.js";
+import { openSession, type Session } from "./session.js";
+import { inUtc } from "./utc.js";
 
 /** How long a request for a connection waits when all are in use. */
 const CONNECTION_WAIT_MS = 5_000;
@@ -61,9 +64,11 @@ export class Database {
       // When every connection is busy, fail and say so. Waiting without limit turns
       // a pool that is too small, or work that holds connections, into a silent stop.
       connectionTimeoutMillis: CONNECTION_WAIT_MS,
+      ...inUtc,
     });
     this.#pool.on("error", (error) => options.onConnectionError?.(error));
     surviveLostConnections(this.#pool, options.onConnectionError);
+    closeOpenTransactions(this.#pool, options.onConnectionError);
     // The queue's own statements get connections of their own. Much of the platform
     // calls the queue from inside a transaction, which already holds a connection
     // from the pool above. If the queue then waited on that same pool, enough such
@@ -78,6 +83,7 @@ export class Database {
     });
     this.#queuePool.on("error", (error) => options.onConnectionError?.(error));
     surviveLostConnections(this.#queuePool, options.onConnectionError);
+    closeOpenTransactions(this.#queuePool, options.onConnectionError);
     this.#kysely = new Kysely<PlatformSchema>({
       dialect: new PostgresDialect({ pool: this.#pool }),
     });
@@ -96,6 +102,11 @@ export class Database {
     return listen({ ...options, connectionString: this.#options.connectionString });
   }
 
+  /** Opens a connection outside the pool, for locks that are held for long. */
+  openSession(onLost: () => void): Promise<Session> {
+    return openSession(this.#options.connectionString, onLost);
+  }
+
   /** Applies pending migrations. Call once at start, before serving. */
   migrate(upTo?: number): Promise<MigrationResult> {
     return runMigrations(this.#pool, this.#migrationsDir, upTo);
@@ -105,12 +116,16 @@ export class Database {
    * This database as a place for custom tables. Call after `migrate()`.
    * `secret` is the instance's own: the restricted sign-in is derived from it.
    */
-  openDataStore(secret: Buffer, options: { setUp?: boolean } = {}): Promise<DataStore> {
+  openDataStore(
+    secret: Buffer,
+    options: Pick<DataStoreOptions, "setUp" | "readJson"> = {},
+  ): Promise<DataStore> {
     return openDataStore({
       connectionString: this.#options.connectionString,
       secret,
       ...(options.setUp === false ? { setUp: false } : {}),
       platform: this.#kysely,
+      readJson: options.readJson,
       ...((this.#options.dataConnections ?? this.#options.maxConnections)
         ? { maxConnections: this.#options.dataConnections ?? this.#options.maxConnections }
         : {}),

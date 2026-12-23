@@ -13,7 +13,7 @@ import {
 } from "./files.js";
 import { platformKinds } from "./kinds.js";
 import { anyManifest, anyManifests, consoleKinds } from "./testing/arbitraries.js";
-import { KNOWN, sound } from "./testing/known.js";
+import { sound } from "./testing/known.js";
 import { fc, PROPERTY_TIMEOUT, runs } from "./testing/properties.js";
 
 const byPath = (manifests: readonly BundleManifest[]) =>
@@ -52,18 +52,7 @@ describe("a resource written to its files and read again is the same", () => {
     PROPERTY_TIMEOUT,
   );
 
-  const showing = (issue: number, kind: string) => () =>
-    fc.assert(
-      fc.property(anyManifest(kind).filter(KNOWN[issue] as typeof sound), (manifest) =>
-        comesBack([manifest]),
-      ),
-      runs(30),
-    );
-  test.skip(
-    "a model whose SQL ends in a blank line, or has a control character (#987)",
-    showing(987, "model"),
-  );
-  test.skip("a key named __proto__ (#994)", () =>
+  test("a key named __proto__ (#994)", () =>
     comesBack([
       {
         kind: "event",
@@ -76,8 +65,6 @@ describe("a resource written to its files and read again is the same", () => {
         ),
       },
     ]));
-  test.skip("a folder named docs (#988)", showing(988, FOLDER_KIND));
-  test.skip("text of only spaces and line breaks (#989)", showing(989, "model"));
 });
 
 const folder = fc.constantFrom(
@@ -121,20 +108,12 @@ describe("a repository read and written again is unchanged", () => {
     return `${name}.${one.kind}.yaml`;
   }
 
-  /** A page or a folder the console writes among the pages, in a repository whose pages are elsewhere (#990). */
-  const strays = ({ said, kept }: Repository) =>
-    said.docs.length > 0 &&
-    !said.docs.includes(`${said.resources}/docs`) &&
-    kept.some(
-      ([one, at], index) =>
-        [DOC_KIND, FOLDER_KIND].includes(one.kind) && fileAt(one, at, index, said) === undefined,
-    );
-
   function unchanged({ said, kept }: Repository) {
     const { config, problems } = parseRepositoryConfig(stringify(said));
     expect(problems).toEqual([]);
     expect(config).toEqual({ ...said, ignore: [] });
-    const options = { folder: said.resources, roots: config.roots };
+    const docs = docsRoots(config, said.resources);
+    const options = { folder: said.resources, roots: config.roots, docs };
     const manifests = kept.map(([one, at], index) => {
       const file = fileAt(one, at, index, said);
       return file === undefined ? one : { ...one, source: { file, generated: false } };
@@ -143,7 +122,6 @@ describe("a repository read and written again is unchanged", () => {
     const read = parseRepositoryFiles(files, {
       ...options,
       kinds: new Set(platformKinds.map((one) => one.kind)),
-      docs: docsRoots(config, said.resources),
     });
     expect(read.problems).toEqual([]);
     expect(byPath(read.manifests).map(({ source: _, ...one }) => one)).toEqual(
@@ -154,16 +132,7 @@ describe("a repository read and written again is unchanged", () => {
 
   test(
     "its files, and what volvel.yaml says of them",
-    () =>
-      fc.assert(
-        fc.property(
-          repository.filter((one) => !strays(one)),
-          unchanged,
-        ),
-        runs(60),
-      ),
+    () => fc.assert(fc.property(repository, unchanged), runs(60)),
     PROPERTY_TIMEOUT,
   );
-  test.skip("a page made in the console, where docs: names other folders (#990)", () =>
-    fc.assert(fc.property(repository.filter(strays), unchanged), runs(60)));
 });

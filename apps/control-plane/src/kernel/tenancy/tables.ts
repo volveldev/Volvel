@@ -282,6 +282,14 @@ export const OWNED_TABLES: OwnedTable[] = [
     key: ["id"],
     export: "history",
   },
+  // Counts of this copy's own writes. An export carries what the models had read in its list.
+  {
+    table: "model_copied",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["resource_id"],
+    export: "never",
+  },
   {
     table: "model_freshness",
     ofTenant: own,

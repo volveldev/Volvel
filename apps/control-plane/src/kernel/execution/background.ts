@@ -1,6 +1,6 @@
 import { sweepDueAppFiles } from "../apps/assets.js";
 import { removeExpiredAppSessions } from "../apps/sessions.js";
-import { failUntakenModelRuns } from "../code-models.js";
+import { failUntakenModelRuns, tellOfWaits } from "../code-models.js";
 import { checkDueSources, HEALTH_EVERY_MS } from "../data/health.js";
 import { sweepLanding } from "../data/landing.js";
 import { foldAllChanges } from "../data/marks.js";
@@ -12,12 +12,18 @@ import { removeOldLinks } from "../flows/approval-links.js";
 import { advanceDueFlows } from "../flows/engine.js";
 import type { Kernel } from "../kernel.js";
 import { removeDueObjects } from "../object-removal.js";
-import { checkFreshness, runModelJobs, startChangedModels } from "../pipelines.js";
+import {
+  askUnansweredModelRuns,
+  checkFreshness,
+  runModelJobs,
+  startChangedModels,
+} from "../pipelines.js";
 import { pruneRateLimits } from "../ratelimit.js";
 import { rekeyIfRotating } from "../rekey.js";
 import { removeExpiredAliases } from "../resolve.js";
 import { pruneOnce } from "../retention.js";
 import { removeExpiredSso } from "../sso/flow.js";
+import { endLostClones } from "../tenancy/clone-end.js";
 import { removeExpiredImports } from "../tenancy/staging.js";
 import { removeOldPreviews } from "./bundles.js";
 import { removeExpiredAuthorizations } from "./oauth.js";
@@ -36,7 +42,6 @@ import { fireDueSchedules } from "./triggers.js";
 const RETENTION_EVERY_MS = 10 * 60_000;
 
 export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, intervalMs = 2000) {
-  const running = false;
   let swept = 0;
   let checked = 0;
   /** Data sources are reached at most once a minute here; each is due every ten. */
@@ -98,6 +103,7 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     if (Date.now() - untaken < 15_000) return;
     untaken = Date.now();
     await failUntakenModelRuns(kernel);
+    await tellOfWaits(kernel);
   };
   let passed = 0;
   /** Every 15 seconds: what trigger sources gave that could not be passed on at once (#1040). */
@@ -136,10 +142,14 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["source answers", answers],
     ["tasks", () => sweepTasks(kernel)],
     ["flows", () => advanceDueFlows(kernel)],
+    // Clones whose process is gone (#1220).
+    ["lost clones", () => endLostClones(kernel)],
     // Each table's change log into its mark (#423): on one replica per database at a time.
     ["change marks", () => foldAllChanges(kernel)],
     // Model runs from the `models` queue, started without waiting for them (decision 0014 §3).
     ["models", () => runModelJobs(kernel)],
+    // Runs whose database has not said yet if it kept their rows (decision 0014 §3).
+    ["unanswered model runs", () => askUnansweredModelRuns(kernel)],
     // Models whose inputs changed and have been quiet for their wait (decision 0014 §5).
     ["inputs changed", () => startChangedModels(kernel)],
     // Landing sessions whose attempt is over, and the rows they staged (decision 0016 §7).

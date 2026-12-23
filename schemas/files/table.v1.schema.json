@@ -7,17 +7,20 @@
     "key": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*$",
+      "maxLength": 255,
       "description": "The resource's identity, when that is not its path. Say it when you move the file: the path the resource had. It never changes."
     },
     "path": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*$",
+      "maxLength": 255,
       "description": "The resource's path, when the file is kept somewhere that does not give it one."
     },
     "title": {
       "type": "string",
       "minLength": 1,
       "maxLength": 200,
+      "pattern": "\\S",
       "description": "What people read."
     },
     "schemaVersion": {

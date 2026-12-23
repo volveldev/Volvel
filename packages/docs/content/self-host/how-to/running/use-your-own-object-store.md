@@ -10,8 +10,45 @@ By the end the instance keeps bundles, uploaded files and large payloads in a bu
 
 ## Before you start
 
-- A bucket, and a key that may do `HeadBucket`, `GetObject`, `PutObject` and `DeleteObject` on it. The instance lists nothing, and needs no bucket policy, versioning or lifecycle rule of its own.
-- `CreateBucket` is asked only when `HeadBucket` answers 404, so an account that may not create buckets works once the bucket exists.
+- A bucket. It needs no bucket policy, versioning or lifecycle rule for the instance. If the store answers that the bucket does not exist, the instance tries to create it. If your key has no right to create buckets, create the bucket first.
+- A key that can check that the bucket is there, and can read, write and delete the files in it. For Amazon S3, the next section gives the rights.
+
+## Give the key its rights on Amazon S3
+
+Amazon S3 needs four rights, in two groups. `s3:ListBucket` is a right on the bucket. The other three are rights on the files in it, which Amazon calls objects.
+
+:::steps
+1. In Amazon's IAM console, open **Policies** and select **Create policy**. In the **Policy editor**, select **JSON**.
+2. Paste this policy. Replace `my-volvel-bucket` with the name of your bucket, in both `Resource` lines:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": "s3:ListBucket",
+         "Resource": "arn:aws:s3:::my-volvel-bucket"
+       },
+       {
+         "Effect": "Allow",
+         "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+         "Resource": "arn:aws:s3:::my-volvel-bucket/*"
+       }
+     ]
+   }
+   ```
+
+   The first `Resource` is the bucket. The second one ends in `/*` and is the files in the bucket. A right in the wrong group has no effect.
+3. Save the policy, and attach it to the IAM user whose access key the instance uses.
+:::
+
+The instance does not list the files in the bucket. It needs `s3:ListBucket` for two other reasons:
+
+- **The check of the bucket.** The instance sends the request `HeadBucket` at start and in each readiness check. Amazon has no right with that name: it asks for `s3:ListBucket`. Without the right, the instance stops at start.
+- **A file that does not exist.** With the right, Amazon answers 404. Without it, Amazon answers 403, the same answer as for a key that is refused. Then the instance cannot tell that the file is missing.
+
+If the bucket encrypts its files with a key from AWS KMS (SSE-KMS), the user also needs `kms:GenerateDataKey` and `kms:Decrypt` on that KMS key.
 
 ## Set it up
 
@@ -32,11 +69,11 @@ By the end the instance keeps bundles, uploaded files and large payloads in a bu
 
 ## The result
 
-`GET /api/v1/readyz` shows `objectStore` `ok`. The control plane checks the bucket at start and in each readiness check. Requests to the store time out after 60 seconds, and connecting after 5.
+`GET /api/v1/readyz` shows `objectStore` `ok`. The control plane checks the bucket at start and in each readiness check. Volvel gives up on a store that is silent for 60 seconds, and tries up to three times. So a person waits about 3 minutes at most for the error. A large file on a slow line is not cut off. The readiness check waits 3 seconds.
 
 ## If it does not work
 
-- **The instance stops at start and the log says "boot failed".** Any answer to `HeadBucket` other than 404 stops it, such as 403 for a bucket that is not yours or a key that is refused. The error is the store's own and may read only `UnknownError`. Fix the bucket or the key.
+- **The instance stops at start and the log says "boot failed".** The store refused the check of the bucket. The error is the store's own, and can be only `UnknownError`. A 403 has three usual causes: the key is wrong, the bucket belongs to somebody else, or, on Amazon S3, the key does not have `s3:ListBucket` on the bucket. Look at the first `Resource` line of the policy: it is the bucket's name without `/*`.
 - **A file is asked for and is missing.** The database names a file the store does not have. That is said when the file is asked for, and not before. It comes from a database and a store restored from different moments.
 
 Related: [Back up an instance](back-up-an-instance), [Settings](../../reference/settings).

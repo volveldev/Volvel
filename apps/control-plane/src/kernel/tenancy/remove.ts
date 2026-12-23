@@ -3,6 +3,7 @@ import { sql } from "@volvel/db";
 import { changingAccess } from "../access-lock.js";
 import type { Audit, Trx } from "../audit.js";
 import { workspaceSchema } from "../data/apply.js";
+import { ASKING } from "../data/model-run.js";
 import { querySchema } from "../data/query/views.js";
 import { conflict, HttpError } from "../errors.js";
 import type { Kernel } from "../kernel.js";
@@ -69,7 +70,12 @@ export async function deletingOnce<T>(what: "tenant" | "workspace", remove: () =
 }
 
 /** Work still going on. Deleting underneath it would leave a worker holding a run that no longer exists. */
-async function refuseWhileBusy(trx: Trx, scope: { tenantId: string } | { workspaceId: string }) {
+async function refuseWhileBusy(
+  trx: Trx,
+  scope: { tenantId: string } | { workspaceId: string },
+  /** Its database is given up on: a model run that only waits for its answer holds nothing up. */
+  unanswered = false,
+) {
   const [column, id] =
     "tenantId" in scope
       ? (["tenant_id", scope.tenantId] as const)
@@ -92,6 +98,14 @@ async function refuseWhileBusy(trx: Trx, scope: { tenantId: string } | { workspa
     .select((eb) => eb.fn.countAll<string>().as("n"))
     .where(column, "=", id)
     .where("finished_at", "is", null)
+    .$if(unanswered, (query) =>
+      query.where(
+        sql<boolean>`exists (
+          select 1 from model_run m where m.pipeline_run_id = pipeline_run.id
+            and m.status in ('queued', 'running') and m.error->>'code' is distinct from ${ASKING}
+        )`,
+      ),
+    )
     .executeTakeFirstOrThrow();
   const busy = Number(runs.n) + Number(flows.n) + Number(models.n);
   if (busy > 0) {
@@ -101,15 +115,32 @@ async function refuseWhileBusy(trx: Trx, scope: { tenantId: string } | { workspa
   }
 }
 
-/**
- * Drops the custom tables of some workspaces, wherever the tenant keeps them. It locks them all
- * first, in the order of their names, so it does not wait for a write part way through.
- */
+/** Drops the custom tables of some workspaces, wherever the tenant keeps them. */
 async function dropTables(kernel: Kernel, trx: Trx, tenantId: string, workspaceIds: string[]) {
   if (workspaceIds.length === 0) return 0;
   const { db } = await kernel.data.within(trx, tenantId);
   // A dedicated database is a transaction of its own: it waits as briefly.
   if (db !== trx) await waitBriefly(db);
+  return dropTablesIn(db, workspaceIds);
+}
+
+/**
+ * Drops the tables of a workspace that a tenant keeps in a database of its own, in a transaction
+ * there that belongs to no other.
+ */
+export async function dropTablesAlone(kernel: Kernel, location: string, workspaceId: string) {
+  const store = await kernel.data.location(location);
+  await store.owner.transaction().execute(async (db) => {
+    await waitBriefly(db);
+    await dropTablesIn(db, [workspaceId]);
+  });
+}
+
+/**
+ * Locks all the tables first, in the order of their names, so it does not wait for a write part
+ * way through.
+ */
+async function dropTablesIn(db: Trx, workspaceIds: string[]) {
   const schemas = workspaceIds.flatMap((id) => [workspaceSchema(id), querySchema(id)]);
   const tables = await sql<{ schema: string; name: string }>`
     select n.nspname as schema, c.relname as name
@@ -130,6 +161,17 @@ async function dropTables(kernel: Kernel, trx: Trx, tenantId: string, workspaceI
     .where("workspace_id", "in", workspaceIds)
     .executeTakeFirst();
   return Number(gone.numDeletedRows);
+}
+
+/** Removes the files of a clone that did not finish. Any other file goes through `object-removal.ts`. */
+export async function removeStored(kernel: Kernel, keys: string[]) {
+  for (const key of keys) {
+    await kernel.storage
+      .remove(key)
+      .catch((error) =>
+        kernel.log.warn({ err: error, key }, "a stored object could not be removed"),
+      );
+  }
 }
 
 /**
@@ -226,7 +268,7 @@ export async function deleteTenant(
     .forUpdate()
     .executeTakeFirstOrThrow();
   await waitBriefly(trx);
-  await refuseWhileBusy(trx, { tenantId });
+  await refuseWhileBusy(trx, { tenantId }, options.tablesLeftBehind);
   const keys = await storedKeys(trx, { tenantId });
   const workspaces = await trx
     .selectFrom("workspace")

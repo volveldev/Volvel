@@ -33,6 +33,8 @@ The instance's [audit log](../../reference/console/audit-log) records `tenant.de
 
 If you pressed **Delete anyway**, the entry also has `tablesLeftIn`, the name of the location, and `schemas`, the schemas left in it. Whoever runs that database drops them.
 
+After the schemas are dropped, you can import the tenant into the same location again. While one of them is still there, the import is refused and names each schema to drop.
+
 ## If it does not work
 
 - **"N runs, M flow runs and K model runs are still in progress. Pause the triggers, let them finish or cancel them, then try again."** The tenant is busy. Pause its triggers (an operator can [pause every trigger](pausing-triggers) at once), then let the runs finish or cancel them from each workspace's runs list, which needs an access grant to the tenant. Try again.

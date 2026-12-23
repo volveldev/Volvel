@@ -1,5 +1,6 @@
 export type { Kysely, Selectable, Transaction } from "kysely";
 export { CompiledQuery, sql } from "kysely";
+export { isDatabaseAway } from "./away.js";
 export { Database, type DatabaseOptions } from "./database.js";
 export {
   CHANGE_TRIGGER,
@@ -83,6 +84,7 @@ export type {
   ThemeValues,
   WorkspaceType,
 } from "./schema.js";
+export type { Session } from "./session.js";
 export {
   answerRows,
   cutWords,

@@ -31,9 +31,29 @@ A `rows` input arrives as one page, with `total` (how many rows there are in all
 
 `filterBy(filters)` sets the reader's filters by column. Each filter is `{ column, op, value }`. `op` is `contains` (text), `in` (a list of values), `gte` or `lte` (a number or a day), or `between` (`[from, to]`, both ends included). The page keeps the filters in its address and gives them back as `filtered`. They narrow the rows that the page's filters leave. When the rows come a page at a time, the server filters every row, and `filteredOnServer` is true. Otherwise every row is here, and the view filters them. While a read with new filters is on its way, `filtering` is true, and the rows are from before. When the server refuses the filters, or they cannot be read, `filterProblem` says why. `rows` is then empty, and `columns` still has the columns. The page's rows are limited by its own rule, so a view that needs every row should read a summary.
 
+A number in a `json` column can have more digits than a JavaScript number holds, such as an ID of 19 digits. It then arrives rounded, and `roundedNumbers` gives the row, the column, the path in the value, and the exact number as text. Show that text. Do not save the value back: that stores the rounded number. `more` means that the value has other such numbers, which are not named. `numbers` can then be empty. A `RoundedValue` is one JSON value, and a `RoundedNumber` is one number in it.
+
 ## State
 
 `state.status` is `ready`, `loading`, `empty`, `failed` or `forbidden`; the last three carry a `message`. On a page, the view is given the state of the page's read of its data: `loading` before the first rows arrive, `empty` (with the page's words) when the inputs read nothing, `failed` or `forbidden` (each with a message the viewer may see) when the read did not work or the viewer may not see it, and `ready` otherwise. The view stays in its cell through each, and draws them; for a failed or forbidden read the page also draws a **Try again** button under it. `volvel dev --widgets` posts the state you choose, so a view can be tried with each.
+
+Give each state words of its own. A read that failed is not the same as a read that found nothing: a person who reads "No visits" believes it.
+
+```tsx
+if (state.status !== "ready") {
+  const words =
+    state.status === "loading"
+      ? "Loading"
+      : state.status === "empty"
+        ? "No visits to show."
+        : state.status === "failed"
+          ? `The visits could not be read. ${state.message}`
+          : `You may not see these visits. ${state.message}`; // forbidden
+  return <p>{words}</p>;
+}
+```
+
+No state says that the data is old. While the page reads again, the view keeps the state and the data that it had.
 
 ## Size
 
