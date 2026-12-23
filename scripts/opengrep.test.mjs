@@ -1,5 +1,5 @@
-import { describe, expect, test } from "vitest";
-import { ALLOWED, compare, failing } from "./opengrep.mjs";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { ALLOWED, compare, download, failing } from "./opengrep.mjs";
 
 const hit = (rule, path, line = 1, severity = "ERROR") => ({
   rule,
@@ -63,4 +63,41 @@ test("every allowed count is a positive number", () => {
   for (const paths of Object.values(ALLOWED)) {
     for (const count of Object.values(paths)) expect(count).toBeGreaterThan(0);
   }
+});
+
+describe("download", () => {
+  const answers = (...given) => {
+    const asked = vi.fn();
+    for (const one of given) {
+      if (one instanceof Error) asked.mockRejectedValueOnce(one);
+      else asked.mockResolvedValueOnce(new Response("the binary", { status: one }));
+    }
+    vi.stubGlobal("fetch", asked);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    return asked;
+  };
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  test("asks again after a 504 and after a broken connection", async () => {
+    const asked = answers(504, new Error("reset"), 200);
+    expect(String(await download("https://a.example/x", { pauseMs: 0 }))).toBe("the binary");
+    expect(asked).toHaveBeenCalledTimes(3);
+  });
+
+  test("gives up after its tries, and says what the last answer was", async () => {
+    const asked = answers(504, 504, 503);
+    await expect(download("https://a.example/x", { tries: 3, pauseMs: 0 })).rejects.toThrow(
+      "https://a.example/x answered 503",
+    );
+    expect(asked).toHaveBeenCalledTimes(3);
+  });
+
+  test("does not ask again for what is not there", async () => {
+    const asked = answers(404, 200);
+    await expect(download("https://a.example/x", { pauseMs: 0 })).rejects.toThrow("answered 404");
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
 });

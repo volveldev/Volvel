@@ -60,6 +60,19 @@ function bundle(): Bundle {
             ),
             widget("by_week", { column: "starts_at", by: "week" }, {}, { pageSize: 5 }),
             widget("by_status", { column: "status" }, { sort: [{ by: "pet" }] }),
+            widget("by_status_paged", { column: "status" }, {}, { pageSize: 5 }),
+            widget(
+              "by_status_paged_desc",
+              { column: "status", descending: true },
+              {},
+              { pageSize: 5 },
+            ),
+            widget(
+              "by_day_desc",
+              { column: "starts_at", by: "day", descending: true },
+              {},
+              { pageSize: 5 },
+            ),
             widget(
               "latest_four",
               { column: "starts_at", by: "day" },
@@ -98,6 +111,8 @@ const rows = async (id: string, more: Record<string, string> = {}) => {
   expect(answer.status, JSON.stringify(answer.body)).toBe(200);
   return answer.body.inputs.rows;
 };
+/** The groups with their counts, in the order they were given. */
+const counted = (wire: Any) => wire.groups.map((one: Any) => [one.key, one.count]);
 const pets = (wire: Any) => wire.rows.map((row: Any) => row.pet);
 
 beforeAll(async () => {
@@ -157,11 +172,7 @@ describe("rows grouped by a column", () => {
     const second = await rows("by_day", { input: "rows", cursor: first.next });
     expect(pets(second)).toEqual(["Cleo", "Nala"]);
     // Each group is counted whole, with the first page: one that goes on past it is not cut short.
-    expect(
-      first.groups
-        .map((one: Any) => [one.key, one.count])
-        .sort((a: Any, b: Any) => String(a[0]).localeCompare(String(b[0]))),
-    ).toEqual([
+    expect(counted(first)).toEqual([
       ["2026-11-22", 2],
       ["2026-11-23", 3],
       ["2026-11-24", 1],
@@ -219,6 +230,27 @@ describe("rows grouped by a column", () => {
       ["done", "Late"],
       ["cancelled", "Poppy"],
       [null, "Nala"],
+    ]);
+  });
+
+  test("the groups that are counted come in the order of the rows (#1202)", async () => {
+    expect(counted(await rows("by_status_paged"))).toEqual([
+      ["booked", 2],
+      ["done", 3],
+      ["cancelled", 1],
+      [null, 1],
+    ]);
+    expect(counted(await rows("by_status_paged_desc"))).toEqual([
+      ["cancelled", 1],
+      ["done", 3],
+      ["booked", 2],
+      [null, 1],
+    ]);
+    expect(counted(await rows("by_day_desc"))).toEqual([
+      ["2026-11-24", 1],
+      ["2026-11-23", 3],
+      ["2026-11-22", 2],
+      [null, 1],
     ]);
   });
 

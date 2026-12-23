@@ -69,6 +69,14 @@ beforeEach(() => {
     if (!answer && method === "GET" && path.startsWith(`${base}/drafts/`)) {
       return new Response(JSON.stringify({ title: "Not found" }), { status: 404 });
     }
+    // The list has each draft that is served by itself, as the server's does.
+    if (!answer && method === "GET" && path === `${base}/drafts`) {
+      const at = `GET ${base}/drafts/`;
+      const items = Object.keys(routes)
+        .filter((one) => one.startsWith(at))
+        .map((one) => ({ ...(routes[one]?.(undefined) as object), path: one.slice(at.length) }));
+      return new Response(JSON.stringify({ items }), { status: 200 });
+    }
     const value = answer ? answer(body) : method === "GET" ? { items: [] } : {};
     return new Response(JSON.stringify(value), {
       status: 200,

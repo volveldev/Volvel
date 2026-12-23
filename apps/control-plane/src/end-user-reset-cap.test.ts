@@ -33,3 +33,22 @@ test("p35 round two: past five good reset links the oldest is replaced, so a per
   // The last five asked for are good; the two oldest were replaced.
   expect(good).toEqual([false, false, true, true, true, true, true]);
 });
+
+test("#935: past the limit the portal answers with a page that says what happened and when to try again", async () => {
+  await t.admin.post("/tenants", { slug: "too-many", name: "Too Many" });
+  const ask = () =>
+    t.app.inject({
+      method: "POST",
+      url: "/portal/too-many/forgot",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      payload: "email=pat%40too-many.example",
+    });
+  let last = await ask();
+  for (let i = 0; i < 20 && last.statusCode === 200; i++) last = await ask();
+  expect(last.statusCode).toBe(429);
+  expect(last.headers["content-type"]).toContain("text/html");
+  expect(last.body).toContain("<h1>Too many tries</h1>");
+  expect(last.body).toContain("Wait one minute, then try again.");
+  // The way back is the page the person was on.
+  expect(last.body).toContain('href="/portal/too-many/forgot"');
+});
