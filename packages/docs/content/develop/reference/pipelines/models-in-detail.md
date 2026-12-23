@@ -314,14 +314,14 @@ A setting the file has that a part cannot say, such as a merge that looks back h
 | Trigger | Fields | Starts a run |
 | --- | --- | --- |
 | `schedule` | `cron`, a five-field expression; `timezone`, an IANA name, default `UTC`. | At the times the expression gives. A model may have several. |
-| `inputs` | `quietSeconds`, 0 to 86,400, default 60; `longestWaitSeconds`, 1 to 86,400, default 600. | When a table the SELECT reads has changed since the model's last good run read it, and has then been unchanged for `quietSeconds`, or has kept changing for `longestWaitSeconds`. A burst of writes starts one run. |
+| `inputs` | `quietSeconds`, 0 to 86,400, default 60; `longestWaitSeconds`, 1 to 86,400, default 600. | When a table the SELECT reads has changed since the model's last good run read it, and has then been unchanged for `quietSeconds`, or has kept changing for `longestWaitSeconds`. A burst of writes starts one run. A change that a failed run of this version of the model read does not start it again. |
 | `manual` | None. | Never by itself. It says that only a person, the CLI or the API starts the model, so it is the only trigger. |
 
-A schedule and `inputs` run the models that read the model's table too, after it. A start by trigger is skipped when a run of the model is already waiting to start: that run reads the newest rows anyway.
+A schedule and `inputs` run the models that read the model's table too, after it. A start by trigger is skipped when a run of the model is already waiting to start: that run reads the newest rows anyway. A slice of a backfill reads only its own days, so it does not cause a skip.
 
 A pause holds a model's schedule and its `inputs`, and the runs a model it reads would start after it. A model, a pipeline, a workspace whose triggers are paused (a new dev workspace starts so) and the instance can each hold one. A run that a person asks for still runs the model asked for. Pause with `PUT …/models/pauses/<path>` and resume with `DELETE`; both need `trigger:write`.
 
-When a model's last good run is older than `freshness.withinSeconds` (60 to 31,536,000), it is Stale and the workspace's failure alert is sent once, until a run succeeds. A model that has never run is not stale.
+When a model's last good run is older than `freshness.withinSeconds` (60 to 31,536,000), it is Stale and the workspace's failure alert is sent once, until a run succeeds. A slice of a backfill counts as a good run here only when the model has no other. A model that has never run is not stale.
 
 Each model runs one run at a time. A workspace runs at most so many model runs at once, across every replica: the number a tenant admin set for it, from 1 to 10 (`modelRunsAtOnce` on the workspace, in its settings under **Model runs at once**), or until one is set the instance's `MODEL_RUNS_AT_ONCE` (2 by default). The runner reads a new number as it queues the next model, with no restart. More at once is more load on the database. `PATCH …/workspaces/<id>` takes `modelRunsAtOnce` (`workspace:write`), and the workspace answers with the number in force. One replica runs at most `MODEL_RUNS_PER_REPLICA` (2).
 
