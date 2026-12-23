@@ -35,6 +35,7 @@ import { unsetSourceWords } from "../data/source-descriptions.js";
 import { poolEverSeen } from "../data/source-reach.js";
 import { settleFindings } from "../data/source-versions.js";
 import { boundConnector, declaredConnector } from "../data/sources.js";
+import { keepingRevision } from "../draft-revision.js";
 import { HttpError, notFound } from "../errors.js";
 import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js";
 import type { WorkspaceRef } from "../http.js";
@@ -1169,7 +1170,7 @@ export async function deployBundle(
       bundle_id: bundle.id,
       previous_bundle_id: current.active_bundle_id,
       promoted_from_workspace_id: options.promotedFrom ?? null,
-      summary: JSON.stringify(summary),
+      summary: JSON.stringify(await keepingRevision(trx, workspace.id, summary)),
       message: options.message ?? null,
       created_by_type: principal.type,
       created_by_id: principal.id,
