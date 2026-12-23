@@ -477,7 +477,7 @@ function EditorRow({
         type="button"
         aria-expanded={open}
         onClick={onOpen}
-        className="flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-3 bg-transparent px-3 py-2 text-left hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        className="flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-3 bg-transparent px-3 py-2 text-left hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2! focus-visible:outline-ring"
       >
         <span className="shrink-0 text-body-sm text-ink-muted">{label}</span>
         <span className="flex min-w-0 flex-1 items-center justify-end gap-2 text-right text-body-sm text-ink">
@@ -946,7 +946,7 @@ export function FieldBuilder({
                   aria-expanded={open}
                   aria-label={`${label}${row.required ? ", required" : ""}, ${KIND_TAG[row.kind]}${problem ? `, ${problem}` : ""}`}
                   aria-description="Opens its editor. Alt+Up or Alt+Down moves it."
-                  className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 border-0 bg-transparent py-2 pr-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                  className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 border-0 bg-transparent py-2 pr-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2! focus-visible:outline-ring"
                   {...(wide ? {} : { onClick: () => setEditing(open ? undefined : key) })}
                   onKeyDown={(event) => sort.rowKeyDown(event, key)}
                 >
@@ -997,7 +997,7 @@ export function FieldBuilder({
                     type="button"
                     {...sort.handle(key)}
                     aria-label={`Reorder ${label}. Alt and the up or down arrow move it.`}
-                    className="flex w-7 shrink-0 cursor-grab items-start justify-center bg-transparent pt-3 text-ink-subtle hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                    className="flex w-7 shrink-0 cursor-grab items-start justify-center bg-transparent pt-3 text-ink-subtle hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2! focus-visible:outline-ring"
                   >
                     <GripVertical aria-hidden="true" size={14} />
                   </button>

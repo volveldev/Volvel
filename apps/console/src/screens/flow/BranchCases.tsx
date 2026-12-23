@@ -338,7 +338,7 @@ function CaseEditorOpener({
       data-main=""
       aria-haspopup="dialog"
       aria-expanded={open}
-      className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 bg-transparent py-2 pr-3 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2"
+      className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 bg-transparent py-2 pr-3 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2!"
       {...(docked ? {} : { onClick: () => onOpen(true) })}
     >
       {row}

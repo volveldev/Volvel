@@ -300,7 +300,7 @@ export function DrawerRow({
   );
   const rail =
     "before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-action before:opacity-0 data-[active]:bg-selected data-[active]:before:opacity-100 data-[popup-open]:bg-selected data-[popup-open]:before:opacity-100";
-  const interactive = `${rowFace} ${rail} cursor-pointer outline-offset-[-2px] hover:bg-selected focus-visible:outline-2 focus-visible:outline-focus`;
+  const interactive = `${rowFace} ${rail} cursor-pointer outline-offset-[-2px]! hover:bg-selected focus-visible:outline-2 focus-visible:outline-focus`;
   if (editor) {
     return (
       <DrawerEditor

@@ -2482,7 +2482,7 @@ export function FlowEditor({
                             // The canvas can be focused, so its menu (fit, paste, select all) is open to the keyboard.
                             tabIndex={0}
                             aria-label="The flow"
-                            className="focus-visible:outline-offset-[-2px]"
+                            className="focus-visible:outline-offset-[-2px]!"
                           >
                             <Background />
                             {/* The fit is the shared button, not xyflow's, whose own fit lands

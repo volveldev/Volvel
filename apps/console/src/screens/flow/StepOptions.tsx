@@ -160,7 +160,7 @@ function OpenRow({
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((was) => !was)}
-        className="flex min-h-11 w-full min-w-0 items-center gap-3 px-3 py-2 text-left text-body-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus focus-visible:-outline-offset-2"
+        className="flex min-h-11 w-full min-w-0 items-center gap-3 px-3 py-2 text-left text-body-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus focus-visible:-outline-offset-2!"
       >
         <span className="w-20 shrink-0 text-ink-muted">{label}</span>
         <span className="flex min-w-0 flex-1 items-center gap-2 text-ink">

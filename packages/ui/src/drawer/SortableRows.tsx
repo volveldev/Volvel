@@ -15,7 +15,7 @@ export interface SortableItem {
   icon?: ComponentType<{ size?: number; className?: string; "aria-hidden"?: boolean | "true" }>;
 }
 
-const focus = "outline-offset-[-2px] focus-visible:outline-2 focus-visible:outline-focus";
+const focus = "outline-offset-[-2px]! focus-visible:outline-2 focus-visible:outline-focus";
 
 /**
  * Rows with a drag handle, an optional eye, a value and a chevron. Reorder by dragging the
