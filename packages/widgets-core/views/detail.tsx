@@ -1,4 +1,4 @@
-import { Button, Details, useToastIfAny } from "@volvel/ui";
+import { Button, Details, isUntouched, useToastIfAny } from "@volvel/ui";
 import type { ColumnInfo, RecordData, RowsData, WidgetViewProps } from "@volvel/widgets";
 import { formatOfColumn, moneyText, parseMoney } from "@volvel/widgets";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
@@ -115,6 +115,9 @@ function sectionsOf(fields: readonly DetailField[]): { name: string; fields: Det
   return out;
 }
 
+/** The choices of a list as one text, whatever order they were ticked in. */
+const spell = (choices: readonly string[]) => JSON.stringify([...choices].sort());
+
 const CONTROL =
   "min-h-control w-full rounded-control border border-line-control bg-surface px-2 text-ink focus-visible:outline-2 focus-visible:outline-action";
 
@@ -147,13 +150,17 @@ function FieldEditor({
   about: string;
 }) {
   const type = info?.type ?? "text";
-  const [draft, setDraft] = useState(
-    value === null || value === undefined
-      ? ""
-      : money && typeof value === "number"
-        ? moneyText(value, money)
-        : String(value),
+  // What the editor opened with. An amount of more digits than a number holds comes as text.
+  const [opened] = useState(() =>
+    type === "enum_list"
+      ? spell(Array.isArray(value) ? (value as string[]) : [])
+      : value === null || value === undefined
+        ? ""
+        : money && Number.isFinite(Number(value))
+          ? moneyText(Number(value), money)
+          : String(value),
   );
+  const [draft, setDraft] = useState(opened);
   const [problem, setProblem] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [offered, setOffered] = useState<readonly { value: string; label: string }[]>([]);
@@ -223,6 +230,11 @@ function FieldEditor({
     const half = halfTyped();
     if (half) {
       fail(half);
+      return;
+    }
+    // The text does not always say all of the value: what nobody changed is not sent.
+    if (isUntouched(type, type === "enum_list" ? spell(ticked) : draft, opened)) {
+      finish();
       return;
     }
     if (type === "enum_list") {

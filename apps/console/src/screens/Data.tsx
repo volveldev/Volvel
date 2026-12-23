@@ -24,6 +24,7 @@ import {
   type GridColumn,
   type GridSort,
   iconClassesOf,
+  isUntouched,
   keepsKey,
   localWall,
   Menu,
@@ -1018,6 +1019,7 @@ function CellControl({
           ? ""
           : String(value),
   );
+  const [opened] = useState(text);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   // The dialog is put on the page shut and opened, so that it arrives with its motion.
@@ -1072,6 +1074,10 @@ function CellControl({
           className="flex flex-col gap-4"
           onSubmit={async (event) => {
             event.preventDefault();
+            if (isUntouched(column.type, text, opened)) {
+              cancel();
+              return;
+            }
             setError(undefined);
             setBusy(true);
             try {
@@ -1482,7 +1488,7 @@ function RowEditor({
         const wrong: Record<string, string> = {};
         for (const [name, typed] of Object.entries(text)) {
           const column = columns.find((one) => one.name === name);
-          if (!column) continue;
+          if (!column || isUntouched(column.type, typed, shown(column))) continue;
           try {
             values[name] = parseValue(column.type, typed);
           } catch (error) {
@@ -1491,6 +1497,11 @@ function RowEditor({
         }
         setErrors(wrong);
         if (Object.keys(wrong).length > 0) return;
+        if (Object.keys(values).length === 0) {
+          // Each field says again what the row holds: there is nothing to save.
+          setText({});
+          return;
+        }
         setBusy(true);
         try {
           await onSave(values);
