@@ -107,6 +107,22 @@ function CompactSelect({
   );
 }
 
+/**
+ * What is wrong, under the box of a filter. It wraps in the width that the filter has without it:
+ * long words never make the filter wider, nor move the filters beside it.
+ */
+function Problem({ id, children }: { id?: string; children: ReactNode }) {
+  return (
+    <div
+      id={id}
+      role="alert"
+      className="flex w-0 min-w-full flex-wrap items-center gap-x-2 pt-1 text-meta text-danger [overflow-wrap:anywhere]"
+    >
+      {children}
+    </div>
+  );
+}
+
 interface Control {
   filter: FilterSpec;
   label: string;
@@ -177,11 +193,7 @@ function DateRangeControl({ filter, label, value, onChange }: Control) {
               onChange={(to) => set({ from: days?.from ?? "", to })}
             />
           </div>
-          {problem ? (
-            <p role="alert" className="m-0 basis-full text-meta text-danger">
-              {problem}
-            </p>
-          ) : null}
+          {problem ? <Problem>{problem}</Problem> : null}
         </>
       ) : null}
     </div>
@@ -394,11 +406,7 @@ function AmountControl({
           </span>
         ) : null}
       </div>
-      {wrong ? (
-        <p id={says} role="alert" className="m-0 mt-1 text-meta text-danger">
-          {wrong}
-        </p>
-      ) : null}
+      {wrong ? <Problem id={says}>{wrong}</Problem> : null}
     </form>
   );
 }
@@ -450,10 +458,8 @@ function WaitingNumber({
         ) : null}
       </div>
       {failed ? (
-        <div role="alert" id={says} className="mt-1 flex flex-wrap items-center gap-x-2">
-          <span className="text-meta text-danger">
-            The format of this number could not be read.
-          </span>
+        <Problem id={says}>
+          <span>The format of this number could not be read.</span>
           <Button
             variant="quiet"
             size="small"
@@ -464,7 +470,7 @@ function WaitingNumber({
           >
             Try again
           </Button>
-        </div>
+        </Problem>
       ) : null}
     </div>
   );
