@@ -308,6 +308,12 @@ const board = {
       },
     },
     {
+      id: "dated_sql",
+      type: "core/table",
+      at,
+      data: { rows: { source: { sql: "select number, created_at from invoices" } } },
+    },
+    {
       id: "sql_noted",
       type: "core/table",
       at,
@@ -769,6 +775,18 @@ describe("rows and totals of a widget, as whoever asks", () => {
     expect((await ask({ when: "sometime" })).status).toBe(400);
     expect((await ask({ when: { from: "2026-02-30", to: "2026-03-01" } })).status).toBe(400);
     expect((await ask({ when: { from: "2026-03-02", to: "2026-03-01" } })).status).toBe(400);
+    // A month that does not exist is no date at all, and not another day.
+    for (const when of [
+      { from: "2026-13-01", to: "2026-12-31" },
+      { from: "2026-01-01", to: "2026-01-99" },
+    ]) {
+      const odd = await ask({ when });
+      expect(odd.status).toBe(400);
+      expect(odd.body.errors[0]).toMatchObject({
+        path: "/filters/when",
+        message: expect.stringContaining("is a day as YYYY-MM-DD"),
+      });
+    }
     expect((await ask({ unknown: 1 })).status).toBe(400);
     expect((await ask([1])).status).toBe(400);
     const notJson = await alice.get(
@@ -1494,6 +1512,24 @@ describe("a reader's filters by column (#731)", () => {
     );
   });
 
+  test("a day that does not exist is refused, by a table and by a saved query", async () => {
+    const odd = async (query: Record<string, string | object>) => {
+      const read = await asked(alice, query);
+      return { status: read.status, code: read.body.code, errors: read.body.errors };
+    };
+    const board = { of: "dashboard", path: "boards/by-team" };
+    for (const day of ["2026-13-01", "2026-02-30"]) {
+      for (const filter of [
+        [{ column: "created_at", op: "gte", value: day }],
+        [{ column: "created_at", op: "lte", value: day }],
+        [{ column: "created_at", op: "between", value: ["2026-01-01", day] }],
+      ]) {
+        expect(await odd({ ...board, widget: "dated", filter })).toMatchObject({ status: 400 });
+        expect(await odd({ ...board, widget: "dated_sql", filter })).toMatchObject({ status: 400 });
+      }
+    }
+  });
+
   test("what is not a filter, or a column the widget does not read, is refused", async () => {
     const status = async (filter: string) =>
       (await alice.get(`${ws()}/widget-data?${new URLSearchParams({ ...onPage("list"), filter })}`))
@@ -1733,6 +1769,12 @@ describe("the rows behind a group of a summary", () => {
         )
       ).status,
     ).toBe(400);
+    const odd = await asked(
+      alice,
+      onPage("by_month", { input: "rows", behind: { created_at_month: "2026-13-01" } }),
+    );
+    expect(odd.status).toBe(400);
+    expect(odd.body.errors[0].message).toBe("is a day as YYYY-MM-DD");
     expect(
       (await asked(alice, onPage("by_team_narrowed", { behind: { team: "finance" } }))).status,
     ).toBe(400);

@@ -1,4 +1,9 @@
-import { type PageFilter, RELATIVE_RANGES, type RelativeRange } from "@volvel/manifest";
+import {
+  isCalendarDate,
+  type PageFilter,
+  RELATIVE_RANGES,
+  type RelativeRange,
+} from "@volvel/manifest";
 import { MAX_FILTER_TEXT, MAX_SEARCH_WORDS } from "@volvel/widgets";
 import { badRequest } from "../../errors.js";
 
@@ -9,13 +14,8 @@ import { badRequest } from "../../errors.js";
  */
 export type FilterValues = Record<string, unknown>;
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
 /** Whether text is a real day, as `YYYY-MM-DD`. */
-export const isDay = (text: unknown): text is string =>
-  typeof text === "string" &&
-  DAY.test(text) &&
-  new Date(`${text}T00:00:00Z`).toISOString().slice(0, 10) === text;
+export const isDay = isCalendarDate;
 
 /** A date's day. After 9999 the year has five digits and no sign, as Postgres reads it. */
 const dayOf = (date: Date) => date.toISOString().replace(/^\+0*/, "").split("T")[0] as string;
