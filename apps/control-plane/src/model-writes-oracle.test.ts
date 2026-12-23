@@ -1,6 +1,6 @@
 import { sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import { createModelRun, runModel } from "./kernel/data/model-run.js";
 import { modelPartitions } from "./kernel/partitions.js";
@@ -120,8 +120,13 @@ beforeAll(async () => {
       await sql`do $$ begin
         execute format('alter database %I set timezone to %L', current_database(), 'America/Los_Angeles');
       end $$`.execute(db);
-      // This connection was made before that, and keeps the zone it had: the next is a new one.
+      // This connection was made before that, and keeps the zone it had: the next is a new one. The
+      // pool gives out the one that was ended until it hears of its end, so that is waited for.
+      const connection = async () =>
+        (await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(db)).rows[0]?.pid;
+      const old = await connection();
       await sql`select pg_terminate_backend(pg_backend_pid())`.execute(db).catch(() => undefined);
+      await vi.waitFor(async () => expect(await connection()).not.toBe(old), { timeout: 10_000 });
     },
   });
   const roles = Object.fromEntries(
