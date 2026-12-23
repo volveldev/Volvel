@@ -539,7 +539,6 @@
     "apps/control-plane/src/kernel/execution/served.ts": ["connectionValues"],
     "apps/control-plane/src/kernel/execution/state.ts": ["RUN_STATES"],
     "apps/control-plane/src/kernel/execution/supervisor.ts": ["plainNode", "workerUserMode"],
-    "apps/control-plane/src/kernel/execution/tasks.ts": ["SHORT_TASK_KINDS", "TASK_KINDS"],
     "apps/control-plane/src/kernel/execution/triggers.ts": [
       "FORM_TOKEN_PREFIX",
       "MAX_RELAYED",
