@@ -14,10 +14,12 @@ import { extractShape } from "@volvel/sql";
 import type { Trx } from "../audit.js";
 import { rangeOf, slicesOf } from "../backfill.js";
 import { onTaskEnded, queueTask, type TaskOutcome, type TaskRow } from "../execution/tasks.js";
+import { noTakerWords } from "../execution/workers.js";
 import type { Kernel } from "../kernel.js";
 import { afterLandingAttempt, failLanding, type LandedRows } from "./landing.js";
 import {
   boundsOf,
+  interrupted,
   lookbackOf,
   modelTarget,
   RunStopped,
@@ -302,11 +304,12 @@ export async function startExtract(
     const stopped =
       error instanceof RunStopped
         ? error
-        : new RunStopped(
+        : (interrupted(error) ??
+          new RunStopped(
             "failed",
             "internal",
             `The read could not be asked of a worker, on an error of Volvel's own: ${(error as Error).message}`,
-          );
+          ));
     if (!(error instanceof RunStopped)) {
       kernel.log.error({ err: error, modelRun: run.id }, "an extract could not be started");
     }
@@ -340,8 +343,12 @@ async function failureOf(
 ): Promise<{ code: string; message: string }> {
   const label = `${String(task.request.source)}.${String(task.request.table)}`;
   if (task.started_at === null) {
-    // Workers of its pool were there, and none reads the source's connector (decision 0023 §9).
-    if (task.connector && message === noSourceReaderWords(task.pool, task.connector)) {
+    // Workers of its pool were there, and none reads the source's connector (decision 0023 §9), or
+    // none copies tables (#1206).
+    if (
+      (task.connector && message === noSourceReaderWords(task.pool, task.connector)) ||
+      message === noTakerWords(task.pool, "extract")
+    ) {
       return { code: "no_worker", message: `${message} ${KEPT}` };
     }
     // No worker took it in its wait: the words a task, and a queued script run, use.

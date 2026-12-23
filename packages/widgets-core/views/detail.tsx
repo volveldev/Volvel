@@ -1,7 +1,14 @@
-import { Button, Details } from "@volvel/ui";
+import { Button, Details, isUntouched, useToastIfAny, withItsBreaks } from "@volvel/ui";
 import type { ColumnInfo, RecordData, RowsData, WidgetViewProps } from "@volvel/widgets";
 import { formatOfColumn, moneyText, parseMoney } from "@volvel/widgets";
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   type Tone as BadgeTone,
   type ColumnSpec,
@@ -115,6 +122,9 @@ function sectionsOf(fields: readonly DetailField[]): { name: string; fields: Det
   return out;
 }
 
+/** The choices of a list as one text, whatever order they were ticked in. */
+const spell = (choices: readonly string[]) => JSON.stringify([...choices].sort());
+
 const CONTROL =
   "min-h-control w-full rounded-control border border-line-control bg-surface px-2 text-ink focus-visible:outline-2 focus-visible:outline-action";
 
@@ -127,6 +137,7 @@ function FieldEditor({
   info,
   value,
   label,
+  about,
   choices,
   money,
   save,
@@ -140,18 +151,31 @@ function FieldEditor({
   money?: { currency: string; minorUnits: boolean } | undefined;
   choices: WidgetViewProps["choices"];
   save: (value: unknown) => Promise<string | undefined>;
-  stop: () => void;
+  /** Closes it; `false` leaves the focus where the person went. */
+  stop: (back?: boolean) => void;
+  /** The record it edits, in words, for a save that fails once the editor is gone. */
+  about: string;
 }) {
   const type = info?.type ?? "text";
-  const [draft, setDraft] = useState(
-    value === null || value === undefined
-      ? ""
-      : money && typeof value === "number"
-        ? moneyText(value, money)
-        : String(value),
+  // What the editor opened with. An amount of more digits than a number holds comes as text.
+  const [opened] = useState(() =>
+    type === "enum_list"
+      ? spell(Array.isArray(value) ? (value as string[]) : [])
+      : value === null || value === undefined
+        ? ""
+        : money && Number.isFinite(Number(value))
+          ? moneyText(Number(value), money)
+          : String(value),
   );
+  const [draft, setDraft] = useState(opened);
   const [problem, setProblem] = useState<string>();
-  const [saving, setSaving] = useState(false);
+  const [saving, drawSaving] = useState(false);
+  // Known at once: a field that goes in the same drawing as the answer is never drawn with it.
+  const busy = useRef(false);
+  const setSaving = (now: boolean) => {
+    busy.current = now;
+    drawSaving(now);
+  };
   const [offered, setOffered] = useState<readonly { value: string; label: string }[]>([]);
   useEffect(() => {
     if (type === "reference" && choices) void choices("record", column, "").then(setOffered);
@@ -159,23 +183,91 @@ function FieldEditor({
 
   // Several choices: the list it holds, ticked and unticked, kept in order of the choices.
   const [ticked, setTicked] = useState<string[]>(Array.isArray(value) ? (value as string[]) : []);
+  // As in the grid, a field that is left is saved: to the record it was opened for, also when it
+  // is left by choosing another one. What cannot be saved then is said, never dropped.
+  const toast = useToastIfAny();
+  const touched = useRef(false);
+  const over = useRef(false);
+  const gone = useRef(false);
+  const byLeaving = useRef(false);
+  const box = useRef<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(undefined);
+  const list = useRef<HTMLFieldSetElement>(null);
+  // What was last refused, and why: leaving the field does not send the same again.
+  const refused = useRef<{ typed: string; message: string }>(undefined);
+  const typed = type === "enum_list" ? JSON.stringify(ticked) : draft;
+  /** What was typed, for a notice, when it is short enough to say. */
+  const wrote = () => {
+    const words =
+      type === "enum_list"
+        ? listed.flatMap((one) => (ticked.includes(one.value) ? [one.label] : [])).join(", ")
+        : listed.length > 0
+          ? (listed.find((one) => one.value === draft)?.label ?? "")
+          : draft;
+    return words === "" || words.length > 40 || words.includes("\n")
+      ? ""
+      : ` You typed "${words}".`;
+  };
+  /** Half a number or half a date: the browser gives it as empty, and it is not. */
+  const halfTyped = () => {
+    const early = type === "date" && touched.current && /^0/.test(draft);
+    if (!early && box.current?.validity?.badInput !== true) return undefined;
+    return type === "date" ? "This is not a date." : "This is not a number.";
+  };
+  // The field is left as the mouse goes down. What is under the pointer must not move before the
+  // press is over, or the click falls beside it.
+  const press = useRef<{ target: Node; main: boolean; after: (() => void)[] }>(undefined);
+  const afterPress = (draw: () => void) => {
+    // Only the main button makes a click; the press of another may never be let go here.
+    if (byLeaving.current && press.current?.main) press.current.after.push(draw);
+    else draw();
+  };
+  const fail = (message: string) => {
+    const words = wrote();
+    afterPress(() => {
+      if (gone.current) toast?.danger(`${label} of ${about} was not saved. ${message}${words}`);
+      else setProblem(message);
+    });
+  };
+  const refuse = (why: string) => {
+    const message = why || "It could not be saved.";
+    refused.current = { typed, message };
+    fail(message);
+  };
+  const finish = () => {
+    over.current = true;
+    afterPress(() => {
+      // Typed in again while it waited: it is not finished.
+      if (!gone.current && over.current) stop(!byLeaving.current);
+    });
+  };
   const commit = async () => {
-    if (saving) return;
+    if (busy.current) return;
+    const half = halfTyped();
+    if (half) {
+      fail(half);
+      return;
+    }
+    const text = withItsBreaks(draft, opened);
+    // The text does not always say all of the value: what nobody changed is not sent.
+    if (isUntouched(type, type === "enum_list" ? spell(ticked) : text, opened)) {
+      finish();
+      return;
+    }
     if (type === "enum_list") {
       setSaving(true);
       const failed = await save(
         listed.map((one) => one.value).filter((one) => ticked.includes(one)),
       );
       setSaving(false);
-      if (failed === undefined) stop();
-      else setProblem(failed || "It could not be saved.");
+      if (failed === undefined) finish();
+      else refuse(failed);
       return;
     }
     let amount: number | null | undefined;
     if (money) {
       const read = parseMoney(draft, money);
       if (!read.ok) {
-        setProblem(read.message);
+        fail(read.message);
         return;
       }
       amount = read.value ?? null;
@@ -189,29 +281,95 @@ function FieldEditor({
             ? Number(draft)
             : type === "boolean"
               ? draft === "true"
-              : draft;
+              : text;
     setSaving(true);
     const failed = await save(parsed);
     setSaving(false);
-    if (failed === undefined) stop();
-    else setProblem(failed || "It could not be saved.");
+    if (failed === undefined) finish();
+    else refuse(failed);
   };
+  const cancel = () => {
+    over.current = true;
+    stop();
+  };
+  const leave = () => {
+    if (over.current || busy.current) return;
+    byLeaving.current = true;
+    if (refused.current?.typed === typed && !halfTyped()) fail(refused.current.message);
+    else if (touched.current || halfTyped()) void commit();
+    else finish();
+  };
+  const left = useRef(leave);
+  left.current = leave;
+  // As the field goes from the page, not after: what is refused in between has no field to say it.
+  useLayoutEffect(() => {
+    gone.current = false;
+    over.current = false;
+    return () => {
+      gone.current = true;
+      left.current();
+    };
+  }, []);
+  useEffect(() => {
+    const down = (event: MouseEvent) => {
+      // A press that was never let go here (outside the window) has waited long enough.
+      for (const draw of press.current?.after ?? []) draw();
+      const target = event.target as Node;
+      press.current = { target, main: event.button === 0, after: [] };
+      // A list whose focus is already gone, after a press between its boxes, is left by the next one.
+      const inside = (one: Node | null) => list.current?.contains(one) === true;
+      if (list.current && !inside(target) && !inside(document.activeElement)) left.current();
+    };
+    const up = () => {
+      const after = press.current?.after ?? [];
+      press.current = undefined;
+      // The click comes right after the button is let go.
+      if (after.length > 0)
+        setTimeout(() => {
+          for (const draw of after) draw();
+        });
+    };
+    document.addEventListener("mousedown", down, true);
+    document.addEventListener("mouseup", up, true);
+    document.addEventListener("dragend", up, true);
+    document.addEventListener("contextmenu", up, true);
+    return () => {
+      document.removeEventListener("mousedown", down, true);
+      document.removeEventListener("mouseup", up, true);
+      document.removeEventListener("dragend", up, true);
+      document.removeEventListener("contextmenu", up, true);
+      up();
+    };
+  }, []);
   const keys = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      stop();
+      cancel();
     } else if (event.key === "Enter" && !(event.shiftKey && type === "text")) {
       event.preventDefault();
+      byLeaving.current = false;
       void commit();
     }
   };
+  const write = (text: string) => {
+    touched.current = true;
+    over.current = false;
+    setDraft(text);
+  };
   const common = {
+    ref: (element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null) => {
+      if (element) box.current = element;
+    },
     "aria-label": label,
     "aria-invalid": problem ? true : undefined,
     "aria-busy": saving || undefined,
     disabled: saving,
     onKeyDown: keys,
+    onBlur: () => {
+      // The window lost the focus, and the field did not: nobody left it.
+      if (document.activeElement !== box.current) leave();
+    },
     className: CONTROL,
   };
   const listed =
@@ -226,6 +384,7 @@ function FieldEditor({
   const control =
     type === "enum_list" ? (
       <fieldset
+        ref={list}
         aria-label={label}
         aria-invalid={problem ? true : undefined}
         className="m-0 flex flex-col gap-1 border-0 p-0"
@@ -233,8 +392,15 @@ function FieldEditor({
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
-            stop();
+            cancel();
           }
+        }}
+        onBlur={(event) => {
+          // Another box of the list, or a press on its words, is not leaving it.
+          const within = (one: Node | null | undefined) =>
+            one != null && event.currentTarget.contains(one);
+          const to = event.relatedTarget ?? press.current?.target;
+          if (!within(to) && !within(document.activeElement)) leave();
         }}
       >
         {listed.map((one, at) => (
@@ -245,20 +411,30 @@ function FieldEditor({
               autoFocus={at === 0}
               checked={ticked.includes(one.value)}
               disabled={saving}
-              onChange={(event) =>
+              onChange={(event) => {
+                touched.current = true;
+                over.current = false;
                 setTicked((now) =>
                   event.target.checked ? [...now, one.value] : now.filter((x) => x !== one.value),
-                )
-              }
+                );
+              }}
             />
             {one.label}
           </label>
         ))}
         <span className="flex gap-2">
-          <Button size="small" variant="primary" loading={saving} onClick={() => void commit()}>
+          <Button
+            size="small"
+            variant="primary"
+            loading={saving}
+            onClick={() => {
+              byLeaving.current = false;
+              void commit();
+            }}
+          >
             Save
           </Button>
-          <Button size="small" onClick={stop}>
+          <Button size="small" onClick={cancel}>
             Cancel
           </Button>
         </span>
@@ -269,7 +445,7 @@ function FieldEditor({
         // biome-ignore lint/a11y/noAutofocus: opened by the person's own click, the editor takes the keys
         autoFocus
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => write(event.target.value)}
       >
         <option value="">Not set</option>
         {listed.map((one) => (
@@ -285,7 +461,7 @@ function FieldEditor({
         autoFocus
         rows={3}
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => write(event.target.value)}
       />
     ) : (
       <input
@@ -303,7 +479,7 @@ function FieldEditor({
         }
         {...(money ? { inputMode: "decimal" as const, placeholder: moneyText(0, money) } : {})}
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => write(event.target.value)}
       />
     );
   return (
@@ -372,6 +548,9 @@ export function DetailView({
   const hidden = all.filter((field) => field.hidden);
   const first = defaultColumns(input.columns)[0]?.name;
   const heading = config.heading ?? first;
+  const named = heading ? record[heading] : undefined;
+  const about =
+    typeof named === "string" || typeof named === "number" ? String(named) : "the record before";
   const status = config.status;
   // A record with a money figure reads as the boards draw it: its number small, the figure big.
   const figure =
@@ -414,8 +593,9 @@ export function DetailView({
               choices={choices}
               money={moneyOf(field, infoOf(field.column))}
               save={(value) => saveField(field.column, value)}
-              stop={() => {
-                leaving.current = field.column;
+              about={about}
+              stop={(back = true) => {
+                if (back) leaving.current = field.column;
                 setEditing(undefined);
               }}
             />

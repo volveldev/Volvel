@@ -50,7 +50,7 @@ The line under the name now says "Yours. Seen by: everyone in this workspace." F
 
 ## Download what a widget shows
 
-On the dashboard, press the download button at the top right of a table, list or chart. Its name is "Download <widget>". Choose **Download as CSV** or **Download as a spreadsheet**. The file holds up to 10,000 rows. A table's file has what the table shows: its columns in order, with their headings. The menu says "(the first 10,000 rows)" when there are more. A stat has no download.
+On the dashboard, press the download button at the top right of a table, list or chart. Its name is "Download <widget>". Choose **Download as CSV** or **Download as a spreadsheet**. The file holds up to 10,000 rows. A table's file has what the table shows: its columns in order, with their headings. The menu says "(the first 10,000 rows)" when there are more. A stat has no download. When some of the rows cannot be read, no file comes. The widget then says "The file was not downloaded." and why, with **Try again**.
 
 ## Delete it
 
@@ -64,6 +64,7 @@ The dashboard is in the list under **Dashboards** as **Yours**, with **Seen by**
 
 - **New dashboard is missing.** You lack `dashboard:write`. The empty state says "Making one takes the dashboard:write permission, which your role does not have here."
 - **"A member can keep 20 dashboards in a workspace. Delete one first."** You are at the limit.
+- **You cannot change a dashboard because its owner was removed from the tenant.** Press **Take over…** on it. You need `workspace:write` and `dashboard:write`. See [Take over a dashboard](../../reference/screens/data/dashboards#take-over-a-dashboard).
 - **The name is refused as too long.** "Use at most 100 characters. This is 101." The button is off until it fits.
 - **The groups cannot be listed.** Without `group:read` the dialog says so and keeps who it is shown to. It can still be shown to everyone or kept to you.
 - **A widget says it reads what the workspace does not have.** A notice above the dashboard lists the table or query it names that is not there. The dashboard is kept as it is.

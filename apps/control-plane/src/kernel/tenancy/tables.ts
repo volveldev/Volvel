@@ -282,6 +282,14 @@ export const OWNED_TABLES: OwnedTable[] = [
     key: ["id"],
     export: "history",
   },
+  // Counts of this copy's own writes. An export carries what the models had read in its list.
+  {
+    table: "model_copied",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["resource_id"],
+    export: "never",
+  },
   {
     table: "model_freshness",
     ofTenant: own,
@@ -293,7 +301,7 @@ export const OWNED_TABLES: OwnedTable[] = [
     table: "model_run",
     ofTenant: own,
     ofWorkspace: inWorkspace,
-    // One that waits for another refers to it, and IDs grow with time.
+    // One can wait for a run that started after it. An import leaves that out (`waiting_for`).
     key: ["id"],
     export: "history",
   },

@@ -3,18 +3,32 @@ import { badRequest, HttpError } from "../kernel/errors.js";
 import type { RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { countHit } from "../kernel/ratelimit.js";
+import { TRIMMED } from "../kernel/trimmed.js";
 
 export const Id = Type.String({ format: "uuid" });
 export const Time = Type.String({ format: "date-time" });
 export const NullableId = Type.Union([Id, Type.Null()]);
 export const NullableTime = Type.Union([Time, Type.Null()]);
 export const NullableString = Type.Union([Type.String(), Type.Null()]);
+/** Which page a widget's route is asked about: an interface's or a dashboard, as published or its draft. */
+export const PageAsked = {
+  of: Type.Union([Type.Literal("interface"), Type.Literal("dashboard")]),
+  path: Type.String({ minLength: 1, maxLength: 255 }),
+  page: Type.Optional(Type.String({ maxLength: 40 })),
+  draft: Type.Optional(Type.String({ maxLength: 5 })),
+};
 export const AnyObject = Type.Unsafe<Record<string, unknown>>({
   type: "object",
   additionalProperties: true,
 });
 export const Slug = Type.String({ pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", maxLength: 63 });
-export const Name = Type.String({ minLength: 1, maxLength: 200 });
+/**
+ * What a person calls a thing. The spaces around it are removed before its length is checked
+ * (`trimmedKeyword`), as the console does, so a name of only spaces is refused.
+ */
+export const nameOf = (maxLength: number) =>
+  Type.String({ minLength: 1, maxLength, [TRIMMED]: true });
+export const Name = nameOf(200);
 
 export const TenantParams = Type.Object({ t: Id });
 export const WorkspaceParams = Type.Object({ t: Id, w: Id });
@@ -165,3 +179,17 @@ export async function countPreview(kernel: Kernel, ctx: RequestContext): Promise
     );
   }
 }
+
+/** What a deploy goes ahead with, and says. */
+export const DeployWarnings = Type.Array(
+  Type.Object({
+    path: Type.String(),
+    message: Type.String(),
+    notSetUp: Type.Optional(
+      Type.Literal(true, {
+        description:
+          "The warning is about something that is not set up in this workspace. A run that reaches it fails until it is.",
+      }),
+    ),
+  }),
+);

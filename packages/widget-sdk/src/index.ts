@@ -16,6 +16,7 @@
  */
 
 import type { ColumnFilter } from "./columns.js";
+import type { RoundedValue } from "./json.js";
 import { readerLocale, usableLocale } from "./locale.js";
 
 /** Where a widget is offered. A dashboard only reads. */
@@ -315,6 +316,13 @@ export function definitionProblems(definition: WidgetDefinition): string[] {
   if (size.w < min.w || size.h < min.h) say("its default size is smaller than its smallest");
   if (max && (size.w > max.w || size.h > max.h)) say("its default size is larger than its largest");
   for (const [property, schema] of Object.entries(definition.config.properties)) {
+    // A definition comes from a repository or the API too, where no type checked it.
+    if (schema === null || typeof schema !== "object" || Array.isArray(schema)) {
+      say(
+        `config "${property}" is not a JSON Schema: write it as an object, such as { type: "string" }`,
+      );
+      continue;
+    }
     const hint = schema["x-volvel"];
     if (!hint) {
       say(`config "${property}" has no x-volvel hint, so the inspector can't draw it`);
@@ -607,6 +615,14 @@ export interface RowsData {
    * a column of that row the page's words read (`{clinic.code}`), as text.
    */
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /**
+   * Numbers in `json` columns that this answer could not give exactly. Each names the row (its place
+   * in `rows`, from 0; always 0 for a record), the column, the path in the value (a JSON Pointer) and
+   * the exact number as text. Show that text. Do not save the value back: it would store the rounded
+   * number. `more` means that the value has other such numbers, which are not named: `numbers` can
+   * then be empty. Left out when there are none.
+   */
+  roundedNumbers?: readonly RoundedValue[];
 }
 
 /** What a widget that reads a summary is given: rows gathered into groups with the values worked out for each. */
@@ -634,6 +650,11 @@ export interface SummaryData {
   buckets?: Readonly<Record<string, "day" | "week" | "month" | "quarter" | "year">>;
   /** The days the page's date filter gives the first date breakdown, both ends: where a filled chart begins and ends. */
   span?: { from: string; to: string };
+  /**
+   * There are more groups than one read gives: these are the first of them, in their order. What
+   * goes around the widget says so; a view that adds its rows up is adding up a part.
+   */
+  cut?: boolean;
   /** For a figure with a trend: its first value over the time it covers, oldest first. `at` is a day. */
   trend?: readonly { at: string; value: number }[];
   /** For a breakdown by a reference column: the name of the row each id points to, by the id. */
@@ -671,6 +692,14 @@ export interface RecordData {
    * a column of that row the page's words read (`{clinic.code}`), as text.
    */
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /**
+   * Numbers in `json` columns that this answer could not give exactly. Each names the row (its place
+   * in `rows`, from 0; always 0 for a record), the column, the path in the value (a JSON Pointer) and
+   * the exact number as text. Show that text. Do not save the value back: it would store the rounded
+   * number. `more` means that the value has other such numbers, which are not named: `numbers` can
+   * then be empty. Left out when there are none.
+   */
+  roundedNumbers?: readonly RoundedValue[];
 }
 
 /**
@@ -841,6 +870,11 @@ export interface WidgetViewProps<Config = Record<string, unknown>> {
   why?: (at: string, row?: Readonly<Record<string, unknown>>) => string | undefined;
   /** Closes the side sheet or modal the widget is shown in; absent when it is on a page. */
   close?: () => void;
+  /**
+   * Tells the host what the view holds that a person typed and that is not saved, in a sentence, or
+   * nothing. The host says it if another record takes the view's place. Absent while building.
+   */
+  unsaved?: (words: string | undefined) => void;
   /** The person looking, where the host knows who: a form starts a field with them. */
   viewer?: { id: string; email?: string; name?: string };
   /** The record whose side sheet or modal is open over the page: a list marks its row. */
@@ -891,6 +925,15 @@ export interface FilterHost {
    * is looking, each with how many rows hold it under the page's other filters as they are set now.
    */
   options?: (name: string, search: string) => Promise<readonly Choice[]>;
+  /**
+   * How a number filter is typed, by its name: as the columns it narrows are shown, such as dollars
+   * for a column kept in cents. The value stays the number the column keeps. A filter left out is a
+   * plain number. `"reading"` until its format is known, and `"failed"` when that could not be read:
+   * a number typed then could be misread.
+   */
+  formats?: Readonly<Record<string, ValueFormat | "reading" | "failed">>;
+  /** Reads the formats again, after they could not be read. */
+  retryFormats?: () => void;
 }
 
 /** What the inspector writes as a measure, a breakdown and a condition. The manifest checks them. */
@@ -1084,5 +1127,7 @@ export interface WidgetPack<View = unknown> {
 }
 
 export * from "./columns.js";
+export type { RoundedNumber, RoundedValue } from "./json.js";
 export { readerLocale } from "./locale.js";
 export * from "./money.js";
+export * from "./units.js";

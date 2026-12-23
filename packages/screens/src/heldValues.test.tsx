@@ -5,8 +5,9 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { WidgetViewProps } from "@volvel/widgets";
+import { keepAnswer } from "@volvel/widgets/internal/json";
 import { corePack } from "@volvel/widgets-core/views";
-import { type ReactNode, useState } from "react";
+import { cloneElement, type ReactNode, useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { useWidgetData } from "./useWidgetData.ts";
 
@@ -167,6 +168,96 @@ describe("a JSON field", () => {
     type(/Name/, "Bea");
     act.mockClear();
     expect(await sent(act)).toEqual({ name: "Bea" });
+  });
+
+  describe("with a number that has more digits than a double holds", () => {
+    /** The record as the server sends it: the number rounded, and beside it which one it was. */
+    const read = (id = "1234567890123456789") => {
+      const answer = JSON.parse(
+        `{"inputs":{"record":{"record":{"name":"Ann","extra":{"a":1,"id":${id}}},"roundedNumbers":[{"row":0,"column":"extra","numbers":[{"path":"/id","number":"${id}"}]}]}}}`,
+      );
+      return keepAnswer(answer).inputs.record.record;
+    };
+    const box = () => screen.getByLabelText(/More/) as HTMLTextAreaElement;
+
+    test("shows that number, and saves another field without it", async () => {
+      const act = saves();
+      render(edit([name, extra], read(), act));
+      expect(box().value).toBe('{\n  "a": 1,\n  "id": 1234567890123456789\n}');
+      type(/Name/, "Bea");
+      expect(await sent(act)).toEqual({ name: "Bea" });
+    });
+
+    test("does not save the value while the number is in it, and says which number", async () => {
+      const act = saves();
+      render(edit([name, extra], read(), act));
+      type(/More/, '{"a":2,"id":1234567890123456789}');
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(
+        await screen.findByText(/The number 1234567890123456789 at id has too many/),
+      ).toBeTruthy();
+      expect(act).not.toHaveBeenCalled();
+      type(/More/, '{"a":2,"id":"1234567890123456789"}');
+      expect(await sent(act)).toEqual({ extra: { a: 2, id: "1234567890123456789" } });
+    });
+
+    test("typed and put back as it was is no change", async () => {
+      const act = saves();
+      render(edit([name, extra], read(), act));
+      const before = box().value;
+      type(/More/, "{}");
+      type(/More/, before);
+      type(/Name/, "Bea");
+      expect(await sent(act)).toEqual({ name: "Bea" });
+    });
+
+    test("says when not all are named, and is no change when typed and put back", async () => {
+      const act = saves();
+      const { record } = keepAnswer({
+        inputs: {
+          record: {
+            record: { name: "Ann", extra: { id: Number("1234567890123456789") } },
+            roundedNumbers: [{ row: 0, column: "extra", numbers: [], more: true }],
+          },
+        },
+      }).inputs.record;
+      render(edit([name, extra], record, act));
+      const before = box().value;
+      expect(before).toMatch(/^Numbers here can be rounded: {/);
+      type(/More/, `${before} `);
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText(/more long numbers than can be shown here/)).toBeTruthy();
+      expect(act).not.toHaveBeenCalled();
+      type(/More/, before);
+      type(/Name/, "Bea");
+      expect(await sent(act)).toEqual({ name: "Bea" });
+    });
+
+    test("put back as it was, it is not said to be unsaved", async () => {
+      const { record } = keepAnswer({
+        inputs: {
+          record: {
+            record: { id: "r", name: "Ann", extra: { id: Number("1234567890123456789") } },
+            roundedNumbers: [{ row: 0, column: "extra", numbers: [], more: true }],
+          },
+        },
+      }).inputs.record;
+      const unsaved = vi.fn();
+      const form = edit([name, extra], record, saves());
+      render(cloneElement(form, { unsaved }));
+      const before = box().value;
+      type(/More/, "{}");
+      await waitFor(() => expect(unsaved.mock.lastCall?.[0]).toMatch(/was not saved/));
+      type(/More/, before);
+      await waitFor(() => expect(unsaved.mock.lastCall).toEqual([undefined]));
+    });
+
+    test("shows the new number when another person changes only that", () => {
+      const act = saves();
+      const view = render(edit([name, extra], read(), act));
+      view.rerender(edit([name, extra], read("1234567890123456780"), act));
+      expect(box().value).toContain("1234567890123456780");
+    });
   });
 
   test("written in another layout is no change", async () => {
@@ -356,6 +447,32 @@ describe("after a save, a form compares with what it saved", () => {
       expect(await sent(act)).toEqual({ name: "Bea" });
     },
   );
+
+  test("a field that the record did not take, typed on in, blames nobody", async () => {
+    // Its action gives the text to a flow only, or somebody put the old value back.
+    const act = saves();
+    const view = render(edit(columns, { name: "Ann", notes: "a" }, act));
+    type(/Notes/, "b");
+    await sent(act);
+    type(/Notes/, "b and more");
+    view.rerender(edit(columns, { name: "Ann", notes: "a" }, act));
+    expect(shown(/Notes/)).toBe("b and more");
+    expect(conflict()).toBe(false);
+    expect(
+      screen.getByText("Notes does not hold what you saved. What you typed is kept."),
+    ).toBeTruthy();
+  });
+
+  test("a third value that is read after a save is still someone else's", async () => {
+    const act = saves();
+    const view = render(edit(columns, { name: "Ann", notes: "a" }, act));
+    type(/Notes/, "b");
+    await sent(act);
+    type(/Notes/, "b and more");
+    view.rerender(edit(columns, { name: "Ann", notes: "z" }, act));
+    expect(conflict()).toBe(true);
+    expect(screen.queryByText(/does not hold what you saved/)).toBeNull();
+  });
 
   test("a second save before the first is read back does not send it again", async () => {
     const act = saves();

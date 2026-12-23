@@ -12,11 +12,22 @@ import {
   makeDashboard,
   openTo,
   ownDashboard,
+  ownerLeft,
   SAVED_ELSEWHERE,
   saveDashboard,
+  takeOverDashboard,
 } from "../kernel/member-dashboards.js";
 import { unknownTables } from "../kernel/pages.js";
-import { AnyObject, Id, iso, NoContent, NullableString, Time, WorkspaceParams } from "./shared.js";
+import {
+  AnyObject,
+  Id,
+  iso,
+  NoContent,
+  NullableString,
+  nameOf,
+  Time,
+  WorkspaceParams,
+} from "./shared.js";
 
 const Summary = Type.Object({
   id: Id,
@@ -26,6 +37,12 @@ const Summary = Type.Object({
   ),
   mine: Type.Boolean({ description: "False for a dashboard another member shared." }),
   owner: Type.String({ description: "Whose it is: their name, or their email." }),
+  ownerLeft: Type.Boolean({
+    description:
+      "Whether its owner is no longer a member of the tenant. Nobody can change or delete it " +
+      "until someone takes it over.",
+  }),
+  mayTakeOver: Type.Boolean({ description: "Whether the caller can take it over now." }),
   shared: Type.Boolean({
     description: "Shown to everyone in the workspace who may see dashboards.",
   }),
@@ -85,6 +102,7 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           "member_dashboard.updated_at",
           "member.name as owner_name",
           "member.email as owner_email",
+          ownerLeft.as("owner_left"),
         ])
         .where("member_dashboard.workspace_id", "=", workspace.id);
     type Row = Awaited<ReturnType<ReturnType<typeof rows>["execute"]>>[number];
@@ -114,7 +132,30 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       const description = (body as { description?: unknown } | null)?.description;
       return typeof description === "string" && description !== "" ? { description } : {};
     };
-    const summary = (row: Row, me: string, sharedWith: { id: string; name: string }[] = []) => ({
+    /**
+     * Whether the caller can take over a dashboard whose owner left: a member of the tenant who
+     * holds both permissions. Asked only when `rows` has such a one.
+     */
+    const mayTakeOver = async (ctx: RequestContext, me: string, rows: Row[]) => {
+      if (!rows.some((row) => row.owner_left)) return false;
+      const { tenantId, id: workspaceId } = ctx.workspace as WorkspaceRef;
+      const at = { tenantId, workspaceId };
+      if (!(await ctx.allowed("dashboard:write", at))) return false;
+      if (!(await ctx.allowed("workspace:write", at))) return false;
+      const here = await db
+        .selectFrom("tenant_member")
+        .select("member_id")
+        .where("tenant_id", "=", tenantId)
+        .where("member_id", "=", me)
+        .executeTakeFirst();
+      return here !== undefined;
+    };
+    const summary = (
+      row: Row,
+      me: string,
+      sharedWith: { id: string; name: string }[],
+      mayTake: boolean,
+    ) => ({
       kind: "member" as const,
       path: null,
       id: row.id,
@@ -122,6 +163,8 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       ...describing(row.body),
       mine: row.member_id === me,
       owner: row.owner_name || row.owner_email,
+      ownerLeft: row.owner_left,
+      mayTakeOver: row.owner_left && mayTake,
       shared: row.shared,
       sharedWith,
       revision: row.revision,
@@ -129,8 +172,8 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     });
     /** What a member's dashboard holds, as a dashboard of now. */
     const bodyOf = (row: { body: unknown }): DashboardBody => row.body as unknown as DashboardBody;
-    const whole = async (workspace: WorkspaceRef, row: Row, me: string) => ({
-      ...summary(row, me, (await sharesOf([row.id]))(row.id)),
+    const whole = async (ctx: RequestContext, workspace: WorkspaceRef, row: Row, me: string) => ({
+      ...summary(row, me, (await sharesOf([row.id]))(row.id), await mayTakeOver(ctx, me, [row])),
       body: bodyOf(row) as unknown as Record<string, unknown>,
       problems: await unknownTables(kernel, workspace, bodyOf(row)),
     });
@@ -151,6 +194,8 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       ...describing(row.body),
       mine: false,
       owner: "The workspace",
+      ownerLeft: false,
+      mayTakeOver: false,
       shared: true,
       sharedWith: [],
       revision: 1,
@@ -207,13 +252,14 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .orderBy("member_dashboard.id")
           .execute();
         const shares = await sharesOf(found.map((row) => row.id));
+        const mayTake = await mayTakeOver(ctx, me, found);
         const resources = await kept(ctx.workspace as WorkspaceRef)
           .orderBy("path")
           .execute();
         return {
           items: [
             ...resources.map(keptSummary),
-            ...found.map((row) => summary(row, me, shares(row.id))),
+            ...found.map((row) => summary(row, me, shares(row.id), mayTake)),
           ],
           mayCreate: await ctx.allowed("dashboard:write", {
             tenantId: (ctx.workspace as WorkspaceRef).tenantId,
@@ -234,7 +280,7 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "in one workspace.",
           tags: ["dashboards"],
           params: WorkspaceParams,
-          body: Type.Object({ title: Type.String({ minLength: 1, maxLength: 100 }) }),
+          body: Type.Object({ title: nameOf(100) }),
           response: { 201: Dashboard },
         },
       },
@@ -244,7 +290,9 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const title = body.title.trim();
         const page = await checkedDashboard(kernel, ctx, workspace, title, { widgets: [] });
         const id = await makeDashboard(ctx, workspace, me, page);
-        return reply.code(201).send(await whole(workspace, await visible(workspace, id, me), me));
+        return reply
+          .code(201)
+          .send(await whole(ctx, workspace, await visible(workspace, id, me), me));
       },
     );
 
@@ -265,7 +313,7 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const me = member(ctx);
         const workspace = ctx.workspace as WorkspaceRef;
         const found = await open(workspace, params.d, me);
-        if (found.member) return whole(workspace, found.member, me);
+        if (found.member) return whole(ctx, workspace, found.member, me);
         return {
           ...keptSummary(found.resource),
           body: found.body as unknown as Record<string, unknown>,
@@ -288,7 +336,7 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           tags: ["dashboards"],
           params: Params,
           body: Type.Object({
-            title: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+            title: Type.Optional(nameOf(100)),
             body: Type.Optional(AnyObject),
             shared: Type.Optional(Type.Boolean()),
             sharedWith: Type.Optional(
@@ -321,7 +369,32 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           shared: body.shared,
           sharedWith: body.sharedWith,
         });
-        return whole(workspace, await visible(workspace, params.d, me), me);
+        return whole(ctx, workspace, await visible(workspace, params.d, me), me);
+      },
+    );
+
+    app.post(
+      `${base}/:d/take-over`,
+      {
+        config: { access: access.workspace("dashboard:write") },
+        schema: {
+          summary: "Take over a dashboard whose owner was removed",
+          description:
+            "The dashboard becomes the caller's. Its owner must no longer be a member of the " +
+            "tenant, and the dashboard must be shared with the caller. Also needs " +
+            "`workspace:write`. Who sees it and its ID stay the same. The earlier owner does not " +
+            "get it back, also when they are added to the tenant again. The audit entry " +
+            "names the earlier owner by ID.",
+          tags: ["dashboards"],
+          params: Params,
+          response: { 200: Dashboard },
+        },
+      },
+      async ({ ctx, params }) => {
+        await ctx.authorize("workspace:write", { tenantId: params.t, workspaceId: params.w });
+        const [me, workspace] = [member(ctx), ctx.workspace as WorkspaceRef];
+        await takeOverDashboard(ctx, workspace, params.d, me);
+        return whole(ctx, workspace, await visible(workspace, params.d, me), me);
       },
     );
 

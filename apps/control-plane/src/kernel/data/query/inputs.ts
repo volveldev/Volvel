@@ -17,6 +17,8 @@ import {
 } from "@volvel/manifest";
 import { holdQuery, QueryRefused, writtenAgain } from "@volvel/sql";
 import type { ColumnFilter, ColumnInfo, DataInputDeclaration } from "@volvel/widgets";
+import type { RoundedValue } from "@volvel/widgets/internal/json";
+import { newWork } from "@volvel/widgets/internal/json";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../../errors.js";
 import { namedFigures, type ReadableFigure, readFigures } from "../../figures-read.js";
 import type { RequestContext } from "../../http.js";
@@ -25,6 +27,7 @@ import { type ApprovalsWire, readApprovals } from "../../pages/approvals.js";
 import { principalEmail } from "../../pages/who.js";
 import { workspaceWidgets } from "../../widgets.js";
 import { daysBetween, startOfDayIn, todayIn } from "../../zones.js";
+import { roundedIn } from "../exact-json.js";
 import {
   describeTable,
   type Filter,
@@ -47,6 +50,7 @@ import {
 import { dayValue } from "./reader-days.js";
 import { checkFor, momentColumns, QUERY_ROWS, type QueryResult, refusal, runQuery } from "./run.js";
 import { type RowsGroup, rowsGroupKey, rowsGroupOrder } from "./visual.js";
+import { wholeNumbers } from "./whole-numbers.js";
 import {
   asRows,
   conditionsFor,
@@ -78,6 +82,8 @@ export type WireData =
       /** For a reference column: the name of the row each id points to. */
       names?: Record<string, Record<string, string>>;
       followed?: { names: string; now: string };
+      /** The numbers in `json` columns that this answer could not give exactly. */
+      roundedNumbers?: RoundedValue[];
     }
   | {
       shape: "summary";
@@ -93,6 +99,8 @@ export type WireData =
       buckets?: Record<string, "day" | "week" | "month" | "quarter" | "year">;
       /** The days the page's date filter gives the first date breakdown, both ends. */
       span?: { from: string; to: string };
+      /** There were more groups than a read gives: these are the first of them, in their order. */
+      cut?: true;
       /** The days `previous` is compared with, both ends: the period before is as long, and ends the day before. */
       compared?: { from: string; to: string };
       /** A figure's number over the time it covers, oldest first. */
@@ -113,6 +121,8 @@ export type WireData =
       followed?: { names: string; now: string };
       /** Why there is no record, in words: "Choose a row in Invoices". */
       empty?: string;
+      /** The numbers in `json` columns that this answer could not give exactly. */
+      roundedNumbers?: RoundedValue[];
     };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -428,6 +438,17 @@ function asRecords(result: QueryResult, names?: string[]): Record<string, unknow
 
 const NUMERIC = new Set(["number", "integer"]);
 
+/** A condition as the row layer takes it. */
+const asFilter = ({ column, op, value }: VisualCondition): Filter =>
+  op === "not_null"
+    ? { column, op: "is_null", value: false }
+    : { column, op, ...(value !== undefined ? { value } : {}) };
+
+/** How many rows a reference points to are named by one read: the most a filter's list holds. */
+const NAMES_AT_ONCE = 200;
+/** A summary is read whole, as far as a read goes: its groups are drawn together, never a page at a time. */
+const WHOLE = { limit: QUERY_ROWS.most, offset: 0 };
+
 export async function readWidget(
   kernel: Kernel,
   request: ReadRequest,
@@ -449,6 +470,8 @@ export async function readWidget(
   }
   const wanted = request.only ? [request.only.input] : names;
   const filters = new Map(request.filters.map((filter) => [filter.name, filter]));
+  /** For the long numbers in all of the inputs: they are one answer. */
+  const work = newWork();
 
   const catalog = await workspaceCatalog(kernel, tenantId, workspaceId);
   // The columns the page's words read through a reference (`{clinic.code}`), by reference.
@@ -579,7 +602,7 @@ export async function readWidget(
         ...new Set(
           rows.map((row) => row[column.name]).filter((id): id is string => typeof id === "string"),
         ),
-      ].slice(0, 200);
+      ];
       if (ids.length === 0) continue;
       const pointed = catalog.tables.get(target);
       const where = { ...at, resourceId: pointed?.resourceId ?? undefined };
@@ -600,9 +623,16 @@ export async function readWidget(
         ctx.principal,
         await ctx.allowed("data_all:read", where),
       );
-      const read = await withData(kernel, at, pointedScope, (data) =>
-        findRows(data, described, { filter: { column: "id", op: "in", value: ids }, limit: 200 }),
-      );
+      // Every one of them, a lot at a time: a download's page holds up to 1,000 rows.
+      const items = await withData(kernel, at, pointedScope, async (data) => {
+        const found: Record<string, unknown>[] = [];
+        for (let from = 0; from < ids.length; from += NAMES_AT_ONCE) {
+          const value = ids.slice(from, from + NAMES_AT_ONCE);
+          const filter = { column: "id", op: "in", value };
+          found.push(...(await findRows(data, described, { filter, limit: value.length })).items);
+        }
+        return found;
+      });
       const keep = (name: string, id: unknown, value: unknown) => {
         if (value === null || value === undefined) return;
         found[name] ??= {};
@@ -610,7 +640,7 @@ export async function readWidget(
           typeof value === "object" ? JSON.stringify(value) : String(value);
       };
       if (display) found[column.name] ??= {};
-      for (const row of read.items) {
+      for (const row of items) {
         if (display) keep(column.name, row.id, row[display]);
         for (const field of fields) keep(`${column.name}.${field}`, row.id, row[field]);
         const value = key ? row[key] : undefined;
@@ -667,7 +697,6 @@ export async function readWidget(
           ...(visual.filters ?? []),
           ...extra.filter((one): one is VisualCondition => !("search" in one)),
         ].flatMap((one, index): Filter[] => {
-          if (one.op === "not_null") return [{ column: one.column, op: "is_null", value: false }];
           if (one.op === "last" || one.op === "between") {
             // Written as the two ends it stands for; the end day is whole, as a page's date range reads it.
             const type = typeOf(one.column);
@@ -680,9 +709,9 @@ export async function readWidget(
             if (one.op === "between" && typeof (one.value as unknown[])[0] === "number") {
               const [from, to] = one.value as number[];
               return [
-                { column: one.column, op: "gte", value: from },
-                { column: one.column, op: "lte", value: to },
-              ];
+                ...wholeNumbers({ column: one.column, op: "gte", value: from }, type),
+                ...wholeNumbers({ column: one.column, op: "lte", value: to }, type),
+              ].map(asFilter);
             }
             const range =
               one.op === "last"
@@ -700,13 +729,7 @@ export async function readWidget(
               { column: one.column, op: "lt", value: dayAfter(range.to) },
             ];
           }
-          return [
-            {
-              column: one.column,
-              op: one.op,
-              ...(one.value !== undefined ? { value: one.value } : {}),
-            },
-          ];
+          return wholeNumbers(one, typeOf(one.column)).map(asFilter);
         });
         // A day on a column of times is the moment it begins where the reader is.
         const conditions: Filter[] = written.map((one) =>
@@ -977,6 +1000,7 @@ export async function readWidget(
         shape: "rows",
         columns,
         rows,
+        ...roundedIn(rows, work),
         ...(result.truncated ? { next: encodeCursor(offset + rows.length) } : {}),
         ...(Object.keys(pointed).length > 0 ? { names: pointed } : {}),
       };
@@ -1020,7 +1044,7 @@ export async function readWidget(
         throw badRequest("Rows of a data source's table can be listed, not totalled.");
       }
       const asked = await inputQuery(kernel, at, input, page, { shape: "summary" });
-      const result = await run(asked);
+      const result = await run(asked, WHOLE);
       const rows = asRecords(result, asked.columns);
       let columns: ColumnInfo[];
       let breakdowns: string[];
@@ -1055,6 +1079,7 @@ export async function readWidget(
         breakdowns,
         values,
         rows,
+        ...(result.truncated ? { cut: true } : {}),
       };
       if (asked.followed) wire.followed = asked.followed;
       // The period of each date breakdown, and the days the page asks for it, so that a chart can
@@ -1102,8 +1127,10 @@ export async function readWidget(
           },
           { shape: "summary" },
         );
-        wire.previous = asRecords(await run(before), before.columns);
+        const earlier = await run(before, WHOLE);
+        wire.previous = asRecords(earlier, before.columns);
         wire.compared = { from: range.from, to: range.to };
+        if (earlier.truncated) wire.cut = true;
       }
 
       // A breakdown by a reference is drawn by the names of the rows it points to, not their IDs:
@@ -1129,7 +1156,7 @@ export async function readWidget(
         });
         const [byColumn, measureColumn] = trended.columns ?? [];
         if (byColumn && measureColumn) {
-          wire.trend = asRecords(await run(trended), trended.columns).map((row) => ({
+          wire.trend = asRecords(await run(trended, WHOLE), trended.columns).map((row) => ({
             at: String(row[byColumn]),
             value: Number(row[measureColumn] ?? 0),
           }));
@@ -1237,12 +1264,18 @@ export async function readWidget(
     const outside = await external(input, offset);
     if (outside) {
       if (declared.shape === "record") {
-        out[name] = { shape: "record", columns: outside.columns, record: outside.rows[0] ?? null };
+        out[name] = {
+          shape: "record",
+          columns: outside.columns,
+          record: outside.rows[0] ?? null,
+          ...roundedIn(outside.rows.slice(0, 1), work),
+        };
       } else {
         out[name] = {
           shape: "rows",
           columns: outside.columns,
           rows: outside.rows,
+          ...roundedIn(outside.rows, work),
           ...(outside.nextOffset !== null && outside.nextOffset !== undefined
             ? { next: encodeCursor(outside.nextOffset) }
             : {}),
@@ -1308,6 +1341,7 @@ export async function readWidget(
         shape: "record",
         columns,
         record: rows[0] ?? null,
+        ...roundedIn(rows.slice(0, 1), work),
         ...(!rows[0] && whyEmpty ? { empty: whyEmpty } : {}),
         ...(Object.keys(pointedAt).length > 0 ? { names: pointedAt } : {}),
         ...(asked.followed ? { followed: asked.followed } : {}),
@@ -1319,6 +1353,7 @@ export async function readWidget(
       shape: "rows",
       columns,
       rows,
+      ...roundedIn(rows, work),
       ...(result.truncated ? { next: encodeCursor(offset + rows.length) } : {}),
       ...(result.truncated && offset === 0 ? await totalOf(asked) : {}),
       ...(lead && result.truncated && offset === 0 ? await groupsOf(asked, lead, leadType) : {}),

@@ -139,6 +139,15 @@ const write: RowWriter = {
     `.execute(db);
     return result.rows[0];
   },
+  async hold(db, target, key, columns) {
+    // The lock that an update takes. `for update` also waits for the key of a row that refers to
+    // this one, and two transactions that each add one would then wait for each other.
+    const result = await sql<Row>`
+      select ${sql.join(columns.map(selected))} from ${table(target)}
+      where ${keyRef(target)} = ${key} for no key update
+    `.execute(db);
+    return result.rows[0];
+  },
   async remove(db, target, key) {
     const result = await sql`
       delete from ${table(target)}
@@ -189,6 +198,7 @@ export const postgresDialect: RowDialect = {
     from: sql`${value}::timestamptz`,
     to: sql`(${value}::timestamptz + interval '1 millisecond')`,
   }),
+  number: (text) => sql`${text}`,
   // Buckets begin at midnight UTC, so the answer does not depend on who is asking.
   bucket: (unit, ref, type) =>
     type === "timestamp"

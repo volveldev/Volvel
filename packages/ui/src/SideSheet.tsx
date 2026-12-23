@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { iconClassesOf } from "./Button.tsx";
 import { firstField } from "./Dialog.tsx";
+import { useLayer } from "./layers.ts";
 import { InOverlay } from "./overlay.ts";
 import { useOpening } from "./presence.tsx";
 import { useReturnFocus } from "./returnFocus.ts";
@@ -146,6 +147,32 @@ function useKeepFocusInside(open: boolean, popup: React.RefObject<HTMLDivElement
   }, [open, popup]);
 }
 
+/** The feet of the sheets that are on the page, the newest last. */
+const feet: HTMLElement[] = [];
+const liftMessages = () => {
+  const root = document.documentElement;
+  const foot = feet.at(-1);
+  if (foot) root.style.setProperty("--vx-toast-lift", `${foot.offsetHeight}px`);
+  else root.style.removeProperty("--vx-toast-lift");
+};
+
+/**
+ * Messages stay above the foot of an open sheet, and never cover its buttons. A sheet that goes
+ * while another is open leaves the other's height.
+ */
+const keepMessagesAbove = (foot: HTMLDivElement | null) => {
+  if (!foot) return;
+  feet.push(foot);
+  liftMessages();
+  const watch = typeof ResizeObserver === "function" ? new ResizeObserver(liftMessages) : undefined;
+  watch?.observe(foot);
+  return () => {
+    watch?.disconnect();
+    feet.splice(feet.indexOf(foot), 1);
+    liftMessages();
+  };
+};
+
 /**
  * A panel that slides over the right of the screen, for work that needs more
  * room than a dialog and should keep the page beneath in view. On a phone it
@@ -177,6 +204,7 @@ export function SideSheet({
   const popup = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useReturnFocus(open);
+  const onOpenChange = useLayer(shown, onClose);
   useKeepFocusInside(shown, popup);
   // Something else shown while it stays open: the focus goes back to its title.
   const was = useRef(subject);
@@ -187,7 +215,7 @@ export function SideSheet({
   }, [subject, shown, focusOn]);
   return (
     <InOverlay.Provider value={true}>
-      <Base.Root open={shown} onOpenChange={(next: boolean) => !next && onClose()}>
+      <Base.Root open={shown} onOpenChange={onOpenChange}>
         <Base.Portal>
           <Base.Backdrop className="fixed inset-0 layer-sheet bg-scrim transition-opacity motion-slow data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
           <Base.Popup
@@ -251,7 +279,10 @@ export function SideSheet({
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
             {footer ? (
-              <div className="flex flex-wrap items-center justify-end gap-2 border-line border-t px-5 py-3">
+              <div
+                ref={keepMessagesAbove}
+                className="flex flex-wrap items-center justify-end gap-2 border-line border-t px-5 py-3"
+              >
                 {footer}
               </div>
             ) : null}

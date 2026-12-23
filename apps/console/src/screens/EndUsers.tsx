@@ -12,10 +12,12 @@ import {
   PasswordLinkDialog,
   RESET_LINK,
 } from "../kit/PasswordLink.tsx";
+import { useBackFromEmptyPage } from "../kit/paged.tsx";
 import { noMatch, SearchBox } from "../kit/SearchBox.tsx";
 import { StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
+import { useOnce } from "../kit/useOnce.ts";
 import { CreateDialog } from "../ListScreen.tsx";
 import { useUrlParam } from "../router.tsx";
 import { AttributesDialog } from "./Groups.tsx";
@@ -129,7 +131,8 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
   const [inviting, setInviting] = useState(false);
   const [link, setLink] = useState<ShownLink>();
   const [attributesOf, setAttributesOf] = useState<EndUser>();
-  const [problem, setProblem] = useState<string>();
+  /** What was refused, and for whom: said in their panel while it is open. */
+  const [problem, setProblem] = useState<{ of: string; text: string }>();
   const [selected, setSelected] = useUrlParam("user", undefined, { push: true });
   const [addressFor, setAddressFor] = useState<{
     user: EndUser;
@@ -147,24 +150,28 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
     `${base}/end-users?${query}`,
   );
   const rows = page.data?.items ?? [];
+  const previous = () => setTrail((current) => current.slice(0, -1));
+  const goingBack = useBackFromEmptyPage(page, cursor, previous);
 
-  const act = async (run: () => Promise<unknown>) => {
+  const act = async (user: EndUser, run: () => Promise<unknown>) => {
     setProblem(undefined);
     try {
       await run();
       page.reload();
     } catch (error) {
-      setProblem(failed(error));
+      setProblem({ of: user.id, text: failed(error) });
     }
   };
-  const makeLinkOn = (user: EndUser, purpose: LinkPurpose, domainId?: string) =>
-    act(async () => {
-      const made = await api.post<MadeLink>(`${base}/end-users/${user.id}/links`, {
-        purpose,
-        ...(domainId ? { domainId } : {}),
-      });
-      setLink({ ...made, email: user.email, purpose });
-    });
+  const [makeLinkOn, makingLink] = useOnce(
+    (user: EndUser, purpose: LinkPurpose, domainId?: string) =>
+      act(user, async () => {
+        const made = await api.post<MadeLink>(`${base}/end-users/${user.id}/links`, {
+          purpose,
+          ...(domainId ? { domainId } : {}),
+        });
+        setLink({ ...made, email: user.email, purpose });
+      }),
+  );
   const makeLink = async (user: EndUser, purpose: LinkPurpose) => {
     if (addresses.length > 0) return setAddressFor({ user, purpose });
     if (purpose === "reset" && !(await askForResetLink(user.email))) return;
@@ -183,7 +190,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
           required: false,
         });
         if (name === null || name.trim() === user.name) return;
-        return act(async () => {
+        return act(user, async () => {
           await api.patch(`${base}/end-users/${user.id}`, { name: name.trim() });
           notify.success(name.trim() ? `Now called ${name.trim()}.` : "Their name is cleared.");
         });
@@ -197,16 +204,28 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
     ...(user.disabled
       ? []
       : user.hasPassword
-        ? [{ label: RESET_LINK.action, onSelect: () => makeLink(user, "reset") }]
+        ? [
+            {
+              label: RESET_LINK.action,
+              busy: makingLink,
+              onSelect: () => makeLink(user, "reset"),
+            },
+          ]
         : // Someone a provider signs in has no password to set: a link would add one beside it.
           user.signsInWithProvider || user.lastSignedInAt
           ? []
-          : [{ label: "New invitation link", onSelect: () => makeLink(user, "invite") }]),
+          : [
+              {
+                label: "New invitation link",
+                busy: makingLink,
+                onSelect: () => makeLink(user, "invite"),
+              },
+            ]),
     user.disabled
       ? {
           label: "Enable",
           onSelect: () =>
-            act(async () => {
+            act(user, async () => {
               await api.patch(`${base}/end-users/${user.id}`, { disabled: false });
               notify.success(`${user.email} can sign in again.`);
             }),
@@ -221,7 +240,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
               danger: true,
             });
             if (!sure) return;
-            return act(async () => {
+            return act(user, async () => {
               await api.patch(`${base}/end-users/${user.id}`, { disabled: true });
               notify.success(`${user.email} can no longer sign in.`);
             });
@@ -237,7 +256,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
           danger: true,
         });
         if (!sure) return;
-        return act(() => api.delete(`${base}/end-users/${user.id}`));
+        return act(user, () => api.delete(`${base}/end-users/${user.id}`));
       },
     },
   ];
@@ -253,16 +272,14 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
     trail.length > 1 || page.data?.nextCursor ? (
       <div className="flex items-center gap-2 text-meta text-ink-muted">
         <span>Page {trail.length}</span>
-        <Button
-          size="small"
-          disabled={trail.length <= 1}
-          onClick={() => setTrail((current) => current.slice(0, -1))}
-        >
+        <Button size="small" disabled={trail.length <= 1} onClick={previous}>
           Previous
         </Button>
         <Button
           size="small"
           disabled={!page.data?.nextCursor}
+          // While a page is read, what is shown is the page before it, and so is its cursor.
+          loading={page.stale === true}
           onClick={() =>
             setTrail((current) => [...current, page.data?.nextCursor as string | null])
           }
@@ -298,13 +315,15 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
               />
               {pages}
             </div>
-            {problem ? <Notice tone="danger">{problem}</Notice> : null}
+            {problem && problem.of !== chosen?.id ? (
+              <Notice tone="danger">{problem.text}</Notice>
+            ) : null}
             {framed?.tabs}
           </div>
         }
         needs={{ base, permission: "end_user:write", what: "this tenant's end users" }}
         label="End users"
-        rows={page.data ? rows : undefined}
+        rows={page.data && !goingBack ? rows : undefined}
         error={page.error}
         onRetry={page.reload}
         rowKey={(row) => row.id}
@@ -372,18 +391,27 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
             onClose={() => setSelected(undefined)}
             footer={
               chosen ? (
-                <fieldset disabled={!may.can} className="contents">
-                  {actions(chosen).map((action) => (
-                    <Button
-                      key={action.label}
-                      size="small"
-                      variant={action.label === "Delete" ? "danger" : "secondary"}
-                      onClick={action.onSelect}
-                    >
-                      {action.label}
-                    </Button>
-                  ))}
-                </fieldset>
+                <>
+                  {/* Beside the buttons, not on the page: on a phone the panel covers the page. */}
+                  {problem?.of === chosen.id ? (
+                    <div className="basis-full">
+                      <Notice tone="danger">{problem.text}</Notice>
+                    </div>
+                  ) : null}
+                  <fieldset disabled={!may.can} className="contents">
+                    {actions(chosen).map((action) => (
+                      <Button
+                        key={action.label}
+                        size="small"
+                        loading={"busy" in action && action.busy}
+                        variant={action.label === "Delete" ? "danger" : "secondary"}
+                        onClick={action.onSelect}
+                      >
+                        {action.label}
+                      </Button>
+                    ))}
+                  </fieldset>
+                </>
               ) : null
             }
           >

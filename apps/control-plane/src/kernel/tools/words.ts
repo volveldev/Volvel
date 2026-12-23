@@ -54,7 +54,8 @@ export function inputWords(input: Record<string, unknown>): string {
  * A call's inputs in the order the card's sentence says them (#931). The action keeps its input as
  * JSON the database puts in an order of its own, so the order is read from the sentence: where it
  * says the name with its value, else the name, else the value in code, as a tool's own words do.
- * An input the sentence does not name comes last.
+ * An input the sentence does not name comes last. What a value holds is put in the sentence's order
+ * the same way, as far as the sentence shows it: a long value is shortened there.
  */
 export function inSentenceOrder(
   inputs: readonly [string, unknown][],
@@ -73,5 +74,36 @@ export function inSentenceOrder(
   return inputs
     .map((input) => ({ input, place: placeOf(input) }))
     .sort((a, b) => a.place - b.place)
-    .map((one) => one.input);
+    .map(({ input: [name, value], place }) => [name, orderedAs(value, summary, place)]);
+}
+
+/** A value with the keys of each object in it in the order the sentence says them, from `from` on. */
+function orderedAs(value: unknown, summary: string, from: number): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    let at = from;
+    return value.map((one) => {
+      const ordered = orderedAs(one, summary, at);
+      const words = literal(said(ordered));
+      const found = summary.indexOf(words, at);
+      if (found >= 0) at = found + words.length;
+      return ordered;
+    });
+  }
+  const placed = Object.entries(value).map(([key, one]) => {
+    const whole = `${literal(key)} ${literal(isSecretKey(key) ? REDACTED : said(one))}`;
+    const place = [whole, `${literal(key)} `]
+      .map((words) =>
+        [`(${words}`, `, ${words}`]
+          .map((text) => summary.indexOf(text, from))
+          .filter((at) => at >= 0),
+      )
+      .find((found) => found.length > 0);
+    return { key, one, place: place ? Math.min(...place) : summary.length };
+  });
+  return Object.fromEntries(
+    placed
+      .sort((a, b) => a.place - b.place)
+      .map(({ key, one, place }) => [key, orderedAs(one, summary, place)]),
+  );
 }

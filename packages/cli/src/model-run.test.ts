@@ -245,6 +245,7 @@ test("--check says what a backfill would run, and starts nothing", async () => {
             last: { written: 4, slice: { from: "2026-02-28", to: "2026-02-28" } },
           },
           { path: "summary", slices: null, paused: false, last: null },
+          { path: "log", slices: null, paused: false, skips: "Its table had rows.", last: null },
         ],
       },
     },
@@ -265,6 +266,7 @@ test("--check says what a backfill would run, and starts nothing", async () => {
     "Would backfill 1 to 31 March 2026, by day: 31 slices (at most 366), 32 model runs. Nothing was started.",
     "  daily: 31 slices. Its last slice, 2026-02-28, wrote 4 rows.",
     "  summary: once, after what it reads.",
+    "  log: not run. Its table had rows.",
   ]);
   // Nothing to follow.
   expect(calls.filter((call) => call.path.includes("/pipeline-runs/"))).toHaveLength(0);
@@ -383,6 +385,28 @@ test("a failed run exits 1 and says why; a canceled one exits 3", async () => {
   const canceled = await cli(["run", "orders"]);
   expect(canceled.code).toBe(3);
   expect(canceled.out).toContain("Canceled.");
+});
+
+test("a run canceled too late is followed until its models end, and says how it ended", async () => {
+  const late = "The cancel came too late: the rows were already being saved.";
+  pipelineReads = [
+    {
+      pipelineRun: pipelineRun({ status: "cancelled", finishedAt: null }),
+      modelRuns: [modelRun("m1", "orders", "running")],
+    },
+    {
+      pipelineRun: pipelineRun({
+        status: "succeeded",
+        finishedAt: "2026-12-23T00:00:00.000Z",
+        error: late,
+      }),
+      modelRuns: [modelRun("m1", "orders", "succeeded")],
+    },
+  ];
+  const result = await cli(["run", "orders"]);
+  expect(result.code).toBe(0);
+  expect(result.out).not.toContain("Canceled.");
+  expect(result.out).toContain("Succeeded.");
 });
 
 test("--json prints the final run only", async () => {

@@ -29,6 +29,7 @@ import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { modelIssue, workspaceTablePaths } from "../models.js";
 import { REPLACEMENT, storable } from "../storable.js";
+import { lockWorkspace } from "../workspace-lock.js";
 
 /** The largest bundle the control plane accepts. */
 export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
@@ -129,6 +130,16 @@ export async function bundleManifest(
   return content.manifests.find((manifest) => manifest.kind === kind && manifest.path === path);
 }
 
+/** A bundle that was checked, not yet a version of its workspace. */
+export interface PreparedBundle {
+  id: string;
+  bundle: Bundle;
+  text: string;
+  /** Where its text is kept. Not there when the workspace had the bundle, with its text. */
+  storageKey?: string;
+  origin: "upload" | "compose" | "preview";
+}
+
 /**
  * Stores an uploaded bundle as the workspace's next version. Uploading a
  * bundle the workspace already has returns the existing one.
@@ -140,15 +151,31 @@ export async function storeBundle(
   workspace: WorkspaceRef,
   principal: Principal,
   input: unknown,
+  origin: PreparedBundle["origin"] = "upload",
+  enforceFlows?: ReadonlySet<string>,
+) {
+  const prepared = await prepareBundle(kernel, trx, workspace, input, origin, enforceFlows);
+  return await recordBundle(kernel, trx, audit, workspace, principal, prepared);
+}
+
+/**
+ * The slow part of storing a bundle: every check of what is in it, and its text put in the object
+ * store. It does not hold the workspace, so others go on writing there meanwhile.
+ */
+export async function prepareBundle(
+  kernel: Kernel,
+  trx: Trx,
+  workspace: WorkspaceRef,
+  input: unknown,
   /** `compose` and `preview` are bundles the control plane made itself. */
-  origin: "upload" | "compose" | "preview" = "upload",
+  origin: PreparedBundle["origin"] = "upload",
   /**
    * The flows whose definite type errors refuse the bundle. A deploy or an upload enforces every
    * flow. A preview enforces none unless it names them: a test of one flow is not stopped by a
    * latent error in another.
    */
   enforceFlows?: ReadonlySet<string>,
-) {
+): Promise<PreparedBundle> {
   const issues = validateJson(Bundle, input, "/body", true);
   if (issues.length > 0) throw badRequest("That is not a bundle.", issues);
   const bundle = input as Bundle;
@@ -241,11 +268,42 @@ export async function storeBundle(
     );
   }
 
-  // A bundle names its apps' files by checksum. Each must already be here, or the
-  // bundle could be deployed and then have nothing to serve.
-  await lockAppFiles(trx, workspace.tenantId);
+  // Said before the text is kept, and asked again when the bundle is recorded.
+  await needsAssets(trx, workspace, bundle);
+
+  const prepared = { id: newId(), bundle, text: JSON.stringify(bundle), origin };
+  const stored = await trx
+    .selectFrom("bundle")
+    .select("id")
+    .where("workspace_id", "=", workspace.id)
+    .where("digest", "=", bundle.digest)
+    .executeTakeFirst();
+  if (stored) return prepared;
+  return { ...prepared, storageKey: await keepText(kernel, workspace, prepared) };
+}
+
+/** Puts a bundle's text in the object store, and gives the key it is under. */
+async function keepText(
+  kernel: Kernel,
+  workspace: WorkspaceRef,
+  { id, text }: Pick<PreparedBundle, "id" | "text">,
+) {
+  const key = `bundles/${workspace.tenantId}/${workspace.id}/${id}.json`;
+  await kernel.storage.put(key, text, "application/json");
+  return key;
+}
+
+/** Removes the text of a prepared bundle that no version came of: nothing names it. */
+export async function dropPrepared(kernel: Kernel, { storageKey }: PreparedBundle) {
+  if (storageKey) await kernel.storage.remove(storageKey).catch(() => {});
+}
+
+/**
+ * A bundle names its apps' files by checksum. Each must already be here, or the bundle could be
+ * deployed and then have nothing to serve.
+ */
+async function needsAssets(trx: Trx, workspace: WorkspaceRef, bundle: Bundle) {
   const absent = await missingAssets(trx, workspace.tenantId, bundle.assets ?? []);
-  if (absent.length === 0) await touchAssets(trx, workspace.tenantId, bundle.assets ?? []);
   if (absent.length > 0) {
     throw new HttpError(
       409,
@@ -257,12 +315,32 @@ export async function storeBundle(
       })),
     );
   }
+}
 
+/** Makes a prepared bundle the workspace's next version, or finds the version it already is. */
+export async function recordBundle(
+  kernel: Kernel,
+  trx: Trx,
+  audit: Audit,
+  workspace: WorkspaceRef,
+  principal: Principal,
+  prepared: PreparedBundle,
+) {
+  const { id, bundle, text, origin } = prepared;
+  // Serializes version numbers within the workspace.
+  await lockWorkspace(trx, workspace.id);
+  // Always after the workspace, so that two deploys never wait for each other in a circle.
+  await lockAppFiles(trx, workspace.tenantId);
+  await needsAssets(trx, workspace, bundle);
+  await touchAssets(trx, workspace.tenantId, bundle.assets ?? []);
+  // Held, so that the sweep of old previews does not remove it now. One that it has removed since
+  // the bundle was prepared is not found.
   const existing = await trx
     .selectFrom("bundle")
     .selectAll()
     .where("workspace_id", "=", workspace.id)
     .where("digest", "=", bundle.digest)
+    .forNoKeyUpdate()
     .executeTakeFirst();
   if (existing) {
     // A bundle first made to try a draft out, and now deployed or uploaded, is no longer a preview.
@@ -278,25 +356,18 @@ export async function storeBundle(
       workspaceId: workspace.id,
       details: { version: existing.version, digest: bundle.digest, alreadyStored: true },
     });
+    // Another deploy may have stored the same bundle meanwhile, with a text of its own.
+    await dropPrepared(kernel, prepared);
     return { created: false, bundle: existing };
   }
 
-  // Serializes version numbers within the workspace.
-  await trx
-    .selectFrom("workspace")
-    .select("id")
-    .where("id", "=", workspace.id)
-    .forUpdate()
-    .execute();
+  // Not kept yet when the workspace had the bundle then, and the sweep has removed it since.
+  const storageKey = prepared.storageKey ?? (await keepText(kernel, workspace, prepared));
   const latest = await trx
     .selectFrom("bundle")
     .select((eb) => eb.fn.max("version").as("version"))
     .where("workspace_id", "=", workspace.id)
     .executeTakeFirst();
-  const id = newId();
-  const text = JSON.stringify(bundle);
-  const storageKey = `bundles/${workspace.tenantId}/${workspace.id}/${id}.json`;
-  await kernel.storage.put(storageKey, text, "application/json");
   const row = await trx
     .insertInto("bundle")
     .values({
@@ -367,18 +438,24 @@ export async function removeOldPreviews(kernel: Kernel, olderThanDays = PREVIEW_
   for (const bundle of old) {
     try {
       const stored = await kernel.db.transaction().execute(async (trx) => {
+        // Deployed since it was listed, it is no preview any more, and is left with its text.
+        const preview = await trx
+          .selectFrom("bundle")
+          .select("id")
+          .where("id", "=", bundle.id)
+          .where("origin", "=", "preview")
+          .forUpdate()
+          .executeTakeFirst();
+        if (!preview) return undefined;
         const runs = await trx
           .deleteFrom("run")
           .where("bundle_id", "=", bundle.id)
           .returning(["input_ref", "output_ref"])
           .execute();
-        await trx
-          .deleteFrom("bundle")
-          .where("id", "=", bundle.id)
-          .where("origin", "=", "preview")
-          .execute();
+        await trx.deleteFrom("bundle").where("id", "=", bundle.id).execute();
         return runs.flatMap((run) => [run.input_ref, run.output_ref]);
       });
+      if (!stored) continue;
       // What was kept in the object store goes last: a row that names a missing object is worse
       // than an object nothing names.
       for (const key of [bundle.storage_key, ...stored]) {

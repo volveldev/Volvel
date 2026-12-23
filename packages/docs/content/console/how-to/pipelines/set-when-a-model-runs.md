@@ -66,7 +66,7 @@ A person, the CLI or the API can always start a run, so By hand is not a setting
    - **Run this model**: "Rewrites its whole table, about 139 rows".
    - **Run what it reads, then it**: "It reads no other model, so it runs alone".
    - **Run it and what reads it**: "This one, then revenue/clinic_summary".
-   - **Run a full refresh…**, for a model that reads only new rows, and **Backfill…**; see [Backfill months](backfill-months).
+   - **Run a full refresh…**, for a model that reads only new rows or adds rows on each run, and **Backfill…**; see [Backfill months](backfill-months).
 4. Choose **Run it and what reads it**. A window lists each model in the order it runs, with what its run rewrites. Press **Run 2 models**. The console says "Started a run of 2 models." with **Open the run**, which opens [the run's page](../../reference/screens/operate/pipeline-run).
 :::
 

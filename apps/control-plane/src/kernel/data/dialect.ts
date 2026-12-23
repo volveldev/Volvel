@@ -92,6 +92,17 @@ export interface RowDialect {
   among(ref: Sql, values: readonly unknown[], type: "text" | "uuid"): Sql;
   /** A list column (a workspace's `enum_list`) holding one value: `@> array[…]`. Postgres only. */
   holds(ref: Sql, value: string): Sql;
+  /**
+   * A value to compare with a column as the engine orders that column, where a value as it is sent
+   * would be compared by other rules: SQL Server's `varchar` (#1302). Absent, or `undefined`: the
+   * value as it is sent.
+   */
+  typed?(column: ColumnMeta, value: unknown): Sql | undefined;
+  /**
+   * Whether the rules a column is ordered by are not known, so that no page may start after one of
+   * its values: pages are then counted. Absent: they always are.
+   */
+  unsure?(column: ColumnMeta): boolean;
   /** A sort term with empty values last: `nulls last`; `case when x is null then 1 else 0 end, x`. */
   order(ref: Sql, descending: boolean): Sql;
   /**
@@ -105,6 +116,17 @@ export interface RowDialect {
    * hold microseconds): from it, and up to the next. `from` alone is a cursor's time.
    */
   time(value: string): { from: Sql; to: Sql };
+  /**
+   * A number a double cannot hold, given as the text the database wrote, to compare with a column
+   * of numbers with no digit lost: a cursor's. MySQL would compare it as a double.
+   */
+  number(text: string): Sql;
+  /**
+   * For a column that sorts by the place of its value in a list, and is compared by the value's
+   * letters (MySQL's `enum` and `set`): the place, for the next page to go on by what the rows
+   * are sorted by. Absent, or `undefined` for a column: the column is compared as it sorts.
+   */
+  place?(column: ColumnMeta, ref: Sql): Sql | undefined;
   /**
    * Days, weeks (from Monday), months and years, at midnight UTC: `date_trunc(…, 'UTC')`;
    * `date(x)` and kin; `dateadd(day, datediff(day, 0, x), 0)` and kin (not `datetrunc`, which is
@@ -190,6 +212,16 @@ export interface RowWriter {
     target: RowTarget,
     key: unknown,
     values: Map<ColumnMeta, unknown>,
+  ): Promise<Row | undefined>;
+  /**
+   * Some columns of one row, which stays locked until the transaction ends: nobody else changes it
+   * between this read and the write that follows from it.
+   */
+  hold(
+    db: AnyDb,
+    target: RowTarget,
+    key: unknown,
+    columns: readonly ColumnMeta[],
   ): Promise<Row | undefined>;
   /** Deletes one row by key: whether one was deleted. */
   remove(db: AnyDb, target: RowTarget, key: unknown): Promise<boolean>;

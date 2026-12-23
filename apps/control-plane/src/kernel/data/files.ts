@@ -4,11 +4,13 @@ import { check } from "../authorize.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { workspaceSchema } from "./apply.js";
+import type { OnNumbers } from "./keep-numbers.js";
 import {
   deleteRows,
   describeTable,
   findRows,
   getRow,
+  givenKey,
   insertRows,
   isKey,
   type Row,
@@ -324,9 +326,10 @@ export async function insertRowsKeepingFiles(
   inputs: unknown[],
   scope: Parameters<typeof insertRows>[3],
   caller?: FileCaller,
+  onNumbers?: OnNumbers,
 ): Promise<Row[]> {
   await assertFilesHere(kernel, workspace, target, inputs, caller);
-  const rows = await insertRows(data, target, inputs, scope);
+  const rows = await insertRows(data, target, inputs, scope, onNumbers);
   await clearNotes(kernel, workspace, fileIdsIn(target, rows));
   return rows;
 }
@@ -428,8 +431,9 @@ export async function deleteRowsKeepingFiles(
   workspace: { tenantId: string; id: string },
   by: Principal | { type: string; id: string | null },
   target: RowTarget,
-  ids: string[],
+  asked: string[],
 ): Promise<{ deleted: string[]; missing: string[] }> {
+  const ids = asked.map((id) => givenKey(target, id));
   const columns = target.columns.filter((column) => column.type === "file");
   const before = new Map<string, Row>();
   if (columns.length > 0) {
@@ -542,6 +546,7 @@ export async function updateRowKeepingFiles(
   id: string,
   patch: unknown,
   caller?: FileCaller,
+  onNumbers?: OnNumbers,
 ): Promise<Row> {
   const named =
     patch !== null && typeof patch === "object"
@@ -549,7 +554,7 @@ export async function updateRowKeepingFiles(
       : [];
   if (named.length === 0) {
     await assertFilesHere(kernel, workspace, target, [patch], caller);
-    return updateRow(data, target, id, patch);
+    return updateRow(data, target, id, patch, onNumbers);
   }
   const before = await getRow(data, target, id);
   await assertFilesHere(
@@ -560,7 +565,7 @@ export async function updateRowKeepingFiles(
     caller,
     new Set(fileIdsIn(target, [before])),
   );
-  const after = await updateRow(data, target, id, patch);
+  const after = await updateRow(data, target, id, patch, onNumbers);
   for (const column of named) {
     const was = before[column.name];
     const now = after[column.name];

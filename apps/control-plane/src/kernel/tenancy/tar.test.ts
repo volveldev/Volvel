@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
+import { type FileHandle, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { TAR_END, tarEntry, tarIndex, tarRead } from "./tar.js";
+import { TAR_END, type TarIndexEntry, tarEntry, tarIndex, tarLines, tarRead } from "./tar.js";
 
 const run = promisify(execFile);
 let dir: string;
@@ -21,6 +21,11 @@ const files: [string, Buffer][] = [
   ["empty", Buffer.alloc(0)],
   ["exact", Buffer.alloc(512, 1)],
 ];
+async function linesOf(file: FileHandle, entry: TarIndexEntry, size: number) {
+  const lines: string[] = [];
+  for await (const line of tarLines(file, entry, size)) lines.push(line);
+  return lines;
+}
 const archive = () =>
   Buffer.concat([...files.flatMap(([path, content]) => tarEntry(path, content)), TAR_END]);
 
@@ -36,6 +41,30 @@ describe("the archive format", () => {
       );
       for (const [at, entry] of index.entries()) {
         expect((await tarRead(file, entry)).equals(files[at]?.[1] as Buffer)).toBe(true);
+      }
+    } finally {
+      await file.close();
+    }
+  });
+
+  test("lines are read one by one, however the pieces cut them", async () => {
+    const lines = ["é".repeat(9), "", "日本語🙂", "x", '{"a":"b"}', "no end"];
+    const path = join(dir, "lines.tar");
+    await writeFile(
+      path,
+      Buffer.concat([
+        ...tarEntry("l", Buffer.from(lines.join("\n"))),
+        ...tarEntry("m", Buffer.from("one\ntwo\n")),
+        TAR_END,
+      ]),
+    );
+    const file = await open(path);
+    try {
+      const [l, m] = await tarIndex(file);
+      if (!l || !m) throw new Error("no entries");
+      for (const size of [1, 2, 3, 7, 1024]) {
+        expect(await linesOf(file, l, size)).toEqual(lines.filter(Boolean));
+        expect(await linesOf(file, m, size)).toEqual(["one", "two"]);
       }
     } finally {
       await file.close();

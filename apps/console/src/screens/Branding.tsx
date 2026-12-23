@@ -27,6 +27,8 @@ interface Portal {
   signUp: boolean;
   theme: Theme;
   logo: boolean;
+  /** Changes when the logo does, for whoever put it there: the address of the image carries it. */
+  logoVersion: string | null;
   mail: boolean;
   portalUrl: string;
 }
@@ -371,7 +373,6 @@ function ThemeEditor({
               onChange={(token, value) => setDark((current) => ({ ...current, [token]: value }))}
             />
           </div>
-          {error ? <Notice tone="danger">{error.message}</Notice> : null}
           <Button
             className="w-fit"
             onClick={async () => {
@@ -403,10 +404,18 @@ function ThemeEditor({
   );
 }
 
-function Logo({ base, has, reload }: { base: string; has: boolean; reload: () => void }) {
+function Logo({
+  base,
+  has,
+  version,
+  reload,
+}: {
+  base: string;
+  has: boolean;
+  version: string | null;
+  reload: () => void;
+}) {
   const [problem, setProblem] = useState<string>();
-  // Changes with each upload, so that the browser shows the new image and not the one it kept.
-  const [version, setVersion] = useState(0);
 
   const upload = async (file: File) => {
     setProblem(undefined);
@@ -420,7 +429,6 @@ function Logo({ base, has, reload }: { base: string; has: boolean; reload: () =>
     }
     try {
       await api.upload(`${base}/portal/logo`, file, "PUT");
-      setVersion((current) => current + 1);
       notify.success("The logo is replaced.");
       // The icons its sign-in pages and apps show in a tab are drawn from it here, once the
       // logo itself is in place.
@@ -442,7 +450,7 @@ function Logo({ base, has, reload }: { base: string; has: boolean; reload: () =>
       {has ? (
         <div className="flex flex-wrap items-center gap-4">
           <img
-            src={`/api/v1${base}/portal/logo?v=${version}`}
+            src={`/api/v1${base}/portal/logo?v=${version ?? ""}`}
             alt="The tenant's logo"
             className="max-h-16 max-w-48 rounded-control border border-line bg-canvas p-2"
           />
@@ -575,13 +583,14 @@ function BrandingForm({ base, data, reload }: { base: string; data: Portal; relo
           setDark={setDark}
           error={error}
         />
-        <Logo base={base} has={data.logo} reload={reload} />
+        <Logo base={base} has={data.logo} version={data.logoVersion} reload={reload} />
         <SaveBar
           dirty={dirty}
           saving={saving}
           onSave={() => void save()}
           onDiscard={discard}
           what="this tenant's branding"
+          problem={error?.message}
         />
       </Can>
     </Page>

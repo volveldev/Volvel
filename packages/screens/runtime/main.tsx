@@ -10,7 +10,8 @@ import {
   SideSheet,
   ToastProvider,
 } from "@volvel/ui";
-import type { DeployedWidget } from "@volvel/widgets";
+import type { DeployedWidget, ValueFormat } from "@volvel/widgets";
+import { keepAnswer } from "@volvel/widgets/internal/json";
 import { corePack } from "@volvel/widgets-core/views";
 import { labsPack } from "@volvel/widgets-labs/views";
 import { StrictMode, useCallback, useEffect, useMemo, useState } from "react";
@@ -85,8 +86,10 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
         query.set("chosen", JSON.stringify(options.chosen));
       }
       try {
-        return await api.get<{ inputs: Record<string, WireData> }>(
-          `${workspaceApi()}/widget-data?${query}`,
+        return keepAnswer(
+          await api.get<{ inputs: Record<string, WireData> }>(
+            `${workspaceApi()}/widget-data?${query}`,
+          ),
         );
       } catch (error) {
         throw error instanceof ApiError ? new WidgetReadError(error.message, error.status) : error;
@@ -97,6 +100,14 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
       if (filters && Object.keys(filters).length > 0) query.set("filters", JSON.stringify(filters));
       query.set("zone", Intl.DateTimeFormat().resolvedOptions().timeZone);
       return choicesOf(await api.get<FilterOptions>(`${workspaceApi()}/filter-options?${query}`));
+    },
+    async formats() {
+      const query = new URLSearchParams({ of: "interface", path, page });
+      return (
+        await api.get<{ formats: Record<string, ValueFormat> }>(
+          `${workspaceApi()}/filter-formats?${query}`,
+        )
+      ).formats;
     },
     async act(widget, at, given) {
       try {
@@ -154,8 +165,10 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
       query.set("behind", JSON.stringify(group));
       query.set("filters", JSON.stringify(filters ?? {}));
       try {
-        const read = await api.get<{ inputs: Record<string, WireData> }>(
-          `${workspaceApi()}/widget-data?${query}`,
+        const read = keepAnswer(
+          await api.get<{ inputs: Record<string, WireData> }>(
+            `${workspaceApi()}/widget-data?${query}`,
+          ),
         );
         const found = read.inputs[input];
         if (!found) throw new WidgetReadError("The rows could not be read.", 404);

@@ -50,12 +50,17 @@ export async function pinTheme(page: Page, theme: Theme) {
     await page.route("**/api/v1/me/preferences", async (route) => {
       const choice = pinned.get(page);
       if (route.request().method() !== "GET" || !choice) return route.fallback();
-      const response = await route.fetch();
-      if (!response.ok()) return route.fulfill({ response });
-      const body = (await response.json()) as { items: { key: string; value: unknown }[] };
-      const items = body.items.filter((item) => item.key !== "theme");
-      items.push({ key: "theme", value: choice });
-      return route.fulfill({ response, json: { ...body, items } });
+      try {
+        const response = await route.fetch();
+        if (!response.ok()) return await route.fulfill({ response });
+        const body = (await response.json()) as { items: { key: string; value: unknown }[] };
+        const items = body.items.filter((item) => item.key !== "theme");
+        items.push({ key: "theme", value: choice });
+        return await route.fulfill({ response, json: { ...body, items } });
+      } catch (error) {
+        // The test ended and closed its page while this read was on its way: nobody waits for it.
+        if (!/has been (closed|disposed)/.test(String(error))) throw error;
+      }
     });
     // Not sent to the member's settings, where it would turn every other spec's pages.
     await page.route("**/api/v1/me/preferences/theme", (route) => route.fulfill({ status: 204 }));
@@ -117,6 +122,8 @@ const LISTS = [
   "tenants",
   "workspaces",
   "resources",
+  "tables",
+  "connections",
   "instance-audit-log",
 ];
 

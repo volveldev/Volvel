@@ -12,6 +12,7 @@ import { Type } from "typebox";
 import { check } from "../kernel/authorize.js";
 import { loadCatalog } from "../kernel/data/apply.js";
 import { rowEstimates } from "../kernel/data/enter.js";
+import { RoundedValues, roundedInResult } from "../kernel/data/exact-json.js";
 import { readParameters } from "../kernel/data/query/parameters.js";
 import { reader } from "../kernel/data/query/reader.js";
 import { checkFor, QUERY_ROWS, runQuery } from "../kernel/data/query/run.js";
@@ -53,6 +54,7 @@ export const QueryResultSchema = Type.Object({
     description: "Each row's values, in the order of `columns`.",
   }),
   truncated: Type.Boolean({ description: "There was more than was returned." }),
+  roundedNumbers: Type.Optional(RoundedValues),
   tables: Type.Array(Type.String(), { description: "The tables the query read." }),
   sql: Type.String({
     description: "The query as it ran: written again from what was read of the text sent.",
@@ -172,7 +174,7 @@ export const queryRoutes =
             },
           });
         });
-        return result;
+        return { ...result, ...roundedInResult(result) };
       },
     );
 
@@ -441,7 +443,11 @@ export const queryRoutes =
           ...(asked.limit ? { limit: asked.limit } : {}),
           mayRead: reader(ctx, params),
         });
-        return { ...result, written: { sql: written.sql, parameters: written.parameters } };
+        return {
+          ...result,
+          ...roundedInResult(result),
+          written: { sql: written.sql, parameters: written.parameters },
+        };
       },
     );
 
@@ -638,7 +644,7 @@ export const queryRoutes =
           ...(body.limit ? { limit: body.limit } : {}),
           mayRead: reader(ctx, params),
         });
-        return result;
+        return { ...result, ...roundedInResult(result) };
       },
     );
   };

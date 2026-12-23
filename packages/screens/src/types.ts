@@ -3,7 +3,9 @@ import type {
   ApprovalsData,
   Choices,
   ColumnInfo,
+  RoundedValue,
   WidgetPack as SdkWidgetPack,
+  ValueFormat,
   WidgetDefinition,
   WidgetViewProps,
 } from "@volvel/widgets";
@@ -30,10 +32,14 @@ export type WireData =
        * a column of that row the page's words read (`{clinic.code}`), as text.
        */
       names?: Record<string, Record<string, string>>;
+      /** The numbers in `json` columns that could not be given exactly, as `RowsData` says. */
+      roundedNumbers?: RoundedValue[];
       followed?: Followed;
     }
   | {
       shape: "summary";
+      /** There are more groups than were read: `rows` holds the first of them, in their order. */
+      cut?: true;
       columns: ColumnInfo[];
       breakdowns: string[];
       values: string[];
@@ -53,6 +59,8 @@ export type WireData =
       record: Record<string, unknown> | null;
       /** For a reference column: the name of the row each id points to, as rows have. */
       names?: Record<string, Record<string, string>>;
+      /** The numbers in `json` columns that could not be given exactly, as `RowsData` says. */
+      roundedNumbers?: RoundedValue[];
       followed?: Followed;
     };
 
@@ -125,6 +133,11 @@ export interface PageDataClient {
     filter: string,
     filters?: FilterValues,
   ): Promise<readonly (string | { value: string; label: string; count?: number })[]>;
+  /**
+   * How the page's number filters are typed, by name: as the columns they narrow are shown. Asked
+   * once, and only for a page that has a number filter. Left out, a number is typed as it is kept.
+   */
+  formats?(): Promise<Readonly<Record<string, ValueFormat>>>;
   /**
    * Runs an action a widget holds, named by where it is (`on/<event>`,
    * `config/<property>`, `config/<property>/<index>/action`), with the records it

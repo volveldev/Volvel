@@ -32,6 +32,8 @@ body {
 main {
   width: 100%; max-width: 380px; background: var(--vx-surface); border: 1px solid var(--vx-line);
   border-radius: var(--vx-radius-panel); padding: 28px 24px;
+  /* An email address, or a name with no space in it, goes on the next line: it does not widen the page. */
+  min-width: 0; overflow-wrap: anywhere;
 }
 .brand { display: flex; align-items: center; gap: 10px; margin: 0 0 20px; color: var(--vx-ink-muted); font-size: 14px; }
 .brand img { max-height: 36px; max-width: 160px; }
@@ -79,6 +81,8 @@ export interface PageFrame {
   tenantName: string;
   themeHref: string;
   logoHref: string | undefined;
+  /** Changes with the logo; an app adds it to the address itself. */
+  logoVersion?: string | null;
   /** Where the tenant's icons are, by size. Without it a page names no icon. */
   iconsHref?: string | undefined;
 }

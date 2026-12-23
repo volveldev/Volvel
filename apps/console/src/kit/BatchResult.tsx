@@ -115,8 +115,13 @@ export function useBatch() {
           onRetry={
             shown.retry
               ? async (ids) => {
-                  const again = await (shown.retry as (ids: string[]) => Promise<BatchAnswer>)(ids);
-                  setShown({ ...shown, answer: again });
+                  // Refused as a whole, the list stays as it was, and its button can be pressed again.
+                  try {
+                    const retry = shown.retry as (ids: string[]) => Promise<BatchAnswer>;
+                    setShown({ ...shown, answer: await retry(ids) });
+                  } catch (error) {
+                    notify.error(error);
+                  }
                 }
               : undefined
           }

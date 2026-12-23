@@ -1,12 +1,13 @@
 import { Button, EmptyState, Notice, TextField } from "@volvel/ui";
 import { Upload } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { type ApiError, api } from "../api.ts";
+import { useRef, useState } from "react";
+import { api } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { bytes } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
+import { LoadMore, usePagedList } from "../kit/paged.tsx";
 import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Page } from "../ListScreen.tsx";
@@ -24,11 +25,6 @@ interface Listed {
   sizeBytes: number;
   createdAt: string;
   namedBy: { table: string; column: string; rows: number | null }[];
-}
-
-interface FilePage {
-  items: Listed[];
-  nextCursor: string | null;
 }
 
 /** What names a file, in words: "tasks, attachment (2 rows)". Nothing when no row does. */
@@ -49,62 +45,12 @@ function naming(file: Listed): string {
  */
 export function Files({ root }: { root: string }) {
   const [typed, setTyped] = useState("");
-  const [search, setSearch] = useState("");
-  const [items, setItems] = useState<Listed[]>();
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [error, setError] = useState<ApiError>();
-  const [more, setMore] = useState(false);
   const [uploading, setUploading] = useState(false);
-  /** Counted up to read the first page again, after an upload or a delete. */
-  const [again, setAgain] = useState(0);
   const input = useRef<HTMLInputElement>(null);
 
-  // What is typed is looked for a moment after the last key.
-  useEffect(() => {
-    const timer = setTimeout(() => setSearch(typed.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [typed]);
-
-  const path = useCallback(
-    (from: string | null) => {
-      const query = new URLSearchParams({ limit: String(PAGE) });
-      if (search) query.set("search", search);
-      if (from) query.set("cursor", from);
-      return `${root}/files?${query}`;
-    },
-    [root, search],
-  );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` reads the first page once more
-  useEffect(() => {
-    let current = true;
-    setError(undefined);
-    api.get<FilePage>(path(null)).then(
-      (page) => {
-        if (!current) return;
-        setItems(page.items);
-        setCursor(page.nextCursor);
-      },
-      (caught: ApiError) => current && setError(caught),
-    );
-    return () => {
-      current = false;
-    };
-  }, [path, again]);
-
-  const showMore = async () => {
-    if (!cursor) return;
-    setMore(true);
-    try {
-      const page = await api.get<FilePage>(path(cursor));
-      setItems((now) => [...(now ?? []), ...page.items]);
-      setCursor(page.nextCursor);
-    } catch (caught) {
-      notify.error(caught);
-    } finally {
-      setMore(false);
-    }
-  };
+  // What is typed is searched on the server, a page at a time.
+  const files = usePagedList<Listed>(`${root}/files`, { search: typed, limit: PAGE });
+  const { items, error, reload, searched: search } = files;
 
   const upload = async (file: File) => {
     if (file.size > MAX_FILE_BYTES) {
@@ -123,8 +69,7 @@ export function Files({ root }: { root: string }) {
       notify.success(`${file.name} was uploaded.`);
       // A new file is first in the list, whatever was typed to look for.
       setTyped("");
-      setSearch("");
-      setAgain((n) => n + 1);
+      reload();
     } catch (caught) {
       notify.error(caught);
     } finally {
@@ -143,7 +88,7 @@ export function Files({ root }: { root: string }) {
     try {
       await api.delete(`${root}/files/${file.id}`);
       notify.success(`${file.name} was deleted.`);
-      setAgain((n) => n + 1);
+      reload();
     } catch (caught) {
       notify.error(caught);
     }
@@ -183,16 +128,13 @@ export function Files({ root }: { root: string }) {
     >
       {may.line}
       {error && !items ? (
-        <ErrorState what="files" error={error} onRetry={() => setAgain((n) => n + 1)} />
+        <ErrorState what="files" error={error} onRetry={() => reload()} />
       ) : !items ? (
         <Loading what="files" />
       ) : (
         <>
           {error ? (
-            <Notice
-              tone="danger"
-              action={<Button onClick={() => setAgain((n) => n + 1)}>Try again</Button>}
-            >
+            <Notice tone="danger" action={<Button onClick={() => reload()}>Try again</Button>}>
               {error.message}
             </Notice>
           ) : null}
@@ -283,13 +225,14 @@ export function Files({ root }: { root: string }) {
               },
             ]}
           />
-          {cursor ? (
-            <div>
-              <Button loading={more} onClick={() => void showMore()}>
-                Show more files
-              </Button>
-            </div>
-          ) : null}
+          <LoadMore
+            shown={items.length}
+            hasMore={files.hasMore}
+            loading={files.loadingMore}
+            error={files.moreError}
+            noun="files"
+            onMore={() => void files.loadMore()}
+          />
         </>
       )}
     </Page>

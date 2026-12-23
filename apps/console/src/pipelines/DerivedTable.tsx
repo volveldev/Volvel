@@ -22,6 +22,7 @@ import {
   modelRunState,
   modelStatusOf,
   readersCounted,
+  WhyHeld,
   WindowAt,
   WindowRead,
   type WriteMode,
@@ -88,6 +89,12 @@ export interface DerivedModelFacts {
   tests: ModelTest[];
   /** Where the model is kept (#489). */
   keptIn?: OwnedIn | undefined;
+  /** It has not run here: its rows came with a copy of the workspace (#1182). */
+  copied?: boolean | undefined;
+  inputsChanged?: boolean | undefined;
+  heldSinceCopy?: boolean | undefined;
+  heldAfterRename?: boolean | undefined;
+  heldForRows?: boolean | undefined;
   runs: DerivedRun[];
 }
 
@@ -106,14 +113,20 @@ export function runsNowAndLast(runs: readonly DerivedRun[]): {
 }
 
 /** The model's status, from its runs, by the one rule every pipelines screen uses. */
-export function derivedStatus(runs: readonly DerivedRun[]): {
+export function derivedStatus(
+  runs: readonly DerivedRun[],
+  said: Pick<DerivedModelFacts, "copied" | "inputsChanged" | "heldForRows"> = {},
+): {
   status: ModelStatus;
   built: boolean;
 } {
   const { current, last } = runsNowAndLast(runs);
   return {
-    status: modelStatusOf({ current, last }),
-    built: runs.some((run) => run.status === "succeeded"),
+    status: modelStatusOf({ current, last, ...said }),
+    built:
+      said.copied === true ||
+      said.heldForRows === true ||
+      runs.some((run) => run.status === "succeeded"),
   };
 }
 
@@ -201,7 +214,7 @@ export function DerivedFacts({
   };
 }) {
   const runs = table.model?.runs ?? [];
-  const { status, built } = derivedStatus(runs);
+  const { status, built } = derivedStatus(runs, table.model);
   const readers = useLoad<{ items: Reference[] }>(
     `${root}/references?${new URLSearchParams({ kind: "table", name: table.name })}`,
   );
@@ -214,7 +227,9 @@ export function DerivedFacts({
       <dl className="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-body-sm sm:gap-x-6">
         <dt className="text-ink-subtle">Status</dt>
         <dd className="m-0 min-w-0">
-          <ModelStatusPill status={status} built={built} explain />
+          {/* One held for its rows has had no run, and the sentence below says all there is. */}
+          <ModelStatusPill status={status} built={built} explain={!table.model?.heldForRows} />
+          <WhyHeld of={table.model} />
         </dd>
         <div className="hidden sm:contents">
           <dt className="text-ink-subtle">Rows last changed</dt>
@@ -310,11 +325,25 @@ export function DerivedHistory({
         rows={runs}
         rowKey={(run) => run.id}
         empty={
-          <EmptyState title="Never built">
-            The model <Code wrap>{builtBy}</Code> has not run yet, so nothing has written this table
-            and readers see it empty. Each run will be listed here, with the rows it added, changed
-            and removed, and how its tests went.
-          </EmptyState>
+          model?.copied ? (
+            <EmptyState title="Not run here yet">
+              The rows of this table came with the copy of this workspace. The model{" "}
+              <Code wrap>{builtBy}</Code> has not run here. Each run will be listed here, with the
+              rows it added, changed and removed, and how its tests went.
+            </EmptyState>
+          ) : model?.heldForRows ? (
+            <EmptyState title="Not run yet">
+              The table had rows before the first run of the model <Code wrap>{builtBy}</Code>. Each
+              run will be listed here, with the rows it added, changed and removed, and how its
+              tests went.
+            </EmptyState>
+          ) : (
+            <EmptyState title="Never built">
+              The model <Code wrap>{builtBy}</Code> has not run yet, so nothing has written this
+              table and readers see it empty. Each run will be listed here, with the rows it added,
+              changed and removed, and how its tests went.
+            </EmptyState>
+          )
         }
         columns={[
           {

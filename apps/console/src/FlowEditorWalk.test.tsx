@@ -43,11 +43,16 @@ let removed = false;
 /** What `GET resources` lists, and who owns the flow being opened. */
 let listed: unknown[] = [];
 let owner: "ui" | "code" = "ui";
+/** The status the read of the flow's page answers with. */
+let flowStatus = 200;
+/** The path the flow has now, when the one it is opened by is an old one. */
+let renamedTo: string | undefined;
 
 interface FlowBody {
   direction?: "vertical" | "horizontal";
   nodes: Record<string, Record<string, unknown>>;
   edges: { from: string; to: string; output?: string; error?: boolean }[];
+  layout?: Record<string, { x: number; y: number }>;
 }
 
 const sendEmail = {
@@ -89,6 +94,8 @@ beforeEach(() => {
   removed = false;
   listed = [];
   owner = "ui";
+  flowStatus = 200;
+  renamedTo = undefined;
   history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -107,9 +114,14 @@ beforeEach(() => {
     if (path === `${api}/drafts/orders/sync` && removed)
       return send(200, { deleted: true, revision: 1, body: { nodes: {}, edges: [] } });
     if (path === `${api}/drafts/orders/sync`) return send(404, { code: "not_found", detail: "" });
-    if (path === `${api}/flows/orders/sync`) return send(200, { layout: arranged });
+    if (renamedTo && path === `${api}/flows/orders/sync`)
+      return send(404, { status: 404, code: "not_found", detail: "The flow was not found." });
+    if (path === `${api}/flows/${renamedTo ?? "orders/sync"}`)
+      return flowStatus === 200
+        ? send(200, { layout: arranged })
+        : send(flowStatus, { status: flowStatus, detail: "The layout read failed." });
     if (path === `${api}/resources/orders/sync`)
-      return send(200, { ownership: owner, body: deployed });
+      return send(200, { path: renamedTo ?? "orders/sync", ownership: owner, body: deployed });
     if (path === `${api}/resources`) return send(200, { items: listed });
     if (path === api) return send(200, { timeZone: zone });
     if (path === `${api}/scripts`) return send(200, { items: scripts });
@@ -158,7 +170,66 @@ const rename = (label: string, index: number, to: string) => {
   fireEvent.submit(field.closest("form") as HTMLFormElement);
 };
 
+/** A canvas with room: happy-dom measures nothing, and a connection is drawn only between measured steps. */
+const measuredCanvas = () => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(232);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(60);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly call: ResizeObserverCallback) {}
+      observe(target: Element) {
+        setTimeout(() => {
+          this.call(
+            [
+              {
+                target,
+                contentRect: { width: 232, height: 60 },
+              } as unknown as ResizeObserverEntry,
+            ],
+            this as unknown as ResizeObserver,
+          );
+        }, 20);
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+};
+
 describe("the flow editor, as a person uses it", () => {
+  /** Opens a flow of one step, placed at 10 in its body and at 700 on its page. */
+  const openArranged = () => {
+    deployed = { nodes: { start: manual }, edges: [], layout: { start: { x: 10, y: 0 } } };
+    arranged = { start: { x: 700, y: 0 } };
+    return show(<FlowEditor root={root} link={link} path="orders/sync" />);
+  };
+  const placed = async () => {
+    await waitFor(() => expect(document.querySelector(".react-flow__node")).toBeTruthy());
+    return (document.querySelector(".react-flow__node") as HTMLElement).style.transform;
+  };
+
+  test("a layout that cannot be read is said, and the old positions are not shown", async () => {
+    flowStatus = 500;
+    openArranged();
+    await screen.findByText("The layout read failed.");
+    expect(document.querySelector(".react-flow__node")).toBeNull();
+  });
+
+  test("someone who may not read the flow's page opens the flow as deployed, and is told", async () => {
+    flowStatus = 403;
+    openArranged();
+    expect(await placed()).toContain("translate(10px");
+    await screen.findByText(/ask a tenant admin for permission to read flows/);
+  });
+
+  test("a renamed flow opened by its old path has the positions it was arranged in", async () => {
+    renamedTo = "orders/moved";
+    openArranged();
+    expect(await placed()).toContain("translate(700px");
+    expect(screen.queryByText(/You do not have permission/)).toBeNull();
+  });
+
   test("renaming a schedule that came with the flow leaves its time zone alone (FLW-03)", async () => {
     zone = "America/New_York";
     await openAt(
@@ -484,33 +555,6 @@ describe("the flow editor, as a person uses it", () => {
     expect(document.querySelector(`[title="orders/${"a".repeat(53)}"]`)).not.toBeNull();
     expect(document.querySelector(`[title="${"x".repeat(30)}"]`)).not.toBeNull();
   });
-
-  /** A canvas with room: happy-dom measures nothing, and a connection is drawn only between measured steps. */
-  const measuredCanvas = () => {
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(232);
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(60);
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(private readonly call: ResizeObserverCallback) {}
-        observe(target: Element) {
-          setTimeout(() => {
-            this.call(
-              [
-                {
-                  target,
-                  contentRect: { width: 232, height: 60 },
-                } as unknown as ResizeObserverEntry,
-              ],
-              this as unknown as ResizeObserver,
-            );
-          }, 20);
-        }
-        unobserve() {}
-        disconnect() {}
-      },
-    );
-  };
 
   test("a + on every connection adds a step between its two ends, and the connection is two after", async () => {
     measuredCanvas();
@@ -1231,4 +1275,126 @@ describe("the canvas by keyboard alone (#159)", () => {
     await waitFor(() => expect(card("second")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(card("first")));
   }, 30_000);
+
+  const twoSteps = {
+    direction: "vertical" as const,
+    nodes: { start: manual, first: { type: "set", values: { a: "1" } } },
+    edges: [{ from: "start", to: "first" }],
+  };
+
+  test("a step moved with Shift and an arrow goes back with one Undo (#1089)", async () => {
+    measuredCanvas();
+    await openAt(twoSteps, "first", DRAWER);
+    await waitFor(() => expect(card("first")).not.toBeNull());
+    const place = () => card("first").style.transform;
+    const before = place();
+    card("first").focus();
+    for (let press = 0; press < 3; press += 1)
+      fireEvent.keyDown(card("first"), { key: "ArrowRight", shiftKey: true, bubbles: true });
+    await waitFor(() => expect(place()).not.toBe(before));
+    const undo = screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement;
+    expect(undo.title).toBe("Undo: Move a step");
+    fireEvent.click(undo);
+    await waitFor(() => expect(place()).toBe(before));
+    expect(undo.disabled).toBe(true);
+  });
+
+  test("two steps moved one after the other are two Undos (#1089)", async () => {
+    measuredCanvas();
+    await openAt(twoSteps, "first", DRAWER);
+    await waitFor(() => expect(card("first")).not.toBeNull());
+    const places = () => ["start", "first"].map((id) => card(id).style.transform);
+    const before = places();
+    fireEvent.keyDown(card("first"), { key: "ArrowRight", shiftKey: true, bubbles: true });
+    await waitFor(() => expect(places()[1]).not.toBe(before[1]));
+    fireEvent.click(card("start"));
+    await waitFor(() => expect(card("start").classList.contains("selected")).toBe(true));
+    fireEvent.keyDown(card("start"), { key: "ArrowRight", shiftKey: true, bubbles: true });
+    await waitFor(() => expect(places()[0]).not.toBe(before[0]));
+    const undo = screen.getByRole("button", { name: "Undo" });
+    fireEvent.click(undo);
+    await waitFor(() => expect(places()[0]).toBe(before[0]));
+    expect(places()[1]).not.toBe(before[1]);
+    fireEvent.click(undo);
+    await waitFor(() => expect(places()).toEqual(before));
+  });
+
+  test("a flow drafted for removal is read: Duplicate, Cut and Paste change nothing, and nothing waits to be saved (#1094)", async () => {
+    measuredCanvas();
+    deployed = twoSteps;
+    removed = true;
+    history.replaceState(null, "", "/?step=first");
+    show(<FlowEditor root={root} link={link} path="orders/sync" />);
+    await screen.findByRole("heading", { name: "first" });
+    card("first").focus();
+    const steps = () => document.querySelectorAll(".react-flow__node").length;
+    fireEvent.keyDown(card("first"), { key: "d", ctrlKey: true, bubbles: true });
+    const clip = (type: string, text: string) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const kept: Record<string, string> = { "text/plain": text };
+      Object.assign(event, {
+        clipboardData: {
+          getData: (kind: string) => kept[kind] ?? "",
+          setData: (kind: string, value: string) => {
+            kept[kind] = value;
+          },
+        },
+      });
+      fireEvent(document, event);
+      return kept["text/plain"] ?? "";
+    };
+    // It can still be copied from.
+    const copied = clip("copy", "");
+    expect(copied).toContain("first");
+    clip("cut", "");
+    clip("paste", copied);
+    expect(steps()).toBe(2);
+    expect(screen.queryByText(/Saving|Unsaved|Not saved/)).toBeNull();
+    for (const name of ["Tidy up", "Left to right"])
+      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.contextMenu(card("first"));
+    expect((await screen.findAllByRole("menuitem")).map((one) => one.textContent)).toEqual([
+      expect.stringMatching(/^Copy/),
+    ]);
+  });
+
+  test("nothing the editor put off is done once it is closed", async () => {
+    let closed = false;
+    const late: string[] = [];
+    const watched =
+      <Ask extends (run: never, ms?: number) => unknown>(ask: Ask, kind: string) =>
+      (run: (...given: unknown[]) => void, ms?: number) => {
+        const from = new Error().stack ?? "";
+        // The editor's own, not React's or the canvas library's.
+        const own = /FlowEditor\.tsx/.test(from);
+        return ask(
+          ((...given: unknown[]) => {
+            if (closed && own) late.push(`${kind} ${ms ?? ""}`);
+            run(...given);
+          }) as never,
+          ms,
+        );
+      };
+    await openAt(twoSteps, "first", DRAWER);
+    vi.stubGlobal("setTimeout", watched(setTimeout, "timer"));
+    vi.stubGlobal("requestAnimationFrame", watched(requestAnimationFrame, "frame"));
+    fireEvent.click(await screen.findByRole("button", { name: "Tidy up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close the step's settings" }));
+    cleanup();
+    closed = true;
+    vi.unstubAllGlobals();
+    await new Promise((done) => setTimeout(done, 700));
+    expect(late).toEqual([]);
+  });
+
+  test("Ctrl+S saves a flow taken over from the repository", async () => {
+    owner = "code";
+    await openAt(twoSteps, "first", "Take over…");
+    fireEvent.click(screen.getByRole("button", { name: /^Take over/ }));
+    const sure = await screen.findByRole("dialog");
+    fireEvent.click(within(sure).getByRole("button", { name: /^Take over/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Tidy up" }));
+    fireEvent.keyDown(document.body, { key: "s", ctrlKey: true, bubbles: true });
+    await waitFor(() => expect(puts).toHaveLength(1));
+  });
 });

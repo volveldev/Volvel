@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { keepAnswer } from "@volvel/widgets/internal/json";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { keepsKey } from "./Grid.tsx";
 import { Grid, type GridColumn, parseValue, showValue } from "./index.ts";
@@ -174,6 +175,68 @@ describe("grid", () => {
     expect(screen.queryByLabelText("Filter by id")).toBeNull();
   });
 
+  test("JSON with a number that a double cannot hold shows it, and is not saved with it", async () => {
+    const onEdit = vi.fn(async () => undefined);
+    const row = keepAnswer({
+      items: [{ id: "r", extra: { id: Number("1234567890123456789") }, bare: 1e18 }],
+      roundedNumbers: [
+        { row: 0, column: "extra", numbers: [{ path: "/id", number: "1234567890123456789" }] },
+        { row: 0, column: "bare", numbers: [{ path: "", number: "1000000000000000001" }] },
+      ],
+    }).items;
+    render(
+      <Grid
+        label="Rows"
+        columns={[
+          { name: "extra", type: "json", editable: true },
+          { name: "bare", type: "json", editable: true },
+        ]}
+        rows={row}
+        rowKey={(r) => String(r.id)}
+        empty="None"
+        onEdit={onEdit}
+      />,
+    );
+    expect(screen.getByText("1000000000000000001")).toBeTruthy();
+    fireEvent.click(screen.getByText('{"id":1234567890123456789}'));
+    const input = screen.getByLabelText("extra") as HTMLInputElement;
+    fireEvent.input(input, { target: { value: '{"id":1234567890123456789,"a":1}' } });
+    fireEvent.focusOut(input);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The number 1234567890123456789 at id has too many digits to save as a number. To save it as text, put it in quotes.",
+    );
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  test("JSON whose long numbers are not all named says so in its cell, and is not changed there", async () => {
+    const onEdit = vi.fn(async () => undefined);
+    const { items } = keepAnswer({
+      items: [{ id: "r", extra: { id: Number("1234567890123456789") } }],
+      roundedNumbers: [{ row: 0, column: "extra", numbers: [], more: true }],
+    });
+    render(
+      <Grid
+        label="Rows"
+        columns={[{ name: "extra", type: "json", editable: true }]}
+        rows={items}
+        rowKey={(r) => String(r.id)}
+        empty="None"
+        onEdit={onEdit}
+      />,
+    );
+    fireEvent.click(screen.getByText(/^Numbers here can be rounded: {/));
+    const input = screen.getByLabelText("extra") as HTMLInputElement;
+    expect(input.value).toMatch(/^Numbers here can be rounded: {/);
+    for (const value of [input.value.replace(/: {/, ": { "), '{"a":1}']) {
+      fireEvent.input(input, { target: { value } });
+      fireEvent.focusOut(input);
+      expect((await screen.findByRole("alert")).textContent).toMatch(
+        /^This value has more long numbers than can be shown here exactly/,
+      );
+    }
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
   test("a cell is edited in place, as a value of the column's type", async () => {
     const onEdit = vi.fn(async () => undefined);
     render(
@@ -204,6 +267,92 @@ describe("grid", () => {
     await waitFor(() => expect(onEdit).toHaveBeenCalledWith(rows[0], "done", true));
     // A column that is not editable offers nothing to press.
     expect(screen.getByText("a").closest("button")).toBeNull();
+  });
+
+  // Each grid edits a text with the same cell: the one apps show, and the one the rows screen has.
+  test.each([undefined, "grid"] as const)(
+    "a letter added to a text of several lines keeps its lines (#1088, navigation %s)",
+    async (navigation) => {
+      for (const lines of ["\n", "\r\n"]) {
+        const memo = `Line one${lines}Line two`;
+        const onEdit = vi.fn(async () => undefined);
+        render(
+          <Grid
+            label="Notes"
+            columns={[{ name: "memo", type: "text", editable: true }]}
+            rows={[{ id: "a", memo }]}
+            rowKey={(r) => String(r.id)}
+            empty="None"
+            onEdit={onEdit}
+            {...(navigation ? { navigation } : {})}
+          />,
+        );
+        const shown = screen.getByText(/Line one/);
+        if (navigation) fireEvent.doubleClick(shown);
+        else fireEvent.click(shown);
+        const box = screen.getByLabelText("memo") as HTMLTextAreaElement;
+        // What a browser gives after a key: the box's whole value, with one letter more.
+        fireEvent.input(box, { target: { value: `${box.value.replace(/\r\n/g, "\n")}!` } });
+        fireEvent.focusOut(box);
+        await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(1));
+        expect(onEdit).toHaveBeenCalledWith(expect.anything(), "memo", `${memo}!`);
+        cleanup();
+      }
+    },
+  );
+
+  test("a cell opened and left untouched does not write over what someone else saved meanwhile", async () => {
+    const onEdit = vi.fn(async () => undefined);
+    const held = { id: "a", title: "First", at: "2026-11-20T08:15:42.500Z", total: 10 };
+    const grid = (row: object) => (
+      <Grid
+        label="Rows"
+        columns={[
+          { name: "title", type: "text", editable: true },
+          { name: "at", type: "timestamp", editable: true },
+          { name: "total", type: "number", editable: true },
+        ]}
+        rows={[{ ...held, ...row }]}
+        rowKey={(r) => String(r.id)}
+        empty="None"
+        onEdit={onEdit}
+      />
+    );
+    const other = { title: "Theirs", at: "2026-12-01T09:00:00.000Z", total: 11 };
+    for (const name of ["title", "at", "total"] as const) {
+      const { rerender } = render(grid({}));
+      const cell = screen.getAllByTitle("Change this value")[Object.keys(other).indexOf(name)];
+      fireEvent.click(cell as HTMLElement);
+      const box = screen.getByLabelText(name);
+      rerender(grid(other));
+      fireEvent.focusOut(box);
+      expect(screen.queryByLabelText(name)).toBeNull();
+      cleanup();
+    }
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  test("in a text, Shift and Enter is a line more, and Enter saves", async () => {
+    const onEdit = vi.fn(async () => undefined);
+    render(
+      <Grid
+        label="Rows"
+        columns={columns}
+        rows={rows}
+        rowKey={(r) => String(r.id)}
+        empty="None"
+        onEdit={onEdit}
+      />,
+    );
+    fireEvent.click(screen.getByText("First"));
+    const box = screen.getByLabelText("title");
+    // Not prevented: the browser adds the line.
+    expect(fireEvent.keyDown(box, { key: "Enter", shiftKey: true })).toBe(true);
+    fireEvent.input(box, { target: { value: "First\nand more" } });
+    expect(onEdit).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(onEdit).toHaveBeenCalledWith(rows[0], "title", "First\nand more"));
+    expect(onEdit).toHaveBeenCalledTimes(1);
   });
 
   test("text that is not the column's type, or a save that is refused, is explained in the cell", async () => {
@@ -314,6 +463,57 @@ describe("grid navigation (the WAI-ARIA grid pattern)", () => {
     fireEvent.keyDown(again, { key: "Enter" });
     fireEvent.blur(again);
     await waitFor(() => expect(onEdit).toHaveBeenCalledWith(rows[0], "title", "Renamed"));
+  });
+
+  test("a cell opened while another is saved keeps what is typed in it (#1088)", async () => {
+    let saved: () => void = () => {};
+    const { grid } = mount({ onEdit: () => new Promise<void>((done) => (saved = done)) });
+    const cell = (at: string) => grid.querySelector(`[data-cell="${at}"]`) as HTMLElement;
+    fireEvent.doubleClick(cell("1:1"));
+    const first = await screen.findByRole("textbox", { name: "title" });
+    fireEvent.change(first, { target: { value: "Changed" } });
+    fireEvent.blur(first);
+    fireEvent.doubleClick(cell("2:1"));
+    const second = cell("2:1").querySelector("textarea") as HTMLTextAreaElement;
+    second.focus();
+    fireEvent.change(second, { target: { value: "typed meanwhile" } });
+    await act(async () => saved());
+    await flush();
+    expect(cell("2:1").querySelector("textarea")?.value).toBe("typed meanwhile");
+    expect(document.activeElement).toBe(second);
+  });
+
+  test("a press in the text box of a cell does not choose its row", async () => {
+    const onSelect = vi.fn();
+    const { grid } = mount({ onSelect });
+    fireEvent.doubleClick(grid.querySelector('[data-cell="1:1"]') as HTMLElement);
+    fireEvent.click(await screen.findByRole("textbox", { name: "title" }));
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  test("a text typed back to what it was does not undo another person's change", async () => {
+    const onEdit = vi.fn(async () => {});
+    const at = (title: string) => (
+      <Grid
+        navigation="grid"
+        label="Rows of orders"
+        columns={columns}
+        rows={[{ ...rows[0], title }]}
+        rowKey={() => "a"}
+        empty="None"
+        onEdit={onEdit}
+      />
+    );
+    const { rerender } = render(at("First"));
+    fireEvent.doubleClick(screen.getByText("First"));
+    const box = screen.getByRole("textbox", { name: "title" });
+    fireEvent.change(box, { target: { value: "First!" } });
+    rerender(at("Theirs"));
+    fireEvent.change(box, { target: { value: "First" } });
+    fireEvent.blur(box);
+    await flush();
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(screen.getByText("Theirs")).toBeTruthy();
   });
 
   test("a yes/no cell toggles on Enter and on a double-click, and says why a refusal failed (A2-05)", async () => {

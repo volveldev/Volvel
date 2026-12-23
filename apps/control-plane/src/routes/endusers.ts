@@ -7,6 +7,7 @@ import { endEndUserSignIns } from "../kernel/administer.js";
 import { portalUrl } from "../kernel/apps/address.js";
 import { actorOf, signInEndUser, signOutOfApps } from "../kernel/apps/sessions.js";
 import { ANONYMOUS, writeAudit } from "../kernel/audit.js";
+import { callerAddress } from "../kernel/caller-address.js";
 import {
   attributeNames,
   changeEndUserPassword,
@@ -1179,7 +1180,7 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         await requireEndUserPasswordAllowed(db, params.t, body.email, actorOf(request, ANONYMOUS));
         const actor = {
           principal: { type: "anonymous" as const, id: null },
-          ipAddress: request.ip,
+          ipAddress: callerAddress(request.ip),
           userAgent: request.headers["user-agent"],
           requestId: request.id,
         };
@@ -1302,7 +1303,7 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               trx,
               {
                 principal: { type: "anonymous", id: null },
-                ipAddress: request.ip,
+                ipAddress: callerAddress(request.ip),
                 userAgent: request.headers["user-agent"],
                 requestId: request.id,
               },
@@ -1362,7 +1363,7 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 trx,
                 {
                   principal: { type: "anonymous", id: null },
-                  ipAddress: request.ip,
+                  ipAddress: callerAddress(request.ip),
                   userAgent: request.headers["user-agent"],
                   requestId: request.id,
                 },

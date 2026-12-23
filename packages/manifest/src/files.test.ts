@@ -7,10 +7,13 @@ import {
   asFolderFile,
   docsRoots,
   entryFor,
+  fileAt,
   fileOf,
   folderPathProblem,
+  howToRead,
   ignoredFolder,
   isResourceFile,
+  modelPlace,
   movedFile,
   ontoWritten,
   pagesOnlyFolders,
@@ -779,7 +782,9 @@ describe("the file a resource is kept in", () => {
 
   test("stored with a path that leads out of the repository, it is written in the console's folder", () => {
     for (const bad of outside) {
-      expect(fileOf(limit(bad), "platform"), bad).toBe("platform/lending/limit.variable.yaml");
+      expect(fileOf(limit(bad), { folder: "platform" }), bad).toBe(
+        "platform/lending/limit.variable.yaml",
+      );
       expect(
         renderRepositoryFiles([limit(bad)], platformKinds, { folder: "platform", roots: [] }).map(
           (file) => file.path,
@@ -789,10 +794,10 @@ describe("the file a resource is kept in", () => {
     }
     // A console folder may be named as a folder a build never reads: its file is the console's.
     const { source: _source, ...build } = { ...limit("x"), path: "build/deploy" };
-    expect(fileOf(build, "platform")).toBe("platform/build/deploy.variable.yaml");
+    expect(fileOf(build, { folder: "platform" })).toBe("platform/build/deploy.variable.yaml");
     expect(isRepositoryPath("platform/build/deploy.variable.yaml")).toBe(true);
     expect(isSourceFile("platform/build/deploy.variable.yaml")).toBe(false);
-    expect(fileOf(limit("src/lending/limit.variable.yaml"), "platform")).toBe(
+    expect(fileOf(limit("src/lending/limit.variable.yaml"), { folder: "platform" })).toBe(
       "src/lending/limit.variable.yaml",
     );
   });
@@ -830,18 +835,20 @@ describe("a folder's file (decision 0031)", () => {
     expect(resourceOfFile("vetbase/pipeline.yaml")).toBe("vetbase/folder");
     // A model named pipeline is a model.
     expect(resourceOfFile("vetbase/pipeline.model.yaml")).toBe("vetbase/pipeline");
-    expect(fileOf(of("vetbase/folder"), "platform")).toBe("platform/vetbase/folder.yaml");
+    expect(fileOf(of("vetbase/folder"), { folder: "platform" })).toBe(
+      "platform/vetbase/folder.yaml",
+    );
     expect(
       fileOf(
         { ...of("lab/folder"), source: { file: "src/lab/folder.yaml", generated: false } },
-        "platform",
+        { folder: "platform" },
       ),
     ).toBe("src/lab/folder.yaml");
     // A pipeline.yaml found is written as the folder.yaml beside it.
     expect(
       fileOf(
         { ...of("lab/folder"), source: { file: "src/lab/pipeline.yaml", generated: false } },
-        "platform",
+        { folder: "platform" },
       ),
     ).toBe("src/lab/folder.yaml");
     expect(isResourceFile("platform/vetbase/folder.yaml", kinds)).toBe(true);
@@ -1139,7 +1146,7 @@ describe("a docs folder's file is kept beside its pages (decision 0031, #846)", 
     expect(resourceFileName("folder", "inventory/folder", only)).toBe("inventory/folder.yaml");
     // With nothing known of the folder, it is the resource folder, as before.
     expect(resourceFileName("folder", "guide/folder")).toBe("guide/folder.yaml");
-    expect(fileOf(at("folder", "guide/folder"), "platform", only)).toBe(
+    expect(fileOf(at("folder", "guide/folder"), { folder: "platform", pagesOnly: only })).toBe(
       "platform/docs/guide/folder.yaml",
     );
     const workspace = [
@@ -1284,4 +1291,203 @@ describe("a problem that says a source has no resource file beside it", () => {
     expect(saysNothingBeside(problem)).toBe(false);
     expect(saysNothingBeside(`${problem} beside it.`)).toBe(true);
   });
+});
+
+test("a default of a json column with a number that reading would change is refused, with where it is", () => {
+  const table = (value: string, type = "json") => [
+    {
+      path: "notes.table.yaml",
+      content: `schemaVersion: 1\nbody:\n  columns:\n    extra:\n      type: ${type}\n      default: ${value}\n`,
+    },
+  ];
+  const said = parseResourceFiles(table("{ owner: { id: 1234567890123456789 } }")).problems;
+  expect(said).toEqual([
+    "notes.table.yaml: body/columns/extra/default has the number 1234567890123456789, which has too many digits for a JSON number. Put it in quotes to keep it as text.",
+  ]);
+  for (const kept of ['{ id: "1234567890123456789" }', "{ a: 1.0, b: 1e2, c: 0.1 }", "0x1F"]) {
+    expect(parseResourceFiles(table(kept)).problems).toEqual([]);
+  }
+});
+
+describe("what the console writes is read back as the same resource", () => {
+  const kinds = new Set(platformKinds.map((kind) => kind.kind));
+  const at = (kind: string, path: string, body: Record<string, unknown>): BundleManifest => ({
+    kind,
+    schemaVersion: 1,
+    path,
+    ownership: "ui",
+    body,
+  });
+  const byPath = (all: readonly BundleManifest[]) =>
+    [...all].sort((a, b) => (a.path < b.path ? -1 : 1));
+  /** Written as files and read again, among the console's files and in a repository. */
+  const comesBack = (...manifests: BundleManifest[]) => {
+    const files = renderResourceFiles(manifests, platformKinds);
+    const read = parseResourceFiles(files);
+    expect(read.problems).toEqual([]);
+    expect(byPath(read.manifests)).toEqual(byPath(manifests));
+    const options = { folder: "platform", roots: [] };
+    const kept = parseRepositoryFiles(renderRepositoryFiles(manifests, platformKinds, options), {
+      ...options,
+      kinds,
+    });
+    expect(kept.problems).toEqual([]);
+    expect(byPath(kept.manifests)).toEqual(byPath(manifests));
+    return files;
+  };
+
+  test("a model's SQL that ends in a line of spaces or tabs is still a block (#987)", () => {
+    for (const sql of ["select 1\n  ", "select 1\n\t", "  select 1\n\n \t ", "select 1\n  \n\n "]) {
+      const [file] = comesBack(
+        at("model", "a", { sql, tests: [{ name: "one", sql }], writeMode: "replace" }),
+      );
+      expect(file?.content, JSON.stringify(sql)).toMatch(/^ {2}sql: \|/m);
+      expect(modelPlace("a.model.yaml", file?.content ?? "")).toMatchObject({
+        place: { tests: { 0: expect.anything() } },
+      });
+    }
+  });
+
+  test("a model's SQL a block cannot hold is read from its quotes, and any other in quotes is refused (#987, #989)", () => {
+    for (const sql of ["select '\u001b[0m'", "select '\u0005'\nfrom t", " ", "\t", " \n", "\n "]) {
+      const [file] = comesBack(at("model", "a", { sql }));
+      const placed = modelPlace("a.model.yaml", file?.content ?? "");
+      if (!placed || !("place" in placed)) throw new Error(JSON.stringify(placed));
+      // No line of it is a line of the file: a problem is said where the SQL is.
+      expect(placed.place).toMatchObject({ line: 3, quoted: true });
+      expect(fileAt(placed.place, { line: 2, column: 6 })).toEqual({ line: 3, column: 1 });
+    }
+    expect(
+      parseResourceFiles([
+        { path: "a.model.yaml", content: 'schemaVersion: 1\nbody:\n  sql: "select 1\\n  "\n' },
+      ]).problems,
+    ).toHaveLength(1);
+  });
+
+  test("text of only spaces, tabs and line ends is the same, wherever it is (#989)", () => {
+    let texts = [""];
+    for (let length = 1; length <= 5; length += 1) {
+      texts = texts.flatMap((text) => [" ", "\t", "\n"].map((next) => `${text}${next}`));
+      for (const text of texts) {
+        comesBack(
+          at("flow", "a", { nodes: { one: { label: text } }, edges: [text], notes: { [text]: 1 } }),
+        );
+      }
+    }
+  });
+
+  test("a field may have a name every object has (#994)", () => {
+    const names = ["__proto__", "constructor", "toString"];
+    const fields = Object.fromEntries(names.map((name) => [name, { type: "string" }]));
+    const [file] = comesBack(
+      at("event", "a", { payload: { type: "object", properties: fields, required: names } }),
+      at("variable", "b", { default: "1", ...fields }),
+    );
+    for (const name of names) expect(file?.content).toContain(`      ${name}:\n`);
+  });
+
+  test("a file is written as it was before where that was right", () => {
+    const [file] = renderResourceFiles(
+      [at("model", "a", { description: "one\ntwo\n", sql: "select 1", note: "\n" })],
+      platformKinds,
+    );
+    expect(file?.content).toBe(
+      "schemaVersion: 1\nbody:\n  description: |\n    one\n    two\n  sql: |-\n    select 1\n  note: |+\n    \n",
+    );
+  });
+
+  test("a change laid into a file as its author wrote it is one the reader takes (#987)", () => {
+    const next = (sql: string) =>
+      renderResourceFiles([at("model", "a", { sql })], platformKinds)[0]?.content ?? "";
+    const written = "# Daily.\nschemaVersion: 1\nbody:\n  sql: |\n    select 1\n";
+    const laid = ontoWritten(written, next("select 2\n  "));
+    expect(laid).toMatch(/^# Daily\./);
+    expect(parseResourceFiles([{ path: "a.model.yaml", content: laid }])).toMatchObject({
+      problems: [],
+      manifests: [{ body: { sql: "select 2\n  " } }],
+    });
+    // A code model that became a SQL model: the file has no block to lay the SQL into.
+    const code = "# Feed.\nschemaVersion: 1\nbody:\n  language: typescript\n";
+    expect(
+      parseResourceFiles([{ path: "a.model.yaml", content: ontoWritten(code, next("select 3")) }]),
+    ).toMatchObject({ problems: [], manifests: [{ body: { sql: "select 3" } }] });
+  });
+
+  test("the folder docs, and a folder in it, have files that name them and no other folder (#988)", () => {
+    const names = (files: { path: string }[]) => files.map((file) => file.path);
+    expect(names(comesBack(at("folder", "docs/folder", {})))).toEqual(["docs/docs/folder.yaml"]);
+    expect(
+      names(
+        comesBack(
+          at("folder", "docs/guide/folder", { title: "Under docs" }),
+          at("variable", "docs/guide/a", { default: "1" }),
+          at("folder", "guide/folder", { title: "Pages" }),
+          at("doc", "guide/index", { source: "# A page\n" }),
+        ),
+      ),
+    ).toEqual([
+      "docs/docs/guide/folder.yaml",
+      "docs/guide/a.variable.yaml",
+      "docs/guide/folder.yaml",
+      "docs/guide/index.md",
+    ]);
+    // Where the pages are elsewhere, nothing else has that place, and the file is with the others.
+    const options = { folder: "platform", roots: [], docs: ["handbook"] };
+    const folder = at("folder", "docs/guide/folder", {});
+    const files = renderRepositoryFiles([folder], platformKinds, options);
+    expect(names(files)).toEqual(["platform/docs/guide/folder.yaml"]);
+    expect(parseRepositoryFiles(files, { ...options, kinds }).manifests).toEqual([folder]);
+    // A folder of pages inside the resource folder has the place of the folder of its name.
+    const inside = { ...options, docs: ["platform/handbook"] };
+    const read = parseRepositoryFiles(
+      renderRepositoryFiles([at("folder", "handbook/folder", {})], platformKinds, inside),
+      { ...inside, kinds },
+    );
+    expect(read.problems).toEqual([]);
+    expect(read.manifests.map((one) => one.path)).toEqual(["handbook/folder"]);
+  });
+
+  test("the schema of a file refuses a path or a key over 255 characters and a blank title (#991)", () => {
+    const schema = JSON.parse(renderSchemas()["files/variable.v1.schema.json"] ?? "{}");
+    const wrong = (said: Record<string, unknown>) =>
+      validateJson(schema, { schemaVersion: 1, body: { default: "1" }, ...said }, "", true).length;
+    const long = (length: number) => "a".repeat(length);
+    expect(wrong({ path: long(255), key: long(255), title: " A title" })).toBe(0);
+    for (const said of [{ path: long(256) }, { key: long(256) }, { title: " " }]) {
+      expect(wrong(said), Object.keys(said)[0]).toBeGreaterThan(0);
+    }
+  });
+});
+
+test("a list of volvel.yaml holds each folder once, and at most 1,000 of them", () => {
+  const said = (length: number) =>
+    parseRepositoryConfig(
+      `ignore:\n${Array.from({ length }, (_, one) => `  - a/${one}\n`).join("")}`,
+    );
+  expect(parseRepositoryConfig("ignore: [old, ./old/, new]").config.ignore).toEqual(["old", "new"]);
+  expect(said(1000).problems).toEqual([]);
+  expect(said(1001).problems).toEqual([
+    "volvel.yaml: ignore lists 1001 folders, and can list at most 1000. Name a folder that holds several of them instead.",
+  ]);
+});
+
+test("a file that is not read says which setting to change", () => {
+  const say = (file: string, ignore: string[], folder = "platform") =>
+    howToRead([file], { folder, ignore });
+  expect(say("platform/a/b/x.variable.yaml", ["platform/a", "old", "platform/a/b"])).toBe(
+    "The list ignore: in volvel.yaml names platform/a, platform/a/b. Take them out of that list, or move their resources to another folder in the console.",
+  );
+  // No other folder of the console is read, so a move would not help.
+  for (const all of ["platform", "platform/docs"]) {
+    expect(say("platform/docs/x.md", [all])).toBe(
+      `The list ignore: in volvel.yaml names ${all}. Take it out of that list.`,
+    );
+  }
+  expect(say("platform/build/x.variable.yaml", [])).toBe(
+    "Volvel never reads a folder named build, dist or node_modules. Rename the folder in the console.",
+  );
+  expect(say("build/x.variable.yaml", [], "build")).toBe(
+    "Volvel never reads the folder build. Give resources: in volvel.yaml another folder.",
+  );
+  expect(say("elsewhere/x.md", [])).toContain("Change roots, docs, ignore or resources");
 });

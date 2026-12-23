@@ -35,13 +35,21 @@ const json = (body: unknown, status = 200) =>
 
 let seq = 0;
 function keep(role: Message["role"], text: string, stop: StopReason | null = null, words = "") {
+  keepParts(role, text ? [{ type: "text", text }] : [], stop, words);
+}
+function keepParts(
+  role: Message["role"],
+  parts: Message["parts"],
+  stop: StopReason | null = null,
+  words = "",
+) {
   if (!kept) throw new Error("no conversation");
   seq += 1;
   kept.messages.push({
     id: `m${seq}`,
     seq,
     role,
-    parts: text ? [{ type: "text", text }] : [],
+    parts,
     stop,
     stopMessage: words || null,
     createdAt: new Date().toISOString(),
@@ -201,6 +209,108 @@ describe("a reply streams in (#268)", () => {
     expect(location.search).toBe("?assistant=c1");
   });
 
+  test("#1056: words typed while a new chat is made stay in the box, and are not in the next new chat", async () => {
+    const before = globalThis.fetch;
+    let made: (() => void) | undefined;
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+      if (init?.method === "POST" && address.endsWith("/conversations"))
+        await new Promise<void>((done) => (made = done));
+      return before(address, init);
+    });
+    const box = await opened();
+    fireEvent.change(box, { target: { value: "First question" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(made).toBeTruthy());
+    fireEvent.change(composer(), { target: { value: "And one more thing" } });
+    await act(async () => made?.());
+    await waitFor(() => expect(location.search).toBe("?assistant=c1"));
+    expect(composer().value).toBe("And one more thing");
+    act(() => openAssistant(null));
+    fireEvent.click(within(panel()).getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(composer().value).toBe(""));
+  });
+
+  /** Making a chat waits until it is let go, or refused. */
+  const slowChat = () => {
+    const before = globalThis.fetch;
+    const made: ((refused?: boolean) => void)[] = [];
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+      if (init?.method === "POST" && address.endsWith("/conversations")) {
+        const refused = await new Promise<boolean | undefined>((done) => made.push(done));
+        if (refused) return json({ detail: "No chat was made." }, 500);
+      }
+      return before(address, init);
+    });
+    return made;
+  };
+  const letGo = (made: ((refused?: boolean) => void)[], refused = false) =>
+    act(async () => {
+      for (const go of made) go(refused);
+    });
+  const enter = (words: string) => {
+    fireEvent.change(composer(), { target: { value: words } });
+    fireEvent.keyDown(composer(), { key: "Enter" });
+  };
+
+  test("#1166: a second message sent before the new chat is made waits in the box, and one chat is made", async () => {
+    const made = slowChat();
+    await opened();
+    enter("First question");
+    await waitFor(() => expect(made).toHaveLength(1));
+    // The first message is on screen while its chat is made.
+    expect(within(panel()).getByText("First question")).toBeTruthy();
+    enter("Second question");
+    const send = within(panel()).getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    within(panel()).getByText(/When it has started, you can send this one/);
+    expect(composer().value).toBe("Second question");
+    await letGo(made);
+    await waitFor(() => expect(location.search).toBe("?assistant=c1"));
+    expect(made).toHaveLength(1);
+    expect(composer().value).toBe("Second question");
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts.map((one) => one.body.text)).toEqual([undefined, "First question"]);
+    expect(posts[0]?.body).toEqual({ workspaceId: "w1" });
+    finish("An answer.");
+    await within(panel()).findByRole("button", { name: "Send" });
+    fireEvent.keyDown(composer(), { key: "Enter" });
+    await waitFor(() => expect(posts.at(-1)?.body.text).toBe("Second question"));
+    expect(posts.at(-1)?.url).toBe(`${BASE}/conversations/c1/messages`);
+  });
+
+  test("#1166: when the chat cannot be made, both messages are in the box", async () => {
+    const made = slowChat();
+    await opened();
+    enter("First question");
+    await waitFor(() => expect(made).toHaveLength(1));
+    enter("Second question");
+    await letGo(made, true);
+    await waitFor(() => expect(composer().value).toBe("First question\n\nSecond question"));
+    const send = within(panel()).getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(false);
+  });
+
+  test("#1166: a first message that the new chat refuses goes back to that chat, not the next one", async () => {
+    refusal = { status: 429, code: "busy", detail: "Busy." };
+    await opened();
+    enter("First question");
+    await waitFor(() => expect(location.search).toBe("?assistant=c1"));
+    await waitFor(() => expect(composer().value).toBe("First question"));
+    fireEvent.click(within(panel()).getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(composer().value).toBe(""));
+  });
+
+  test("#1166: another chat opened while the new one is made stays open", async () => {
+    const made = slowChat();
+    await opened();
+    enter("First question");
+    await waitFor(() => expect(made).toHaveLength(1));
+    act(() => openAssistant("c9"));
+    await letGo(made);
+    await waitFor(() => expect(posts.at(-1)?.body.text).toBe("First question"));
+    expect(location.search).toBe("?assistant=c9");
+  });
+
   test("a read that asks a worker says so while it waits, then says what it did (#601, POLISH-001)", async () => {
     await ask("What changed in the lab results?");
     act(() =>
@@ -224,6 +334,37 @@ describe("a reply streams in (#268)", () => {
     );
     await waitFor(() => expect(panel().textContent).not.toContain("Asking a worker"));
     expect(panel().textContent).toContain("Listed the tables");
+  });
+
+  test("reads that a person opened while the reply was written stay open, and keep the focus, when it ends", async () => {
+    await ask("What is in the phone assistant folder?");
+    const reads = [
+      { id: "call_1", name: "list_resources", input: { search: "phone" } },
+      { id: "call_2", name: "read_resource", input: { path: "agent/folder" } },
+    ];
+    act(() => {
+      for (const { id, name } of reads) {
+        stream?.push("tool", { id, name, phase: "done", summary: `Used ${name}.` });
+      }
+    });
+    const streamed = await within(panel()).findByRole("button", { name: "Read 2 things" });
+    streamed.focus();
+    fireEvent.click(streamed);
+    act(() => {
+      for (const read of reads) keepParts("assistant", [{ type: "tool_call", ...read }]);
+    });
+    finish("The folder holds one agent.");
+    await waitFor(() => expect(within(panel()).getByRole("button", { name: "Send" })).toBeTruthy());
+    const row = within(panel()).getByRole("button", { name: "Read 2 things" });
+    expect(row).not.toBe(streamed);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(row);
+    // The stored lines say more than the streamed ones, and what is opened there is kept too.
+    fireEvent.click(within(panel()).getByRole("button", { name: /agent\/folder/ }));
+    expect(within(panel()).getByText("path: agent/folder")).toBeTruthy();
+    // Closed by the person, it is closed.
+    fireEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("false");
   });
 
   test("the reply is said to a screen reader a paragraph at a time, and the log itself is quiet", async () => {
@@ -353,6 +494,8 @@ describe("what a failure says, with the typed words kept (POLISH-001, -009, -012
     expect(composer().value).toBe("Keep these words");
     cleanup();
     resetChats();
+    // Another chat, which has the first one's ID here: its box starts empty.
+    sessionStorage.clear();
     await refused("network");
     await within(panel()).findByText(/Your message is kept/);
     expect(composer().value).toBe("Keep these words");
