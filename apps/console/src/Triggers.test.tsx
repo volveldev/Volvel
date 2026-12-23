@@ -209,7 +209,7 @@ test("a trigger not fired yet does not say that runs by hand are not counted (Fi
   expect(screen.getAllByText("Not fired yet").length).toBeGreaterThan(0);
 });
 
-test("Fire now pressed twice fires once, and can be pressed again after a refusal (#1233)", async () => {
+test("Fire now pressed twice fires once, and can be pressed again after a refusal", async () => {
   const answers: (() => void)[] = [];
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     if (init.method === "POST" && address.endsWith("/schedule-firings")) {

@@ -233,7 +233,7 @@ test("an operator with no access of their own sees the access opened for service
   );
 });
 
-test("an access that did not end stays in the list and says so (#1244)", async () => {
+test("an access that did not end stays in the list and says so", async () => {
   const grant = {
     ...{ id: "g1", memberId: null, memberEmail: null, roleName: "viewer", reason: "Ticket 7" },
     ...{ serviceAccount: { id: "a1", name: "monitor" }, createdAt: "2026-11-27T00:00:00Z" },

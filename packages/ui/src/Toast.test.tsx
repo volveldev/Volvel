@@ -81,7 +81,7 @@ test("WLK-12f: the messages' right edge keeps clear of a panel that says how muc
   expect(holder?.style.right).toBe("calc(1rem + var(--vx-toast-inset, 0px))");
 });
 
-test("#1259: messages stay above the foot of an open sheet, and come down when it is gone", async () => {
+test("messages stay above the foot of an open sheet, and come down when it is gone", async () => {
   const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(61);
   const lift = () => document.documentElement.style.getPropertyValue("--vx-toast-lift");
   const sheet = (open: boolean) => (
@@ -95,6 +95,42 @@ test("#1259: messages stay above the foot of an open sheet, and come down when i
     "calc(1rem + var(--vx-toast-lift, 0px))",
   );
   rerender(<ToastProvider>{sheet(false)}</ToastProvider>);
+  await waitFor(() => expect(lift()).toBe(""));
+  height.mockRestore();
+});
+
+test("a sheet that goes leaves the messages above the foot of the one that stays", async () => {
+  const height = vi
+    .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.textContent === "Fire now" ? 61 : 97;
+    });
+  const lift = () => document.documentElement.style.getPropertyValue("--vx-toast-lift");
+  const both = (first: boolean, second: boolean) => (
+    <ToastProvider>
+      <SideSheet open={first} onClose={() => {}} title="One" footer={<Button>Fire now</Button>}>
+        One
+      </SideSheet>
+      <SideSheet open={second} onClose={() => {}} title="Two" footer={<Button>Rename</Button>}>
+        Two
+      </SideSheet>
+    </ToastProvider>
+  );
+  const { rerender } = render(both(true, false));
+  await waitFor(() => expect(lift()).toBe("61px"));
+  rerender(both(true, true));
+  await waitFor(() => expect(lift()).toBe("97px"));
+  // The older one goes: the newer one's height stays.
+  rerender(both(false, true));
+  await waitFor(() => expect(screen.queryByText("Fire now")).toBeNull());
+  expect(lift()).toBe("97px");
+  // The newer one goes while the older one is open: the older one's height is back.
+  rerender(both(true, true));
+  await waitFor(() => expect(lift()).toBe("61px"));
+  rerender(both(true, false));
+  await waitFor(() => expect(screen.queryByText("Rename")).toBeNull());
+  expect(lift()).toBe("61px");
+  rerender(both(false, false));
   await waitFor(() => expect(lift()).toBe(""));
   height.mockRestore();
 });
@@ -127,7 +163,7 @@ function readBy(text: string) {
 }
 
 test.each(Object.entries(over))(
-  "#1266: with %s open, a screen reader is given each message once",
+  "with %s open, a screen reader is given each message once",
   async (name, layer) => {
     const into: { toasts?: Toasts } = {};
     const page = (open: boolean) => (

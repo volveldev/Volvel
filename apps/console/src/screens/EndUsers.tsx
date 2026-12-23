@@ -130,7 +130,8 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
   const [inviting, setInviting] = useState(false);
   const [link, setLink] = useState<ShownLink>();
   const [attributesOf, setAttributesOf] = useState<EndUser>();
-  const [problem, setProblem] = useState<string>();
+  /** What was refused, and for whom: said in their panel while it is open. */
+  const [problem, setProblem] = useState<{ of: string; text: string }>();
   const [selected, setSelected] = useUrlParam("user", undefined, { push: true });
   const [addressFor, setAddressFor] = useState<{
     user: EndUser;
@@ -149,18 +150,18 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
   );
   const rows = page.data?.items ?? [];
 
-  const act = async (run: () => Promise<unknown>) => {
+  const act = async (user: EndUser, run: () => Promise<unknown>) => {
     setProblem(undefined);
     try {
       await run();
       page.reload();
     } catch (error) {
-      setProblem(failed(error));
+      setProblem({ of: user.id, text: failed(error) });
     }
   };
   const [makeLinkOn, makingLink] = useOnce(
     (user: EndUser, purpose: LinkPurpose, domainId?: string) =>
-      act(async () => {
+      act(user, async () => {
         const made = await api.post<MadeLink>(`${base}/end-users/${user.id}/links`, {
           purpose,
           ...(domainId ? { domainId } : {}),
@@ -186,7 +187,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
           required: false,
         });
         if (name === null || name.trim() === user.name) return;
-        return act(async () => {
+        return act(user, async () => {
           await api.patch(`${base}/end-users/${user.id}`, { name: name.trim() });
           notify.success(name.trim() ? `Now called ${name.trim()}.` : "Their name is cleared.");
         });
@@ -221,7 +222,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
       ? {
           label: "Enable",
           onSelect: () =>
-            act(async () => {
+            act(user, async () => {
               await api.patch(`${base}/end-users/${user.id}`, { disabled: false });
               notify.success(`${user.email} can sign in again.`);
             }),
@@ -236,7 +237,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
               danger: true,
             });
             if (!sure) return;
-            return act(async () => {
+            return act(user, async () => {
               await api.patch(`${base}/end-users/${user.id}`, { disabled: true });
               notify.success(`${user.email} can no longer sign in.`);
             });
@@ -252,7 +253,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
           danger: true,
         });
         if (!sure) return;
-        return act(() => api.delete(`${base}/end-users/${user.id}`));
+        return act(user, () => api.delete(`${base}/end-users/${user.id}`));
       },
     },
   ];
@@ -313,7 +314,9 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
               />
               {pages}
             </div>
-            {problem ? <Notice tone="danger">{problem}</Notice> : null}
+            {problem && problem.of !== chosen?.id ? (
+              <Notice tone="danger">{problem.text}</Notice>
+            ) : null}
             {framed?.tabs}
           </div>
         }
@@ -387,19 +390,27 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
             onClose={() => setSelected(undefined)}
             footer={
               chosen ? (
-                <fieldset disabled={!may.can} className="contents">
-                  {actions(chosen).map((action) => (
-                    <Button
-                      key={action.label}
-                      size="small"
-                      loading={"busy" in action && action.busy}
-                      variant={action.label === "Delete" ? "danger" : "secondary"}
-                      onClick={action.onSelect}
-                    >
-                      {action.label}
-                    </Button>
-                  ))}
-                </fieldset>
+                <>
+                  {/* Beside the buttons, not on the page: on a phone the panel covers the page. */}
+                  {problem?.of === chosen.id ? (
+                    <div className="basis-full">
+                      <Notice tone="danger">{problem.text}</Notice>
+                    </div>
+                  ) : null}
+                  <fieldset disabled={!may.can} className="contents">
+                    {actions(chosen).map((action) => (
+                      <Button
+                        key={action.label}
+                        size="small"
+                        loading={"busy" in action && action.busy}
+                        variant={action.label === "Delete" ? "danger" : "secondary"}
+                        onClick={action.onSelect}
+                      >
+                        {action.label}
+                      </Button>
+                    ))}
+                  </fieldset>
+                </>
               ) : null
             }
           >

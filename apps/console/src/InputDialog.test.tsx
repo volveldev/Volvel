@@ -160,7 +160,7 @@ test("a run can start later and with a priority, and says what is wrong with the
   });
 });
 
-test("the same input is run again once, however often it is pressed (#1233)", async () => {
+test("the same input is run again once, however often it is pressed", async () => {
   let fails = (_: Error) => {};
   const same = vi.fn(
     () =>
