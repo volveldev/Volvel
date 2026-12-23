@@ -28,7 +28,7 @@ pnpm check:licenses
 
 **A fix comes with a test that failed before it.** Write the test first, and see it fail for the reason in the issue. Then fix the bug, and see the test pass. A test that also passes without the fix does not show that the bug is gone.
 
-The check **Fix has a failing test** (`.github/workflows/fix-test.yml`, `scripts/fix-test.mjs`) looks at each pull request whose title starts with `fix`. It takes the unit test files that the pull request adds or changes. It runs them on the pull request, where they must pass. Then it runs them on the commit before it, with only those files added, where at least one test must fail. The job's summary names the tests that failed first, and the new or changed tests that did not.
+The check **Fix has a failing test** (`.github/workflows/fix-test.yml`, `scripts/fix-test.mjs`) looks at each pull request whose title starts with `fix`. It takes the unit test files that the pull request adds or changes. It runs them on the pull request, where they must pass. Then it runs them on the commit before it, with only those files added, where at least one test must fail. A new helper that these tests import, such as `testing-holds.ts`, is added too. A helper that the pull request only changes stays as it was. The job's summary names the tests that failed first, and the new or changed tests that did not.
 
 If a unit test cannot show the bug, say why under `## Why no failing test` in the description. Start the line with one of these reasons:
 
