@@ -1,4 +1,5 @@
 import { type NamedRow, NamedRows, ResultTag, useMapRows } from "./FlowRows.tsx";
+import type { RefusedNames } from "./flow/refusedNames.ts";
 
 /**
  * The Set values step's panel: rows of a name and the expression it is worked out from, each with
@@ -47,14 +48,16 @@ const freshName = (rows: readonly NamedRow[]) => {
 export function SetValues({
   step,
   values,
+  refused,
   onChange,
 }: {
   /** The step's name: what later steps read the values under. */
   step: string;
   values: Record<string, string>;
-  onChange: (values: Record<string, string>) => void;
+  refused?: RefusedNames | undefined;
+  onChange: (values: Record<string, string>, refused: RefusedNames) => void;
 }) {
-  const [rows, setRows, stored] = useMapRows(values, onChange);
+  const [rows, setRows, stored] = useMapRows(values, onChange, undefined, refused);
   const field = (at: number) => `values/${stored[at]}`;
   return (
     <NamedRows
