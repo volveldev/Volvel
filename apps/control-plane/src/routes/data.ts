@@ -29,12 +29,21 @@ import {
   getRow,
   type Row,
   type RowTarget,
+  refuseChangedSince,
   withData,
 } from "../kernel/data/rows.js";
 import { badRequest } from "../kernel/errors.js";
 import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { AnyObject, Id, NoContent, NullableString, WorkspaceParams, WriteMode } from "./shared.js";
+import {
+  AnyObject,
+  Id,
+  NoContent,
+  NullableString,
+  RowChange,
+  WorkspaceParams,
+  WriteMode,
+} from "./shared.js";
 
 const pathPattern = new RegExp(PATH_PATTERN);
 export const WildParams = Type.Object({ t: Id, w: Id, "*": Type.String() });
@@ -1056,6 +1065,54 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               body,
               ctx,
             ),
+        );
+        ctx.mutated = true;
+        await announceRows(kernel, params.t, params.w, target.name, "updated", [params.id]);
+        return row;
+      },
+    );
+
+    app.post(
+      `${base}/row-changes/:id/*`,
+      {
+        config: {
+          access: access.custom(
+            "Needs `data:write` at the workspace or at the table, and the table's row policy decides which rows the caller may change. An app may call it for someone who is not signed in only where the table is open to anyone.",
+          ),
+          rateLimit: guestLimit,
+        },
+        schema: {
+          summary: "Change some of a row's values, unless someone else changed them",
+          description:
+            "As the change of a row, and it says in `from` the value that each column had when it " +
+            "was read. If one of them holds another value now, nothing is saved, and the answer is " +
+            "409 `row_changed`, whose `errors` name the columns. A change of another column, or to " +
+            "the value that is sent, is no conflict. Needs what the change of a row needs.",
+          tags: ["data"],
+          params: RowParams,
+          body: RowChange,
+          response: { 200: AnyObject },
+        },
+      },
+      async ({ ctx, params, body }) => {
+        const { target, scope } = await enter(ctx, params, wildPath(params), "write");
+        const row = await withData(
+          kernel,
+          { tenantId: params.t, workspaceId: params.w },
+          scope,
+          async (data) => {
+            await refuseChangedSince(data, target, params.id, body.values, body.from);
+            return updateRowKeepingFiles(
+              kernel,
+              data,
+              { tenantId: params.t, id: params.w },
+              ctx.principal,
+              target,
+              params.id,
+              body.values,
+              ctx,
+            );
+          },
         );
         ctx.mutated = true;
         await announceRows(kernel, params.t, params.w, target.name, "updated", [params.id]);

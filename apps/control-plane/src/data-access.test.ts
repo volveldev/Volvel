@@ -740,6 +740,25 @@ describe("an external Postgres database as a data source", () => {
     const row = `${ws()}/source-row/customers/4/erp`;
     expect((await alice.patch(row, { vip: true })).body.vip).toBe(true);
     expect((await alice.get(row)).body.name).toBe("Margaret");
+    // A change that says what it was made from is refused when the source holds another value.
+    const change = (values: object, from: object) =>
+      alice.post(`${ws()}/source-row-changes/customers/4/erp`, { values, from });
+    expect((await change({ name: "Maggie" }, { name: "Margaret" })).body.name).toBe("Maggie");
+    const late = await change({ name: "Meg" }, { name: "Margaret" });
+    expect([late.status, late.body.code]).toEqual([409, "row_changed"]);
+    expect((await alice.get(row)).body.name).toBe("Maggie");
+    const both = await Promise.all(
+      ["Peg", "Greta"].map((name) => change({ name }, { name: "Maggie" })),
+    );
+    expect(both.map((answer) => answer.status).sort()).toEqual([200, 409]);
+    expect(
+      (
+        await bob.client.post(`${ws()}/source-row-changes/customers/4/erp`, {
+          values: { name: "x" },
+          from: { name: "y" },
+        })
+      ).status,
+    ).toBe(403);
     expect((await alice.delete(row)).status).toBe(204);
     expect((await alice.get(row)).status).toBe(404);
     // What was written is really in the client's database.
@@ -1581,7 +1600,10 @@ describe("files follow the rows that name them (D22)", () => {
 describe("guards", () => {
   test("every change by a principal went through the write path, and every such route was exercised", () => {
     expect(
-      t.unaudited.filter((route) => !/\/(rows?|source-rows?|row-deletions)\//.test(route)),
+      t.unaudited.filter(
+        (route) =>
+          !/\/(rows?|source-rows?|row-deletions|row-changes|source-row-changes)\//.test(route),
+      ),
       JSON.stringify(t.unaudited),
     ).toEqual([]);
     expect(

@@ -112,6 +112,8 @@ const UNCOVERED: Record<string, string> = {
     "rows of a source system: the seed binds no source a test can reach",
   "PATCH /api/v1/tenants/{t}/workspaces/{w}/source-row/{table}/{key}/{*}":
     "rows of a source system: the seed binds no source a test can reach",
+  "POST /api/v1/tenants/{t}/workspaces/{w}/source-row-changes/{table}/{key}/{*}":
+    "rows of a source system: the seed binds no source a test can reach",
   "DELETE /api/v1/tenants/{t}/workspaces/{w}/source-row/{table}/{key}/{*}":
     "rows of a source system: the seed binds no source a test can reach",
   "DELETE /api/v1/tenants/{t}/identity-providers/{p}/links/{l}":
@@ -200,6 +202,8 @@ const PARAMETERS: [RegExp, Slot | keyof typeof CONSTANTS][] = [
   [/\/bundle-assets\/\{sha256\}$/, "bundleAsset"],
   [/\/row\/\{id\}$/, "row"],
   [/\/row\/\{id\}\/\{\*\}$/, "table"],
+  [/\/row-changes\/\{id\}$/, "row"],
+  [/\/row-changes\/\{id\}\/\{\*\}$/, "table"],
   [/\/docs\/page\/\{\*\}$/, "docsPage"],
   [/\/(resources|drift|move-effects|rename-effects|presence|script-source)\/\{\*\}$/, "script"],
   [/\/(drafts|draft-history)\/\{\*\}$/, "draft"],
@@ -587,6 +591,10 @@ const BODIES: Record<string, (values: Record<string, string>) => unknown> = {
     approvals: [
       { workspaceId: values.workspace, flowRunId: values.flowRun, node: values.approvalNode },
     ],
+  }),
+  "POST /api/v1/tenants/{t}/workspaces/{w}/row-changes/{id}/{*}": () => ({
+    values: { number: "probe" },
+    from: { number: "O-1" },
   }),
   "POST /api/v1/tenants/{t}/roles": () => ({ name: "probe", permissions: ["table:read"] }),
   "POST /api/v1/tenants/{t}/workspaces/{w}/models/check-as": (values) => ({

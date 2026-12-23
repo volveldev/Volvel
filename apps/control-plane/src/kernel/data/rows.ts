@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { endedEarly, sql } from "@volvel/db";
 import {
   hasNul,
@@ -1333,6 +1334,59 @@ export async function updateRow(
   // A row the policy hides cannot be told apart from one that is not there.
   if (!row) throw notFound("The row");
   return shape(target, row);
+}
+
+/** Whether two values of a column, as the API gives them, are the same one. */
+function sameValue(meta: ColumnMeta, a: unknown, b: unknown): boolean {
+  if (meta.type === "timestamp" && typeof a === "string" && typeof b === "string") {
+    return a === b || Date.parse(a) === Date.parse(b);
+  }
+  return isDeepStrictEqual(a ?? null, b ?? null);
+}
+
+/**
+ * Refuses a change of values that someone else changed too (#1189). `from` holds the value each
+ * column of `values` had when the caller began. A column that holds a third value now refuses the
+ * whole change; one that holds what is sent already does not, and neither does a change of
+ * another column. The row is held until the transaction ends, so `db` is one, and the write
+ * that follows changes the values that were compared.
+ */
+export async function refuseChangedSince(
+  db: AnyDb,
+  target: RowTarget,
+  id: string,
+  values: Record<string, unknown>,
+  from: Record<string, unknown>,
+): Promise<void> {
+  refuseDerived(target);
+  const missing = Object.keys(values).filter((name) => !Object.hasOwn(from, name));
+  if (missing.length > 0) {
+    throw badRequest(
+      "Send the value that each changed column had, in `from`.",
+      missing.map((name) => ({ path: `/from/${name}`, message: "is required" })),
+    );
+  }
+  const held = await sql`
+    select 1 from ${sql.id(target.schema, target.table)}
+    where ${sql.ref(keyColumn(target).physicalName)} = ${keyValue(target, id)}
+    for update
+  `.execute(db);
+  // As for a write: a row the policy hides, or lets nobody change, is not there.
+  if (held.rows.length === 0) throw notFound("The row");
+  const now = await getRow(db, target, id);
+  const changed = target.columns.filter(
+    (meta) =>
+      Object.hasOwn(values, meta.name) &&
+      !sameValue(meta, now[meta.name], from[meta.name]) &&
+      !sameValue(meta, now[meta.name], values[meta.name]),
+  );
+  if (changed.length === 0) return;
+  throw new HttpError(
+    409,
+    "row_changed",
+    `Someone else changed ${changed.map((meta) => `"${meta.name}"`).join(", ")} after you read the row. Nothing was saved.`,
+    changed.map((meta) => ({ path: `/${meta.name}`, message: "someone else changed this value" })),
+  );
 }
 
 export async function deleteRow(db: AnyDb, target: RowTarget, id: string): Promise<void> {

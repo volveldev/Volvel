@@ -86,6 +86,7 @@ import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
+import { useRowClash } from "../kit/RowClash.tsx";
 import { ReferenceList, UsedBy, useReferences } from "../kit/references.tsx";
 import { RowStrip } from "../kit/rowActions.tsx";
 import {
@@ -549,14 +550,74 @@ function RowsBrowser(
       ...(column.values ? { choices: column.values.map((one) => one.label ?? one.value) } : {}),
       ...(suggesters.of(column) ? { suggest: suggesters.of(column) } : {}),
     }));
-  const saveRow = async (row: DataRow, values: Record<string, unknown>) => {
-    if (!rowPath) return;
-    const now = await api.patch<DataRow>(rowPath(keyOf(row)), values);
-    // Two rows can be saved at the same time: each is added to what is there when it ends.
-    setSaved((held) => ({
-      of: pageNow.current,
-      rows: { ...(held?.of === pageNow.current ? held?.rows : {}), [keyOf(row)]: now },
-    }));
+  const clash = useRowClash();
+  /** A value as the question of a clash shows it: by its name, where it has one. */
+  const inWords = (name: string, value: unknown, whose: "Their" | "Your") => {
+    const meta = columns.find((one) => one.name === name);
+    if (value === null || value === undefined || value === "" || !meta)
+      return <span className="text-ink-muted">Empty</span>;
+    if (meta.type === "file") return `${whose} file`;
+    if (meta.type === "reference")
+      return <PointedRow column={meta} rowsPath={props.rowsPath} id={String(value)} />;
+    if (meta.type === "enum" || meta.type === "enum_list")
+      return (Array.isArray(value) ? value : [value])
+        .map((one) => meta.values?.find((known) => known.value === one)?.label ?? String(one))
+        .join(", ");
+    return showValue(meta.type, value);
+  };
+  /**
+   * Saves values of a row, each with the value the person began from. When someone else changed
+   * one of them since, the person is asked which to keep (#1189). Gives the row as it is then, and
+   * whether anything was written; a question closed without an answer is a refusal, so what was typed stays.
+   */
+  const saveRow = async (
+    row: DataRow,
+    values: Record<string, unknown>,
+    from: Record<string, unknown>,
+  ): ReturnType<SaveRow> => {
+    if (!rowPath) return { row, wrote: false };
+    const at = rowPath(keyOf(row));
+    const keep = (now: DataRow) =>
+      // Two rows can be saved at the same time: each is added to what is there when it ends.
+      setSaved((held) => ({
+        of: pageNow.current,
+        rows: { ...(held?.of === pageNow.current ? held?.rows : {}), [keyOf(row)]: now },
+      }));
+    let send = values;
+    let began = from;
+    for (;;) {
+      try {
+        const saved = await api.post<DataRow>(at.replace(/\/(row|source-row)\//, "/$1-changes/"), {
+          values: send,
+          from: began,
+        });
+        keep(saved);
+        return { row: saved, wrote: true };
+      } catch (error) {
+        if (!(error instanceof ApiError && error.code === "row_changed")) throw error;
+        const names = error.fields.map((field) => field.path.slice(1));
+        const now = await api.get<DataRow>(at);
+        const kept = await clash.ask(
+          names.map((name) => ({
+            name,
+            theirs: inWords(name, now[name], "Their"),
+            mine: inWords(name, send[name], "Your"),
+          })),
+          Object.keys(send).length > names.length,
+        );
+        if (!kept) throw error;
+        // What was shown is what the answer is about: a later change is asked about again.
+        began = { ...began, ...Object.fromEntries(names.map((name) => [name, now[name]])) };
+        if (kept === "theirs") {
+          send = Object.fromEntries(Object.entries(send).filter(([name]) => !names.includes(name)));
+          if (Object.keys(send).length === 0) {
+            keep(now);
+            return { row: now, wrote: false };
+          }
+          began = Object.fromEntries(Object.keys(send).map((name) => [name, began[name]]));
+        }
+      }
+    }
   };
   const deleteChecked = async () => {
     const ids = [...checked];
@@ -818,8 +879,8 @@ function RowsBrowser(
             }}
             {...(canEdit
               ? {
-                  onEdit: (row: DataRow, column: string, value: unknown) =>
-                    saveRow(row, { [column]: value }),
+                  onEdit: (row: DataRow, column: string, value: unknown, from: unknown) =>
+                    saveRow(row, { [column]: value }, { [column]: from ?? null }),
                 }
               : {})}
             cell={(row, column) => {
@@ -872,6 +933,7 @@ function RowsBrowser(
             }
           />
         </div>
+        {clash.question}
         <Inspector
           open={open !== undefined}
           label="The chosen row"
@@ -901,7 +963,7 @@ function RowsBrowser(
               editable={canEdit}
               rowsPath={props.rowsPath}
               filesPath={props.filesPath}
-              onSave={(values) => saveRow(open, values)}
+              onSave={(values, from) => saveRow(open, values, from)}
               onDirty={(now) => {
                 unsaved.current = now;
               }}
@@ -1023,7 +1085,7 @@ function CellControl({
   column: RowColumn;
   value: unknown;
   rowsPath: string;
-  save: (next: unknown) => Promise<void>;
+  save: (next: unknown, from: unknown) => Promise<void>;
   cancel: () => void;
 }) {
   const held = Array.isArray(value) ? value.map(String) : value == null ? [] : [String(value)];
@@ -1046,6 +1108,8 @@ function CellControl({
   const [chosen, setChosen] = useState<string>();
   const from = useRef(held[0] ?? "");
   if (chosen === undefined) from.current = held[0] ?? "";
+  // The dialog's field begins with the value the cell held when it was opened.
+  const [opened] = useState(value);
   // The dialog is put on the page shut and opened, so that it arrives with its motion.
   const [arrived, setArrived] = useState(false);
   useEffect(() => setArrived(true), []);
@@ -1058,7 +1122,7 @@ function CellControl({
       }
       ended.current = true;
       setBusy(true);
-      void save(next === "" ? null : next)
+      void save(next === "" ? null : next, from.current === "" ? null : from.current)
         // Refused: the cell says why, and it can be chosen again.
         .catch(() => {
           ended.current = false;
@@ -1127,7 +1191,7 @@ function CellControl({
             setError(undefined);
             setBusy(true);
             try {
-              await save(parseValue(column.type, text));
+              await save(parseValue(column.type, text), opened);
             } catch (caught) {
               setError(failureText(caught));
             } finally {
@@ -1224,6 +1288,44 @@ export function pickerFilter(
   }
 }
 
+/** The table a reference points to, and what stands for one of its rows. */
+function usePointedTable(column: RowColumn, rowsPath: string) {
+  const target = column.references ?? "";
+  const root = rowsPath.includes("/rows/") ? rowsPath.split("/rows/")[0] : undefined;
+  const table = useLoad<{
+    display?: string | null;
+    columns?: { name: string; type: string; status?: string }[];
+  }>(root ? `${root}/tables/${target}` : null);
+  // What stands for a row, or, when the table names none, its name or title, or its first text
+  // column: a person picks a pet by its name, never by an ID (A2-06; Fernhill's pets name none).
+  const display = table.data?.display ?? displayGuess(table.data?.columns ?? []);
+  const labelOf = (row: DataRow) => {
+    const named = display ? row[display] : undefined;
+    return named === undefined || named === null ? String(row.id) : String(named);
+  };
+  return { target, root, table, display, labelOf };
+}
+
+/** The name of the row with this ID in the table a reference points to; nothing asked without one. */
+function usePointedName(
+  { root, target, table, labelOf }: ReturnType<typeof usePointedTable>,
+  id: string | undefined,
+): string {
+  const row = useLoad<DataRow>(root && table.data && id ? `${root}/row/${id}/${target}` : null);
+  if (row.data) return labelOf(row.data);
+  // One the person may not read is said in words, never by its ID (#300).
+  if (row.error)
+    return row.error.status === 403 || row.error.status === 404
+      ? "A row you can't see"
+      : (id ?? "");
+  return table.error ? (id ?? "") : "Reading…";
+}
+
+/** The row a reference points to, by its name. */
+function PointedRow({ column, rowsPath, id }: { column: RowColumn; rowsPath: string; id: string }) {
+  return <>{usePointedName(usePointedTable(column, rowsPath), id)}</>;
+}
+
 /**
  * A reference column: the row it points to is chosen by what its table says stands for a row,
  * as the grid shows it, and the ID is not typed. What is typed is sent to the server, which
@@ -1243,15 +1345,8 @@ function ReferenceField({
   error?: string | undefined;
   onChange: (value: string) => void;
 }) {
-  const target = column.references ?? "";
-  const root = rowsPath.includes("/rows/") ? rowsPath.split("/rows/")[0] : undefined;
-  const table = useLoad<{
-    display?: string | null;
-    columns?: { name: string; type: string; status?: string }[];
-  }>(root ? `${root}/tables/${target}` : null);
-  // What stands for a row, or, when the table names none, its name or title, or its first text
-  // column: a person picks a pet by its name, never by an ID (A2-06; Fernhill's pets name none).
-  const display = table.data?.display ?? displayGuess(table.data?.columns ?? []);
+  const pointed = usePointedTable(column, rowsPath);
+  const { target, root, table, display, labelOf } = pointed;
   const [typed, setTyped] = useState("");
   const [sent, setSent] = useState("");
   useEffect(() => {
@@ -1268,10 +1363,6 @@ function ReferenceField({
   const rows = useLoad<{ items: DataRow[]; nextCursor: string | null }>(
     root && table.data ? `${root}/rows/${target}?limit=${OFFERED}${filter}` : null,
   );
-  const labelOf = (row: DataRow) => {
-    const named = display ? row[display] : undefined;
-    return named === undefined || named === null ? String(row.id) : String(named);
-  };
   // The same list until the server answers again: a list that changes under the box resets what is typed in it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: labelOf follows display
   const options = useMemo(
@@ -1280,17 +1371,7 @@ function ReferenceField({
   );
   const held = value !== "" && !options.some((one) => one.value === value);
   // The row now chosen is shown by its name even when it is not among those listed.
-  const heldRow = useLoad<DataRow>(
-    root && table.data && held ? `${root}/row/${value}/${target}` : null,
-  );
-  // One the person may not read is said in words, never by its ID (#300).
-  const heldLabel = heldRow.data
-    ? labelOf(heldRow.data)
-    : heldRow.error
-      ? heldRow.error.status === 403 || heldRow.error.status === 404
-        ? "A row you can't see"
-        : value
-      : "Reading…";
+  const heldLabel = usePointedName(pointed, held ? value : undefined);
   const offered = useMemo(
     () => (held ? [{ value, label: heldLabel }, ...options] : options),
     [held, value, heldLabel, options],
@@ -1397,7 +1478,7 @@ function FileField({
   value: unknown;
   filesPath: string | undefined;
   editable: boolean;
-  onSave: (values: Record<string, unknown>) => Promise<void>;
+  onSave: SaveRow;
 }) {
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -1425,8 +1506,11 @@ function FileField({
             next,
           )
         : null;
-      await onSave({ [column.name]: stored ? stored.id : null });
-      notify.success(next ? (has ? "File replaced." : "File added.") : "File removed.");
+      const { wrote } = await onSave(
+        { [column.name]: stored ? stored.id : null },
+        { [column.name]: value ?? null },
+      );
+      if (wrote) notify.success(next ? (has ? "File replaced." : "File added.") : "File removed.");
     } catch (error) {
       notify.error(error);
     } finally {
@@ -1470,6 +1554,12 @@ function FileField({
   );
 }
 
+/** Saves values of a row, given what each was when the person began. */
+type SaveRow = (
+  values: Record<string, unknown>,
+  from: Record<string, unknown>,
+) => Promise<{ row: DataRow; wrote: boolean }>;
+
 /** Text longer than this is edited in a text area, as the kit's forms do. */
 const LONG_TEXT = 200;
 
@@ -1494,11 +1584,17 @@ function RowEditor({
   editable: boolean;
   rowsPath: string;
   filesPath?: string | undefined;
-  onSave: (values: Record<string, unknown>) => Promise<void>;
+  onSave: SaveRow;
   /** Whether there are edits not saved, for the table to ask before another row is chosen. */
   onDirty: (dirty: boolean) => void;
 }) {
   const [text, setText] = useState<Record<string, string>>({});
+  // The value each changed field began from: the row can be read again while the person types.
+  const [began, setBegan] = useState<DataRow>({});
+  const change = (name: string, value: string) => {
+    if (!(name in text)) setBegan((current) => ({ ...current, [name]: row[name] ?? null }));
+    setText((current) => ({ ...current, [name]: value }));
+  };
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const shown = (column: RowColumn) =>
@@ -1536,7 +1632,7 @@ function RowEditor({
           const column = columns.find((one) => one.name === name);
           if (!column) continue;
           try {
-            values[name] = parseValue(column.type, withItsBreaks(typed, row[name]));
+            values[name] = parseValue(column.type, withItsBreaks(typed, began[name]));
           } catch (error) {
             wrong[name] = (error as Error).message;
           }
@@ -1545,8 +1641,17 @@ function RowEditor({
         if (Object.keys(wrong).length > 0) return;
         setBusy(true);
         try {
-          await onSave(values);
-          notify.success("Row saved.");
+          const names = Object.keys(values);
+          const { row: now, wrote } = await onSave(
+            values,
+            Object.fromEntries(names.map((name) => [name, began[name]])),
+          );
+          if (wrote) notify.success("Row saved.");
+          // What was typed meanwhile goes on from what the row holds now.
+          setBegan((current) => ({
+            ...current,
+            ...Object.fromEntries(names.map((name) => [name, now[name] ?? null])),
+          }));
           // What was typed while the row was saved is not saved yet: it stays in its field.
           setText((current) =>
             Object.fromEntries(
@@ -1571,7 +1676,7 @@ function RowEditor({
             column={column}
             value={text[column.name] ?? shown(column)}
             error={errors[column.name]}
-            onChange={(value) => setText((current) => ({ ...current, [column.name]: value }))}
+            onChange={(value) => change(column.name, value)}
           />
         ) : editable && column.writable && column.type === "reference" && column.references ? (
           <ReferenceField
@@ -1580,7 +1685,7 @@ function RowEditor({
             rowsPath={rowsPath}
             value={text[column.name] ?? shown(column)}
             error={errors[column.name]}
-            onChange={(value) => setText((current) => ({ ...current, [column.name]: value }))}
+            onChange={(value) => change(column.name, value)}
           />
         ) : editable && column.writable && column.type === "enum" ? (
           <SelectField
@@ -1590,7 +1695,7 @@ function RowEditor({
             value={text[column.name] ?? shown(column)}
             options={valueOptions(column, text[column.name] ?? shown(column))}
             error={errors[column.name]}
-            onChange={(value) => setText((current) => ({ ...current, [column.name]: value }))}
+            onChange={(value) => change(column.name, value)}
           />
         ) : editable && column.writable && column.type === "enum_list" ? (
           <MultiSelectField
@@ -1599,9 +1704,7 @@ function RowEditor({
             value={listOf(text[column.name] ?? shown(column))}
             options={valueOptions(column, "").slice(1)}
             error={errors[column.name]}
-            onChange={(value) =>
-              setText((current) => ({ ...current, [column.name]: value.join(",") }))
-            }
+            onChange={(value) => change(column.name, value.join(","))}
           />
         ) : editable &&
           column.writable &&
@@ -1617,7 +1720,7 @@ function RowEditor({
               ? { hint: `Your time zone. Stored as ${utcOf(String(row[column.name]))}` }
               : {})}
             error={errors[column.name]}
-            onChange={(value) => setText((current) => ({ ...current, [column.name]: value }))}
+            onChange={(value) => change(column.name, value)}
           />
         ) : editable && column.writable && column.type === "json" ? (
           <CodeField
@@ -1628,7 +1731,7 @@ function RowEditor({
             value={text[column.name] ?? shown(column)}
             required={column.required}
             error={errors[column.name]}
-            onChange={(value) => setText((current) => ({ ...current, [column.name]: value }))}
+            onChange={(value) => change(column.name, value)}
           />
         ) : editable && column.writable && column.type !== "file" && roomy(column) ? (
           <TextAreaField
@@ -1638,7 +1741,7 @@ function RowEditor({
             value={text[column.name] ?? shown(column)}
             required={column.required}
             error={errors[column.name]}
-            onChange={(value) => setText((current) => ({ ...current, [column.name]: value }))}
+            onChange={(value) => change(column.name, value)}
           />
         ) : editable && column.writable && column.type !== "file" ? (
           <TextField
@@ -1648,7 +1751,7 @@ function RowEditor({
             value={text[column.name] ?? shown(column)}
             required={column.required}
             error={errors[column.name]}
-            onChange={(value) => setText((current) => ({ ...current, [column.name]: value }))}
+            onChange={(value) => change(column.name, value)}
           />
         ) : column.type === "file" ? (
           <FileField

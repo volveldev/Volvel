@@ -166,18 +166,22 @@ export interface GridProps<Row extends Record<string, unknown>> {
   onFilter?: (column: string, text: string) => void;
   /** What cannot be read in a filter box, by column. The box is marked, and the screen says what. */
   filterErrors?: Record<string, string>;
-  /** Saves one changed cell. A rejection's message is shown in the cell. */
-  onEdit?: (row: Row, column: string, value: unknown) => Promise<unknown>;
+  /**
+   * Saves one changed cell. A rejection's message is shown in the cell. `from` is the value the
+   * person began from, which `row` may no longer hold: it can be read again while they type.
+   */
+  onEdit?: (row: Row, column: string, value: unknown, from: unknown) => Promise<unknown>;
   /**
    * The control that changes a cell of a column with `control`: a choice, a date, a row of
    * another table. `save` stores the value and closes it, `cancel` closes it with nothing changed.
+   * `from` is the value the person began from.
    * Return undefined for the grid's own box.
    */
   editor?: (edit: {
     row: Row;
     column: GridColumn;
     value: unknown;
-    save: (next: unknown) => Promise<void>;
+    save: (next: unknown, from: unknown) => Promise<void>;
     cancel: () => void;
   }) => ReactNode | undefined;
   /** Replaces how a cell is shown. Return undefined to keep the grid's own rendering. */
@@ -405,7 +409,7 @@ function EditableCell<Row extends Record<string, unknown>>({
     setBusy(true);
     setError(undefined);
     try {
-      await onEdit(row, column.name, next);
+      await onEdit(row, column.name, next, from.current);
       setText(undefined);
       onEnd?.(true);
     } catch (caught) {
@@ -456,11 +460,11 @@ function EditableCell<Row extends Record<string, unknown>>({
           row,
           column,
           value,
-          save: async (next) => {
+          save: async (next, began) => {
             setBusy(true);
             setError(undefined);
             try {
-              await onEdit(row, column.name, next);
+              await onEdit(row, column.name, next, began);
               onEnd?.(true);
             } catch (caught) {
               setError((caught as Error).message);

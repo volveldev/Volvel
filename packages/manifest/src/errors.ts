@@ -133,6 +133,11 @@ export const ERROR_CODES = {
     "Someone else saved this draft since you opened it",
     "Nothing was overwritten. Reload to see their change, then make yours again.",
   ),
+  row_changed: code(
+    409,
+    "Someone else changed the same value of this row",
+    "Nothing was saved. `errors` names the columns. Read the row, choose the value to keep, and send the change again with the value the row holds now as `from`.",
+  ),
   nothing_to_deploy: code(409, "There are no drafts to deploy", "Save a change first."),
   path_taken: code(
     409,

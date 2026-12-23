@@ -16,7 +16,14 @@ import {
   toStoredFile,
 } from "../kernel/data/files.js";
 import { forgetHealth } from "../kernel/data/health.js";
-import { deleteRow, findRows, getRow, insertRows, updateRow } from "../kernel/data/rows.js";
+import {
+  deleteRow,
+  findRows,
+  getRow,
+  insertRows,
+  refuseChangedSince,
+  updateRow,
+} from "../kernel/data/rows.js";
 import { bindSourceAs, checkSourceAs } from "../kernel/data/source-binding.js";
 import { poolSaid } from "../kernel/data/source-descriptions.js";
 import {
@@ -63,6 +70,7 @@ import {
   NoContent,
   NullableTime,
   pageArgs,
+  RowChange,
   Time,
   toPage,
   WorkspaceParams,
@@ -772,6 +780,38 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             body,
           ),
         );
+        ctx.mutated = true;
+        return row;
+      },
+    );
+
+    app.post(
+      `${base}/source-row-changes/:table/:key/*`,
+      {
+        config: { access: access.workspace("data_source:write") },
+        schema: {
+          summary: "Change a row in a data source, unless someone else changed the same values",
+          description:
+            "As the change of a source's row, and it says in `from` the value that each column had " +
+            "when it was read. If one of them holds another value now, nothing is saved, and the " +
+            "answer is 409 `row_changed`, whose `errors` name the columns.",
+          tags: ["data sources"],
+          params: SourceRowParams,
+          body: RowChange,
+          response: { 200: AnyObject },
+        },
+      },
+      async ({ ctx, params, body }) => {
+        const path = wildPath(params);
+        await refuseWriteThroughWorkers(db, { tenantId: params.t, workspaceId: params.w }, path);
+        const row = await onSource(params, path, async (source) => {
+          const target = await sourceTable(source.db, source.schema, path, params.table);
+          // One transaction: the row that was compared is the row that is changed.
+          return source.db.transaction().execute(async (trx) => {
+            await refuseChangedSince(trx, target, params.key, body.values, body.from);
+            return updateRow(trx, target, params.key, body.values);
+          });
+        });
         ctx.mutated = true;
         return row;
       },

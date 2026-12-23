@@ -112,6 +112,16 @@ The file has a header line of the table's column names, then a line for each row
    ```
 
 2. Change one row's values: `PATCH $WS/row/<row id>/api-visits` with the columns to change. Only those change.
+
+   To change a value only if nobody else changed it after you read it, send `POST $WS/row-changes/<row id>/api-visits`. Put the new values in `values`, and the values that you read in `from`:
+
+   ```bash
+   curl -s -X POST -H "authorization: Bearer $VOLVEL_KEY" -H 'content-type: application/json' \
+     "$WS/row-changes/<row id>/api-visits" \
+     -d '{"values":{"weight_kg":25},"from":{"weight_kg":24.5}}'
+   ```
+
+   If the row holds another value now, nothing is saved. The answer is 409 `row_changed`, and `errors` names the columns. Read the row again and decide which value to keep.
 3. Delete one row with `DELETE $WS/row/<row id>/api-visits` (204), or up to 1,000 with `POST $WS/row-deletions/api-visits` and `{"ids": [...]}`. The answer lists `deleted` and `missing`: keys that name no row, or a row the table's rules do not let you delete.
 :::
 

@@ -20,7 +20,7 @@ Write a client so that it ignores fields it does not know, and does not depend o
 
 ## The description is the contract
 
-`GET /api/v1/openapi.json` needs no sign-in. It describes every route, with the tag that groups it, an `operationId`, what it needs (`x-access`), the credentials it takes (`bearerAuth` and `cookieAuth`), and the error answers. The 61 error codes, each with its status and title, are listed under `x-error-codes`. The [API reference](../../reference/api/index) is drawn from it, so that it says what this version does.
+`GET /api/v1/openapi.json` needs no sign-in. It describes every route, with the tag that groups it, an `operationId`, what it needs (`x-access`), the credentials it takes (`bearerAuth` and `cookieAuth`), and the error answers. The 62 error codes, each with its status and title, are listed under `x-error-codes`. The [API reference](../../reference/api/index) is drawn from it, so that it says what this version does.
 
 Every answer carries `x-request-id`. An `x-request-id` you send is kept when it is 1 to 128 characters of letters, digits, dots, underscores and hyphens, and made up otherwise. A `traceparent` header joins the request to your trace, and `x-trace-id` says which. IDs of resources are UUIDs. The API takes `<tenant id>/<workspace id>` IDs, where the command line takes slugs.
 
@@ -48,7 +48,7 @@ A webhook is the exception: a renamed webhook's address changes unless the trigg
 
 ## What the API does not have
 
-- No `ETag` or `If-Match`. A save of a draft names the revision it saw, as `revision` in its body, and is refused with 409 `draft_changed` when it was not the newest. A save that makes something new says `"create": true` and is refused with 409 `path_taken` if the path is taken.
+- No `ETag` or `If-Match`. A save of a draft names the revision it saw, as `revision` in its body, and is refused with 409 `draft_changed` when it was not the newest. A save that makes something new says `"create": true` and is refused with 409 `path_taken` if the path is taken. A change of a row can send the values it was made from, and is refused with 409 `row_changed` when the row holds others.
 - No cross-origin sharing, and no outbound webhooks: an alert notifies through a connection.
 - No general rate limit on a signed-in caller. See [How rate limits work](how-rate-limits-work).
 

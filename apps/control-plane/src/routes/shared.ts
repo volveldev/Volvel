@@ -9,6 +9,20 @@ export const Time = Type.String({ format: "date-time" });
 export const NullableId = Type.Union([Id, Type.Null()]);
 export const NullableTime = Type.Union([Time, Type.Null()]);
 export const NullableString = Type.Union([Type.String(), Type.Null()]);
+/**
+ * A change of a row that says what it was made from: the values to save, and the value each of
+ * those columns had when whoever sends it began (#1189).
+ */
+export const RowChange = Type.Object({
+  values: Type.Record(Type.String({ maxLength: 200 }), Type.Unknown(), {
+    minProperties: 1,
+    description: "The columns to change, with their new values.",
+  }),
+  from: Type.Record(Type.String({ maxLength: 200 }), Type.Unknown(), {
+    description: "The value that each of these columns had when it was read, as the API gave it.",
+  }),
+});
+
 export const AnyObject = Type.Unsafe<Record<string, unknown>>({
   type: "object",
   additionalProperties: true,

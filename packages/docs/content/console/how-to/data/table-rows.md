@@ -60,6 +60,7 @@ The rows of a table that a deploy defines can be changed the same way. The colum
 
 ## If it does not work
 
+- **"Someone else changed status too".** Another person changed the same value after you started, and nothing of yours is saved yet. The console shows both values. Press **Save mine** to put your value in the row, or **Keep theirs** to leave the row as it is. If you press :kbd[Escape], nothing is saved, and what you typed stays so that you can change it. A change of another value in the same row is no conflict.
 - **"No rows match the filters."** Clear a box, or change **Rows must match** to **any filter**. Two boxes that cannot both be true find nothing.
 - **A red notice under the table names a column.** Its box holds text the column's type cannot read, such as a letter in a number column. Correct or clear it.
 - **The rows do not load and the screen says an index makes it faster.** The table is slow to read for the filter and sort you asked for. Follow **Add an index** (a table made in the console only) or filter on fewer columns. See [Change a table's columns](table-definition).
