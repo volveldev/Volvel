@@ -76,7 +76,9 @@ The **Actions** tab says what a widget does when something happens: a button is 
 
 An action can also **Ask to confirm** first, with a question in your words and the record's fields filled in, such as "Mark {number} as paid?". A **Row of another table** column is filled in with the name of the row it points to: `{clinic}` reads "Riverside". A column of that row is written with a dot, `{clinic.code}`. A field the table does not have, or a dot after a column that is not a **Row of another table**, is named among the page's problems, and publishing or a deploy refuses it. A row the person may not read is left out of the words. A flow or script input is typed by its schema. A step that is not offered where it would do nothing is not in the list.
 
-The steps that change data are done together or not at all. The steps that move the reader come after, in the order written. If a step fails the action stops and the page says why. The canvas never runs actions; **Preview** does.
+The steps that change data are done together or not at all. A step after **Remove the record** can still use the values that the record had. The steps that move the reader come after, in the order written. If a step fails the action stops and the page says why. The canvas never runs actions; **Preview** does.
+
+If the connection drops, the page does not know if the action was done, and it says so. When a person who is signed in sends the same form again, a row that the first attempt created is not created a second time, and its flows and scripts start once. If the second attempt did nothing new, the page says when the row was added, and that the next press adds another one. A step that only updates or deletes is done again. If the person changes the form first, it is a new action, and the page says that the earlier attempt may have been saved too.
 
 ### When a row is clicked
 

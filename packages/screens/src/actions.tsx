@@ -27,6 +27,16 @@ import type { ActOutcome, EventPayload } from "@volvel/widgets";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { type ConfirmFacts, confirmWords, gateWords, isDefaultTitle } from "./confirmWords.ts";
 import {
+  afterNoAnswer,
+  doneBefore,
+  inWords,
+  isFresh,
+  isNoAnswer,
+  MAYBE_TWICE,
+  NOT_KNOWN,
+  pressKey,
+} from "./press.ts";
+import {
   ActionError,
   type FilterValues,
   type PageDataClient,
@@ -379,27 +389,59 @@ export function useActions(host: ActionsHost): {
     toasted.current?.[tone](text);
   }, []);
 
+  /**
+   * The presses that got no answer, by what they were on: what was sent, and its key. The same
+   * content is sent with the same key, so that the server does not do it twice. They are kept until
+   * an answer comes or the page is loaded again.
+   */
+  const unsure = useRef(new Map<string, Map<string, string>>());
+
   /** The call, and what follows it. Throws an `ActionError` when it did not run. */
   const call = useCallback(
     async (request: Request, action: Action, inputs?: Record<string, unknown>) => {
       const now = latest.current;
       if (!now.client.act) throw new ActionError("Actions can't be run here.");
-      const response = await now.client.act(request.widget.id, request.at, {
-        records:
-          request.at === "config/edit" && request.record
-            ? // A field edited in place changes the record the detail shows, whichever way the detail
-              // came by it (the page's, a row selected, the user's own, the one a sheet was opened on).
-              { this: request.record }
-            : {
-                ...(now.record ? { this: now.record } : {}),
-                ...(request.record ? { event: request.record } : {}),
-                ...(request.records && request.records.length > 0
-                  ? { events: [...request.records] }
-                  : {}),
-              },
-        ...(inputs && Object.keys(inputs).length > 0 ? { inputs } : {}),
-      });
-      let said = false;
+      const records =
+        request.at === "config/edit" && request.record
+          ? // A field edited in place changes the record the detail shows, whichever way the detail
+            // came by it (the page's, a row selected, the user's own, the one a sheet was opened on).
+            { this: request.record }
+          : {
+              ...(now.record ? { this: now.record } : {}),
+              ...(request.record ? { event: request.record } : {}),
+              ...(request.records && request.records.length > 0
+                ? { events: [...request.records] }
+                : {}),
+            };
+      // An edit in place is an update, whatever steps it is written with.
+      const changes = request.at === "config/edit" || changesAnything(action);
+      const place = JSON.stringify([request.widget.id, request.at, records]);
+      const sent = JSON.stringify(inputs ?? {});
+      const before = unsure.current.get(place);
+      const kept = before?.get(sent);
+      const idempotencyKey = kept && isFresh(kept) ? kept : pressKey();
+      let response: Awaited<ReturnType<NonNullable<PageDataClient["act"]>>>;
+      try {
+        response = await now.client.act(request.widget.id, request.at, {
+          records,
+          ...(inputs && Object.keys(inputs).length > 0 ? { inputs } : {}),
+          ...(changes ? { idempotencyKey } : {}),
+        });
+      } catch (error) {
+        if (!changes) throw inWords(error);
+        if (isNoAnswer(error)) {
+          unsure.current.set(place, new Map(before).set(sent, idempotencyKey));
+          throw new ActionError(NOT_KNOWN);
+        }
+        throw before ? afterNoAnswer(error) : error;
+      }
+      unsure.current.delete(place);
+      if (before && [...before.values()].some((one) => one !== idempotencyKey))
+        say(MAYBE_TWICE, "info");
+      // A repeat is said in the place of the action's own words, which would tell of a new one.
+      let said = response.firstDoneAt !== undefined;
+      const repeated = said;
+      if (response.firstDoneAt) say(doneBefore(response.firstDoneAt, !!response.made), "info");
       let values = now.filterValues;
       for (const step of response.client as Step[]) {
         if (step.do === "open") {
@@ -416,6 +458,7 @@ export function useActions(host: ActionsHost): {
         } else if (step.do === "close") {
           now.onNavigate?.({ close: true });
         } else if (step.do === "message") {
+          if (repeated) continue;
           said = true;
           say(step.text, step.tone ?? "success");
         } else if (step.do === "narrow") {
@@ -632,7 +675,7 @@ export function useActions(host: ActionsHost): {
 const errorWords = (error: unknown) =>
   error instanceof Error && error.message
     ? error.message
-    : "That didn't work. Nothing was changed. Try again.";
+    : "That did not work. Check before you try again.";
 
 /** What the button that runs the action at `at` says: a row action's or group action's label, a button's. */
 export function labelAt(widget: PageWidget, at: string): string | undefined {
@@ -830,7 +873,7 @@ function RowsBehind({
     }
     client.behind(held.widget, held.input, held.group, filters.current).then(
       (read) => live && setWire(read),
-      (error: unknown) => live && setFailure(errorWords(error)),
+      (error: unknown) => live && setFailure(errorWords(inWords(error))),
     );
     return () => {
       live = false;

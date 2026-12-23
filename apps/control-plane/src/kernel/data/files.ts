@@ -327,9 +327,10 @@ export async function insertRowsKeepingFiles(
   scope: Parameters<typeof insertRows>[3],
   caller?: FileCaller,
   onNumbers?: OnNumbers,
+  id?: string,
 ): Promise<Row[]> {
   await assertFilesHere(kernel, workspace, target, inputs, caller);
-  const rows = await insertRows(data, target, inputs, scope, onNumbers);
+  const rows = await insertRows(data, target, inputs, scope, onNumbers, id);
   await clearNotes(kernel, workspace, fileIdsIn(target, rows));
   return rows;
 }

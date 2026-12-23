@@ -553,7 +553,9 @@ export async function decideFromPage(
     page: located.page?.id ?? null,
     widget: widget.id,
   };
-  const result = await ctx.mutate(async (trx, audit) => {
+  /** What this person had decided already, when that is what they ask for: found, and not refused. */
+  let own: { flow: string; title: string } | undefined;
+  const decide = ctx.mutate(async (trx, audit) => {
     // The same lock the engine takes to decide, so two deciders at once are told apart.
     await sql`select pg_advisory_xact_lock(hashtextextended(${wanted.flowRunId}, 1))`.execute(trx);
     const step = await trx
@@ -602,6 +604,15 @@ export async function decideFromPage(
       throw notFound("The approval");
     }
     if (step.status !== "waiting" || step.flow_status !== "running") {
+      // The answer to their own press may never have come: pressed again, it is done.
+      if (
+        step.decided_by !== null &&
+        step.decided_by === standing.memberId &&
+        (step.decided_by_type ?? "member") === "member" &&
+        isApproved(step) === (request.decision === "approve")
+      ) {
+        own = { flow: step.flow_path, title: step.detail.title };
+      }
       throw conflict(await whoDecided(step, request.decision));
     }
     // Among the step's named approvers, as the approve route holds them to.
@@ -637,6 +648,10 @@ export async function decideFromPage(
       },
     });
     return decided;
+  });
+  const result = await decide.catch((error: unknown) => {
+    if (own) return own;
+    throw error;
   });
   kickFlow(kernel, wanted.flowRunId);
 

@@ -39,6 +39,7 @@ import { resolveResource } from "../resolve.js";
 import { workspaceWidgets } from "../widgets.js";
 import { dayIn } from "../zones.js";
 import { type LocatedPage, locatePage, type PageRequest } from "./locate.js";
+import { pressOf } from "./once.js";
 import { checkRunBy, principalEmail } from "./who.js";
 
 /** The most records one action is run on at once. */
@@ -59,6 +60,8 @@ export interface ActRequest extends PageRequest {
       }
     | undefined;
   inputs?: Record<string, unknown> | undefined;
+  /** Names this press (`PRESS_KEY`): sent again with it, the action is not run twice. */
+  idempotencyKey?: string | undefined;
 }
 
 export interface ActResult {
@@ -67,9 +70,14 @@ export interface ActResult {
   message?: string;
   /** How many records the action ran on: with `records.events`, how many changed. */
   changed?: number;
+  /** When an earlier request with this key did it: only when this one did nothing new. */
+  firstDoneAt?: string;
 }
 
 type Issue = { path: string; message: string };
+
+/** Thrown to end the transaction of a press whose row another request made in the meantime. */
+class MadeMeanwhile extends Error {}
 
 /** The kinds of widget property that hold an action, and the control that says so. */
 const ACTION_CONTROL = "action";
@@ -450,8 +458,19 @@ export async function runAction(
     id: string;
     fields: string[];
   }[] = [];
-  const starts: { do: "flow" | "script"; path: string; input: Record<string, unknown> }[] = [];
+  const starts: {
+    do: "flow" | "script";
+    path: string;
+    input: Record<string, unknown>;
+    key: string | undefined;
+    /** Its input needs a record that is not there any more, so it can only be found, not started. */
+    lacks: boolean;
+  }[] = [];
+  const press = pressOf(ctx.principal, located, request);
   let made: { table: string; id: string } | undefined;
+  /** Whether an earlier request with this key did it: its row is there. */
+  let repeated = false;
+  let rowMadeAt: Date | undefined;
   let ids: Partial<Record<RecordRef, string>> = {};
 
   // One round for each record the action runs on (a table's chosen rows), in one transaction.
@@ -460,203 +479,264 @@ export async function runAction(
     ...(event !== undefined ? { event } : given.event !== undefined ? { event: given.event } : {}),
   }));
 
-  await withData(kernel, { tenantId, workspaceId }, base, async (trx, actAs) => {
-    for (const round of rounds) {
-      const roundIds: Partial<Record<RecordRef, string>> = {};
-      // ---- Read the records as the caller: a row the policy hides is not there.
-      const records: Partial<Record<RecordRef, Row>> = {};
-      for (const ref of ["this", "event"] as const) {
-        const id = round[ref];
-        if (id === undefined) continue;
-        const table = targets.get(tableOf[ref] as string) as RowTarget;
-        const mayRead = await ctx.allowed("data:read", {
-          ...located.at,
-          resourceId: table.resourceId ?? undefined,
-        });
-        if (!mayRead) throw notFound("The record");
-        await actAs(await callerScope(table));
-        try {
-          records[ref] = await getRow(trx, table, id);
-        } catch (error) {
-          if (error instanceof HttpError && error.statusCode === 404) throw notFound("The record");
-          throw error;
-        }
-        roundIds[ref] = id;
-      }
-      ids = rounds.length === 1 ? roundIds : {};
-      // What a widget of the user's own record runs on is theirs alone: an edit in place, and
-      // every action of the widget, on the record it shows (`this` for an edit, else `event`).
-      const owning = Object.values(widget.data ?? {})[0]?.source;
-      if (owning && "own" in owning) {
-        const shown = records[editing ? "this" : "event"];
-        if (shown) {
-          const email = await principalEmail(kernel, tenantId, ctx.principal);
-          const mine = shown[owning.own.by];
-          if (!email || typeof mine !== "string" || mine.toLowerCase() !== email.toLowerCase()) {
+  /** Whether the first row this press makes is there: then all of its transaction was kept. */
+  const isMade = async (
+    trx: Parameters<typeof getRow>[0],
+    actAs: (who: DataScope) => Promise<void>,
+  ) => {
+    const index = action.steps.findIndex((step) => step.do === "create");
+    const step = action.steps[index];
+    const id = press?.row(0, index);
+    if (step?.do !== "create" || id === undefined) return false;
+    const table = await target(step.table);
+    if (!table.managed) return false;
+    await actAs({ ...(await callerScope(table)), all: true });
+    try {
+      rowMadeAt = new Date((await getRow(trx, table, id)).created_at as string | Date);
+      return true;
+    } catch (error) {
+      if (error instanceof HttpError && error.statusCode === 404) return false;
+      throw error;
+    }
+  };
+
+  const change = () =>
+    withData(kernel, { tenantId, workspaceId }, base, async (trx, actAs) => {
+      changes.length = 0;
+      starts.length = 0;
+      repeated = await isMade(trx, actAs);
+      for (const [turn, round] of rounds.entries()) {
+        const roundIds: Partial<Record<RecordRef, string>> = {};
+        // ---- Read the records as the caller: a row the policy hides is not there.
+        const records: Partial<Record<RecordRef, Row>> = {};
+        for (const ref of ["this", "event"] as const) {
+          const id = round[ref];
+          if (id === undefined) continue;
+          roundIds[ref] = id;
+          const table = targets.get(tableOf[ref] as string) as RowTarget;
+          const mayRead = await ctx.allowed("data:read", {
+            ...located.at,
+            resourceId: table.resourceId ?? undefined,
+          });
+          if (!mayRead) {
+            if (repeated) continue;
             throw notFound("The record");
           }
-        }
-      }
-
-      // ---- Its conditions, against the records as they are now.
-      const label = (field: string) => humanize(field);
-      const failing = (action.when ?? []).filter((one) => !conditionsHold([one], records, user));
-      if (failing.length > 0) {
-        throw new HttpError(
-          403,
-          "forbidden",
-          `It can't be done now: ${failing.map((one) => conditionWords(one, label)).join(", ")}.`,
-        );
-      }
-
-      const resolve = (value: ActionValue): unknown => {
-        if ("value" in value) return value.value;
-        if ("today" in value) return dayIn(request.zone);
-        if ("now" in value) return new Date().toISOString();
-        if ("user" in value) return value.user === "id" ? user.id : (user[value.user] ?? null);
-        if ("record" in value) return records[value.of ?? "this"]?.[value.record];
-        return inputs[value.asked];
-      };
-      /** The values a step sets: what an answer left out is left alone, not emptied. */
-      const resolveAll = (
-        set: Record<string, ActionValue>,
-        columns?: { name: string; type: string }[],
-      ) => {
-        const out: Record<string, unknown> = {};
-        for (const [name, value] of Object.entries(set)) {
-          let resolved = resolve(value);
-          // A day given for a moment means the start of that day in the reader's zone, kept with its zone (D21).
-          const type = columns?.find((column) => column.name === name)?.type;
-          if (type) resolved = dayValue(type, resolved, request.zone);
-          // JSON copied from a record has the numbers the record has.
-          if (type === "json" && "record" in value) {
-            const from = records[value.of ?? "this"];
-            if (from) resolved = exactText(from, value.record);
+          await actAs(await callerScope(table));
+          try {
+            records[ref] = await getRow(trx, table, id);
+          } catch (error) {
+            if (!(error instanceof HttpError && error.statusCode === 404)) throw error;
+            // The action itself can have deleted it, or changed it so that this person reads it no more.
+            if (!repeated) throw notFound("The record");
           }
-          if (resolved !== undefined) out[name] = resolved;
         }
-        return out;
-      };
-      /** A bad value is said in the terms of what was asked, when it came from there. */
-      const remap = (set: Record<string, ActionValue>, error: unknown): never => {
-        if (error instanceof HttpError && error.issues) {
-          throw badRequest(
-            "Some of what was typed needs another look.",
-            error.issues.map((issue) => {
-              const column = issue.path.replace(/^\//, "");
-              const how = set[column];
-              return {
-                path:
-                  how && "asked" in how
-                    ? `/inputs/${how.asked}`
-                    : formFields.some((field) => field.column === column)
-                      ? `/inputs/${column}`
-                      : `/set/${column}`,
-                message: issue.message,
-              };
-            }),
+        ids = rounds.length === 1 ? roundIds : {};
+        // What a widget of the user's own record runs on is theirs alone: an edit in place, and
+        // every action of the widget, on the record it shows (`this` for an edit, else `event`).
+        const owning = Object.values(widget.data ?? {})[0]?.source;
+        if (!repeated && owning && "own" in owning) {
+          const shown = records[editing ? "this" : "event"];
+          if (shown) {
+            const email = await principalEmail(kernel, tenantId, ctx.principal);
+            const mine = shown[owning.own.by];
+            if (!email || typeof mine !== "string" || mine.toLowerCase() !== email.toLowerCase()) {
+              throw notFound("The record");
+            }
+          }
+        }
+
+        // ---- Its conditions, against the records as they are now.
+        const label = (field: string) => humanize(field);
+        // Not for a repeat: the action has often made them false itself.
+        const failing = repeated
+          ? []
+          : (action.when ?? []).filter((one) => !conditionsHold([one], records, user));
+        if (failing.length > 0) {
+          throw new HttpError(
+            403,
+            "forbidden",
+            `It can't be done now: ${failing.map((one) => conditionWords(one, label)).join(", ")}.`,
           );
         }
-        throw error;
-      };
 
-      // ---- The data steps: one transaction, as the action's own grant.
-      for (const step of action.steps) {
-        if (step.do === "update" || step.do === "delete" || step.do === "create") {
-          const table =
-            step.do === "create"
-              ? await target(step.table)
-              : await target(tableOf[step.record] as string);
-          const grant: DataScope = { ...(await callerScope(table)), all: true };
-          await actAs(grant);
-          if (step.do === "create") {
-            const set = resolveAll(step.set, table.columns);
-            try {
-              const [row] = await insertRowsKeepingFiles(
-                kernel,
-                trx,
-                { tenantId, id: workspaceId },
-                table,
-                [set],
-                grant,
-                ctx,
-              );
-              if (row) {
-                made = { table: table.name, id: String(row.id) };
-                changes.push({
-                  action: "create",
-                  table: table.name,
-                  id: String(row.id),
-                  fields: Object.keys(set),
-                });
-              }
-            } catch (error) {
-              remap(step.set, error);
+        const resolve = (value: ActionValue): unknown => {
+          if ("value" in value) return value.value;
+          if ("today" in value) return dayIn(request.zone);
+          if ("now" in value) return new Date().toISOString();
+          if ("user" in value) return value.user === "id" ? user.id : (user[value.user] ?? null);
+          if ("record" in value) return records[value.of ?? "this"]?.[value.record];
+          return inputs[value.asked];
+        };
+        /** The values a step sets: what an answer left out is left alone, not emptied. */
+        const resolveAll = (
+          set: Record<string, ActionValue>,
+          columns?: { name: string; type: string }[],
+        ) => {
+          const out: Record<string, unknown> = {};
+          for (const [name, value] of Object.entries(set)) {
+            let resolved = resolve(value);
+            // A day given for a moment means the start of that day in the reader's zone, kept with its zone (D21).
+            const type = columns?.find((column) => column.name === name)?.type;
+            if (type) resolved = dayValue(type, resolved, request.zone);
+            // JSON copied from a record has the numbers the record has.
+            if (type === "json" && "record" in value) {
+              const from = records[value.of ?? "this"];
+              if (from) resolved = exactText(from, value.record);
             }
-          } else if (step.do === "update") {
-            const id = roundIds[step.record] as string;
-            const set = resolveAll(step.set, table.columns);
-            try {
-              records[step.record] = await updateRowKeepingFiles(
+            if (resolved !== undefined) out[name] = resolved;
+          }
+          return out;
+        };
+        /** A bad value is said in the terms of what was asked, when it came from there. */
+        const remap = (set: Record<string, ActionValue>, error: unknown): never => {
+          if (error instanceof HttpError && error.issues) {
+            throw badRequest(
+              "Some of what was typed needs another look.",
+              error.issues.map((issue) => {
+                const column = issue.path.replace(/^\//, "");
+                const how = set[column];
+                return {
+                  path:
+                    how && "asked" in how
+                      ? `/inputs/${how.asked}`
+                      : formFields.some((field) => field.column === column)
+                        ? `/inputs/${column}`
+                        : `/set/${column}`,
+                  message: issue.message,
+                };
+              }),
+            );
+          }
+          throw error;
+        };
+
+        // ---- The data steps: one transaction, as the action's own grant.
+        for (const [index, step] of action.steps.entries()) {
+          if (repeated && step.do === "create") {
+            made = { table: step.table, id: press?.row(turn, index) as string };
+          } else if (repeated && (step.do === "update" || step.do === "delete")) {
+            // Kept with the row, in one transaction: doing it again could undo what came after.
+          } else if (step.do === "update" || step.do === "delete" || step.do === "create") {
+            const table =
+              step.do === "create"
+                ? await target(step.table)
+                : await target(tableOf[step.record] as string);
+            const grant: DataScope = { ...(await callerScope(table)), all: true };
+            await actAs(grant);
+            if (step.do === "create") {
+              const set = resolveAll(step.set, table.columns);
+              const id = table.managed ? press?.row(turn, index) : undefined;
+              try {
+                const [row] = await insertRowsKeepingFiles(
+                  kernel,
+                  trx,
+                  { tenantId, id: workspaceId },
+                  table,
+                  [set],
+                  grant,
+                  ctx,
+                  undefined,
+                  id,
+                );
+                if (!row && id !== undefined) throw new MadeMeanwhile();
+                if (row) {
+                  made = { table: table.name, id: String(row.id) };
+                  changes.push({
+                    action: "create",
+                    table: table.name,
+                    id: String(row.id),
+                    fields: Object.keys(set),
+                  });
+                }
+              } catch (error) {
+                remap(step.set, error);
+              }
+            } else if (step.do === "update") {
+              const id = roundIds[step.record] as string;
+              const set = resolveAll(step.set, table.columns);
+              try {
+                records[step.record] = await updateRowKeepingFiles(
+                  kernel,
+                  trx,
+                  { tenantId, id: workspaceId },
+                  ctx.principal,
+                  table,
+                  id,
+                  set,
+                  ctx,
+                );
+              } catch (error) {
+                remap(step.set, error);
+              }
+              changes.push({ action: "update", table: table.name, id, fields: Object.keys(set) });
+            } else {
+              const id = roundIds[step.record] as string;
+              await deleteRowKeepingFiles(
                 kernel,
                 trx,
                 { tenantId, id: workspaceId },
                 ctx.principal,
                 table,
                 id,
-                set,
-                ctx,
               );
-            } catch (error) {
-              remap(step.set, error);
+              // Its values stay: a later step can still copy them, or give them to a flow.
+              changes.push({ action: "delete", table: table.name, id, fields: [] });
             }
-            changes.push({ action: "update", table: table.name, id, fields: Object.keys(set) });
-          } else {
-            const id = roundIds[step.record] as string;
-            await deleteRowKeepingFiles(
-              kernel,
-              trx,
-              { tenantId, id: workspaceId },
-              ctx.principal,
-              table,
-              id,
-            );
-            delete records[step.record];
-            changes.push({ action: "delete", table: table.name, id, fields: [] });
+          } else if (step.do === "flow" || step.do === "script") {
+            const input = step.input ?? {};
+            starts.push({
+              do: step.do,
+              path: step.path,
+              input: resolveAll(input),
+              key: press?.start(turn, index),
+              lacks:
+                repeated &&
+                Object.values(input).some((value) => {
+                  if (!("record" in value)) return false;
+                  const of = value.of ?? "this";
+                  return roundIds[of] !== undefined && !records[of];
+                }),
+            });
           }
-        } else if (step.do === "flow" || step.do === "script") {
-          starts.push({ do: step.do, path: step.path, input: resolveAll(step.input ?? {}) });
         }
       }
-    }
-    // ---- What a start would refuse is found out here, in the order of the steps and before the
-    // data is saved: the throw ends the transaction, and nothing it changed is kept.
-    for (const start of starts) {
-      const asked = {
-        tenantId,
-        workspaceId,
-        input: start.input,
-        trigger: { type: "manual" },
-        startedBy: { type: ctx.principal.type, id: ctx.principal.id },
-      };
-      if (start.do === "flow")
-        await checkFlowStart(kernel, kernel.db, { ...asked, flow: start.path });
-      else await checkRunStart(kernel, kernel.db, { ...asked, script: start.path });
-    }
-    // ---- Each change is audited, with where it came from, in the same transaction.
-    for (const change of changes) {
-      await writeAudit(kernel.db, ctx.actor, {
-        action: `page_action.${change.action}`,
-        targetType: "row",
-        targetId: change.id,
-        tenantId,
-        workspaceId,
-        details: { table: change.table, fields: change.fields, ...origin },
-      });
-    }
-    if (changes.length > 0) ctx.mutated = true;
-    return undefined;
-  });
+      // ---- What a start would refuse is found out here, in the order of the steps and before the
+      // data is saved: the throw ends the transaction, and nothing it changed is kept.
+      // A repeat has saved its data already: a start that is refused is said beside it, below.
+      for (const start of repeated ? [] : starts) {
+        const asked = {
+          tenantId,
+          workspaceId,
+          input: start.input,
+          trigger: { type: "manual" },
+          startedBy: { type: ctx.principal.type, id: ctx.principal.id },
+        };
+        if (start.do === "flow")
+          await checkFlowStart(kernel, kernel.db, { ...asked, flow: start.path });
+        else await checkRunStart(kernel, kernel.db, { ...asked, script: start.path });
+      }
+      // ---- Each change is audited, with where it came from, in the same transaction.
+      for (const change of changes) {
+        await writeAudit(kernel.db, ctx.actor, {
+          action: `page_action.${change.action}`,
+          targetType: "row",
+          targetId: change.id,
+          tenantId,
+          workspaceId,
+          details: { table: change.table, fields: change.fields, ...origin },
+        });
+      }
+      if (changes.length > 0) ctx.mutated = true;
+      return undefined;
+    });
+  try {
+    await change();
+  } catch (error) {
+    if (!(error instanceof MadeMeanwhile)) throw error;
+    // The same press, sent twice at one moment: the other one made the row and has been kept.
+    await change();
+  }
 
   // ---- After the commit: tell subscribers, and start what the action starts, as the caller.
   for (const change of changes) {
@@ -667,6 +747,8 @@ export async function runAction(
   }
   // What still fails now (the queue, the database) is answered as saved, and said: the data is kept.
   const notStarted: { do: "flow" | "script"; path: string }[] = [];
+  /** When each script and flow was started that an earlier request with this key had started. */
+  const found: Date[] = [];
   for (const start of starts) {
     try {
       const trigger = { type: "manual", detail: { origin } };
@@ -680,20 +762,28 @@ export async function runAction(
             input: start.input,
             trigger,
             startedBy,
+            idempotencyKey: start.key,
           });
+          if (started.created && start.lacks) throw notFound("The record");
           await audit({
             action: "flow_run.started",
             targetType: "flow_run",
             targetId: started.flowRun.id,
             tenantId,
             workspaceId,
-            details: { flow: start.path, via: "page_action", ...origin },
+            details: {
+              flow: start.path,
+              via: "page_action",
+              repeated: !started.created,
+              ...origin,
+            },
           });
           return started;
         });
+        if (!result.created) found.push(result.flowRun.created_at);
         kickFlow(kernel, result.flowRun.id);
       } else {
-        await ctx.mutate(async (trx, audit) => {
+        const result = await ctx.mutate(async (trx, audit) => {
           const started = await startRun(kernel, trx, {
             tenantId,
             workspaceId,
@@ -701,22 +791,37 @@ export async function runAction(
             input: start.input,
             trigger,
             startedBy,
+            idempotencyKey: start.key,
           });
+          if (started.created && start.lacks) throw notFound("The record");
           await audit({
             action: "run.started",
             targetType: "run",
             targetId: started.run.id,
             tenantId,
             workspaceId,
-            details: { script: start.path, via: "page_action", ...origin },
+            details: {
+              script: start.path,
+              via: "page_action",
+              repeated: !started.created,
+              ...origin,
+            },
           });
           return started;
         });
+        if (!result.created) found.push(result.run.created_at);
       }
     } catch {
       notStarted.push({ do: start.do, path: start.path });
     }
   }
+
+  // Said only when this request did nothing new. One that did an update again, or started a flow that
+  // the first did not, has the action's own words.
+  const nothingNew = changes.length === 0 && found.length === starts.length;
+  const [firstDoneAt] = nothingNew
+    ? [...(rowMadeAt ? [rowMadeAt] : []), ...found].sort((a, b) => a.getTime() - b.getTime())
+    : [];
 
   // ---- What the browser does next, in the order written, with each record named by its ID.
   const client: Record<string, unknown>[] = [];
@@ -735,13 +840,14 @@ export async function runAction(
   const said = client.some((step) => step.do === "message");
   return {
     client,
-    ...(events ? { changed: changes.length === 0 ? 0 : rounds.length } : {}),
+    ...(events ? { changed: changes.length === 0 && !repeated ? 0 : rounds.length } : {}),
     ...(made ? { made } : {}),
     ...(starts.length - notStarted.length > 0
       ? { started: starts.length - notStarted.length }
       : {}),
     ...(notStarted.length > 0 ? { notStarted } : {}),
     ...(!said && action.done ? { message: action.done } : {}),
+    ...(firstDoneAt ? { firstDoneAt: firstDoneAt.toISOString() } : {}),
   };
 }
 

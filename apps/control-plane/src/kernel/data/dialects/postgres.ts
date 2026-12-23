@@ -92,7 +92,7 @@ const bound = (meta: ColumnMeta, value: unknown) =>
         : sql`${value}`;
 
 /** The columns an insert names, and each row's values in their order: the default where none is given. */
-function tuples(target: RowTarget, rows: Map<ColumnMeta, unknown>[]) {
+function tuples(target: RowTarget, rows: Map<ColumnMeta, unknown>[], id?: string) {
   const writable = target.columns.filter((meta) => meta.writable);
   const names = [
     ...(target.managed ? [sql.id("id")] : []),
@@ -104,15 +104,17 @@ function tuples(target: RowTarget, rows: Map<ColumnMeta, unknown>[]) {
         ? bound(meta, row.get(meta))
         : sql`default`,
     );
-    return sql`(${sql.join([...(target.managed ? [sql`${newId()}`] : []), ...cells])})`;
+    return sql`(${sql.join([...(target.managed ? [sql`${id ?? newId()}`] : []), ...cells])})`;
   });
   return { names, values, writable };
 }
 
 const write: RowWriter = {
   bound,
-  async insert(db, target, rows) {
-    const { names, values } = tuples(target, rows);
+  async insert(db, target, rows, id) {
+    const { names, values } = tuples(target, rows, id);
+    // Only a row with this very ID is passed over: every other unique column refuses as ever.
+    const once = id === undefined ? sql`` : sql`on conflict (id) do nothing`;
     // A statement carries at most 65,535 values, so a big batch goes in as several, in the
     // one transaction the caller holds: all of it is inserted or none.
     const perStatement = Math.max(1, Math.floor(60_000 / Math.max(names.length, 1)));
@@ -121,6 +123,7 @@ const write: RowWriter = {
       const result = await sql<Row>`
         insert into ${table(target)} (${sql.join(names)})
         values ${sql.join(values.slice(from, from + perStatement))}
+        ${once}
         returning ${selectList(target)}
       `.execute(db);
       written.push(...result.rows);

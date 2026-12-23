@@ -202,7 +202,13 @@ export interface RowWriter {
    * triggers changed). A value left out, or empty where the column is required and has a default,
    * takes the default.
    */
-  insert(db: AnyDb, target: RowTarget, rows: Map<ColumnMeta, unknown>[]): Promise<Row[]>;
+  insert(
+    db: AnyDb,
+    target: RowTarget,
+    rows: Map<ColumnMeta, unknown>[],
+    /** For one row of a workspace's table: its ID. No row comes back when one with it is there. */
+    id?: string,
+  ): Promise<Row[]>;
   /**
    * Updates one row by key and gives it back, or nothing when no row the caller may see has it.
    * A workspace's table has its `updated_at` set too.

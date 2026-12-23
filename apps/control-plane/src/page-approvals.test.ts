@@ -698,9 +698,33 @@ describe("deciding", () => {
     const verb = first.status === 409 ? "rejected" : "approved";
     expect(lost.body.detail ?? lost.body.message).toContain(`${won} ${verb} this`);
     // Later, the same, with what and how long ago.
-    const again = await decide(bob, step.id, "approve");
+    const again =
+      won === "Bob"
+        ? await decide(bea, step.id, "reject", { comment: "No" })
+        : await decide(bob, step.id, "approve");
     expect(again.status).toBe(409);
-    expect(JSON.stringify(again.body)).toMatch(/(Bob|Bea) (approved|rejected) this a moment ago/);
+    expect(JSON.stringify(again.body)).toContain(`${won} ${verb} this a moment ago`);
+  });
+
+  test("a person who meets their own decision reads it as done, and it is kept once (#1375)", async () => {
+    const step = await ask("orders/reorder");
+    const first = await decide(bob, step.id, "approve");
+    expect(first.status).toBe(200);
+    const again = await decide(bob, step.id, "approve");
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toEqual(first.body);
+    // It changed nothing, so it is the one answer of this file that leaves no audit entry.
+    expect(t.unaudited.splice(0)).toHaveLength(1);
+    const audit = await alice.get(`/tenants/${tenant}/audit?action=approval.approved`);
+    expect(audit.body.items.filter((one: Any) => one.targetId === step.run)).toHaveLength(1);
+    // The other decision is not what they made, and someone else's is not theirs.
+    for (const refused of [
+      await decide(bob, step.id, "reject", { comment: "No" }),
+      await decide(bea, step.id, "approve"),
+    ]) {
+      expect(refused.status).toBe(409);
+      expect(JSON.stringify(refused.body)).toContain("Bob approved this a moment ago");
+    }
   });
 
   test("a suspended member cannot decide", async () => {

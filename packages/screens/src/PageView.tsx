@@ -80,6 +80,7 @@ import {
   type Placement,
   usePlacement,
 } from "./placement.ts";
+import { decisionWords } from "./press.ts";
 import { recallTab, rememberTab } from "./tabMemory.ts";
 import {
   ActionError,
@@ -1940,8 +1941,7 @@ export function PageView({
           message: `${decision === "approve" ? "Approved" : "Rejected"} “${done.title}” as ${done.by}.`,
         };
       } catch (error) {
-        const message =
-          error instanceof Error && error.message ? error.message : "It could not be decided.";
+        const message = decisionWords(error);
         if (error instanceof ActionError && error.status === 409) {
           // Someone else decided it: what they did is what is shown, and the page reads again.
           host.refresh();

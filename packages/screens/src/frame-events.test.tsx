@@ -122,7 +122,10 @@ describe("a tenant widget's event that would change something", () => {
     expect(client.act).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(client.act).toHaveBeenCalledTimes(1));
-    expect(client.act).toHaveBeenCalledWith("w", "on/chosen", { records: { event: "a" } });
+    expect(client.act).toHaveBeenCalledWith("w", "on/chosen", {
+      records: { event: "a" },
+      idempotencyKey: expect.any(String),
+    });
   });
 
   test("is asked whatever way a tenant widget runs it, not only through an event", async () => {

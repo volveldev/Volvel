@@ -5,6 +5,7 @@ import { badRequest } from "../kernel/errors.js";
 import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { runAction } from "../kernel/pages/act.js";
+import { PRESS_KEY } from "../kernel/pages/once.js";
 import { isTimeZone } from "../kernel/zones.js";
 import { AnyObject, Id } from "./shared.js";
 
@@ -65,6 +66,13 @@ export function pageActionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               ),
               inputs: Type.Optional(AnyObject),
               draft: Type.Optional(Type.Boolean()),
+              idempotencyKey: Type.Optional(
+                Type.String({
+                  pattern: PRESS_KEY,
+                  description:
+                    "A version 7 UUID in small letters, a new one for each time the action is meant to run. When no answer came, send the same request again with the same key: a flow or a script starts once, and an action that makes a row runs its data steps once. The row takes the time in its ID from the key, so this holds while the key is less than a day old. Other values in the request make it another request. An action that only updates or deletes is run again. A caller who is not signed in is not told apart from others, so the key does nothing for them.",
+                }),
+              ),
               zone: Type.Optional(
                 Type.String({
                   maxLength: 64,
@@ -83,6 +91,13 @@ export function pageActionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               changed: Type.Optional(Type.Integer()),
               started: Type.Optional(
                 Type.Integer({ description: "How many scripts and flows it started." }),
+              ),
+              firstDoneAt: Type.Optional(
+                Type.String({
+                  format: "date-time",
+                  description:
+                    "When an earlier request with this `idempotencyKey` did it. It is there only when the repeat did nothing new: it changed no row, and each script and flow had started. To do it once more, send a new key.",
+                }),
               ),
               notStarted: Type.Optional(
                 Type.Array(Type.Object({ do: Type.String(), path: Type.String() }), {
