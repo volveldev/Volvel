@@ -144,6 +144,47 @@ describe("money in the form", () => {
   });
 });
 
+describe("money kept in whole units, in the form", () => {
+  const fill = async (type: string, currency: string, typed: string) => {
+    const act = vi.fn(async (_where: string, _what: unknown) => ({ ok: true as const }));
+    const fee = { name: "fee", type, label: "Fee" };
+    const props = {
+      config: {
+        mode: "edit",
+        fields: [{ column: "fee", format: { style: "currency", currency } }],
+        submitLabel: "Save it",
+      },
+      data: { record: { shape: "record", columns: [fee], record: { id: "1", fee: 5 } } },
+      size,
+      emit: () => {},
+      building: false,
+      act,
+    } as unknown as WidgetViewProps<never>;
+    render(<FormView {...props} />);
+    fireEvent.change(screen.getByLabelText(/Fee/), { target: { value: typed } });
+    fireEvent.click(screen.getByRole("button", { name: "Save it" }));
+    return act;
+  };
+  test.each([
+    ["USD", "12.5", 12.5],
+    ["JPY", "1500.55", 1500.55],
+    ["KWD", "1.234", 1.234],
+  ])("a part of a unit is saved: %s %s", async (currency, typed, kept) => {
+    const act = await fill("number", currency, typed);
+    await waitFor(() => expect(act).toHaveBeenCalled());
+    expect(act.mock.calls[0]?.[1]).toMatchObject({ inputs: { fee: kept } });
+  });
+  test("a column of whole numbers still takes no part, and 10.000 is never ten", async () => {
+    const whole = await fill("integer", "USD", "12.5");
+    expect(await screen.findByText("Enter a whole number.")).toBeTruthy();
+    expect(whole).not.toHaveBeenCalled();
+    cleanup();
+    const act = await fill("number", "USD", "10.000");
+    expect(await screen.findByText(/^This can mean 10,000 or 10\. Write 10000/)).toBeTruthy();
+    expect(act).not.toHaveBeenCalled();
+  });
+});
+
 describe("money edited in place in a detail", () => {
   test("takes 123.45 and saves 12345", async () => {
     const act = vi.fn(async () => ({ ok: true as const }));
