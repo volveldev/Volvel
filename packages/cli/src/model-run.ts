@@ -102,6 +102,8 @@ interface PipelineRun {
   /** That pipeline's title when the run started (#812). Absent from an older instance. */
   pipelineTitle?: string | null;
   upstream?: boolean;
+  /** Null while a model of it still runs, also in one that was canceled. */
+  finishedAt?: string | null;
   error: string | null;
 }
 
@@ -496,7 +498,8 @@ async function follow(
           for (const line of failedRuleLines(one.tests)) io.out(line);
         }
       }
-      if (pipelineRun.status !== "running") {
+      // A canceled run ends once its models have: one whose rows were being saved can still succeed.
+      if (pipelineRun.status !== "running" && pipelineRun.finishedAt !== null) {
         const status = pipelineRun.status;
         if (json) io.out(JSON.stringify({ pipelineRun, modelRuns }));
         else {

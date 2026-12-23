@@ -220,6 +220,6 @@ test(
   PROPERTY_TIMEOUT,
 );
 
-test.skip("a run whose commit went through, and only its answer was lost, is not run again (#1140)", async () => {
+test("a run whose commit went through, and only its answer was lost, is not run again (#1140)", async () => {
   for (const how of MODES) await untilSucceeded(how, ["commit"], [{ code: 1, name: "Ada" }]);
 });

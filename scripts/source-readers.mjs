@@ -213,6 +213,7 @@ export const WHEN = {
   "packages/assistant/src/gemini.test.ts": ["packages/assistant/"],
   "packages/assistant/src/openai.test.ts": ["packages/assistant/"],
   // The migrations: a change to them runs the full lane anyway.
+  "apps/control-plane/src/arriving-changes.test.ts": ["packages/db/migrations/"],
   "apps/control-plane/src/inputs-triggers.test.ts": ["packages/db/migrations/"],
   "apps/control-plane/src/pipeline-file.test.ts": ["packages/db/migrations/"],
   // Fernhill's inventory and handbook, as the folder tree reads them (#761).
