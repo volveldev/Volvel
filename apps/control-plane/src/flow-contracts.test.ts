@@ -363,6 +363,18 @@ describe("a flow's draft with values of the wrong kind", () => {
       if (!list.startsWith("references"))
         for (const path of ["odd/new", "odd/live"]) expect(text, list).toContain(`"${path}"`);
     }
+    // The check before a deploy, the deploy and a test run each say which step is wrong.
+    const preview = await alice.get(`${ws()}/changes/preview?paths=odd/new`);
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(JSON.stringify(preview.body)).toContain("/nodes/go");
+    for (const [route, sent] of [
+      ["changes/deploy", { paths: ["odd/new"] }],
+      ["test-runs", { flow: "odd/new", input: {} }],
+    ] as const) {
+      const answer = await alice.post(`${ws()}/${route}`, sent);
+      expect(answer.status, `${route}: ${JSON.stringify(answer.body)}`).toBe(400);
+      expect(JSON.stringify(answer.body), route).toContain("/nodes/go");
+    }
     // The draft itself is as it was sent.
     expect((await alice.get(`${ws()}/drafts/odd/new`)).body.body.nodes.go).toEqual(step);
   });
