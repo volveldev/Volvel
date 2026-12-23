@@ -17,6 +17,7 @@ import {
   sourceChanged,
   sourceSchema,
 } from "@volvel/manifest";
+import { readJsonValue } from "@volvel/widgets/internal/json";
 import { HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { dialectOf } from "./dialect.js";
@@ -138,7 +139,7 @@ export function fromWorkerText(
           : text === "t";
     case "json":
       try {
-        return JSON.parse(text);
+        return readJsonValue(text);
       } catch {
         return text;
       }

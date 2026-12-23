@@ -48,6 +48,7 @@ import {
   ValueChip,
   withItsBreaks,
 } from "@volvel/ui";
+import { exactJson } from "@volvel/widgets/internal/json";
 import { Download, Ellipsis, Keyboard, Lock } from "lucide-react";
 import {
   createContext,
@@ -1553,7 +1554,7 @@ function RowEditor({
       : column.type === "json" || typeof row[column.name] === "object"
         ? row[column.name] === null || row[column.name] === undefined
           ? ""
-          : JSON.stringify(row[column.name], null, 2)
+          : exactJson(row[column.name], 2)
         : row[column.name] === null || row[column.name] === undefined
           ? ""
           : column.type === "timestamp"
@@ -1585,7 +1586,7 @@ function RowEditor({
           const column = columns.find((one) => one.name === name);
           if (!column || isUntouched(column.type, typed, shown(column))) continue;
           try {
-            values[name] = parseValue(column.type, withItsBreaks(typed, row[name]));
+            values[name] = parseValue(column.type, withItsBreaks(typed, row[name]), row[name]);
           } catch (error) {
             wrong[name] = (error as Error).message;
           }

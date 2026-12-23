@@ -20,6 +20,7 @@ import {
   writerOf,
 } from "./dialect.js";
 import { postgresDialect } from "./dialects/postgres.js";
+import { ExactJson, keepBare } from "./exact-json.js";
 import { PLATFORM_TYPES } from "./platform-types.js";
 export type Row = Record<string, unknown>;
 
@@ -483,6 +484,8 @@ function toDatabase(column: ColumnMeta, value: unknown, kept?: unknown): unknown
       if (!isCalendarDate(value)) throw fail("a day that exists, such as 2026-01-31");
       return value;
     case "json":
+      // What was read from a row and is copied to another (`exactText`).
+      if (value instanceof ExactJson) return value.text;
       if (hasNul(value)) throw fail("json without the character with code 0");
       return JSON.stringify(value);
     case "enum":
@@ -562,10 +565,13 @@ function fromDatabase(column: ColumnMeta, value: unknown): unknown {
 
 const selectList = (target: RowTarget, dialect: RowDialect) =>
   sql.join(target.columns.map((column) => dialect.selected(column)));
-const shape = (target: RowTarget, row: Row): Row =>
-  Object.fromEntries(
+function shape(target: RowTarget, row: Row): Row {
+  const shaped: Row = Object.fromEntries(
     target.columns.map((column) => [column.name, fromDatabase(column, row[column.name])]),
   );
+  for (const column of target.columns) if (column.type === "json") keepBare(shaped, column.name);
+  return shaped;
+}
 
 function column(target: RowTarget, name: unknown, path: string): ColumnMeta {
   const found =

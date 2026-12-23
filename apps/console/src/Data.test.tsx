@@ -41,7 +41,10 @@ const root = "/tenants/t1/workspaces/w1";
 let calls: { method: string; url: string; body: unknown }[];
 let routes: Record<
   string,
-  (body: unknown, url: URL) => [number, unknown] | Promise<[number, unknown]>
+  (
+    body: unknown,
+    url: URL,
+  ) => [number, unknown, HeadersInit?] | Promise<[number, unknown, HeadersInit?]>
 >;
 
 const orders = (managedIn: string) => ({
@@ -128,10 +131,10 @@ beforeEach(() => {
     const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ method, url: `${url.pathname}${url.search}`, body });
     const handler = routes[`${method} ${url.pathname}`];
-    const [status, answer] = handler
+    const [status, answer, headers = {}] = handler
       ? await handler(body, url)
       : [404, { status: 404, detail: `No mock for ${method} ${url.pathname}` }];
-    return new Response(answer === null ? "" : JSON.stringify(answer), { status });
+    return new Response(answer === null ? "" : JSON.stringify(answer), { status, headers });
   });
 });
 afterEach(() => {
@@ -3322,6 +3325,30 @@ test("TAB-36: the names of referenced rows are asked for the columns shown, and 
     }),
   );
   navigate("/t/t1/workspaces/w1/tables/orders");
+});
+
+test("a row read by its ID shows a long number in JSON, and saves another field without it", async () => {
+  const table = orders("console");
+  (table.columns as unknown[]).push({ ...table.columns[0], name: "details", type: "json" });
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, table];
+  routes[`GET /api/v1${root}/row/r9/orders`] = () => [
+    200,
+    { ...rows[0], id: "r9", number: "Z-9", details: { id: Number("1234567890123456789") } },
+    { "volvel-rounded": "/details/id=1234567890123456789" },
+  ];
+  navigate("/t/t1/workspaces/w1/tables/orders?row=r9");
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  const json = (await screen.findByLabelText("details")) as HTMLTextAreaElement;
+  expect(json.value).toContain("1234567890123456789");
+  const before = json.value;
+  fireEvent.change(json, { target: { value: "{}" } });
+  fireEvent.change(json, { target: { value: before } });
+  fireEvent.change(screen.getByLabelText("number"), { target: { value: "Z-10" } });
+  routes[`PATCH /api/v1${root}/row/r9/orders`] = () => [200, { ...rows[0], id: "r9" }];
+  fireEvent.click(screen.getByRole("button", { name: "Save row" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.method === "PATCH")?.body).toEqual({ number: "Z-10" }),
+  );
 });
 
 test("TAB-34: Previous survives a reload, and a link to a row opens it when its page is not shown", async () => {

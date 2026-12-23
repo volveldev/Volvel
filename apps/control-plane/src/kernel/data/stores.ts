@@ -9,6 +9,7 @@ import {
   type Transaction,
 } from "@volvel/db";
 import { addWholeRowFunctions } from "@volvel/sql";
+import { readJsonValue } from "@volvel/widgets/internal/json";
 import type { FastifyBaseLogger } from "fastify";
 import type { Db, Trx } from "../audit.js";
 import type { Vault } from "../crypto.js";
@@ -177,7 +178,9 @@ export class DataStores {
    */
   platform(options: { setUp?: boolean } = {}): Promise<DataStore> {
     this.#platform ??= this.#secret()
-      .then((secret) => this.#database.openDataStore(secret, options))
+      .then((secret) =>
+        this.#database.openDataStore(secret, { ...options, readJson: readJsonValue }),
+      )
       .then((store) => this.#upgraded(store, options.setUp !== false))
       .catch((error) => {
         this.#platform = undefined;
@@ -325,6 +328,7 @@ export class DataStores {
       connectionString,
       secret: await this.#secret(),
       maxConnections: 5,
+      readJson: readJsonValue,
       modelConnections: this.#modelConnections,
       modelTempFileLimitMb: this.#modelTempFileLimitMb,
       landingConnections: this.#landingConnections,

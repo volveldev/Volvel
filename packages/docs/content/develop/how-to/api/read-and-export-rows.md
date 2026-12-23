@@ -62,6 +62,30 @@ By the end you will have read rows with a filter, totalled them by a column, exp
 
 A `has` on a column that is not a list of values answers `"has" works on a list of values, with one value to look for`, and an `in` of more than 200 values answers `"in" needs a list of 1 to 200 values`. A column that does not exist, an operator that is not in the list, a `value` of the wrong type for the column, or a `contains` on a column that is not text is refused with 400 `validation_failed`, and `errors` names the part.
 
+### Long numbers in JSON
+
+A `json` column holds numbers of any length. Most programs read a JSON number as a double, which holds about 16 digits. An answer gives a longer number rounded, and says so:
+
+- In a list of rows, `roundedNumbers` stands beside `items`. It gives the row's place in `items` (from 0), the column, and each number that was rounded: where it is in the value, as a JSON Pointer, and the number as the table has it. `more` means that the value has other such numbers, which are not named: `numbers` can then be empty. The console writes "Numbers here can be rounded:" before such a value. `roundedNumbers` is left out when no number was rounded. The result of a query has it too, beside `rows`.
+
+  ```json
+  {
+    "items": [{ "id": "…", "extra": { "id": 1234567890123456800 } }],
+    "nextCursor": null,
+    "roundedNumbers": [
+      {
+        "row": 0,
+        "column": "extra",
+        "numbers": [{ "path": "/id", "number": "1234567890123456789" }]
+      }
+    ]
+  }
+  ```
+
+- In the answer for one row, the header `volvel-rounded` says the same: `/extra/id=1234567890123456789`. A column with more numbers than the header has room for ends with `/extra=...`. The header is only `...` when it does not have room for each column.
+
+Do not save such a value back: that stores the rounded number. The CSV export has the numbers as the table has them.
+
 ## Total rows
 
 `aggregate` counts and sums over the rows you may see, with the same `filter`.
@@ -127,6 +151,7 @@ You have the rows you asked for, the totals, a CSV file and the changes made.
 
 ## If it does not work
 
+- **400 "The request has a number that Volvel cannot keep in JSON as it is."** A `json` column was sent a number that would be stored as another number. `errors` gives its `path` and the reason. Send the number as text: `"1234567890123456789"`.
 - **400 "The filter must be JSON."** The `filter` is not valid JSON. Use `--data-urlencode`, so that braces and quotes survive.
 - **400 on `filter`, with `errors`.** The `message` says what to use instead, such as "there is no operator "like". Use eq, ne, gt, gte, lt, lte, in, has, contains, not_contains or is_null".
 - **400 "`as` is not an end user of this tenant."** The ID is not an end user's of this tenant.

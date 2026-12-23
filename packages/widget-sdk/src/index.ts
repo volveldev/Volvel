@@ -16,6 +16,7 @@
  */
 
 import type { ColumnFilter } from "./columns.js";
+import type { RoundedValue } from "./json.js";
 import { readerLocale, usableLocale } from "./locale.js";
 
 /** Where a widget is offered. A dashboard only reads. */
@@ -614,6 +615,14 @@ export interface RowsData {
    * a column of that row the page's words read (`{clinic.code}`), as text.
    */
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /**
+   * Numbers in `json` columns that this answer could not give exactly. Each names the row (its place
+   * in `rows`, from 0; always 0 for a record), the column, the path in the value (a JSON Pointer) and
+   * the exact number as text. Show that text. Do not save the value back: it would store the rounded
+   * number. `more` means that the value has other such numbers, which are not named: `numbers` can
+   * then be empty. Left out when there are none.
+   */
+  roundedNumbers?: readonly RoundedValue[];
 }
 
 /** What a widget that reads a summary is given: rows gathered into groups with the values worked out for each. */
@@ -683,6 +692,14 @@ export interface RecordData {
    * a column of that row the page's words read (`{clinic.code}`), as text.
    */
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /**
+   * Numbers in `json` columns that this answer could not give exactly. Each names the row (its place
+   * in `rows`, from 0; always 0 for a record), the column, the path in the value (a JSON Pointer) and
+   * the exact number as text. Show that text. Do not save the value back: it would store the rounded
+   * number. `more` means that the value has other such numbers, which are not named: `numbers` can
+   * then be empty. Left out when there are none.
+   */
+  roundedNumbers?: readonly RoundedValue[];
 }
 
 /**
@@ -1110,6 +1127,7 @@ export interface WidgetPack<View = unknown> {
 }
 
 export * from "./columns.js";
+export type { RoundedNumber, RoundedValue } from "./json.js";
 export { readerLocale } from "./locale.js";
 export * from "./money.js";
 export * from "./units.js";

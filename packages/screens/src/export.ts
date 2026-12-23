@@ -4,6 +4,8 @@
  * pages, on dashboards and in served apps alike.
  */
 
+import { exactJson } from "@volvel/widgets/internal/json";
+
 /** The columns and rows of what a widget read. */
 export interface Result {
   columns: { name: string }[];
@@ -12,7 +14,7 @@ export interface Result {
 
 const csvCell = (value: unknown): string => {
   if (value === null || value === undefined) return "";
-  let text = typeof value === "object" ? JSON.stringify(value) : String(value);
+  let text = typeof value === "object" ? exactJson(value) : String(value);
   // Text a spreadsheet would read as a formula starts with an apostrophe.
   if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
@@ -123,7 +125,7 @@ export function toXlsx(result: Result, sheet = "Result"): Uint8Array {
       return `<c r="${ref}"><v>${value}</v></c>`;
     }
     if (typeof value === "boolean") return `<c r="${ref}" t="b"><v>${value ? 1 : 0}</v></c>`;
-    const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+    const text = typeof value === "object" ? exactJson(value) : String(value);
     return `<c r="${ref}" t="inlineStr"${bold ? ' s="1"' : ""}><is><t xml:space="preserve">${xml(text)}</t></is></c>`;
   };
   const rows = [
