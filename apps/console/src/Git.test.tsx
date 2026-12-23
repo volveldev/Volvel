@@ -476,3 +476,14 @@ test("Files that differ wraps a long path before it cuts it, and shows it whole 
   expect(shown.className).not.toContain("truncate");
   expect(shown.getAttribute("title")).toBe(path);
 });
+
+test("a release branch whose history could not be read is not said to have no commit (#1055)", async () => {
+  routes[`GET /api/v1${root}/git`] = () => [
+    200,
+    { repository: prodRepository, branch: null, state: null, syncedCommit: null },
+  ];
+  routes[`GET /api/v1${root}/git/operations`] = () => [500, { detail: "It did not answer." }];
+  show(<GitSync root={root} link="/t/t1/workspaces/w1" production={{ slug: "main" }} />);
+  await screen.findByText(/Could not load the last commit to it/);
+  expect(screen.queryByText(/Nothing has been committed to it yet/)).toBeNull();
+});

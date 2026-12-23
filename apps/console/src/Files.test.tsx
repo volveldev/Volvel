@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, configure, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Files } from "./screens/Files.tsx";
 import { answer, rowMenuItem, show } from "./testing.tsx";
@@ -82,10 +82,10 @@ test("TAB-P10: files are listed with what names each, a page at a time", async (
   expect(screen.getByRole("link", { name: "Download orders.csv" }).getAttribute("href")).toBe(
     `${api}/files/f1/content`,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show more files" }));
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
   await screen.findByText("old.txt");
   expect(sent("GET").at(-1)?.url).toContain("cursor=f2");
-  expect(screen.queryByRole("button", { name: "Show more files" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
 });
 
 test("TAB-P10: a name is looked for, and what is not found says so", async () => {
@@ -158,4 +158,31 @@ test("TAB-P10: nothing stored, and a refusal to list, are each said", async () =
   routes[`GET ${api}/files`] = () => [403, { detail: "This needs the data_all:read permission." }];
   show(<Files root={root} />);
   await screen.findByText(/data_all:read/);
+});
+
+test("#1054: more files asked for before the search changed are not added to what the search found", async () => {
+  let late: (() => void) | undefined;
+  const before = globalThis.fetch;
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    if (address.includes("cursor=")) await new Promise<void>((done) => (late = done));
+    return before(address, init);
+  });
+  routes[`GET ${api}/files`] = (url) =>
+    url.searchParams.get("cursor")
+      ? [200, { items: [file("f3", "old.txt")], nextCursor: null }]
+      : url.searchParams.get("search")
+        ? [200, { items: [file("f7", "report.pdf")], nextCursor: null }]
+        : [200, { items: [file("f1", "orders.csv")], nextCursor: "f1" }];
+  show(<Files root={root} />);
+  await screen.findByText("orders.csv");
+  fireEvent.click(screen.getByRole("button", { name: /more/ }));
+  await waitFor(() => expect(late).toBeTruthy());
+  fireEvent.change(screen.getByLabelText("Find a file by name"), { target: { value: "report" } });
+  await screen.findByText("report.pdf");
+  await act(async () => {
+    late?.();
+    await new Promise((done) => setTimeout(done, 50));
+  });
+  expect(screen.queryByText("old.txt")).toBeNull();
+  screen.getByText("report.pdf");
 });

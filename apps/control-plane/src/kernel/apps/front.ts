@@ -57,6 +57,7 @@ import { HttpError } from "../errors.js";
 import { loadBundle } from "../execution/bundles.js";
 import { findForm, submitForm } from "../execution/triggers.js";
 import type { Kernel } from "../kernel.js";
+import { logoAddress, logoVersion } from "../logo.js";
 import { resolvePrincipal } from "../principal.js";
 import { pathNow } from "../resolve.js";
 import { ownPath } from "../return-path.js";
@@ -281,7 +282,8 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     return {
       tenantName: tenant.name,
       themeHref: workspaceId ? `${base}/workspaces/${workspaceId}/theme.css` : `${base}/theme.css`,
-      logoHref: portal?.logo_key ? `${base}/portal/logo` : undefined,
+      logoHref: logoAddress(`${base}/portal/logo`, portal?.logo_key),
+      logoVersion: logoVersion(portal?.logo_key),
       // The tenant's own icons, when its logo gave it any.
       iconsHref:
         portal?.icons && Object.keys(portal.icons).length > 0 ? `${base}/portal/icons` : undefined,
@@ -1260,6 +1262,7 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
             slug: tenant.slug,
             name: tenant.name,
             logo: look.logoHref !== undefined,
+            ...(look.logoVersion ? { logoVersion: look.logoVersion } : {}),
           },
           workspace: { id: workspace.id, slug: workspace.slug },
           app: {

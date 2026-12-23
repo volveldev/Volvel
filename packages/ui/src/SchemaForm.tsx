@@ -17,6 +17,7 @@ import {
   TextAreaField,
   TextField,
 } from "./Fields.tsx";
+import { stopAtHalfTyped } from "./halfTyped.ts";
 import { MoveButtons } from "./MoveButtons.tsx";
 import { Notice } from "./Notice.tsx";
 import { SegmentedControl } from "./Pickers.tsx";
@@ -946,7 +947,7 @@ export function SchemaForm({
 
   const submit = async (event: { preventDefault(): void }) => {
     event.preventDefault();
-    if (off) return;
+    if (off || stopAtHalfTyped(form.current)) return;
     let value = cleaned(held);
     if (mode === "json") {
       const parsed = fromText();

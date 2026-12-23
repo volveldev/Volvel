@@ -18,6 +18,7 @@ test("p31 fc: the editor says how to leave it with the keyboard, while it has fo
 const fake = vi.hoisted(() => {
   const state = {
     focused: 0,
+    changed: undefined as ((event: object) => void) | undefined,
     options: [] as Record<string, unknown>[],
     actions: [] as { keybindings?: number[]; precondition?: string; run(e: unknown): void }[],
   };
@@ -39,6 +40,7 @@ const fake = vi.hoisted(() => {
     pushStackElement() {},
     pushEditOperations(_s: unknown, ops: { text: string }[]) {
       this.text = ops[0]?.text ?? "";
+      state.changed?.({ changes: [] });
     },
     dispose() {},
   };
@@ -59,7 +61,10 @@ const fake = vi.hoisted(() => {
     getSelections: () => [],
     getSelection: () => null,
     onDidChangeCursorPosition: () => none,
-    onDidChangeModelContent: () => none,
+    onDidChangeModelContent: (then: (event: object) => void) => {
+      state.changed = then;
+      return none;
+    },
     onDidBlurEditorText: () => none,
     onDidContentSizeChange: () => none,
     getContentHeight: () => 0,
@@ -88,7 +93,7 @@ const fake = vi.hoisted(() => {
       setModelMarkers() {},
     },
   };
-  return { state, monaco };
+  return { state: Object.assign(state, { text: () => model.text }), monaco };
 });
 vi.mock("./monaco.ts", () => ({
   monaco: fake.monaco,
@@ -118,6 +123,34 @@ test("a change made from a field beside the editor does not take the focus from 
     getByRole("button", { name: "Bold" }).focus();
     handle.current?.apply("abcd");
     expect(fake.state.focused).toBe(1);
+  } finally {
+    (globalThis as { __VOLVEL_PLAIN_EDITOR__?: boolean }).__VOLVEL_PLAIN_EDITOR__ = true;
+  }
+});
+
+test("text given from outside is not reported as a change, and a change made in the editor is (#1093)", async () => {
+  (globalThis as { __VOLVEL_PLAIN_EDITOR__?: boolean }).__VOLVEL_PLAIN_EDITOR__ = false;
+  try {
+    const handle: RefObject<CodeEditorHandle | null> = { current: null };
+    const onChange = vi.fn();
+    const drawn = (value: string) => (
+      <CodeEditor
+        label="SQL"
+        value={value}
+        onChange={onChange}
+        language="sql"
+        path="q.sql"
+        handle={handle}
+      />
+    );
+    const { rerender } = render(drawn(""));
+    await waitFor(() => expect(handle.current).not.toBeNull());
+    // A query is read after its editor is there.
+    rerender(drawn("b"));
+    expect(fake.state.text()).toBe("b");
+    expect(onChange).not.toHaveBeenCalled();
+    handle.current?.apply("c");
+    expect(onChange).toHaveBeenCalledWith("c");
   } finally {
     (globalThis as { __VOLVEL_PLAIN_EDITOR__?: boolean }).__VOLVEL_PLAIN_EDITOR__ = true;
   }
