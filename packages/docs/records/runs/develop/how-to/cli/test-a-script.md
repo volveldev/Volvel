@@ -18,3 +18,6 @@
 ## Second check, 2026-11-23 (second agent)
 Instance http://localhost:8091 (same throwaway instance), CLI and SDK from fresh `pnpm pack` tarballs installed with npm into a scratch folder; no request left localhost. Tenant made for this check: `docs-cli-check` (operator grant for the operator admin), workspaces `cli-dev` (dev) promoting to `cli-live` (production), service accounts `ci-deployer` (`deployer` in both) and `ci-ship-only`. API keys made for the check were revoked or are of this tenant. Walked the console screens the page names at 390 px in dark (Account's API keys with the Create API key dialog; the tenant's Service accounts and a service account's Keys tab): no horizontal overflow of the page, reload not needed for the steps.
 - Ran `connections`, `groups`, `tables` with `memoryTable`, events and tags, `testContext`, and an undeclared group in a `node --test` file against the packed SDK: all passed. Not run: `sources`.
+
+## Third check, 2026-12-22 (#1028)
+In a repository made by `volvel init` with the CLI of 0.14.0: the test on the page, as it is written, passed with `node --test "test/**/*.test.ts"` (3 of 3). Corrected: it imported `../src/index.ts`, which a starter does not have, and gave the script a variable that a starter does not read.

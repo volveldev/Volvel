@@ -38,7 +38,7 @@ The commands below were run as written from a shell with `CI`, `VOLVEL_URL` and 
          - uses: actions/checkout@v4
          - uses: actions/setup-node@v4
            with:
-             node-version: 24
+             node-version: 26
          - run: npm install --global @volvel/cli
          - run: npm ci
          - run: volvel build
@@ -63,7 +63,7 @@ The commands below were run as written from a shell with `CI`, `VOLVEL_URL` and 
          - uses: actions/checkout@v4
          - uses: actions/setup-node@v4
            with:
-             node-version: 24
+             node-version: 26
          - run: npm install --global @volvel/cli
          - run: npm ci
          - run: volvel deploy --tenant fernhill --workspace sandbox --json
@@ -78,7 +78,7 @@ The commands below were run as written from a shell with `CI`, `VOLVEL_URL` and 
          - uses: actions/checkout@v4
          - uses: actions/setup-node@v4
            with:
-             node-version: 24
+             node-version: 26
          - run: npm install --global @volvel/cli
          - run: volvel promote --tenant fernhill --workspace sandbox --preview
          - run: volvel promote --tenant fernhill --workspace sandbox

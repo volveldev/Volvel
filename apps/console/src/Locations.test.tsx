@@ -57,6 +57,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test("a location with no words and an address that cannot be read says so in its row (#930)", async () => {
+  routes["GET /api/v1/instance/database-locations"] = () => ({
+    items: [{ ...location, description: "", host: "", database: "", reachable: false }],
+  });
+  show(<DatabaseLocations />);
+  const row = (await screen.findByText("acme-db")).closest("tr") as HTMLElement;
+  expect(within(row).getByText("Not said")).toBeTruthy();
+  expect(within(row).getByText("Its address cannot be read")).toBeTruthy();
+});
+
 test("a location's description is edited without its address, and its tenants are listed (INS-MP9)", async () => {
   routes["PUT /api/v1/instance/database-locations/acme-db"] = () => ({});
   show(<DatabaseLocations />);

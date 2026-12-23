@@ -141,6 +141,16 @@ export function useMay(
   return useMayOn(root, undefined, ...permissions);
 }
 
+/**
+ * Which of several permissions a member lacks in a workspace, for a choice that needs them all.
+ * As with `useCan`, none is lacking while that is not known: the server decides again. With no
+ * `root` nothing is asked.
+ */
+export function useLacking(root: string | null, permissions: string[]): string[] {
+  const allowed = useAsked(root, permissions).data?.allowed;
+  return Array.isArray(allowed) ? permissions.filter((one) => !allowed.includes(one)) : [];
+}
+
 export function useMayOn(
   root: string | null,
   resource: Resource | undefined,

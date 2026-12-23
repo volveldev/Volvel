@@ -53,6 +53,7 @@ export const ALWAYS = [
   "apps/control-plane/src/rows-dialect.test.ts",
   "packages/docs/src/locks.test.ts",
   "packages/docs/src/screenshots.test.ts",
+  "packages/docs/src/versions.test.ts",
   "packages/manifest/src/name.test.ts",
   "packages/manifest/src/schema-safety.test.ts",
   "packages/sdk/src/pattern-examples.test.ts",
@@ -172,6 +173,11 @@ export const WHEN = {
   "packages/cli/src/assistant-tools-fernhill.test.ts": [
     "examples/fernhill/",
     "packages/assistant/src/fixtures/gemini/",
+  ],
+  "packages/cli/src/example-setup.test.ts": [
+    "examples/captured-mail.mjs",
+    "examples/fernhill/setup/",
+    "examples/higher-ed-devices/setup/",
   ],
   "packages/cli/src/examples.test.ts": ["examples/"],
   "packages/cli/src/local.test.ts": ["examples/acme/"],

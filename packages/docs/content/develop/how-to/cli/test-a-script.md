@@ -17,29 +17,27 @@ By the end a test runs a script with the same checks a worker applies, against f
 ## Write the test
 
 :::steps
-1. Make `test/hello.test.ts` next to `src/`. Import the script from `src/index.ts` and `runScript` from the testing subpath:
+1. Make `test/hello.test.ts` in the repository. This test is for the script that `volvel init` writes, `scripts/hello.ts`. For a script of your own, import it from its own file. `runScript` and `memoryTable` come from the testing subpath:
 
    ```ts title="test/hello.test.ts"
    import assert from "node:assert/strict";
    import { test } from "node:test";
-   import { runScript } from "@volvel/sdk/testing";
-   import { hello } from "../src/index.ts";
+   import { memoryTable, runScript } from "@volvel/sdk/testing";
+   import { hello } from "../scripts/hello.ts";
 
-   test("hello opens with the workspace's greeting", async () => {
-     const { output, logs } = await runScript(
-       hello,
-       { name: "Ada" },
-       { variables: { greeting: "Good evening" } },
-     );
-     assert.deepEqual(output, { greeting: "Good evening, Ada" });
+   test("hello greets the person and keeps a note of who", async () => {
+     const greetings = memoryTable([]);
+     const { output, logs } = await runScript(hello, { name: "Ada" }, { tables: { greetings } });
+     assert.deepEqual(output, { greeting: "Hello, Ada" });
      assert.equal(logs[0]?.message, "Saying hello");
+     assert.equal(greetings.rows[0]?.name, "Ada");
    });
 
    test("hello refuses input that is not a name", async () => {
      await assert.rejects(runScript(hello, { name: 7 }), /does not match its schema/);
    });
 
-   test("a variable the test gives no value for is said to be missing", async () => {
+   test("a table the test gives no stand-in for is said to be missing", async () => {
      await assert.rejects(runScript(hello, {}), /no stand-in/);
    });
    ```
@@ -52,9 +50,9 @@ By the end a test runs a script with the same checks a worker applies, against f
    ```
 
    ```text
-   ✔ hello opens with the workspace's greeting (3.6064ms)
+   ✔ hello greets the person and keeps a note of who (3.6064ms)
    ✔ hello refuses input that is not a name (1.1158ms)
-   ✔ a variable the test gives no value for is said to be missing (0.4228ms)
+   ✔ a table the test gives no stand-in for is said to be missing (0.4228ms)
    ℹ tests 3
    ℹ pass 3
    ℹ fail 0
