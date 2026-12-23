@@ -7,7 +7,14 @@ import { notFound } from "../errors.js";
 import { type Known, redactKnown, redactText } from "../execution/redact.js";
 import { knownIn } from "../execution/served.js";
 import type { Kernel } from "../kernel.js";
-import { tenantKey } from "../tenant-keys.js";
+import {
+  type InputsRead,
+  inputsReadIn,
+  type TableWrites,
+  tableWritesIn,
+  writtenBetween,
+} from "../pipelines.js";
+import { sealingKey } from "../tenant-keys.js";
 import { OWNED_TABLES, type OwnedTable } from "./tables.js";
 import { TAR_END, tarEntry } from "./tar.js";
 
@@ -65,6 +72,8 @@ export const NOT_CARRIED_BY_TABLE: Record<string, string> = {
     "Approval links sent by mail: a link leads to the instance that sent it. Ask for new ones where the tenant arrives.",
   promotion_request:
     "Requests to promote one workspace to another that were waiting: they name this instance's bundles and members. Ask again.",
+  model_copied:
+    "What models had read in tables that came with an earlier copy: the list of contents says what each model had read, for the tables as they are now.",
   workspace_clone: "A copy of a workspace that was being made: make it again.",
   landing_session:
     "Rows workers were landing for model runs in progress: they live only as long as their run. Run the model again.",
@@ -108,6 +117,11 @@ export interface ExportManifest {
   history: boolean;
   /** Rows per table. Custom tables are named `<workspace id>/<table>`. */
   counts: Record<string, number>;
+  /**
+   * What each workspace's models had read of their inputs, by workspace and then by the model's
+   * path (#1182). Where the tenant arrives, its tables count their writes from the start again.
+   */
+  modelInputs?: Record<string, Record<string, InputsRead>>;
   /** Runs that were queued or in progress when the export was made. */
   pendingRuns: number;
   notCarried: string[];
@@ -200,11 +214,23 @@ export async function* exportTenant(
   if (!exists) throw notFound("The tenant");
   // A tenant that never stored a secret is given its key now, so that every export has
   // one and an import can always tell a right passphrase from a wrong one.
-  await tenantKey(kernel.db, kernel.vault, tenantId);
+  await sealingKey(kernel.db, kernel.vault, tenantId);
   // The values every workspace of the tenant holds, masked in its conversations with the
   // assistant as they travel: those kept before they were masked too.
   const known = await knownIn(kernel, kernel.db, { tenantId });
   const migrationLevel = await kernel.migrationLevel();
+
+  // Of a tenant with a database of its own: a run that saves its rows between the two snapshots is
+  // in the second and not in the first. The count of its table is then not what it was (#1182).
+  const before = new Map<string, TableWrites>();
+  if (!store.shared) {
+    const found = await kernel.db
+      .selectFrom("workspace")
+      .select("id")
+      .where("tenant_id", "=", tenantId)
+      .execute();
+    for (const { id } of found) before.set(id, await tableWritesIn(store.owner, id));
+  }
 
   const trx = await snapshot(kernel.db);
   // A tenant on the platform database is read from that one snapshot. A tenant with a
@@ -464,6 +490,13 @@ export async function* exportTenant(
       .where("tenant_id", "=", tenantId)
       .orderBy("id")
       .execute();
+    const modelInputs: NonNullable<ExportManifest["modelInputs"]> = {};
+    for (const { id } of workspaces) {
+      const written = shared
+        ? () => false
+        : writtenBetween(before.get(id) ?? new Map(), await tableWritesIn(data, id));
+      modelInputs[id] = await inputsReadIn({ db: trx, data }, id, ({ path }) => written(path));
+    }
     const manifest: ExportManifest = {
       format: EXPORT_FORMAT,
       formatVersion: EXPORT_FORMAT_VERSION,
@@ -479,6 +512,7 @@ export async function* exportTenant(
       workspaces,
       history: options.history,
       counts,
+      modelInputs,
       pendingRuns: Number(pending.n),
       notCarried: NOT_CARRIED,
       entries,

@@ -122,7 +122,9 @@ Failed. 2 models did not succeed. "revenue/daily_by_clinic": A test of the rows 
 
 ## See a run again
 
-`volvel runs <pipeline run id> --tenant <slug> --workspace <slug>` shows a pipeline run, as `volvel run` started it: "Pipeline run of *model*: *status*", or "Pipeline run of the pipeline *title* (*path*): *status*" for a pipeline's run, or the path alone for a pipeline with no title, then a line for each model with how it ended, as the lines above say. `--json` prints `pipelineRun` and `modelRuns`. A script run's ID shows that run, as before.
+`volvel runs <pipeline run id> --tenant <slug> --workspace <slug>` shows a pipeline run, as `volvel run` started it: "Pipeline run of *model*: *status*", or "Pipeline run of the pipeline *title* (*path*): *status*" for a pipeline's run, or the path alone for a pipeline with no title, then a line for each model with how it ended, as the lines above say. `--json` prints `pipelineRun` and `modelRuns`. A script run's ID, or a flow run's, shows that run.
+
+To follow a pipeline run that goes on, use `volvel logs <pipeline run id> -f --tenant <slug> --workspace <slug>`. It prints the same lines as `volvel run` and has the same exit codes.
 
 ## Exit codes
 
@@ -132,13 +134,14 @@ Failed. 2 models did not succeed. "revenue/daily_by_clinic": A test of the rows 
 | 1 | A model failed, failed its tests, or was blocked; or the run could not be started, as for a model that is not deployed. |
 | 2 | A flag the command does not take, or one that lacks its value. |
 | 3 | The run was canceled while the command followed it. |
-| 130 | You pressed :kbd[Ctrl+C] while it followed the run. The run goes on, and the command says how to see it: `volvel runs <pipeline run id> --tenant <slug> --workspace <slug>`, or the console's Runs. |
+| 6 | The instance did not answer for 2 minutes, or did not confirm that the run started. The command does not know how the run ends, and the message says how to follow it or where to look. See [When the instance does not answer](../../reference/command-line/flags-and-exit-codes#when-the-instance-does-not-answer). |
+| 130 | You pressed :kbd[Ctrl+C] while it followed the run. The run goes on, and the command says how to follow it again: `volvel logs <pipeline run id> -f --tenant <slug> --workspace <slug>`. |
 
 A script can act on them:
 
 ```bash
 if ! volvel run revenue/daily_by_clinic --downstream --tenant fernhill --workspace sandbox; then
-  echo "The revenue pipeline did not finish."
+  echo "The revenue pipeline did not succeed, or its end is not known."
 fi
 ```
 

@@ -385,6 +385,28 @@ test("a failed run exits 1 and says why; a canceled one exits 3", async () => {
   expect(canceled.out).toContain("Canceled.");
 });
 
+test("a run canceled too late is followed until its models end, and says how it ended", async () => {
+  const late = "The cancel came too late: the rows were already being saved.";
+  pipelineReads = [
+    {
+      pipelineRun: pipelineRun({ status: "cancelled", finishedAt: null }),
+      modelRuns: [modelRun("m1", "orders", "running")],
+    },
+    {
+      pipelineRun: pipelineRun({
+        status: "succeeded",
+        finishedAt: "2026-12-23T00:00:00.000Z",
+        error: late,
+      }),
+      modelRuns: [modelRun("m1", "orders", "succeeded")],
+    },
+  ];
+  const result = await cli(["run", "orders"]);
+  expect(result.code).toBe(0);
+  expect(result.out).not.toContain("Canceled.");
+  expect(result.out).toContain("Succeeded.");
+});
+
 test("--json prints the final run only", async () => {
   const final = {
     pipelineRun: pipelineRun({ status: "succeeded" }),

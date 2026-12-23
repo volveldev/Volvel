@@ -117,7 +117,7 @@ export function createKernel(
     hosts: new Hosts(db, config),
     mail: new Mailer(config, log),
     stream: new StreamHub(database, log),
-    assistantTurns: new AssistantTurns(db),
+    assistantTurns: new AssistantTurns(db, log),
     metrics: new Metrics(),
     figures: new Figures(db, (error) =>
       log.warn({ err: error }, "figures could not be written: kept for the next try"),

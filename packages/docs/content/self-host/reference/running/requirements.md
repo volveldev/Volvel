@@ -26,6 +26,7 @@ What an instance needs from the machine and the services around it.
 | Version | 16 or later. CI runs 16 and 18, and the release rehearsal runs 18. The bundled service is `postgres:18`. |
 | The user | Owns the database and has `CREATEROLE`. It need not be a superuser. |
 | Encoding | The database and the client encoding are UTF-8. |
+| Time zone | Any. The instance sets UTC on each connection that reads or writes your data, so a day is a day in UTC. |
 | Extensions | `pg_trgm` is optional: where it is not available, error search of runs works without its index. |
 | Connections | `DATABASE_POOL_SIZE + DATA_POOL_SIZE + 3` for each replica, 1 more while it clones a workspace, and more for each dedicated database and data source. Under the server's `max_connections`. |
 | Not supported | A transaction pooler between the instance and Postgres. |
@@ -34,13 +35,17 @@ What an instance needs from the machine and the services around it.
 
 An S3-compatible store with one bucket (`S3_BUCKET`).
 
-| Request | When |
-| --- | --- |
-| `HeadBucket` | At start, and in every readiness check. Any answer other than success or 404 stops the instance at start. |
-| `CreateBucket` | Only when `HeadBucket` answers 404. |
-| `GetObject`, `PutObject`, `DeleteObject` | For files, bundles, payloads and archived audit months. |
+| Request | When | Right on Amazon S3 |
+| --- | --- | --- |
+| `HeadBucket` | At start, and in every readiness check. Any answer other than success or 404 stops the instance at start. | `s3:ListBucket`, on the bucket |
+| `CreateBucket` | Only when `HeadBucket` answers 404 at start. | `s3:CreateBucket`, on the bucket. Not needed when the bucket exists. |
+| `GetObject` | To read files, bundles, payloads and archived audit months. | `s3:GetObject`, on the objects |
+| `PutObject` | To write them. | `s3:PutObject`, on the objects |
+| `DeleteObject` | To delete them. | `s3:DeleteObject`, on the objects |
 
-The instance lists nothing, and needs no bucket policy, versioning or lifecycle rule. Requests time out after 60 seconds, and connecting after 5.
+Amazon S3 has no right with the name `HeadBucket`. The instance does not list the files in the bucket, but it needs `s3:ListBucket` for the check. Without that right, Amazon also answers 403 and not 404 for a file that does not exist. [Use your own object store](../../how-to/running/use-your-own-object-store) has a policy to copy.
+
+The bucket needs no bucket policy, versioning or lifecycle rule. Requests time out after 60 seconds, and connecting after 5.
 
 ## What it does not need
 

@@ -135,6 +135,13 @@ test("a value is shown as indented JSON, and nothing as a dash", () => {
   // A string that looks like a key is still a value: only what a colon follows is a key.
   rerender(<JsonView label="Input" value={["a:", 1]} />);
   expect(screen.getByRole("region", { name: "Input" }).textContent).toBe('[\n  "a:",\n  1\n]');
+  const stored = "flow-runs/a/run/output.json";
+  rerender(<JsonView label="Output" value={{ stored }} />);
+  expect(screen.getByLabelText("Output").textContent).toContain("A script can read it.");
+  rerender(<JsonView label="Output" value={{ stored, missing: true }} />);
+  expect(screen.getByLabelText("Output").textContent).toBe(
+    `This value is not in the file storage any more. It was kept as ${stored}.`,
+  );
   rerender(<JsonView label="Result" value={undefined} />);
   expect(screen.getByRole("region", { name: "Result" }).textContent).toBe("—");
 });

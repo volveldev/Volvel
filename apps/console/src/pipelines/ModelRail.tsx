@@ -25,6 +25,7 @@ import { type ComponentProps, type ReactNode, type RefObject, useRef, useState }
 import { count, counted, hm, listOf, zonedRunWords } from "../kit/format.ts";
 import { objectHref } from "../kit/objects.tsx";
 import {
+  HeldSinceCopy,
   type ModelStatus,
   ModelStatusPill,
   type WriteMode,
@@ -245,7 +246,7 @@ export function RailStatus({
   const next = status.nextRuns[0];
   const head = (
     <span className="flex flex-wrap items-baseline gap-x-2">
-      <ModelStatusPill status={status.status} built={Boolean(facts?.last)} />
+      <ModelStatusPill status={status.status} built={Boolean(facts?.last || facts?.copied)} />
       {status.status === "running" && facts?.current ? (
         <RailNote>
           {run ? <Link to={run}>Running</Link> : "Running"}
@@ -262,6 +263,8 @@ export function RailStatus({
                 shortWhen(facts.lastFinishedAt)
               )}
             </>
+          ) : facts?.copied ? (
+            "Not run here yet"
           ) : (
             "Not built yet"
           )}
@@ -274,7 +277,12 @@ export function RailStatus({
     return frame(
       <>
         {head}
-        <RailNote>Run it to build its table.</RailNote>
+        <RailNote>
+          {facts?.copied
+            ? "Its rows came with the copy of this workspace."
+            : "Run it to build its table."}
+        </RailNote>
+        {facts?.heldSinceCopy ? <HeldSinceCopy /> : null}
       </>,
     );
   }
@@ -301,6 +309,7 @@ export function RailStatus({
           {writtenWords(mode, facts.lastRows ?? null)}
         </span>
       )}
+      {facts.heldSinceCopy ? <HeldSinceCopy /> : null}
     </>,
   );
 }

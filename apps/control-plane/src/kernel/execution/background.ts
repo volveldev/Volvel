@@ -11,7 +11,12 @@ import { sampleWaiting } from "../figures.js";
 import { removeOldLinks } from "../flows/approval-links.js";
 import { advanceDueFlows } from "../flows/engine.js";
 import type { Kernel } from "../kernel.js";
-import { checkFreshness, runModelJobs, startChangedModels } from "../pipelines.js";
+import {
+  askUnansweredModelRuns,
+  checkFreshness,
+  runModelJobs,
+  startChangedModels,
+} from "../pipelines.js";
 import { pruneRateLimits } from "../ratelimit.js";
 import { rekeyIfRotating } from "../rekey.js";
 import { removeExpiredAliases } from "../resolve.js";
@@ -21,7 +26,7 @@ import { endLostClones } from "../tenancy/clone-end.js";
 import { removeExpiredImports } from "../tenancy/staging.js";
 import { removeOldPreviews } from "./bundles.js";
 import { removeExpiredAuthorizations } from "./oauth.js";
-import { endRunsWithoutJob, reapDeadRuns, requeueLostRuns } from "./runs.js";
+import { endRunsWithoutJob, passOnAnswers, reapDeadRuns, requeueLostRuns } from "./runs.js";
 import type { WorkerSupervisor } from "./supervisor.js";
 import { sweepTasks } from "./tasks.js";
 import { fireDueSchedules } from "./triggers.js";
@@ -99,6 +104,13 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     untaken = Date.now();
     await failUntakenModelRuns(kernel);
   };
+  let passed = 0;
+  /** Every 15 seconds: what trigger sources gave that could not be passed on at once (#1040). */
+  const answers = async () => {
+    if (Date.now() - passed < 15_000) return;
+    passed = Date.now();
+    await passOnAnswers(kernel);
+  };
   let erased = 0;
   /** Every 5 seconds: the rows a read of a source got through a worker, 30 s after it (decision 0024 §5). */
   const sourceRows = async () => {
@@ -119,6 +131,7 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["lost runs", () => requeueLostRuns(kernel)],
     ["dead runs", () => reapDeadRuns(kernel)],
     ["runs without a job", () => endRunsWithoutJob(kernel)],
+    ["source answers", answers],
     ["tasks", () => sweepTasks(kernel)],
     ["flows", () => advanceDueFlows(kernel)],
     // Clones whose process is gone (#1220).
@@ -127,6 +140,8 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["change marks", () => foldAllChanges(kernel)],
     // Model runs from the `models` queue, started without waiting for them (decision 0014 §3).
     ["models", () => runModelJobs(kernel)],
+    // Runs whose database has not said yet if it kept their rows (decision 0014 §3).
+    ["unanswered model runs", () => askUnansweredModelRuns(kernel)],
     // Models whose inputs changed and have been quiet for their wait (decision 0014 §5).
     ["inputs changed", () => startChangedModels(kernel)],
     // Landing sessions whose attempt is over, and the rows they staged (decision 0016 §7).

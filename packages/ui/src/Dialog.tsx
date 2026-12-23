@@ -2,6 +2,7 @@ import { Dialog as Base } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { iconClassesOf } from "./Button.tsx";
+import { useLayer } from "./layers.ts";
 import { InOverlay } from "./overlay.ts";
 import { useOpening } from "./presence.tsx";
 import { useReturnFocus } from "./returnFocus.ts";
@@ -77,6 +78,9 @@ export function Dialog({
   const shown = useOpening(open);
   const popup = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(open);
+  const onOpenChange = useLayer(shown, () => {
+    if (dismissible) onClose();
+  });
   // A form that is read after the dialog opened (a page's modal) has no field yet when the focus
   // is placed, and the focus waits on Close. When its first field arrives, and the person has not
   // moved the focus themselves, the field takes it.
@@ -128,7 +132,7 @@ export function Dialog({
     <InOverlay.Provider value={true}>
       <Base.Root
         open={shown}
-        onOpenChange={(next: boolean) => !next && dismissible && onClose()}
+        onOpenChange={onOpenChange}
         onOpenChangeComplete={(now: boolean) => {
           if (!now) onClosed?.();
         }}

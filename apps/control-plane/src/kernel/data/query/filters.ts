@@ -1,4 +1,5 @@
 import { type PageFilter, RELATIVE_RANGES, type RelativeRange } from "@volvel/manifest";
+import { MAX_FILTER_TEXT, MAX_SEARCH_WORDS } from "@volvel/widgets";
 import { badRequest } from "../../errors.js";
 
 /**
@@ -121,9 +122,6 @@ export function previousRange(range: { from: string; to: string }): { from: stri
 const refuse = (name: string, message: string) =>
   badRequest("The filters are not valid.", [{ path: `/filters/${name}`, message }]);
 
-/** The most words a search is given: each must be found, so more only slows the reading. */
-export const MAX_SEARCH_WORDS = 10;
-
 /** The words typed into a search: split at spaces, none when it is empty or only spaces. */
 export function wordsOf(text: string): string[] {
   return text.split(/\s+/).filter((word) => word !== "");
@@ -181,12 +179,16 @@ function filterValue(filter: PageFilter, raw: unknown, today: Date): unknown {
     }
     case "text": {
       if (typeof raw !== "string") throw refuse(name, "is text");
-      if (raw.length > 200) throw refuse(name, "is at most 200 letters");
+      if (raw.length > MAX_FILTER_TEXT) {
+        throw refuse(name, `is at most ${MAX_FILTER_TEXT} letters`);
+      }
       return raw === "" ? undefined : raw;
     }
     case "search": {
       if (typeof raw !== "string") throw refuse(name, "is the words to look for, as text");
-      if (raw.length > 200) throw refuse(name, "is at most 200 letters");
+      if (raw.length > MAX_FILTER_TEXT) {
+        throw refuse(name, `is at most ${MAX_FILTER_TEXT} letters`);
+      }
       const words = wordsOf(raw);
       if (words.length > MAX_SEARCH_WORDS) {
         throw refuse(name, `is at most ${MAX_SEARCH_WORDS} words`);

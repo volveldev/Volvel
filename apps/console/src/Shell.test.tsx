@@ -19,8 +19,18 @@ const me: Me = {
 const operator: Me = { ...me, instancePermissions: ["tenant:*"] };
 
 const answers: Record<string, unknown> = {};
+/** Every address that was asked for, in order. */
+let asked: string[] = [];
+/** What the person holds in the tenant, given to them at the tenant or in one workspace. */
+const holding = (permission: string, at: "tenant" | "workspace") => ({
+  sources: [{ id: "s1", scope: { type: at } }],
+  permissions: [{ permission, sources: ["s1"] }],
+});
 
 beforeEach(() => {
+  asked = [];
+  answers["/api/v1/me"] = me;
+  answers["/api/v1/tenants/t1/access/member/m1"] = holding("tenant:read", "tenant");
   answers["/api/v1/tenants/t1/workspaces"] = {
     items: [
       { id: "w1", name: "Main", slug: "main", type: "production" },
@@ -46,6 +56,7 @@ beforeEach(() => {
   };
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const url = String(input);
+    asked.push(url);
     const body = answers[url];
     return body === undefined
       ? new Response(JSON.stringify({ title: "Not found" }), { status: 404 })
@@ -122,6 +133,46 @@ test("in a tenant the sections are the tenant's, the open one is marked, and cou
   expect(within(sections).queryByText(/active/)).toBeNull();
 });
 
+test("the tenant's counts are asked for only by someone who may read the tenant (#1199)", async () => {
+  const counts = "/api/v1/tenants/t1/summary";
+  const held = "/api/v1/tenants/t1/access/member/m1";
+  const open = (path: string) => (
+    <Shell me={me} path={path} tenantId="t1" onSignOut={() => {}}>
+      <p>Screen</p>
+    </Shell>
+  );
+  // A role given in one workspace: the server refuses it the tenant's counts.
+  answers[held] = holding("tenant:read", "workspace");
+  const inWorkspace = show(open("/t/t1/workspaces/w2/docs"));
+  await waitFor(() => expect(asked).toContain(held));
+  await waitFor(() => expect(asked).toContain("/api/v1/tenants/t1/workspaces/w2/summary"));
+  inWorkspace.rerender(open("/t/t1/workspaces/w2/dashboards"));
+  await new Promise((done) => setTimeout(done, 50));
+  expect(asked).not.toContain(counts);
+  inWorkspace.unmount();
+
+  // The same permission at the tenant.
+  asked = [];
+  answers[held] = holding("tenant:read", "tenant");
+  const inTenant = show(open("/t/t1/workspaces"));
+  await waitFor(() => expect(asked).toContain(counts));
+  const members = () => screen.getByRole("link", { name: /^Members & access/ }).textContent;
+  await waitFor(() => expect(members()).toContain("4"));
+
+  // Then a tenant where they hold it in a workspace only: not asked, and no count of the other.
+  answers["/api/v1/tenants/t2/access/member/m1"] = holding("tenant:read", "workspace");
+  answers["/api/v1/tenants/t2/workspaces"] = { items: [] };
+  inTenant.rerender(
+    <Shell me={me} path="/t/t2/workspaces" tenantId="t2" onSignOut={() => {}}>
+      <p>Screen</p>
+    </Shell>,
+  );
+  await waitFor(() => expect(asked).toContain("/api/v1/tenants/t2/access/member/m1"));
+  await new Promise((done) => setTimeout(done, 50));
+  expect(asked).not.toContain("/api/v1/tenants/t2/summary");
+  expect(members()).not.toContain("4");
+});
+
 test("#267: AI assistant is under Governance after Retention, and left out of the sections and the palette for someone without assistant_settings:read", async () => {
   expect(whereIs("/t/t1/assistant", false)).toMatchObject({
     area: "tenant",
@@ -129,6 +180,8 @@ test("#267: AI assistant is under Governance after Retention, and left out of th
     help: "volvel-tenant-assistant",
   });
   // While what the person holds is not known, the entry is there: the server decides.
+  delete answers["/api/v1/me"];
+  delete answers["/api/v1/tenants/t1/access/member/m1"];
   const first = show(
     <Shell me={me} path="/t/t1/members" tenantId="t1" onSignOut={() => {}}>
       <p>Screen</p>
@@ -165,8 +218,6 @@ test("#267: AI assistant is under Governance after Retention, and left out of th
       screen.queryAllByRole("option").some((one) => /AI assistant/.test(one.textContent ?? "")),
     ).toBe(false),
   );
-  delete answers["/api/v1/me"];
-  delete answers["/api/v1/tenants/t1/access/member/m1"];
 });
 
 test("in a workspace the rail shows its areas, a flow run counts as a run, and the header says what needs attention", async () => {

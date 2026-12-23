@@ -98,7 +98,7 @@ By the end you will have an app in a tenant's repository that reads a table and 
    declare module "*.css";
    ```
 
-4. Write the page. Import the table's types as types only, from `@volvel/sdk`, so that none of the repository's server code reaches the browser. `TableOf<"visits">` is typed by `.platform/volvel-env.d.ts`, which `volvel build` writes. `useQuery` loads rows, and `runScript` starts the script as the person using the app. [The app client](../../reference/apps/app-client) lists everything `@volvel/app` gives you.
+4. Write the page. Import the table's types as types only, from `@volvel/sdk`, so that none of the repository's server code reaches the browser. `TableOf<"visits">` is typed by `.platform/volvel-env.d.ts`, which `volvel build` writes. `useQuery` loads rows, and its `error` says why they could not be read: without that line, a failed read looks like an empty list. `runScript` starts the script as the person using the app. [The app client](../../reference/apps/app-client) lists everything `@volvel/app` gives you.
 
    ```tsx title=apps/desk/main.tsx
    import { runScript, table, useQuery } from "@volvel/app";
@@ -123,6 +123,7 @@ By the end you will have an app in a tenant's repository that reads a table and 
          >
            Check in
          </Button>
+         {found.error ? <p role="alert">The visits could not be read. {found.error.message}</p> : null}
          <ul>
            {(found.data ?? []).map((row) => (
              <li key={row.id}>{row.pet}</li>

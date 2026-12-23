@@ -94,6 +94,7 @@ describe("a widget that found nothing", () => {
           state: { status: "empty", message: "Nothing matches the filters." },
           data: {},
           stale: false,
+          ofAnother: false,
           more: undefined,
           retry: () => {},
           all: async () => undefined,

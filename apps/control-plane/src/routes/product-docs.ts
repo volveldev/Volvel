@@ -20,6 +20,7 @@ import { consoleDirectory } from "../kernel/docs/product.js";
 import { productDocs } from "../kernel/docs/product-docs.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import { logoAddress } from "../kernel/logo.js";
 import { DEFAULT_PRODUCT_NAME } from "./branding.js";
 
 const RENDERED_KEPT = 300;
@@ -144,7 +145,9 @@ export function productDocsRoutes(app: FastifyInstance, kernel: Kernel): void {
       base: BASE,
       look: {
         themeHref: `${BASE}_theme.css`,
-        ...(row?.logo_key ? { logoHref: "/api/v1/instance/branding/logo" } : {}),
+        ...(row?.logo_key
+          ? { logoHref: logoAddress("/api/v1/instance/branding/logo", row.logo_key) as string }
+          : {}),
         iconsHref: "/api/v1/instance/branding/icons",
       },
       profile: "product",

@@ -525,6 +525,39 @@ describe("resources managed in the console, as files in the repository", () => {
     }
   };
 
+  test("a flow with a value where an expression belongs is refused by its flow, step and field", async () => {
+    // Written as a file, and in code by someone who does not check the types.
+    const flow = (path: string, input: string) => `
+      export const ${path} = defineFlow({
+        path: "flows/${path}",
+        nodes: {
+          start: { type: "trigger", trigger: { type: "manual" } },
+          check: { type: "script", script: "orders/check", input: ${input} as never },
+        },
+        edges: [["start", "check"]],
+      });`;
+    const said = await problems(
+      source.replace("{ defineScript,", "{ defineFlow, defineScript,") +
+        flow("object", "{}") +
+        flow("number", "5"),
+    );
+    expect(said.join("\n")).toContain(
+      "flows/object (flow): /body/nodes/check/input must be string",
+    );
+    expect(said.join("\n")).toContain(
+      "flows/number (flow): /body/nodes/check/input must be string",
+    );
+    const written = await failing({
+      "platform/flows/written.flow.yaml":
+        "schemaVersion: 1\nbody:\n  nodes:\n    start:\n      type: trigger\n      trigger:\n        type: manual\n" +
+        "    check:\n      type: script\n      script: orders/check\n      input:\n        name: trigger.name\n" +
+        "  edges:\n    - from: start\n      to: check\n",
+    });
+    expect(written.join("\n")).toContain(
+      "flows/written (flow): /body/nodes/check/input must be string",
+    );
+  });
+
   test("they are built into the same bundle, marked console-managed, and run beside the code", async () => {
     const dir = await withFiles({
       "platform/orders/hello.script.yaml": yaml,

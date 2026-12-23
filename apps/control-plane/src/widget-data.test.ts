@@ -429,6 +429,86 @@ function bundle(): Bundle {
         widgets: [...board.widgets, notesSql],
       }),
       manifest("app", "billing", { title: "Invoices", interface: "screens/invoices" }),
+      // Number filters over money and a share: `costs` is a table that no end user may read.
+      manifest("table", "fees", {
+        columns: {
+          fee: { type: "integer", description: "What is owed, in cents." },
+          share: { type: "number" },
+          nights: { type: "integer" },
+        },
+      }),
+      manifest("table", "costs", {
+        columns: { cost: { type: "integer", description: "What it costs us, in cents." } },
+      }),
+      manifest("interface", "screens/fees", {
+        title: "Fees",
+        pages: [
+          {
+            id: "main",
+            title: "Fees",
+            widgets: [
+              {
+                id: "filters",
+                type: "core/filter",
+                at: { x: 0, y: 0, w: 12, h: 2 },
+                config: {
+                  filters: ["fee", "share", "nights", "cost"].map((name) => ({
+                    name,
+                    type: "number",
+                  })),
+                },
+              },
+              {
+                id: "fees",
+                type: "core/table",
+                at: { x: 0, y: 2, w: 12, h: 6 },
+                data: {
+                  rows: {
+                    source: { visual: { table: "fees", columns: ["fee", "share", "nights"] } },
+                    filters: ["fee", "share", "nights"].map((name) => ({
+                      filter: name,
+                      column: name,
+                    })),
+                  },
+                },
+                config: {
+                  columns: [
+                    { column: "fee" },
+                    { column: "share", format: { style: "percent" } },
+                    { column: "nights" },
+                  ],
+                },
+              },
+              {
+                id: "costs",
+                type: "core/table",
+                at: { x: 0, y: 8, w: 12, h: 6 },
+                data: {
+                  rows: {
+                    source: { visual: { table: "costs", columns: ["cost"] } },
+                    filters: [
+                      { filter: "cost", column: "cost" },
+                      { filter: "nights", column: "cost" },
+                      { filter: "fee", column: "cost" },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      }),
+      manifest("app", "fees-app", { title: "Fees", interface: "screens/fees" }),
+      manifest("binding", "bindings/fees-app", {
+        role: "portal_user",
+        principal: { type: "end_users" },
+        resource: "fees-app",
+      }),
+      manifest("binding", "bindings/fees", {
+        role: "portal_user",
+        principal: { type: "end_users" },
+        resource: "fees",
+      }),
       manifest("binding", "bindings/app", {
         role: "portal_user",
         principal: { type: "end_users" },
@@ -1016,6 +1096,34 @@ describe("a draft", () => {
         )
       ).status,
     ).toBe(403);
+  });
+});
+
+describe("how the number filters of a page are typed", () => {
+  const formats = (
+    who: { get: (url: string) => Promise<{ status: number; body: Any }> },
+    prefix = "",
+    more = "",
+  ) => who.get(`${prefix}${ws()}/filter-formats?of=interface&path=screens/fees&page=main${more}`);
+  const cents = { style: "currency", currency: "USD", minorUnits: true };
+
+  test("is as their columns are shown, and a plain number is left out", async () => {
+    const read = await formats(alice);
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body).toEqual({
+      formats: { fee: cents, share: { style: "percent" }, cost: cents },
+    });
+  });
+
+  test("says nothing of a table that the caller may not read", async () => {
+    const read = await formats(ivy.browser, "/api/v1");
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body).toEqual({ formats: { fee: cents, share: { style: "percent" } } });
+  });
+
+  test("is not there for someone who may not open the page", async () => {
+    expect((await formats(browser(), "/api/v1")).status).toBe(404);
+    expect((await formats(ivy.browser, "/api/v1", "&draft=1")).status).toBe(403);
   });
 });
 

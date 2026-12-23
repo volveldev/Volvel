@@ -309,6 +309,7 @@ describe("a definition that changes its connector", () => {
       path: "/sources/vetsupply",
       message:
         'the data source "vetsupply" is set up here for MySQL, and this bundle declares it as PostgreSQL: set it up again, for PostgreSQL',
+      notSetUp: true,
     });
     const words =
       'The data source "vetsupply" was set up here for MySQL, and is now declared as a PostgreSQL database. Set it up again under Data sources: nothing is sent to it until then.';

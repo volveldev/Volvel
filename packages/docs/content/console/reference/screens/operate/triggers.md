@@ -94,7 +94,7 @@ The **New schedule** sheet saves a draft (**Save draft**) that runs once it is d
 | **Turned on** | Whether it fires. |
 | **Often used** | **Every hour**, **Every day at 9:00**, **Weekdays at 9:00**, **Mondays at 9:00**, **The first of each month**, or **Your own**. |
 | **When, as a cron line** | Five fields: minute, hour, day of month, month, day of week. |
-| **Time zone** | An IANA zone. The workspace's zone is offered; a schedule that names none runs in UTC. |
+| **Time zone** | An IANA zone. The workspace's zone is offered; a schedule that names none runs in UTC. Each zone has its current name, such as `Asia/Kolkata`. If you type an old name, such as `Asia/Calcutta`, you find the same zone. |
 | **Next times, in *zone*** | The next five times. |
 | **Skip a time while the run it started last is still going** | Whether to pass over a time while the last run goes. A schedule made here allows overlap unless this is checked; a flow's schedule node skips by default. |
 | **Tags for each run (optional)** | One expression to a line, over `trigger`, each giving a tag for the run. A tag is up to 64 characters of `a-z`, `0-9` and `_.:-`; an expression that fails leaves its tag out. Up to 10. |
