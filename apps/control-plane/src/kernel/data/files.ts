@@ -9,6 +9,7 @@ import {
   describeTable,
   findRows,
   getRow,
+  givenKey,
   insertRows,
   isKey,
   type Row,
@@ -96,11 +97,12 @@ export async function readFile(kernel: Kernel, db: Db | Trx, workspaceId: string
 }
 
 /**
- * Every file column of a tenant's tables, or of one workspace's, active or retired. The catalog
+ * Every file column of a tenant's tables, or of one workspace's, active or retired: a retired
+ * table still names its files. With `live`, only the active columns of active tables. The catalog
  * is in the database that holds the tables: asked of the platform's, a tenant with a database of
  * its own has no file columns, and every file looks unused (#1060).
  */
-async function fileColumns(owner: Db, tenantId: string, workspaceId?: string) {
+async function fileColumns(owner: Db, tenantId: string, workspaceId?: string, live = false) {
   let query = owner
     .selectFrom("data_column")
     .innerJoin("data_table", "data_table.id", "data_column.table_id")
@@ -115,6 +117,11 @@ async function fileColumns(owner: Db, tenantId: string, workspaceId?: string) {
     .where("data_table.tenant_id", "=", tenantId)
     .where("data_column.type", "=", "file");
   if (workspaceId) query = query.where("data_table.workspace_id", "=", workspaceId);
+  if (live) {
+    query = query
+      .where("data_table.status", "=", "active")
+      .where("data_column.status", "=", "active");
+  }
   return query.execute();
 }
 
@@ -206,7 +213,9 @@ export async function mayReadFile(
   const at = { tenantId: workspace.tenantId, workspaceId: workspace.id };
   if (await ctx.allowed("data_all:read", at)) return true;
   const store = await kernel.data.forTenant(workspace.tenantId);
-  for (const column of await fileColumns(store.owner, workspace.tenantId, workspace.id)) {
+  // Only live tables and columns are asked: nobody reads the rows of a retired one, and it does
+  // not stand in the way of a live table that names the file too.
+  for (const column of await fileColumns(store.owner, workspace.tenantId, workspace.id, true)) {
     const here = { ...at, ...(column.resourceId ? { resourceId: column.resourceId } : {}) };
     if (!(await ctx.allowed("data:read", here))) continue;
     const everything = await ctx.allowed("data_all:read", here);
@@ -420,8 +429,9 @@ export async function deleteRowsKeepingFiles(
   workspace: { tenantId: string; id: string },
   by: Principal | { type: string; id: string | null },
   target: RowTarget,
-  ids: string[],
+  asked: string[],
 ): Promise<{ deleted: string[]; missing: string[] }> {
+  const ids = asked.map((id) => givenKey(target, id));
   const columns = target.columns.filter((column) => column.type === "file");
   const before = new Map<string, Row>();
   if (columns.length > 0) {

@@ -9,7 +9,7 @@ import { createKernel, type Kernel } from "./kernel/kernel.js";
 import { rekey, rekeyDataRole } from "./kernel/rekey.js";
 import { revealSecret, setSecret } from "./kernel/secrets.js";
 import { openSecrets } from "./kernel/sso/providers.js";
-import { tenantKey } from "./kernel/tenant-keys.js";
+import { sealingKey } from "./kernel/tenant-keys.js";
 import { startTestApp, type TestApp } from "./testing.js";
 
 describe("the vault with two keys", () => {
@@ -151,7 +151,7 @@ describe("rotating the master key", () => {
     // More than one batch of tenant keys, so a pass can stop between batches.
     for (let i = 0; i < 4; i++) {
       const id = (await t.admin.post("/tenants", { slug: `t${i}`, name: `T${i}` })).body.id;
-      await tenantKey(t.db, t.kernel.vault, id);
+      await sealingKey(t.db, t.kernel.vault, id);
     }
     const both = restart(newKey, oldKey);
     const looked = await rekey(both, { look: true });
@@ -225,7 +225,7 @@ describe("rotating the master key", () => {
   test("a value a replica on the old key sealed during the swap is moved by the next pass", async () => {
     const lagging = restart(oldKey);
     const late = (await t.admin.post("/tenants", { slug: "late", name: "Late" })).body.id;
-    await tenantKey(t.db, lagging.vault, late);
+    await sealingKey(t.db, lagging.vault, late);
     const both = restart(newKey, oldKey);
     expect((await rekey(both, { look: true })).rewrapped["tenant keys"]).toBe(1);
     expect((await rekey(both)).rewrapped["tenant keys"]).toBe(1);

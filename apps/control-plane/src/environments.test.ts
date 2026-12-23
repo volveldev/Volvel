@@ -51,10 +51,10 @@ const script = (path: string, uses: Record<string, string[]> = {}) =>
   });
 const items = (columns: Record<string, object>) => manifest("table", "items", { columns });
 
-function bundle(manifests: BundleManifest[]): Bundle {
+function bundle(manifests: BundleManifest[], sdkVersion = "0.2.0"): Bundle {
   const unsigned = {
     formatVersion: 1 as const,
-    sdkVersion: "0.2.0",
+    sdkVersion,
     core: { min: "0.0.0", below: "99.0.0" },
     manifests,
     code: "export const main = { execute: async () => ({}) };",
@@ -1292,6 +1292,45 @@ describe("a workspace's settings", () => {
     const before = (await alice.get(ws(id))).body;
     const same = await alice.patch(ws(id), {});
     expect([same.status, same.body]).toEqual([200, before]);
+  });
+
+  test("a clone keeps the time zone, the run limits and what is paused by itself (#1057)", async () => {
+    const id = await make("paused");
+    const deployed = await deploy(
+      alice,
+      id,
+      bundle(
+        [
+          manifest("table", "orders", { columns: { code: { type: "integer" } } }),
+          manifest("model", "sales/agg", { sql: "select count(*) as n from orders" }),
+        ],
+        "0.5.0",
+      ),
+    );
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    const reason = "Do not run: it bills";
+    expect((await alice.put(`${ws(id)}/models/pauses/sales/agg`, { reason })).status).toBe(204);
+    await alice.patch(ws(id), {
+      timeZone: "Europe/Berlin",
+      modelRunsAtOnce: 1,
+      concurrencyLimit: 3,
+    });
+    const done = await cloned({ slug: "paused-copy", name: "Copy" }, alice, id);
+    expect(done.body.status, JSON.stringify(done.body)).toBe("succeeded");
+    expect((await alice.get(ws(done.body.workspaceId))).body).toMatchObject({
+      timeZone: "Europe/Berlin",
+      modelRunsAtOnce: 1,
+      concurrencyLimit: 3,
+      triggersPaused: true,
+    });
+    const pausesOf = (workspace: string) =>
+      t.db
+        .selectFrom("trigger_pause")
+        .select(["path", "node_id", "reason", "paused_by", "paused_at"])
+        .where("workspace_id", "=", workspace)
+        .execute();
+    expect(await pausesOf(done.body.workspaceId)).toEqual(await pausesOf(id));
+    expect(await pausesOf(id)).toMatchObject([{ path: "sales/agg", reason }]);
   });
 });
 

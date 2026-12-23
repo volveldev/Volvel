@@ -1,7 +1,7 @@
-import { RunError, runScript, table } from "@volvel/app";
+import { type Query, RunError, runScript, table, useQuery } from "@volvel/app";
 // Types only: none of the repository's server code reaches the browser. The tables are typed by name, by .platform/volvel-env.d.ts.
 import type { Row, TableOf } from "@volvel/sdk";
-import { Badge, type BadgeTone, Skeleton } from "@volvel/ui";
+import { Badge, type BadgeTone, Button, Notice, Skeleton } from "@volvel/ui";
 import { useEffect } from "react";
 // These two files import nothing, so they are safe in the browser.
 import {
@@ -98,6 +98,65 @@ export const dayRange = (date: string) => ({
     },
   ],
 });
+
+/** Why a read failed, and what it was a read of. */
+class NotReadError extends Error {
+  readonly key: string;
+  constructor(key: string, error: unknown) {
+    super(messageOf(error));
+    this.key = key;
+  }
+}
+
+/**
+ * `useQuery` for one thing at a time: a clinic, a day, a client. `key` names it. `useQuery` keeps
+ * its last answer until the next one comes, so a day that is not read yet would say what was true
+ * of the day before, such as "No visits this day". Here `data` and `error` are only ever those of
+ * this key, and both are `undefined` until its first answer. A read again of the same key keeps
+ * what is on the screen.
+ */
+export function useQueryOf<T>(key: string, load: () => Promise<T>): Query<T> {
+  const read = useQuery(async () => {
+    try {
+      return { key, value: await load() };
+    } catch (error) {
+      throw new NotReadError(key, error);
+    }
+  }, [key]);
+  return {
+    ...read,
+    data: read.data?.key === key ? read.data.value : undefined,
+    error: read.error instanceof NotReadError && read.error.key === key ? read.error : undefined,
+  };
+}
+
+/** A read that failed, in words of its own: it is never the same as finding nothing. */
+export function NotRead({
+  what,
+  but,
+  error,
+  again,
+}: {
+  what: string;
+  /** What the rest of the screen lacks because of it. */
+  but?: string;
+  error: Error;
+  again: () => void;
+}) {
+  return (
+    <Notice
+      tone="danger"
+      action={
+        <Button size="small" onClick={again}>
+          Try again
+        </Button>
+      }
+    >
+      {what} could not be read. {but ? `${but} ` : ""}
+      {error.message}
+    </Notice>
+  );
+}
 
 /** The message a script or the API gave, for showing beside what was tried. */
 export const messageOf = (error: unknown) =>

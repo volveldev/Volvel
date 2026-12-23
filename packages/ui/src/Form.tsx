@@ -9,6 +9,7 @@ import {
   TextAreaField,
   TextField,
 } from "./Fields.tsx";
+import { stopAtHalfTyped } from "./halfTyped.ts";
 import { Notice } from "./Notice.tsx";
 
 /** One field of a form: the part of JSON Schema the form understands. */
@@ -194,7 +195,7 @@ export function Form({ schema, value, onSubmit, submitLabel, errors, disabled }:
 
   const submit = async (event: { preventDefault(): void }) => {
     event.preventDefault();
-    if (off) return;
+    if (off || stopAtHalfTyped(form.current)) return;
     const checked = checkForm(schema, draft);
     setFound(checked.errors);
     const first = Object.keys(checked.errors)[0];

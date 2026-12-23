@@ -20,7 +20,7 @@ export function bannerWords(
   run: FlowRunDetail,
   sample: string | undefined,
 ): { lead: string; node?: string; tail?: string } {
-  const how = sample ? `with the sample “${sample}”` : "with the input you gave";
+  const how = sample ? `with the sample “${sample}”` : "with the input it was given";
   const started = `started by ${run.triggerNode} ${how}`;
   const waiting = waitingApprovals(run);
   switch (run.state) {

@@ -141,7 +141,8 @@ export function WorkspaceControls({
         >
           A new dev workspace with what is deployed here, and its rows and files if you choose. With
           Safety on it gets no connections, data sources, group members or secrets until you set
-          them up. With Safety off it gets this workspace's.
+          them up. With Safety off it gets this workspace's. It keeps the time zone, the run limits
+          and what is paused alone.
         </SettingsRow>
         <SettingsRow
           title={<span className="text-danger">Delete workspace</span>}
@@ -585,7 +586,7 @@ function CloneDialog({
       open={open}
       onClose={onClose}
       title={`Clone ${workspace.name}`}
-      description="The copy is a dev workspace linked to this one. Its triggers start paused."
+      description="The copy is a dev workspace linked to this one. Its triggers start paused. It keeps the time zone and the run limits. What is paused alone here is also paused in the copy."
     >
       {clone ? (
         <div className="flex flex-col gap-3">
