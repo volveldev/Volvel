@@ -15,7 +15,7 @@ import { isCaller, standsIn } from "../authorize.js";
 import { HttpError } from "../errors.js";
 import { payloadSchemas } from "../execution/bundles.js";
 import { type Known, redact, redactText } from "../execution/redact.js";
-import { startRun } from "../execution/runs.js";
+import { ranBefore, startRun } from "../execution/runs.js";
 import { servedValues } from "../execution/served.js";
 import { figuresFor } from "../figures-for.js";
 import { approvalDetail, approvalTitle } from "../flows/approval-detail.js";
@@ -336,8 +336,9 @@ export async function workspaceTools(
                 .selectFrom("run")
                 .select("id")
                 .where("workspace_id", "=", workspace.id)
-                .where("script_path", "=", resource.path)
                 .where("idempotency_key", "=", idempotencyKey)
+                .where(ranBefore("run", idempotencyKey, resource.id, [resource.path]))
+                .orderBy("id")
                 .executeTakeFirst()
             : undefined;
           if (earlier) return showRun(await ended(() => readRun(earlier.id)), mask === "always");
@@ -404,8 +405,9 @@ export async function workspaceTools(
                 .selectFrom("flow_run")
                 .select("id")
                 .where("workspace_id", "=", workspace.id)
-                .where("flow_path", "=", resource.path)
                 .where("idempotency_key", "=", idempotencyKey)
+                .where(ranBefore("flow_run", idempotencyKey, resource.id, [resource.path]))
+                .orderBy("id")
                 .executeTakeFirst()
             : undefined;
           if (earlier)

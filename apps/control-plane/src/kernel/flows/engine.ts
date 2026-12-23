@@ -27,6 +27,7 @@ import {
   cancelRun,
   heldKeys,
   MAX_TAGS,
+  ranBefore,
   refuseUnstorable,
   sameStart,
   startRun,
@@ -214,9 +215,10 @@ export async function startFlowRun(kernel: Kernel, trx: Trx, startRequest: Start
       .selectFrom("flow_run")
       .selectAll()
       .where("workspace_id", "=", request.workspaceId)
-      // The same request sent again after the flow was renamed finds its first run.
-      .where("flow_path", "in", [request.flow, ...formerFlows])
       .where("idempotency_key", "=", key)
+      // The same request sent again after the flow was renamed finds its first run.
+      .where(ranBefore("flow_run", key, resource?.id ?? null, [request.flow, ...formerFlows]))
+      .orderBy("id")
       .executeTakeFirst();
     if (!earlier) break;
     const same = sameStart(

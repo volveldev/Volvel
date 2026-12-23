@@ -46,6 +46,8 @@ Volvel stores each key with its source in front. For the API, it stores `api:<ca
 
 A repeat that sends a different `input` with the same key does not start a run with the new input and is not refused: it returns the first run, unchanged. Change the key when the work is different.
 
+The key belongs to the script or flow, not to its path. After a rename, the same key still returns the first run. A new script at the old path is another script, so the same key starts a run of it. This is also true for a script that you delete and make again.
+
 ## Other places that take a key
 
 | Where | How | What it does |
@@ -68,7 +70,7 @@ The answer has `idempotencyKey`, which is the key that you sent. Volvel keeps th
 
 ## If it does not work
 
-- **Two runs started.** The two requests used different keys, or different script paths, or different workspaces, or came from different callers, or one had no key. A request with no key always starts a new run.
+- **Two runs started.** The two requests used different keys, or were for different scripts, or different workspaces, or came from different callers, or one had no key. A request with no key always starts a new run.
 - **400 on `idempotencyKey`.** It must be a string of 1 to 200 characters. It must not start with one of Volvel's prefixes.
 - **404 on the script.** The path is not a script of this workspace. Scripts are named by path, such as `appointments/free-times`.
 - **400 "The input does not match the script's schema."** `errors` says which part of `input` is wrong. No run was started.

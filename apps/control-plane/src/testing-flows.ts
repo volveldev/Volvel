@@ -60,10 +60,13 @@ export async function place(t: TestApp, manifests: BundleManifest[]) {
     })
   ).body.id as string;
   const ws = `/tenants/${tenant}/workspaces/${workspace}`;
-  const deploy = async (what: BundleManifest[]) => {
+  const deploy = async (what: BundleManifest[], allowDelete: string[] = []) => {
     const up = await t.admin.post(`${ws}/bundles`, bundle(what));
     expect(up.status, JSON.stringify(up.body)).toBeLessThan(300);
-    const done = await t.admin.post(`${ws}/deployments`, { bundleId: up.body.id });
+    const done = await t.admin.post(`${ws}/deployments`, {
+      bundleId: up.body.id,
+      ...(allowDelete.length > 0 ? { allowDelete } : {}),
+    });
     expect(done.status, JSON.stringify(done.body)).toBe(201);
   };
   await deploy(manifests);
