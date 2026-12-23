@@ -258,6 +258,7 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             workspace_id: params.w,
             pool,
             connector,
+            kind: "describe-source",
           })) ?? null;
         // The name its tables are qualified by: a MySQL source's database, which is its schema.
         const schema = isSourceConnectorName(connector)

@@ -11,6 +11,7 @@ import {
   pipelineNamed,
   SLICE_GRAINS,
   type SliceGrain,
+  skipWords,
 } from "../backfill.js";
 import { HttpError } from "../errors.js";
 import { folderTitles } from "../folders.js";
@@ -20,6 +21,7 @@ import { treeOrder, workspaceModelGraph } from "../models.js";
 import {
   type BackfillPlan,
   backfillPlan,
+  notRunIn,
   pipelineModels,
   runModels,
   selection,
@@ -101,7 +103,7 @@ export function byPipelineWords(
  * the same, so a person reads one thing in both places (POLISH-002).
  */
 export function runWords(
-  order: readonly string[],
+  all: readonly string[],
   ask: {
     model?: string;
     pipeline?: string;
@@ -110,13 +112,26 @@ export function runWords(
     to?: boolean;
     /** The pipeline's title, which names it (#812). */
     title?: string | null;
+    /** The models that do not run: those a pause holds, and those left out (#1340). */
+    not?: { paused: readonly string[]; filled: readonly string[] };
   },
 ): string {
+  const { not, ...rest } = ask;
+  if (not && not.paused.length + not.filled.length > 0) {
+    const order = all.filter((one) => !not.paused.includes(one) && !not.filled.includes(one));
+    const said = order.length > 0 ? runWords(order, rest) : "Nothing runs.";
+    return [said, ...skipWords("run", all, not)].join(" ");
+  }
+  const order = all;
   if (ask.pipeline !== undefined) {
     const pipeline = ask.pipeline;
     const named = pipelineNamed(pipeline, ask.title);
     const outside = order.filter((one) => !one.startsWith(`${pipeline}/`));
     const mine = order.filter((one) => one.startsWith(`${pipeline}/`));
+    // A pause can hold each model of the pipeline, and not what reads them.
+    if (mine.length === 0) {
+      return `Run what reads the pipeline ${named}: ${listed(outside)}. Each writes its table again.`;
+    }
     const then = outside.length > 0 ? `, then what reads them: ${listed(outside)}` : "";
     // A run of a pipeline runs its sub-pipelines too (decision 0031 §7): the card says each.
     const grouped = byPipelineWords(pipeline, order);
@@ -287,6 +302,15 @@ export async function modelRunner(
       const order =
         plan?.order ??
         selection(graph as NonNullable<typeof graph>, asked, { downstream, upstream, to });
+      // Said by the same plan that a start makes: a model that it skips is not said to run.
+      const not = plan
+        ? undefined
+        : await notRunIn(kernel, workspace, {
+            ...(whole ? { models: [], pipeline: path } : { models: [path] }),
+            downstream,
+            upstream,
+            ...(to ? { to } : {}),
+          });
       const input: Record<string, unknown> = {
         ...(whole ? { pipeline: true } : {}),
         ...(downstream ? { downstream: true } : {}),
@@ -320,6 +344,7 @@ export async function modelRunner(
                 downstream,
                 upstream,
                 to: to !== undefined,
+                ...(not ? { not } : {}),
               }),
         }),
         call: async (_args, options) => {

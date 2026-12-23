@@ -20,8 +20,11 @@ export interface SourceProblem {
 const NETWORK_CODES = [
   "ECONNREFUSED",
   "ENOTFOUND",
+  // The name server did not answer: the name is not looked up, and may be right.
+  "EAI_AGAIN",
   "ETIMEDOUT",
   "EHOSTUNREACH",
+  "ENETUNREACH",
   "ECONNRESET",
   "EPIPE",
   "PROTOCOL_CONNECTION_LOST",

@@ -1,5 +1,10 @@
 import { type Kysely, sql } from "@volvel/db";
-import { noSnapshotWords, type SqlServerIsolation, sqlserverColumnType } from "@volvel/manifest";
+import {
+  noSnapshotWords,
+  SQLSERVER_TYPE_SQL,
+  type SqlServerIsolation,
+  sqlserverColumnType,
+} from "@volvel/manifest";
 import { readOnlyWords } from "./dialect.js";
 import type { ColumnMeta, RowTarget } from "./rows.js";
 
@@ -16,6 +21,7 @@ interface CatalogColumn {
   table_name: string;
   column_name: string;
   type: string;
+  collation: string | null;
   is_nullable: boolean;
   has_default: boolean;
 }
@@ -26,14 +32,15 @@ export async function sqlserverTables(db: AnyDb, schema: string): Promise<RowTar
   // Postgres domain is; `rowversion` is named `timestamp` there.
   const columns = await sql<CatalogColumn>`
     select o.name as table_name, c.name as column_name,
-      case when t.is_user_defined = 1 then type_name(t.system_type_id) else t.name end as type,
+      ${sql.raw(SQLSERVER_TYPE_SQL)} as type,
+      c.collation_name as collation,
       c.is_nullable,
       cast(case when c.default_object_id <> 0 or c.is_identity = 1 or c.is_computed = 1
-        or t.system_type_id = 189 then 1 else 0 end as bit) as has_default
+        or c.system_type_id = 189 then 1 else 0 end as bit) as has_default
     from sys.objects o
     join sys.schemas s on s.schema_id = o.schema_id
     join sys.columns c on c.object_id = o.object_id
-    join sys.types t on t.user_type_id = c.user_type_id
+    left join sys.types t on t.user_type_id = c.user_type_id
     where s.name = ${schema} and o.type in ('U', 'V') and o.is_ms_shipped = 0
     order by o.name, c.column_id
   `.execute(db);
@@ -80,6 +87,7 @@ export async function sqlserverTables(db: AnyDb, schema: string): Promise<RowTar
             type: answer.type ?? column.type,
             ...(answer.conversion ? { conversion: answer.conversion } : {}),
             sourceType: column.type,
+            ...(column.collation ? { collation: column.collation } : {}),
             required: !column.is_nullable,
             hasDefault: column.has_default,
             writable: false,

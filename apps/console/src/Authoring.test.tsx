@@ -497,6 +497,27 @@ test("opened from a failed run elsewhere, the editor carries its input and says 
   ).toBe("/t/t1/workspaces/w9/runs/r7");
 });
 
+test("opened from a run whose input is gone, the editor says so and tests with a new input (#1308)", async () => {
+  routes["GET /tenants/t1/workspaces/w9/runs/r7"] = () =>
+    finishedRun("r7", {
+      bundleVersion: 7,
+      input: { stored: "runs/r7/input.json", missing: true },
+    });
+  routes["GET /tenants/t1/workspaces/w9"] = () => ({
+    id: "w9",
+    name: "Production",
+    type: "production",
+  });
+  routes[`GET ${base}/drafts/hello/greet`] = () => draftOf("export default async () => ({});\n");
+  history.replaceState(null, "", "/t/t1/workspaces/w1/scripts/edit/hello/greet?fromRun=w9%3Ar7");
+  show(<AtAddress />);
+  const said = await screen.findByText(/is not in the file storage any more/);
+  expect(said.textContent).toContain("Give a new input in the test pane");
+  expect(said.textContent).not.toContain("is in the test pane");
+  const pane = screen.getByRole("region", { name: "Test pane" });
+  expect(pane.innerHTML).not.toContain("runs/r7/input.json");
+});
+
 test("a draft of a script is discarded, after saying what that does", async () => {
   routes[`DELETE ${base}/drafts/hello/greet`] = () => ({});
   openSaved();

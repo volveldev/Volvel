@@ -96,6 +96,28 @@ export async function changeMarks(
   return marks;
 }
 
+/** What a run records of its inputs: each one's count, by its name then and by its table's ID. */
+export interface RunMarks {
+  input_marks: string;
+  table_marks: string;
+}
+
+/** The marks of some tables as they are now, for a run that is about to read them. */
+export async function runMarks(
+  db: Db,
+  tables: readonly { id: string; name: string }[],
+): Promise<RunMarks> {
+  const marks = await changeMarks(
+    db,
+    tables.map((one) => one.id),
+  );
+  const count = (id: string) => marks.get(id)?.sequence ?? 0;
+  return {
+    input_marks: JSON.stringify(Object.fromEntries(tables.map((one) => [one.name, count(one.id)]))),
+    table_marks: JSON.stringify(Object.fromEntries(tables.map((one) => [one.id, count(one.id)]))),
+  };
+}
+
 /**
  * Folds every data store in use: the platform database, and each dedicated database a
  * tenant keeps its tables in. A store that cannot be reached is skipped this time: its log

@@ -8,9 +8,9 @@ import {
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { inflateRawSync } from "node:zlib";
-import { newId } from "@volvel/db";
+import { newId, sql } from "@volvel/db";
 import { generate } from "selfsigned";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { SignedXml } from "xml-crypto";
 import { encrypt } from "xml-encryption";
 import { dns } from "./kernel/apps/challenge.js";
@@ -1127,6 +1127,37 @@ describe("a tenant's end users signing in over SAML", () => {
     });
   });
 
+  test("past the limit of a member's single sign-on, the browser is back at the sign-in screen with the reason", async () => {
+    const id = "00000000-0000-7000-8000-000000000000";
+    for (const [method, step] of [
+      ["GET", "start"],
+      ["GET", "callback"],
+      ["POST", "acs"],
+    ] as const) {
+      const ask = () =>
+        t.app.inject({
+          method,
+          url: `/api/v1/sso/${id}/${step}`,
+          remoteAddress: "203.0.113.78",
+          ...(method === "POST"
+            ? {
+                headers: { "content-type": "application/x-www-form-urlencoded" },
+                payload: "SAMLResponse=x",
+              }
+            : {}),
+        });
+      let last = await ask();
+      expect(last.statusCode).toBe(404);
+      for (let i = 0; i < 61 && last.statusCode === 404; i++) last = await ask();
+      expect([step, last.statusCode, last.headers.location]).toEqual([
+        step,
+        302,
+        "/?sso_error=too_many_tries",
+      ]);
+      expect(last.headers["cache-control"]).toBe("no-store");
+    }
+  });
+
   test("past the limit, the browser is shown a page that says what happened, with the way back", async () => {
     // From an address of its own: the limit is for each, and the other tests start here too.
     const begin = () =>
@@ -1522,6 +1553,18 @@ describe("a tenant's end users signing in over SAML", () => {
     expect((await shop.get(`/api/v1/tenants/${tenant}/session`)).body.principal.email).toBe(
       "pat@customer.example",
     );
+    // The console is not at the hostname: past a member's limit there is no screen to go back to.
+    const member = () =>
+      t.app.inject({
+        method: "GET",
+        url: "/api/v1/sso/00000000-0000-7000-8000-000000000000/start",
+        remoteAddress: "203.0.113.79",
+        headers: { host: SHOP },
+      });
+    let last = await member();
+    for (let i = 0; i < 61 && last.statusCode === 404; i++) last = await member();
+    expect(last.statusCode).toBe(429);
+
     // The provider does not answer at the hostname.
     expect(
       (await shop.form(`/_/sso/${provider}/acs`, { SAMLResponse: "x" }, "https://idp.acme.test"))
@@ -1575,9 +1618,33 @@ describe("a tenant's end users signing in over SAML", () => {
         .body.password,
     ).toBe(true);
 
-    // With no domain listed, it is required of everyone, and the page asks for no password.
+    // Taking its last proved domain away does not require it of everyone: it is required no more.
+    const waiting = await alice.post(`${providers()}/${provider}/domains`, {
+      domain: "later.example",
+    });
     const domains = (await alice.get(`${providers()}/${provider}/domains`)).body.items;
-    await alice.delete(`${providers()}/${provider}/domains/${domains[0].id}`);
+    const proved = domains.find((one: Any) => one.verified);
+    const lifted = async () => (await audit("identity_provider.enforcement_lifted")).length;
+    const before = await lifted();
+    expect((await alice.delete(`${providers()}/${provider}/domains/${proved.id}`)).status).toBe(
+      204,
+    );
+    expect((await alice.get(`${providers()}/${provider}`)).body).toMatchObject({
+      enabled: true,
+      enforce: false,
+    });
+    expect(await lifted()).toBe(before + 1);
+    expect((await audit("identity_provider.enforcement_lifted")).at(-1)?.details).toMatchObject({
+      name: "Acme Customers",
+      because: "its last proved domain was removed",
+    });
+    expect((await browser().get(`${portal}/sign-in`)).body).toContain('type="password"');
+
+    // Required with no proved domain, it is required of everyone, and the page asks for no
+    // password. Taking away a domain that was never proved changes nothing.
+    await alice.patch(`${providers()}/${provider}`, { enforce: true });
+    await alice.delete(`${providers()}/${provider}/domains/${waiting.body.id}`);
+    expect((await alice.get(`${providers()}/${provider}`)).body.enforce).toBe(true);
     const page = await browser().get(`${portal}/sign-in`);
     expect(page.body).not.toContain('type="password"');
     expect(page.body).toContain("Sign in with Acme Customers");
@@ -1642,6 +1709,55 @@ describe("a tenant's members signing in over SAML", () => {
 });
 
 // ----- Moving a tenant -----
+
+describe("two changes to one provider at once", () => {
+  test("a rename does not bring back the requirement that went with the last proved domain", async () => {
+    // An earlier test ended her sessions.
+    alice = await t.signIn("alice@acme.example", PASSWORD);
+    const made = await alice.post(providers(), {
+      audience: "end_users",
+      protocol: "saml",
+      name: "Raced",
+      config: { metadataXml: saml.metadata },
+    });
+    const url = `${providers()}/${made.body.id}`;
+    const domain = await alice.post(`${url}/domains`, { domain: "raced.example" });
+    await t.db
+      .updateTable("identity_domain")
+      .set({ verified_at: new Date() })
+      .where("id", "=", domain.body.id)
+      .execute();
+    expect((await alice.patch(url, { enabled: true, enforce: true })).body.enforce).toBe(true);
+
+    // The provider's row is held until both requests wait for it, the removal first.
+    const waiting = (count: number) =>
+      vi.waitFor(
+        async () => {
+          const { rows } = await sql<{ n: number }>`
+            select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'`.execute(t.db);
+          expect(rows[0]?.n).toBe(count);
+        },
+        { timeout: 10_000 },
+      );
+    const answers = await t.db.transaction().execute(async (trx) => {
+      await trx
+        .selectFrom("identity_provider")
+        .select("id")
+        .where("id", "=", made.body.id)
+        .forUpdate()
+        .execute();
+      const removing = alice.delete(`${url}/domains/${domain.body.id}`);
+      await waiting(1);
+      const renaming = alice.patch(url, { name: "Raced 2" });
+      await waiting(2);
+      return [removing, renaming];
+    });
+    expect((await Promise.all(answers)).map((one) => one.status)).toEqual([204, 200]);
+    expect((await alice.get(url)).body).toMatchObject({ name: "Raced 2", enforce: false });
+    expect((await alice.delete(url)).status).toBe(204);
+  });
+});
 
 describe("a tenant with providers, exported and imported", () => {
   test("its providers arrive paused and its domains unproved, until someone confirms them", async () => {
