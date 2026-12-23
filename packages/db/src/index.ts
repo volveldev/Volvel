@@ -75,6 +75,7 @@ export type {
   PromotionRequestTable,
   ResourceMeta,
   RunStatus,
+  RunTable,
   ScopeType,
   StepStatus,
   TenantReleaseStatus,

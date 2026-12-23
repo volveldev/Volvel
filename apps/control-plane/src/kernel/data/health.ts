@@ -1,6 +1,7 @@
 import { sql } from "@volvel/db";
 import type { Db, Trx } from "../audit.js";
 import type { Kernel } from "../kernel.js";
+import { storable } from "../storable.js";
 import { openSource, sourceFailure } from "./sources.js";
 
 /** How long a check may wait for an answer. */
@@ -70,7 +71,7 @@ export async function recordHealth(
   },
 ): Promise<HealthResult> {
   const checkedAt = new Date();
-  const problem = check.problem?.slice(0, 500) ?? null;
+  const problem = check.problem === null ? null : storable(check.problem.slice(0, 500));
   const values = {
     ok: problem === null,
     problem,

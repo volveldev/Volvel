@@ -29,3 +29,12 @@
 
 ## Second check, 2026-11-23 (second agent)
 One pass of steps 1 to 13 on the current build, CLI from `pnpm pack` in a scratch folder, tenant `he-check`; key `tut-cli-chk2` revoked at the end. Console steps by Playwright. Step 11 (portal sign-in, **Ask for a device**, **Send request**) and step 12 (approval page, **Approve**) walked at 390 px in dark: no horizontal overflow, "Collect it from" is a segmented control. Not run: `volvel dev`, `pull`, the agent part.
+
+## Third check, 2026-12-22 (#1027)
+
+Steps 1 to 13 in one pass on a throwaway instance of 0.14.0 at `http://localhost:8307`, tenant `higher-ed`, mail kept in a folder. The CLI ran from the checkout. Playwright for the console and browser steps, 1440 px, light.
+
+- Step 9 as the page had it, with no `MAIL_CAPTURE_DIR`, could not work on an instance that sends mail. The script wrote the students, devices, requests and loans, then failed at the first student's account. It could not be run again on the same workspace. The script now checks for the mail folder before it writes. With no folder, and with a folder that does not exist, it stopped with "Nothing was changed." The same workspace then filled with the page's command.
+- Steps 1 to 8 and 10 to 13 gave what the page says: 43 created, `REQ-S5W6CF laptop`, the mailed link, "Approved. Thank you, Tut Desk.", the three runs, `ready LT-0010`.
+- Corrected: "Before you start" and step 9 name the mail folder, and step 3 no longer gives a version number.
+- Not run: the agent part, 768 and 390 px, dark, keyboard.

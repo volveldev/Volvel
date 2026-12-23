@@ -267,10 +267,10 @@ function ConnectDialog({
               required
               onChange={setClientId}
             />
-            <TextField
+            <SecretField
               label="Client secret"
               name="clientSecret"
-              type="password"
+              stored={false}
               autoComplete="off"
               value={clientSecret}
               hint="Kept sealed and never shown again. Leave empty for a public client."
@@ -1242,7 +1242,7 @@ function People({ root }: { root: string }) {
         variant="static"
         framed
         label="People who signed in"
-        rows={list.items ?? []}
+        rows={list.items}
         rowKey={(row) => row.id}
         empty={
           <EmptyState title="Nobody yet">

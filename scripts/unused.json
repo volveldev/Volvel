@@ -539,8 +539,7 @@
       "KEY_PREFIXES",
       "asScript",
       "finishFailed",
-      "laneOf",
-      "unstorable"
+      "laneOf"
     ],
     "apps/control-plane/src/kernel/execution/sealed.ts": ["sealedName"],
     "apps/control-plane/src/kernel/execution/served.ts": ["connectionValues"],
@@ -881,7 +880,6 @@
       "RoleTable",
       "RowFileHistoryTable",
       "RunLogTable",
-      "RunTable",
       "ScimGroupMemberTable",
       "ScimGroupTable",
       "ScimRefusalTable",

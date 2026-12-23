@@ -1,4 +1,4 @@
 {
-  "$comment": "Tests that fail now and then, each with the issue that tracks it. A test here still runs and is reported in the run's summary, but its failure does not fail CI. Put one here only when it has failed and then passed on a rerun of the same commit (flaked: that run). An entry whose issue is closed, or older than 14 days, fails CI. CONTRIBUTING.md, \"How CI runs\", says more.",
+  "$comment": "Tests that fail now and then, each with the issue that tracks it. A test here still runs and is reported in the run's summary, but its failure does not fail CI. Put one here only when it has failed and then passed on a rerun of the same commit (flaked: that run), and say what kind of flake it is (category). An entry whose issue is closed, or older than 14 days, fails CI. CONTRIBUTING.md, \"Flaky tests\", says more.",
   "tests": []
 }

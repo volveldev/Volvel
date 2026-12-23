@@ -19,7 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ApiError, api, useLoad } from "../api.ts";
+import { api, useLoad } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
 import type { CodeEditorHandle, Marker } from "../editor/CodeEditor.tsx";
 import { CodeProblemList } from "../editor/CodeProblems.tsx";
@@ -27,7 +27,7 @@ import { plainEditorOnly } from "../editor/plain.ts";
 import { PermissionTo, useMay } from "../kit/Can.tsx";
 import { DiffView } from "../kit/DiffView.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
-import { type DraftRead, putDraft, readDraft } from "../kit/draftApi.ts";
+import { type DraftRead, putDraft, readDeployed, readDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { counted, listOf } from "../kit/format.ts";
 import { useHistory } from "../kit/history.ts";
@@ -158,14 +158,13 @@ interface Opened {
 const CHECK_AFTER_MS = 400;
 
 /** Reads a resource, or nothing when there is none at the path. */
-async function readDeployed(root: string, path: string): Promise<Deployed | undefined> {
-  try {
-    const found = await api.get<Deployed & { kind: string }>(`${root}/resources/${path}`);
-    return found.kind === MODEL.kind ? found : undefined;
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return undefined;
-    throw error;
-  }
+async function readModel(
+  root: string,
+  path: string,
+  draft: DraftRead<ModelBody> | undefined,
+): Promise<Deployed | undefined> {
+  const found = await readDeployed<Deployed & { kind: string }>(root, path, draft);
+  return found?.kind === MODEL.kind ? found : undefined;
 }
 
 /**
@@ -249,10 +248,8 @@ function OpenModel({
   const load = useCallback(
     async (show = true) => {
       try {
-        const [deployed, draft] = await Promise.all([
-          readDeployed(root, path),
-          readDraft<ModelBody>(root, path),
-        ]);
+        const draft = await readDraft<ModelBody>(root, path);
+        const deployed = await readModel(root, path, draft);
         if (!deployed && !draft) {
           setOpened("missing");
           return;

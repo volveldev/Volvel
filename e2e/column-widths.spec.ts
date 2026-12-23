@@ -139,6 +139,8 @@ test("@access @fernhill no word in a list's cells breaks inside it, nothing runs
     ["Access", `/t/${tenant.id}/access`, "decides_approvals"],
     ["End-user groups", `/t/${tenant.id}/end-user-groups`, "hilltop"],
     ["Connections", `${ws}/connections`, "supplier"],
+    // A folder list: its cells have a wrapper that draws no box, and were measured as empty (#930).
+    ["Data sources", `${ws}/sources`, "vetsupply"],
   ] as const;
   const found: string[] = [];
   for (const width of [1440, 768, 390]) {

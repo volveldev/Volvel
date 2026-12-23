@@ -652,6 +652,169 @@ describe("seeing both sides, drafts and releases", () => {
   });
 });
 
+/** A dev workspace of its own that follows a branch of its own, and what these tests do in it. */
+async function following(name: string) {
+  const made = await alice.post(`/tenants/${tenant}/workspaces`, {
+    slug: name,
+    name,
+    type: "dev",
+    linkedWorkspaceId: prod,
+  });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  const at = ws(made.body.id);
+  await alice.put(`/tenants/${tenant}/git-repository`, { url: repoUrl, token: TOKEN });
+  expect((await alice.put(`${at}/git`, { branch: `vx/${name}` })).status).toBe(200);
+  const save = async (path: string, value: string, extra: object = {}) => {
+    const draft = await alice.get(`${at}/drafts/${path}`);
+    const saved = await alice.put(`${at}/drafts/${path}`, {
+      kind: "variable",
+      schemaVersion: 1,
+      body: { default: value },
+      ...(draft.status === 200 ? { revision: draft.body.revision } : {}),
+      ...extra,
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+  };
+  const deploy = async (paths?: string[]) => {
+    const done = await alice.post(`${at}/changes/deploy`, paths ? { paths } : {});
+    expect(done.status, JSON.stringify(done.body)).toBe(201);
+  };
+  const push = async (drafts = false) =>
+    (await alice.post(`${at}/git/push`, drafts ? { drafts: true } : {})).body;
+  /** The variables on the branch, by file, with the value each says. */
+  const onBranch = () =>
+    Object.fromEntries(
+      sh(["ls-tree", "-r", "--name-only", `vx/${name}`, "platform"], bare())
+        .split("\n")
+        .filter((file) => file.endsWith(".variable.yaml"))
+        .map((file) => [
+          file.replace("platform/", "").replace(".variable.yaml", ""),
+          /default: "?([^"\n]*)/.exec(sh(["show", `vx/${name}:${file}`], bare()))?.[1],
+        ]),
+    );
+  const differ = async () =>
+    (await alice.get(`${at}/git/compare`)).body.files.map((file: { path: string }) => file.path);
+  return { at, save, deploy, push, onBranch, differ };
+}
+
+describe("a plain push after a push with drafts (#1079)", () => {
+  test("leaves a drafted rename as it is on the branch, through more saves, until the draft is deleted", async () => {
+    const w = await following("drafted-rename");
+    await w.save("one", "1");
+    await w.save("two", "2");
+    await w.deploy();
+    expect((await w.push()).status).toBe("done");
+    await w.save("one", "1", { path: "uno" });
+    expect((await w.push(true)).status).toBe("done");
+    expect(w.onBranch()).toEqual({ uno: "1", two: "2" });
+
+    // Something else is deployed and pushed. The comparison counts that alone.
+    await w.save("two", "3");
+    await w.deploy(["two"]);
+    expect(await w.differ()).toEqual(["platform/two.variable.yaml"]);
+    const pushed = await w.push();
+    expect(pushed, JSON.stringify(pushed)).toMatchObject({ status: "done", state: "synced" });
+    expect(w.onBranch()).toEqual({ uno: "1", two: "3" });
+
+    // Saved again, with another value and then at another path, the draft still holds its files.
+    await w.save("uno", "4");
+    expect((await w.push()).status).toBe("nothing");
+    await w.save("uno", "4", { path: "eins" });
+    expect((await w.push()).status).toBe("nothing");
+    expect(w.onBranch()).toEqual({ uno: "1", two: "3" });
+    // A pull takes nothing, and the push after it still knows.
+    expect((await alice.post(`${w.at}/git/pull`, {})).body).toMatchObject({
+      status: "nothing",
+      state: "synced",
+    });
+    expect((await w.push()).status).toBe("nothing");
+
+    // The draft is deleted: the branch is what is deployed again.
+    expect((await alice.delete(`${w.at}/drafts/eins`)).status).toBe(204);
+    expect(await w.differ()).toEqual(["platform/one.variable.yaml", "platform/uno.variable.yaml"]);
+    expect((await w.push()).status).toBe("done");
+    expect(w.onBranch()).toEqual({ one: "1", two: "3" });
+  });
+
+  test("leaves a drafted rename that is then deployed, and writes nothing more", async () => {
+    const w = await following("drafted-deployed");
+    await w.save("one", "1");
+    await w.deploy();
+    await w.push();
+    await w.save("one", "1", { path: "uno" });
+    await w.push(true);
+    await w.deploy();
+    expect((await w.push()).status).toBe("nothing");
+    expect(w.onBranch()).toEqual({ uno: "1" });
+  });
+
+  test("leaves a drafted deletion deleted, and puts the file back once the draft is deleted", async () => {
+    const w = await following("drafted-deletion");
+    await w.save("one", "1");
+    await w.save("two", "2");
+    await w.deploy();
+    await w.push();
+    await w.save("one", "1", { deleted: true });
+    expect((await w.push(true)).status).toBe("done");
+    expect(w.onBranch()).toEqual({ two: "2" });
+    expect(await w.differ()).toEqual([]);
+    expect((await w.push()).status).toBe("nothing");
+    expect(w.onBranch()).toEqual({ two: "2" });
+    expect((await alice.delete(`${w.at}/drafts/one`)).status).toBe(204);
+    expect((await w.push()).status).toBe("done");
+    expect(w.onBranch()).toEqual({ one: "1", two: "2" });
+  });
+
+  test("leaves a drafted move of a folder", async () => {
+    const w = await following("drafted-move");
+    await w.save("inventory/limit", "1");
+    await w.save("two", "2");
+    await w.deploy();
+    await w.push();
+    const moved = await alice.post(`${w.at}/drafts/batch`, {
+      move: { from: "inventory", to: "stock" },
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBeLessThan(300);
+    expect((await w.push(true)).status).toBe("done");
+    const plain = await w.push();
+    expect(plain, JSON.stringify(plain)).toMatchObject({ status: "nothing" });
+    expect(w.onBranch()).toEqual({ "stock/limit": "1", two: "2" });
+    expect((await alice.delete(`${w.at}/drafts/stock/limit`)).status).toBe(204);
+    expect((await w.push()).status).toBe("done");
+    expect(w.onBranch()).toEqual({ "inventory/limit": "1", two: "2" });
+  });
+
+  test("leaves a drafted value beside what else is pushed", async () => {
+    const w = await following("drafted-value");
+    await w.save("one", "1");
+    await w.save("two", "2");
+    await w.deploy();
+    await w.push();
+    await w.save("one", "drafted");
+    await w.push(true);
+    await w.save("two", "3");
+    await w.deploy(["two"]);
+    const pushed = await w.push();
+    expect(pushed, JSON.stringify(pushed)).toMatchObject({ status: "done" });
+    expect(w.onBranch()).toEqual({ one: "drafted", two: "3" });
+  });
+
+  test("writes what is deployed where no push with drafts put or removed anything", async () => {
+    const w = await following("drafted-unpushed");
+    await w.save("one", "1");
+    await w.deploy();
+    await w.push();
+    // Deployed since, and saved as drafts that were never pushed: one deleted, one as it was.
+    await w.save("one", "2");
+    await w.save("two", "2");
+    await w.deploy();
+    await w.save("two", "2", { deleted: true });
+    await w.save("one", "1");
+    expect((await w.push()).status).toBe("done");
+    expect(w.onBranch()).toEqual({ one: "2", two: "2" });
+  });
+});
+
 describe("a folder the console moved (decision 0031, #809)", () => {
   test("a pull of a branch that still has the old paths moves nothing back: sync never builds the code", async () => {
     const moves = (
@@ -1950,6 +2113,102 @@ describe("safety", () => {
     });
     expect(sh(["show", "vx/access:tenant"], bare())).toBe("Mine.");
     undoAccess();
+  });
+
+  test("a page renamed in the console is pushed, though its file says no key", async () => {
+    const page = {
+      kind: "doc",
+      schemaVersion: 1,
+      body: { source: "---\ntitle: Moved\n---\n\nMoved.\n" },
+    };
+    const go = async (body: Record<string, unknown>) => {
+      const saved = await alice.put(`${ws()}/drafts/renamed_page/before`, body);
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+      const pushed = (await alice.post(`${ws()}/git/push`, {})).body;
+      expect(pushed.status, JSON.stringify(pushed)).toBe("done");
+    };
+    await go(page);
+    await go({ ...page, path: "renamed_page/after" });
+    const files = sh(["ls-tree", "-r", "--name-only", "vx/dev"], bare()).split("\n");
+    expect(files.filter((path) => path.includes("/renamed_page/"))).toEqual([
+      "handbook/renamed_page/after.md",
+    ]);
+    // Nobody touched the branch, and the page stays the one it was.
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("nothing");
+    expect((await alice.get(`${ws()}/resources/renamed_page/after`)).body.key).toBe(
+      "renamed_page/before",
+    );
+  });
+
+  test("a new resource at a renamed one's old path is pushed and pulled as itself, a page too (#1078)", async () => {
+    expect(["done", "nothing"]).toContain((await alice.post(`${ws()}/git/pull`, {})).body.status);
+    const save = async (path: string, body: Record<string, unknown>) => {
+      const saved = await alice.put(`${ws()}/drafts/${path}`, body);
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    };
+    const deploy = async () => {
+      const deployed = await alice.post(`${ws()}/changes/deploy`, {});
+      expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    };
+    const limit = (value: string) => ({
+      kind: "variable",
+      schemaVersion: 1,
+      body: { default: value },
+    });
+    const page = (text: string) => ({
+      kind: "doc",
+      schemaVersion: 1,
+      body: { source: `---\ntitle: ${text}\n---\n\n${text}.\n` },
+    });
+    await save("kept/one", limit("1"));
+    await save("kept/start", page("First"));
+    await deploy();
+    await save("kept/one", { ...limit("1"), path: "kept/uno" });
+    await save("kept/start", { ...page("First"), path: "kept/first" });
+    await deploy();
+    await save("kept/one", { ...limit("new"), create: true });
+    await save("kept/start", { ...page("Second"), create: true });
+    await deploy();
+    const held = async () =>
+      await t.db
+        .selectFrom("resource")
+        .select(["id", "path", "key"])
+        .where("workspace_id", "=", dev)
+        .where("path", "like", "kept/%")
+        .orderBy("path")
+        .execute();
+    const before = await held();
+    expect(before.map((row) => [row.path, row.key])).toEqual([
+      ["kept/first", "kept/start"],
+      ["kept/one", "kept/one-2"],
+      ["kept/start", "kept/start-2"],
+      ["kept/uno", "kept/one"],
+    ]);
+
+    const pushed = (await alice.post(`${ws()}/git/push`, {})).body;
+    expect(pushed.status, JSON.stringify(pushed)).toBe("done");
+    expect((await alice.get(`${ws()}/git/compare`)).body.files).toEqual([]);
+    // Someone changes all four on the branch, and each change comes to the resource it is of.
+    const names = sh(["ls-tree", "-r", "--name-only", "vx/dev"], bare()).split("\n");
+    const changed = Object.fromEntries(
+      names
+        .filter((name) => /\/kept\/[^/]+$/.test(name))
+        .map((name) => {
+          const text = `${sh(["show", `vx/dev:${name}`], bare())}\n`;
+          return [
+            name,
+            name.endsWith(".md") ? `${text}More.\n` : text.replace(/default: .*/, 'default: "9"'),
+          ];
+        }),
+    );
+    expect(Object.keys(changed)).toHaveLength(4);
+    commitOnBranch(changed, "Change them all");
+    const pulled = (await alice.post(`${ws()}/git/pull`, {})).body;
+    expect(pulled.status, JSON.stringify(pulled)).toBe("done");
+    expect(pulled.applied).toHaveLength(4);
+    expect(await held()).toEqual(before);
+    expect((await alice.get(`${ws()}/git/compare`)).body.files).toEqual([]);
   });
 
   test("disconnecting leaves the repository as it is", async () => {

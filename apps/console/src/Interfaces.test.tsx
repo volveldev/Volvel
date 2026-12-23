@@ -446,6 +446,71 @@ test("sharing an app gives a group the app and the tables it shows, and stopping
   );
 });
 
+test("sharing that is off because a read failed says why, and can be tried again (#1055)", async () => {
+  const tenant = "/api/v1/tenants/t1";
+  let refuse = true;
+  routes[`GET ${api}/apps`] = () => [
+    200,
+    {
+      items: [
+        {
+          id: "a1",
+          path: "sales",
+          title: "Sales",
+          description: null,
+          url: "https://vx.example/apps/acme/main/sales/",
+          domains: [],
+          files: 0,
+          bytes: 0,
+          access: [],
+        },
+      ],
+    },
+  ];
+  routes[`GET ${api}/resources`] = () =>
+    refuse ? [500, { status: 500, detail: "The database did not answer." }] : [200, { items: [] }];
+  routes[`GET ${tenant}/bindings`] = () => [
+    200,
+    {
+      items: [
+        {
+          id: "b1",
+          scopeType: "resource",
+          resourceId: "a1",
+          principalType: "end_user_group",
+          principalId: "g1",
+          principalLabel: "finance",
+          roleName: "portal_reader",
+          managedByResource: false,
+        },
+      ],
+    },
+  ];
+  routes[`GET ${tenant}/groups`] = () => [200, { items: [] }];
+  routes[`GET ${tenant}/end-user-groups`] = () => [200, { items: [] }];
+  routes[`GET ${tenant}/roles`] = () => [200, { items: [] }];
+  const { Apps } = await import("./screens/Apps.tsx");
+  show(<Apps root={root} />);
+  fireEvent.click(await screen.findByText("Sales"));
+  fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Share Sales" }));
+  await dialog.findByText(/^Share and Stop sharing are off until this loads/);
+  // Nor is the app said to read no table while that is not known.
+  expect(dialog.queryByText(/^Only the app is given/, { ignore: "[hidden]" })).toBeNull();
+  fireEvent.click(dialog.getByRole("tab", { name: "What they can read" }));
+  await dialog.findByText("The tables it shows are not known yet.");
+  fireEvent.click(dialog.getByRole("tab", { name: "Who has access" }));
+  const stop = dialog.getByRole("button", {
+    name: "Stop sharing with finance",
+  }) as HTMLButtonElement;
+  expect(stop.disabled).toBe(true);
+  refuse = false;
+  fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(stop.disabled).toBe(false));
+  expect(dialog.queryByText(/are off until this loads/)).toBeNull();
+  dialog.getByText(/^Only the app is given/, { ignore: "[hidden]" });
+});
+
 test("stopping to share an app keeps the tables another shared app reads, and says so (APP-12, APP-14)", async () => {
   const tenant = "/api/v1/tenants/t1";
   const mine = (id: string, resourceId: string) => ({

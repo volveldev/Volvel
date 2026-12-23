@@ -259,23 +259,17 @@ function storedSecret(
   if (!set) return {};
   return {
     render: ({ value, values, error, onChange }) => (
-      <div className="flex min-w-0 flex-col gap-1">
-        <SecretField
-          label={label}
-          name={name}
-          stored={set.keeps(values)}
-          setAt={set.setAt}
-          setBy={set.setBy}
-          value={value}
-          onChange={onChange}
-          {...(hint && !set.keeps(values) ? { hint } : {})}
-        />
-        {error ? (
-          <span role="alert" className="text-meta text-danger">
-            {error}
-          </span>
-        ) : null}
-      </div>
+      <SecretField
+        label={label}
+        name={name}
+        stored={set.keeps(values)}
+        setAt={set.setAt}
+        setBy={set.setBy}
+        value={value}
+        error={error}
+        onChange={onChange}
+        {...(hint && !set.keeps(values) ? { hint } : {})}
+      />
     ),
   };
 }
@@ -509,7 +503,7 @@ export function sourceFields(
     {
       name: "password",
       label: password.label,
-      type: "password",
+      type: "secret",
       required: false,
       when: (values) => !sqlserver(values) || signingIn(values) === "sql-login",
       ...storedSecret(password.label, "password", setSecret),
@@ -531,7 +525,7 @@ export function sourceFields(
     {
       name: "clientSecret",
       label: secret.label,
-      type: "password",
+      type: "secret",
       // An app always signs in with one: asked for unless one is stored.
       required: !stored,
       when: (values) => signingIn(values) === "entra-secret",
