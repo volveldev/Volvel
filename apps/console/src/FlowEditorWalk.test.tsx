@@ -102,6 +102,8 @@ beforeEach(() => {
       return send(200, { revision: puts.length });
     }
     if (method !== "GET") return send(204, null);
+    if (path === `${api}/drafts`)
+      return send(200, { items: removed ? [{ path: "orders/sync", deleted: true }] : [] });
     if (path === `${api}/drafts/orders/sync` && removed)
       return send(200, { deleted: true, revision: 1, body: { nodes: {}, edges: [] } });
     if (path === `${api}/drafts/orders/sync`) return send(404, { code: "not_found", detail: "" });
@@ -154,6 +156,33 @@ const rename = (label: string, index: number, to: string) => {
   ] as HTMLInputElement;
   fireEvent.change(field, { target: { value: to } });
   fireEvent.submit(field.closest("form") as HTMLFormElement);
+};
+
+/** A canvas with room: happy-dom measures nothing, and a connection is drawn only between measured steps. */
+const measuredCanvas = () => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(232);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(60);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly call: ResizeObserverCallback) {}
+      observe(target: Element) {
+        setTimeout(() => {
+          this.call(
+            [
+              {
+                target,
+                contentRect: { width: 232, height: 60 },
+              } as unknown as ResizeObserverEntry,
+            ],
+            this as unknown as ResizeObserver,
+          );
+        }, 20);
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
 };
 
 describe("the flow editor, as a person uses it", () => {
@@ -482,33 +511,6 @@ describe("the flow editor, as a person uses it", () => {
     expect(document.querySelector(`[title="orders/${"a".repeat(53)}"]`)).not.toBeNull();
     expect(document.querySelector(`[title="${"x".repeat(30)}"]`)).not.toBeNull();
   });
-
-  /** A canvas with room: happy-dom measures nothing, and a connection is drawn only between measured steps. */
-  const measuredCanvas = () => {
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(232);
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(60);
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(private readonly call: ResizeObserverCallback) {}
-        observe(target: Element) {
-          setTimeout(() => {
-            this.call(
-              [
-                {
-                  target,
-                  contentRect: { width: 232, height: 60 },
-                } as unknown as ResizeObserverEntry,
-              ],
-              this as unknown as ResizeObserver,
-            );
-          }, 20);
-        }
-        unobserve() {}
-        disconnect() {}
-      },
-    );
-  };
 
   test("a + on every connection adds a step between its two ends, and the connection is two after", async () => {
     measuredCanvas();
@@ -1229,4 +1231,97 @@ describe("the canvas by keyboard alone (#159)", () => {
     await waitFor(() => expect(card("second")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(card("first")));
   }, 30_000);
+
+  const twoSteps = {
+    direction: "vertical" as const,
+    nodes: { start: manual, first: { type: "set", values: { a: "1" } } },
+    edges: [{ from: "start", to: "first" }],
+  };
+
+  test("a step moved with Shift and an arrow goes back with one Undo (#1089)", async () => {
+    measuredCanvas();
+    await openAt(twoSteps, "first", DRAWER);
+    await waitFor(() => expect(card("first")).not.toBeNull());
+    const place = () => card("first").style.transform;
+    const before = place();
+    card("first").focus();
+    for (let press = 0; press < 3; press += 1)
+      fireEvent.keyDown(card("first"), { key: "ArrowRight", shiftKey: true, bubbles: true });
+    await waitFor(() => expect(place()).not.toBe(before));
+    const undo = screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement;
+    expect(undo.title).toBe("Undo: Move a step");
+    fireEvent.click(undo);
+    await waitFor(() => expect(place()).toBe(before));
+    expect(undo.disabled).toBe(true);
+  });
+
+  test("two steps moved one after the other are two Undos (#1089)", async () => {
+    measuredCanvas();
+    await openAt(twoSteps, "first", DRAWER);
+    await waitFor(() => expect(card("first")).not.toBeNull());
+    const places = () => ["start", "first"].map((id) => card(id).style.transform);
+    const before = places();
+    fireEvent.keyDown(card("first"), { key: "ArrowRight", shiftKey: true, bubbles: true });
+    await waitFor(() => expect(places()[1]).not.toBe(before[1]));
+    fireEvent.click(card("start"));
+    await waitFor(() => expect(card("start").classList.contains("selected")).toBe(true));
+    fireEvent.keyDown(card("start"), { key: "ArrowRight", shiftKey: true, bubbles: true });
+    await waitFor(() => expect(places()[0]).not.toBe(before[0]));
+    const undo = screen.getByRole("button", { name: "Undo" });
+    fireEvent.click(undo);
+    await waitFor(() => expect(places()[0]).toBe(before[0]));
+    expect(places()[1]).not.toBe(before[1]);
+    fireEvent.click(undo);
+    await waitFor(() => expect(places()).toEqual(before));
+  });
+
+  test("a flow drafted for removal is read: Duplicate, Cut and Paste change nothing, and nothing waits to be saved (#1094)", async () => {
+    measuredCanvas();
+    deployed = twoSteps;
+    removed = true;
+    history.replaceState(null, "", "/?step=first");
+    show(<FlowEditor root={root} link={link} path="orders/sync" />);
+    await screen.findByRole("heading", { name: "first" });
+    card("first").focus();
+    const steps = () => document.querySelectorAll(".react-flow__node").length;
+    fireEvent.keyDown(card("first"), { key: "d", ctrlKey: true, bubbles: true });
+    const clip = (type: string, text: string) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const kept: Record<string, string> = { "text/plain": text };
+      Object.assign(event, {
+        clipboardData: {
+          getData: (kind: string) => kept[kind] ?? "",
+          setData: (kind: string, value: string) => {
+            kept[kind] = value;
+          },
+        },
+      });
+      fireEvent(document, event);
+      return kept["text/plain"] ?? "";
+    };
+    // It can still be copied from.
+    const copied = clip("copy", "");
+    expect(copied).toContain("first");
+    clip("cut", "");
+    clip("paste", copied);
+    expect(steps()).toBe(2);
+    expect(screen.queryByText(/Saving|Unsaved|Not saved/)).toBeNull();
+    for (const name of ["Tidy up", "Left to right"])
+      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.contextMenu(card("first"));
+    expect((await screen.findAllByRole("menuitem")).map((one) => one.textContent)).toEqual([
+      expect.stringMatching(/^Copy/),
+    ]);
+  });
+
+  test("Ctrl+S saves a flow taken over from the repository", async () => {
+    owner = "code";
+    await openAt(twoSteps, "first", "Take over…");
+    fireEvent.click(screen.getByRole("button", { name: /^Take over/ }));
+    const sure = await screen.findByRole("dialog");
+    fireEvent.click(within(sure).getByRole("button", { name: /^Take over/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Tidy up" }));
+    fireEvent.keyDown(document.body, { key: "s", ctrlKey: true, bubbles: true });
+    await waitFor(() => expect(puts).toHaveLength(1));
+  });
 });

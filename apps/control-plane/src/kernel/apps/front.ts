@@ -57,6 +57,7 @@ import { HttpError } from "../errors.js";
 import { loadBundle } from "../execution/bundles.js";
 import { findForm, submitForm } from "../execution/triggers.js";
 import type { Kernel } from "../kernel.js";
+import { logoAddress, logoVersion } from "../logo.js";
 import { resolvePrincipal } from "../principal.js";
 import { pathNow } from "../resolve.js";
 import { ownPath } from "../return-path.js";
@@ -281,7 +282,8 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     return {
       tenantName: tenant.name,
       themeHref: workspaceId ? `${base}/workspaces/${workspaceId}/theme.css` : `${base}/theme.css`,
-      logoHref: portal?.logo_key ? `${base}/portal/logo` : undefined,
+      logoHref: logoAddress(`${base}/portal/logo`, portal?.logo_key),
+      logoVersion: logoVersion(portal?.logo_key),
       // The tenant's own icons, when its logo gave it any.
       iconsHref:
         portal?.icons && Object.keys(portal.icons).length > 0 ? `${base}/portal/icons` : undefined,
@@ -297,6 +299,22 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
       .header("referrer-policy", "same-origin")
       .header("cache-control", "no-store")
       .send(body);
+  /** What the portal's sign-in pages answer past their limit: why, what to do in a minute (`then`), and a way back. */
+  const tooManyTries = (
+    reply: FastifyReply,
+    look: PageFrame,
+    then: string,
+    link: { href: string; label: string } | undefined,
+  ) =>
+    html(
+      reply,
+      429,
+      messagePage(look, {
+        title: "Too many tries",
+        text: `The sign-in pages were used too many times from your network in one minute. Wait one minute, then ${then}.`,
+        ...(link ? { link } : {}),
+      }),
+    );
   const plain = (reply: FastifyReply, status: number, text: string) =>
     reply
       .code(status)
@@ -367,7 +385,18 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     if (isPost) {
       if (!ownForm(request)) return plain(reply, 403, "This form was sent from another site.");
       if (!(await forms.allow(`${request.ip} ${tenant.id}`))) {
-        return plain(reply, 429, "Too many attempts. Wait a minute and try again.");
+        // A page that opens by its address is offered again. A mailed link's page is not: its
+        // token was in the form, so the person opens the link once more.
+        const again = ["/sign-in", "/sign-up", "/forgot"].includes(sub)
+          ? `${base}${sub}`
+          : undefined;
+        const mailed = sub === "/set-password" || sub === "/prove";
+        return tooManyTries(
+          reply,
+          look,
+          mailed ? "open your link again" : "try again",
+          again ? { href: again, label: "Try again" } : undefined,
+        );
       }
     }
     const form = isPost ? await readForm(request.raw) : {};
@@ -799,7 +828,10 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
 
     if (at.step === "start" && !isPost) {
       if (!(await starts.allow(`${request.ip} ${tenant.id}`))) {
-        return plain(reply, 429, "Too many attempts. Wait a minute and try again.");
+        return tooManyTries(reply, look, "sign in again", {
+          href: `${at.base}/sign-in`,
+          label: "Back to sign-in",
+        });
       }
       try {
         const back = safeReturn(at.query.get("return"));
@@ -846,7 +878,10 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
       // The provider was given the instance's own address for apps, and answers nowhere else.
       if (place.kind === "domain") return missing();
       if (!(await answers.allow(`${request.ip} ${tenant.id}`))) {
-        return plain(reply, 429, "Too many attempts. Wait a minute and try again.");
+        return tooManyTries(reply, look, "sign in again", {
+          href: `${at.base}/sign-in`,
+          label: "Back to sign-in",
+        });
       }
       try {
         const result = await answer(
@@ -1227,6 +1262,7 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
             slug: tenant.slug,
             name: tenant.name,
             logo: look.logoHref !== undefined,
+            ...(look.logoVersion ? { logoVersion: look.logoVersion } : {}),
           },
           workspace: { id: workspace.id, slug: workspace.slug },
           app: {

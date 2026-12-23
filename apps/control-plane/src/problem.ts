@@ -144,6 +144,18 @@ const DATABASE_ERRORS: Record<string, [number, ErrorCode, string]> = {
   "22P02": [400, "bad_request", "A value is malformed."],
 };
 
+/** What the database said, in words for whoever asked. Undefined for an error of another kind. */
+export function databaseRefusal(error: unknown): HttpError | undefined {
+  // The database too busy to hand out a connection, or taking no writes: said as such,
+  // with when to try again, never as the server's own failure.
+  if (isPoolTimeout(error)) return busy();
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === "25006") return readOnly();
+  if (code === "57014") return busy(5);
+  const known = typeof code === "string" ? DATABASE_ERRORS[code] : undefined;
+  return known ? new HttpError(...known) : undefined;
+}
+
 export function errorHandler(
   error: FastifyError | HttpError,
   request: FastifyRequest,
@@ -155,15 +167,9 @@ export function errorHandler(
     request.log.info({ host: error.host, address: error.address }, "egress refused");
     return sendProblem(request, reply, 400, { code: "egress_refused", detail: error.message });
   }
-  // The database too busy to hand out a connection, or taking no writes: said as such,
-  // with when to try again, never as the server's own failure.
-  if (isPoolTimeout(error)) return errorHandler(busy(), request, reply);
-  if ((error as { code?: unknown }).code === "25006") {
-    return errorHandler(readOnly(), request, reply);
-  }
-  if ((error as { code?: unknown }).code === "57014") {
-    return errorHandler(busy(5), request, reply);
-  }
+  // Text of the body that the database refused is named first: it is more than "malformed".
+  const refusal = oddBodyText(error, request) ?? databaseRefusal(error);
+  if (refusal) return errorHandler(refusal, request, reply);
   if (error instanceof HttpError) {
     if (error.headers) reply.headers(error.headers);
     return sendProblem(request, reply, error.statusCode, {
@@ -182,12 +188,6 @@ export function errorHandler(
         message: issue.message ?? "is invalid",
       })),
     });
-  }
-  const odd = oddBodyText(error, request);
-  if (odd) return errorHandler(odd, request, reply);
-  const database = typeof error.code === "string" ? DATABASE_ERRORS[error.code] : undefined;
-  if (database) {
-    return sendProblem(request, reply, database[0], { code: database[1], detail: database[2] });
   }
   const status = error.statusCode ?? 500;
   if (status >= 500) {

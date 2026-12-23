@@ -24,7 +24,7 @@ import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
-import { putDraft } from "../kit/draftApi.ts";
+import { draftListed, putDraft, readDeployed, readDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { startPathIn } from "../kit/folderTree.ts";
@@ -461,8 +461,8 @@ export function ScriptEditor({
     }
     if (opened === savedAs.current && again === 0) return;
     (async () => {
-      try {
-        const found = await api.get<DraftDetail>(`${root}/drafts/${opened}`);
+      const found = await readDraft<ScriptBody>(root, opened);
+      if (found) {
         if (found.deleted) {
           // A draft that removes it holds no code: what is shown is what is deployed. Nothing is
           // saved from here, so a removal decided earlier is never undone by an autosave.
@@ -472,8 +472,7 @@ export function ScriptEditor({
           open(found.body, "draft", found.revision);
           if (current) setSavedAt(found.updatedAt);
         }
-      } catch (error) {
-        if ((error as ApiError).status !== 404) throw error;
+      } else {
         const resource = await api.get<{ ownership: string; body: ScriptBody }>(
           `${root}/resources/${opened}`,
         );
@@ -492,14 +491,18 @@ export function ScriptEditor({
       return;
     }
     let live = true;
-    api.get<{ version: number; body: ScriptBody }>(`${root}/resources/${opened}`).then(
-      (found) =>
-        live &&
-        setDeployed(
-          typeof found?.version === "number" ? { version: found.version, body: found.body } : null,
-        ),
-      (error) => live && setDeployed((error as ApiError).status === 404 ? null : undefined),
-    );
+    draftListed(root, opened)
+      .then((draft) => readDeployed<{ version: number; body: ScriptBody }>(root, opened, draft))
+      .then(
+        (found) =>
+          live &&
+          setDeployed(
+            typeof found?.version === "number"
+              ? { version: found.version, body: found.body }
+              : null,
+          ),
+        () => live && setDeployed(undefined),
+      );
     return () => {
       live = false;
     };
@@ -1096,9 +1099,14 @@ export function ScriptEditor({
                     deployedVersion={deployedVersion}
                     dirty={dirty}
                     busy={working}
+                    draft={draft}
                     onRenamed={(next) => {
                       if (next !== opened) navigate(`${link}/${about.edit}/${next}`);
-                      else setState("draft");
+                      // Only the title changed: what is on the screen stays, with what was typed since.
+                      else {
+                        setState("draft");
+                        setSavedAt(new Date().toISOString());
+                      }
                     }}
                     onRemoved={(did) =>
                       navigate(`${link}/${did === "discarded" ? about.list : "changes"}`)
@@ -1127,11 +1135,11 @@ export function ScriptEditor({
                     root={root}
                     link={link}
                     path={opened}
+                    draft={draft}
                     primary
                     disabled={working || dirty}
                     onDeployed={() => {
                       setState("deployed");
-                      draft.know(undefined);
                       setDeploys((n) => n + 1);
                     }}
                   />

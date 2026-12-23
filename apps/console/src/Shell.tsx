@@ -22,7 +22,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, isOperator, type Me, useLoad } from "./api.ts";
+import { api, isOperator, type Me, useLoad, useLoadOf } from "./api.ts";
 import { useAssistantAccess } from "./assistant/access.ts";
 import { useAssistantInAddress } from "./assistant/address.ts";
 import { pendingReplies, replyWords, useReplies } from "./assistant/attention.ts";
@@ -39,7 +39,7 @@ import {
   useHelp,
 } from "./help/store.ts";
 import { BrandMark, useBrand } from "./kit/brand.tsx";
-import { useCanAtTenant } from "./kit/Can.tsx";
+import { useKnownAtTenant } from "./kit/Can.tsx";
 import {
   CommandPalette,
   type Destination,
@@ -853,11 +853,15 @@ export function Shell({
   const wsCounts = useLoad<WorkspaceCounts>(
     tenantId && workspaceId ? `/tenants/${tenantId}/workspaces/${workspaceId}/summary` : null,
   );
-  const tenantCounts = useLoad<TenantCounts>(tenantId ? `/tenants/${tenantId}/summary` : null);
-  // A section that needs a permission the person does not hold at the tenant is not offered.
-  const mayAtTenant = useCanAtTenant(tenantId ? `/tenants/${tenantId}` : null);
+  const heldAtTenant = useKnownAtTenant(tenantId ? `/tenants/${tenantId}` : null);
+  // Asked only once it is known that the person may read them: the server refuses anyone else.
+  const tenantCounts = useLoadOf<TenantCounts>(
+    tenantId && heldAtTenant("tenant:read") ? `/tenants/${tenantId}/summary` : null,
+  );
+  // A section that needs a permission the person does not hold at the tenant is not offered. While
+  // that is not known, it is.
   const hiddenSections = TENANT_SECTIONS.filter(
-    (section) => section.needs !== undefined && !mayAtTenant(section.needs),
+    (section) => section.needs !== undefined && heldAtTenant(section.needs) === false,
   ).map((section) => section.slug);
   const hiddenKey = hiddenSections.join(" ");
 

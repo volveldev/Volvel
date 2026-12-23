@@ -11,7 +11,7 @@ import {
   type WebhookVerify,
 } from "@volvel/manifest";
 import type { TriggerSource } from "@volvel/sdk";
-import type { Trx } from "../audit.js";
+import type { Db, Trx } from "../audit.js";
 import { badRequest, conflict, HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import type { AppliedResource, KindHook } from "../kinds.js";
@@ -957,19 +957,39 @@ async function triggerTags(
 export const MAX_RELAYED = 100;
 
 /** Says on a source's run that what it gave could not be passed on, and tells who is alerted to failed runs. */
-async function failSourceRun(kernel: Kernel, runId: string, message: string) {
+export async function failSourceRun(kernel: Kernel, runId: string, message: string) {
   const failed = await kernel.db
     .updateTable("run")
-    .set({ status: "failed", error: JSON.stringify(storable({ message })) })
+    .set({
+      status: "failed",
+      error: JSON.stringify(storable({ message })),
+      relay_pending_since: null,
+    })
     .where("id", "=", runId)
     .where("status", "=", "succeeded")
+    .where("relay_pending_since", "is not", null)
     .returningAll()
     .executeTakeFirst();
-  if (!failed) return;
+  if (!failed) return false;
   const { sendAlerts } = await import("./alerts.js");
   await sendAlerts(kernel, failed).catch((failure) =>
     kernel.log.error({ err: failure, runId }, "failure alert could not be sent"),
   );
+  return true;
+}
+
+/**
+ * Takes a source's answer to pass it on: true for whoever takes it first. In the transaction that
+ * starts what the answer asks for, the answer waits again if that transaction does not commit.
+ */
+async function takeAnswer(db: Db | Trx, runId: string): Promise<boolean> {
+  const taken = await db
+    .updateTable("run")
+    .set({ relay_pending_since: null })
+    .where("id", "=", runId)
+    .where("relay_pending_since", "is not", null)
+    .executeTakeFirst();
+  return taken.numUpdatedRows > 0n;
 }
 
 /**
@@ -986,15 +1006,20 @@ async function failSourceRun(kernel: Kernel, runId: string, message: string) {
  * next tick is handed the same place. An item that does not fit what it starts
  * is refused alone and recorded on the source's run: the others start, and the
  * cursor moves, because the same item would be refused again. A failure
- * anywhere else undoes the whole answer, cursor included, and fails the run.
+ * anywhere else undoes the whole answer, cursor included: the answer waits, and
+ * is tried again for an hour (`passOnAnswers`).
  * Each run started has the key `source:<source run>:<position>`, so passing on
  * the same answer twice starts nothing twice.
+ *
+ * An answer is passed on once: it is taken in the transaction that starts its runs. Gives false
+ * when it was passed on already. Where this throws and the answer was not taken, it still waits,
+ * and `passOnAnswers` passes it on.
  */
 export async function relaySource(
   kernel: Kernel,
   run: { id: string; script_path: string; trigger_detail: Record<string, unknown> },
   output: unknown,
-): Promise<void> {
+): Promise<boolean> {
   const relay = run.trigger_detail.relay as Relay;
   const state = await kernel.db
     .selectFrom("trigger_state")
@@ -1006,24 +1031,26 @@ export async function relaySource(
     .where("trigger_state.node_id", "=", relay.node)
     .executeTakeFirst();
   // The trigger was removed or turned off while its source was running: there is nothing left to show it on.
-  if (!state?.enabled) return;
+  if (!state?.enabled) return takeAnswer(kernel.db, run.id);
   // It was paused: what the source gave is not started, and the pause says so where refusals are shown.
   if (
     state.triggers_paused ||
     (await instanceTriggersPaused(kernel)) ||
     (await pausedAlone(kernel, state))
   ) {
+    if (!(await takeAnswer(kernel.db, run.id))) return false;
     await recordRefusal(
       kernel,
       state,
       "paused",
       "The trigger was paused while its source was running, so what the source gave was not started.",
     );
-    return;
+    return true;
   }
   const fail = async (message: string) => {
-    await failSourceRun(kernel, run.id, message);
+    if (!(await failSourceRun(kernel, run.id, message))) return false;
     await recordRefusal(kernel, state, "error", message);
+    return true;
   };
   const answer = (typeof output === "object" && output !== null ? output : {}) as {
     accept?: unknown;
@@ -1035,71 +1062,63 @@ export async function relaySource(
   let inputs: unknown[] = [];
   if (relay.mode === "poll") {
     if (!Array.isArray(answer.items)) {
-      await fail(
+      return fail(
         "The source did not give a list of items. A polling source answers { items: [...], cursor }. Nothing was started, and the cursor stays where it was.",
       );
-      return;
     }
     inputs = answer.items;
   } else if (answer.accept === false) inputs = [];
   else if (Array.isArray(answer.inputs)) inputs = answer.inputs;
   else if ("input" in answer) inputs = [answer.input];
   if (inputs.length > MAX_RELAYED) {
-    await fail(
+    return fail(
       `The source gave ${inputs.length} items, and one tick may start at most ${MAX_RELAYED}. Nothing was started, and the cursor stays where it was. Give fewer items, with the cursor of the last one.`,
     );
-    return;
   }
   const label = state.node_id ? `${state.path}#${state.node_id}` : state.path;
   const refused: { index: number; reason: string }[] = [];
-  let started: { kind: string; id: string }[];
-  try {
-    started = await kernel.db.transaction().execute(async (trx) => {
-      refused.length = 0;
-      if (relay.mode === "poll" && "cursor" in answer) {
-        await trx
-          .updateTable("trigger_state")
-          .set({ cursor: JSON.stringify(answer.cursor ?? null) })
-          .where("resource_id", "=", relay.resourceId)
-          .where("node_id", "=", relay.node)
-          .execute();
+  // Where this fails, nothing was started and the cursor did not move: the answer still waits.
+  const started = await kernel.db.transaction().execute(async (trx) => {
+    refused.length = 0;
+    if (!(await takeAnswer(trx, run.id))) return undefined;
+    if (relay.mode === "poll" && "cursor" in answer) {
+      await trx
+        .updateTable("trigger_state")
+        .set({ cursor: JSON.stringify(answer.cursor ?? null) })
+        .where("resource_id", "=", relay.resourceId)
+        .where("node_id", "=", relay.node)
+        .execute();
+    }
+    const made: { kind: string; id: string }[] = [];
+    for (const [index, input] of inputs.entries()) {
+      try {
+        made.push(
+          await startTarget(kernel, trx, state, {
+            input,
+            trigger: {
+              type: relay.mode === "poll" ? "schedule" : "webhook",
+              detail: { trigger: label, source: run.script_path, sourceRun: run.id },
+            },
+            idempotencyKey: `source:${run.id}:${index}`,
+          }),
+        );
+      } catch (error) {
+        // One input that does not fit what it starts must not stop the others.
+        if (!(error instanceof HttpError)) throw error;
+        refused.push({ index, reason: error.message });
       }
-      const made: { kind: string; id: string }[] = [];
-      for (const [index, input] of inputs.entries()) {
-        try {
-          made.push(
-            await startTarget(kernel, trx, state, {
-              input,
-              trigger: {
-                type: relay.mode === "poll" ? "schedule" : "webhook",
-                detail: { trigger: label, source: run.script_path, sourceRun: run.id },
-              },
-              idempotencyKey: `source:${run.id}:${index}`,
-            }),
-          );
-        } catch (error) {
-          // One input that does not fit what it starts must not stop the others.
-          if (!(error instanceof HttpError)) throw error;
-          refused.push({ index, reason: error.message });
-        }
-      }
-      if (made.length > 0) {
-        await trx
-          .updateTable("trigger_state")
-          .set({ last_fired_at: new Date() })
-          .where("resource_id", "=", relay.resourceId)
-          .where("node_id", "=", relay.node)
-          .execute();
-      }
-      return made;
-    });
-  } catch (error) {
-    // Nothing was started and the cursor did not move: the next tick is handed the same place.
-    await fail(
-      `What the source gave could not be passed on: ${(error as Error).message} Nothing was started, and the cursor stays where it was.`,
-    );
-    throw error;
-  }
+    }
+    if (made.length > 0) {
+      await trx
+        .updateTable("trigger_state")
+        .set({ last_fired_at: new Date() })
+        .where("resource_id", "=", relay.resourceId)
+        .where("node_id", "=", relay.node)
+        .execute();
+    }
+    return made;
+  });
+  if (!started) return false;
   const [first] = refused;
   if (first) {
     const said = `${refused.length} of ${inputs.length} could not start a run. The ${ordinal(first.index + 1)}: ${first.reason}`;
@@ -1136,6 +1155,7 @@ export async function relaySource(
     }
   }
   await kickStarted(kernel, started);
+  return true;
 }
 
 const ordinal = (n: number) => {
@@ -1390,13 +1410,15 @@ async function startSourceRun(
   fireTime: Date,
   manual = false,
 ) {
-  const busy = await sql<{ id: string }>`
-    select id from run
-    where workspace_id = ${state.workspace_id}
-      and status in ('queued', 'running')
+  // A source whose answer still waits to be passed on counts too: its cursor has not moved, and
+  // another look from the same place would give the same items again.
+  const of = sql`workspace_id = ${state.workspace_id}
       and trigger_detail->'relay'->>'resourceId' = ${state.resource_id}
-      and trigger_detail->'relay'->>'node' = ${state.node_id}
-    limit 1
+      and trigger_detail->'relay'->>'node' = ${state.node_id}`;
+  const busy = await sql<{ id: string }>`
+    (select id from run where ${of} and status in ('queued', 'running') limit 1)
+    union all
+    (select id from run where ${of} and relay_pending_since is not null limit 1)
   `.execute(trx);
   if (busy.rows.length > 0) {
     // Someone who asked for it is told so, and needs no record of a time passed over.
@@ -1494,14 +1516,9 @@ async function queuedAtLeast(trx: Trx, workspaceId: string, limit: number): Prom
 async function stillGoing(trx: Trx, state: TriggerRow, label: string): Promise<boolean> {
   if (state.target_kind === "model") {
     // A model's run that has not started will read the newest rows anyway (decision 0014 §4).
-    const waiting = await trx
-      .selectFrom("model_run")
-      .select("id")
-      .where("workspace_id", "=", state.workspace_id)
-      .where("model_path", "=", state.target_path)
-      .where("status", "in", ["waiting", "queued"])
-      .executeTakeFirst();
-    return waiting !== undefined;
+    // The trigger is registered under its model's resource.
+    const { wholeRunsOf } = await import("../pipelines.js");
+    return (await wholeRunsOf(trx, [state.resource_id], ["waiting", "queued"])).size > 0;
   }
   const table = state.target_kind === "flow" ? "flow_run" : "run";
   const going =

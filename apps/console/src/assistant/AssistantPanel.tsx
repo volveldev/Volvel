@@ -42,6 +42,7 @@ import {
   useChat,
 } from "./chat.ts";
 import { assistantContext } from "./context.ts";
+import { draftKey, readDraft, writeDraft } from "./drafts.ts";
 import { ReplyText } from "./Reply.tsx";
 import { secretsIn, withoutSecrets } from "./secrets.ts";
 import { type ToolCall, ToolLines } from "./Tool.tsx";
@@ -49,27 +50,6 @@ import { toolWords } from "./toolWords.ts";
 
 /** The composer's hint while a change waits: sending declines what waits (#269, #460). */
 const WROTE_AGAIN_HINT = "assistant-wrote-again";
-
-/** What the composer holds for each conversation, kept for the tab's life (POLISH-006). */
-const draftKey = (tenantId: string, conversation: string | undefined) =>
-  `vx.assistant.draft:${tenantId}:${conversation ?? "new"}`;
-
-function readDraft(key: string): string {
-  try {
-    return sessionStorage.getItem(key) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function writeDraft(key: string, text: string) {
-  try {
-    if (text === "") sessionStorage.removeItem(key);
-    else sessionStorage.setItem(key, text);
-  } catch {
-    // Without the tab's storage the panel still works; the words are only not kept over a reload.
-  }
-}
 
 /** The composer's words for this conversation, kept in the tab's storage as they are typed. */
 function useDraft(key: string): [string, (text: string) => void] {

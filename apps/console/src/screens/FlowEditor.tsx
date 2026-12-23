@@ -63,7 +63,7 @@ import { useCan, useMay } from "../kit/Can.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
-import { putDraft } from "../kit/draftApi.ts";
+import { putDraft, readDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { useFlowContracts } from "../kit/flowContracts.ts";
 import { type RefusalItem, refusedCount, splitRefusal } from "../kit/flowRefusal.ts";
@@ -841,11 +841,9 @@ export function FlowEditor({
     }
     if (opened === savedAs.current && again === 0) return;
     (async () => {
-      try {
-        const found = await api.get<{ body: FlowBody; revision: number; deleted?: boolean }>(
-          `${root}/drafts/${opened}`,
-        );
-        if (!current) return;
+      const found = await readDraft<FlowBody>(root, opened);
+      if (!current) return;
+      if (found) {
         if (found.deleted) {
           // A draft that removes it holds no steps: what is shown is what is deployed, and
           // nothing is saved from here, so the removal is never undone by an autosave.
@@ -859,8 +857,7 @@ export function FlowEditor({
         open(found.body);
         draft.reset(null, found.revision);
         setState("draft");
-      } catch (error) {
-        if ((error as ApiError).status !== 404) throw error;
+      } else {
         const resource = await api.get<{ ownership: string; body: FlowBody }>(
           `${root}/resources/${opened}`,
         );
@@ -872,6 +869,8 @@ export function FlowEditor({
           .catch(() => undefined);
         if (!current) return;
         open(arranged ? { ...resource.body, layout: arranged } : resource.body);
+        // There is no draft: what this editor held of one, or a clash over it, is over.
+        draft.reset(null);
         setState(resource.ownership === "ui" ? "deployed" : "repository");
       }
     })().catch((error) => current && setProblem(failureText(error)));
@@ -1025,7 +1024,7 @@ export function FlowEditor({
       (back?.isConnected ? back : addStepButton())?.focus();
     });
   };
-  const canAdd = !frozen && mayWrite;
+  const canAdd = !readOnly;
   const openFromButton = (from: HTMLElement | null) => {
     if (!canAdd) return;
     opener.current = from ?? addStepButton();
@@ -1296,6 +1295,7 @@ export function FlowEditor({
     );
   /** Adds steps from a clip, renamed where their names are taken, chosen, one step to undo. */
   const pasteClip = (clip: Clip, offset = { x: 40, y: 40 }) => {
+    if (readOnly) return;
     history.record(`Paste ${plural(clip.steps.length)}`);
     const pasted = pasteSteps(
       clip,
@@ -1332,11 +1332,11 @@ export function FlowEditor({
     );
   };
   const duplicate = (ids: string[]) => {
-    if (ids.length === 0) return false;
+    if (ids.length === 0 || readOnly) return false;
     pasteClip(clipOf(ids));
   };
   const removeMany = (ids: string[], say = true) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0 || readOnly) return;
     const gone = new Set(ids);
     history.record(`Remove ${plural(ids.length)}`);
     focusAfterRemoving(gone);
@@ -1349,15 +1349,16 @@ export function FlowEditor({
   // ⌘C, ⌘X and ⌘V copy, cut and paste steps, within a flow or between flows. They are the
   // browser's own copy and paste, so a field being typed in, or text chosen on the page,
   // keeps them; only chosen steps on the canvas are copied as steps.
-  const clipboard = useRef({ chosenIds, clipOf, pasteClip, removeMany });
-  clipboard.current = { chosenIds, clipOf, pasteClip, removeMany };
+  const clipboard = useRef({ chosenIds, clipOf, pasteClip, removeMany, readOnly });
+  clipboard.current = { chosenIds, clipOf, pasteClip, removeMany, readOnly };
   useEffect(() => {
     const forSteps = () =>
       !isTyping(document.activeElement) &&
       !document.querySelector('[role="dialog"], [role="menu"]') &&
       !(window.getSelection()?.toString() ?? "");
     const copy = (event: ClipboardEvent, cut: boolean) => {
-      if (!forSteps()) return;
+      // A flow that is only read can be copied from, not cut from or pasted into.
+      if (!forSteps() || (cut && clipboard.current.readOnly)) return;
       const ids = clipboard.current.chosenIds();
       if (ids.length === 0 || !event.clipboardData) return;
       event.clipboardData.setData("text/plain", JSON.stringify(clipboard.current.clipOf(ids)));
@@ -1370,6 +1371,7 @@ export function FlowEditor({
     const onCopy = (event: ClipboardEvent) => copy(event, false);
     const onCut = (event: ClipboardEvent) => copy(event, true);
     const onPaste = (event: ClipboardEvent) => {
+      if (clipboard.current.readOnly) return;
       if (isTyping(document.activeElement) || document.querySelector('[role="dialog"]')) return;
       const text = event.clipboardData?.getData("text/plain") ?? "";
       if (!text.trim()) return;
@@ -1386,6 +1388,8 @@ export function FlowEditor({
     };
   }, []);
   useShortcut("flow.duplicate", () => duplicate(chosenIds()));
+  /** Whether steps are being dragged: the drag's start records its one step to undo. */
+  const dragged = useRef(false);
   /** What a right-click on the canvas was on: a step, or the canvas itself. */
   const [menuOn, setMenuOn] = useState<string>();
   const menuItems = (): MenuItem[] => {
@@ -1393,21 +1397,24 @@ export function FlowEditor({
     if (step) {
       const ids = chosenIds().includes(step) ? chosenIds() : [step];
       const many = ids.length > 1;
+      const copy: MenuItem = {
+        label: many ? `Copy ${plural(ids.length)}` : "Copy",
+        keys: formatCombo("Mod+C"),
+        onSelect: () => {
+          void navigator.clipboard
+            ?.writeText(JSON.stringify(clipOf(ids)))
+            .then(() => notify.success(`${plural(ids.length)} copied.`), notify.error);
+        },
+      };
+      // A flow that is only read can be copied from.
+      if (readOnly) return [copy];
       return [
         {
           label: many ? `Duplicate ${plural(ids.length)}` : "Duplicate",
           keys: keysOf("flow.duplicate"),
           onSelect: () => duplicate(ids),
         },
-        {
-          label: many ? `Copy ${plural(ids.length)}` : "Copy",
-          keys: formatCombo("Mod+C"),
-          onSelect: () => {
-            void navigator.clipboard
-              ?.writeText(JSON.stringify(clipOf(ids)))
-              .then(() => notify.success(`${plural(ids.length)} copied.`), notify.error);
-          },
-        },
+        copy,
         ...(many
           ? []
           : [
@@ -1436,16 +1443,21 @@ export function FlowEditor({
       ];
     }
     return [
-      {
-        label: "Paste",
-        keys: formatCombo("Mod+V"),
-        onSelect: () => {
-          void navigator.clipboard?.readText().then((text) => {
-            if (!text.trim()) notify.info("The clipboard is empty. Copy steps from a flow first.");
-            else pasteText(text, pasteClip);
-          }, notify.error);
-        },
-      },
+      ...(readOnly
+        ? []
+        : [
+            {
+              label: "Paste",
+              keys: formatCombo("Mod+V"),
+              onSelect: () => {
+                void navigator.clipboard?.readText().then((text) => {
+                  if (!text.trim())
+                    notify.info("The clipboard is empty. Copy steps from a flow first.");
+                  else pasteText(text, pasteClip);
+                }, notify.error);
+              },
+            },
+          ]),
       {
         label: "Select every step",
         onSelect: () => setNodes((before) => before.map((node) => ({ ...node, selected: true }))),
@@ -1781,7 +1793,7 @@ export function FlowEditor({
       return;
     }
     if (event.key === "Delete" || event.key === "Backspace") {
-      if (frozen) return;
+      if (readOnly) return;
       event.preventDefault();
       event.stopPropagation();
       // The step with the focus, or every chosen step when it is one of them.
@@ -1790,7 +1802,7 @@ export function FlowEditor({
       return;
     }
     if (event.key === "c" || event.key === "C") {
-      if (frozen || !mayWrite) return;
+      if (readOnly) return;
       event.preventDefault();
       event.stopPropagation();
       const node = nodes.find((one) => one.id === id)?.data.node;
@@ -1967,11 +1979,11 @@ export function FlowEditor({
         ? "Save the flow first."
         : undefined;
   // ⌘Z undoes, ⇧⌘Z and Ctrl+Y redo, except while typing in a field, which keeps its own.
-  useShortcut("undo", undo);
-  useShortcut("redo", redo);
+  useShortcut("undo", undo, { enabled: !readOnly });
+  useShortcut("redo", redo, { enabled: !readOnly });
   // ⌘S saves now, rather than a moment after the last change.
   useShortcut("save", () => {
-    if (state !== "repository") void save();
+    if (!readOnly) void save();
   });
   const shown = testing ? live.run : undefined;
   // What the run did at each node, and which connections it went down, as the run recorded it.
@@ -2045,7 +2057,7 @@ export function FlowEditor({
   // biome-ignore lint/correctness/useExhaustiveDependencies: openPickerAt only reads the canvas's box
   const edgeActions = useMemo(
     () => ({
-      canAdd: !testing && !frozen,
+      canAdd: !testing && !readOnly,
       add: (edge: string, from?: HTMLElement) => {
         opener.current = from ?? null;
         setBetween(edge);
@@ -2281,7 +2293,7 @@ export function FlowEditor({
           ) : null}
           <Appear
             open={testing && (testRunId !== undefined || startingTest || live.error !== undefined)}
-            className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-32 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
+            className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-36 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
           >
             <RunBanner
               root={root}
@@ -2324,6 +2336,17 @@ export function FlowEditor({
                                   new Set(gone.map((one) => (one as { id: string }).id)),
                                 );
                               }
+                              // Shift and an arrow move the chosen steps with no drag to say so:
+                              // presses close together are one step to undo.
+                              const moved = changes.filter((change) => change.type === "position");
+                              if (moved.length > 0 && !dragged.current)
+                                history.record(
+                                  moved.length === 1 ? "Move a step" : "Move steps",
+                                  `move ${moved.map((change) => change.id).join(" ")}`,
+                                );
+                              // A drag's last change says it is over, also when it was canceled.
+                              else if (moved.some((change) => !change.dragging))
+                                dragged.current = false;
                               onNodesChange(changeset);
                               if (gone.length > 0)
                                 saidRemoved(
@@ -2348,11 +2371,11 @@ export function FlowEditor({
                               if (removes) touch();
                             }}
                             onConnect={connect}
-                            // A flow drafted for removal is read, not changed.
-                            nodesDraggable={!frozen}
-                            nodesConnectable={!frozen}
-                            edgesReconnectable={!frozen}
-                            deleteKeyCode={frozen ? null : ["Backspace", "Delete"]}
+                            // A flow drafted for removal, or one the person may not write, is read, not changed.
+                            nodesDraggable={!readOnly}
+                            nodesConnectable={!readOnly}
+                            edgesReconnectable={!readOnly}
+                            deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}
                             // A tap on a step opens its settings again, after the sheet was closed.
                             onNodeClick={(_, node) => {
                               if (!docked) {
@@ -2361,8 +2384,20 @@ export function FlowEditor({
                               }
                             }}
                             // A drag is one step to undo, however far it went.
-                            onNodeDragStart={() => history.record("Move a step")}
-                            onSelectionDragStart={() => history.record("Move steps")}
+                            onNodeDragStart={() => {
+                              dragged.current = true;
+                              history.record("Move a step");
+                            }}
+                            onSelectionDragStart={() => {
+                              dragged.current = true;
+                              history.record("Move steps");
+                            }}
+                            onNodeDragStop={() => {
+                              dragged.current = false;
+                            }}
+                            onSelectionDragStop={() => {
+                              dragged.current = false;
+                            }}
                             onSelectionChange={({ nodes: picked }) => {
                               if (restoring.current && picked.length === 0) return;
                               setSelected(picked[0]?.id);
@@ -2433,7 +2468,7 @@ export function FlowEditor({
       <ExpressionPreview.Provider value={previewSource}>
         <FlowScopeContext.Provider value={flowScope}>
           <fieldset
-            disabled={frozen && !(chosen && node && chosenIds().length <= 1)}
+            disabled={readOnly && !(chosen && node && chosenIds().length <= 1)}
             className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
           >
             {chosenIds().length > 1 ? (
@@ -2979,7 +3014,7 @@ export function FlowEditor({
             size="small"
             variant={direction === one ? "secondary" : "quiet"}
             aria-pressed={direction === one}
-            disabled={state === "removed"}
+            disabled={readOnly}
             onClick={() => changeDirection(one)}
           >
             {words}
@@ -2988,7 +3023,7 @@ export function FlowEditor({
       </fieldset>
       <Button
         size="small"
-        disabled={state === "removed"}
+        disabled={readOnly}
         onClick={() => {
           history.record("Tidy up");
           tidy(direction);
@@ -3007,9 +3042,15 @@ export function FlowEditor({
             ownership: state === "repository" ? "code" : "ui",
           }}
           unsaved={dirty}
+          draft={draft}
           onDone={(next) => {
             if (next !== opened) navigate(`${link}/flows/edit/${next}`);
-            else setState("draft");
+            // Only the title changed: what is on the screen stays, with what was typed since and Undo.
+            else {
+              setState("draft");
+              setSavedAt(Date.now());
+              drafts.reload();
+            }
           }}
         />
       ) : null}
@@ -3182,9 +3223,10 @@ export function FlowEditor({
                   root={root}
                   link={link}
                   path={path}
-                  disabled={busy}
-                  onDeployed={() => setState("deployed")}
+                  draft={draft}
                   onRefused={takeRefusal}
+                  onDeployed={() => setState("deployed")}
+                  disabled={busy}
                 />
               ) : null}
             </>

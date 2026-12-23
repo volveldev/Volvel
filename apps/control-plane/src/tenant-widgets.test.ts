@@ -297,3 +297,86 @@ describe("the workspace's widgets", () => {
     expect(answer.body.detail).toContain('There is no widget called "x/gauge"');
   });
 });
+
+describe("what a deploy says changed (#1200)", () => {
+  const greet = manifest("script", "greet", {
+    entry: "greet",
+    input: { type: "object" },
+    output: { type: "object" },
+    timeoutSeconds: 30,
+    retries: { limit: 0, delaySeconds: 0, backoff: false },
+    uses: { connections: [], secrets: [], variables: [] },
+  });
+  /** A script, a widget and an app of files: what the script says, and what the app's page holds. */
+  const mixed = (said: string, page: string) => {
+    const content = Buffer.from(page);
+    const asset = (app: string, file: { path: string; type: string; content: Buffer }) => ({
+      app,
+      path: file.path,
+      sha256: sha(file.content),
+      size: file.content.length,
+      contentType: file.type,
+    });
+    const unsigned = {
+      formatVersion: 4 as const,
+      sdkVersion: "0.5.0",
+      core: { min: "0.0.0", below: "99.0.0" },
+      manifests: [
+        greet,
+        manifest("widget", "x/gauge", gauge("1.0.0")),
+        manifest("app", "site", { title: "Site", entry: "index.html" }),
+      ],
+      code: `export const greet = { execute: async () => ({ said: "${said}" }) };\n`,
+      assets: [
+        ...FILES.map((file) => asset("x/gauge", file)),
+        asset("site", { path: "index.html", type: "text/html", content }),
+      ],
+    };
+    return { content, bundle: { ...unsigned, digest: bundleDigest(unsigned) } as Bundle };
+  };
+
+  test("an app and a widget are updated when their own files change, and not when a script does", async () => {
+    const made = async (body: object) => {
+      const answer = await alice.post(`/tenants/${tenant}/workspaces`, body);
+      expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+      return answer.body.id as string;
+    };
+    const live = await made({ slug: "said-live", name: "Live", type: "production" });
+    const from = await made({
+      slug: "said",
+      name: "Said",
+      type: "dev",
+      linkedWorkspaceId: live,
+    });
+    const at = `/tenants/${tenant}/workspaces/${from}`;
+    /** What the deploy of a bundle, and then its promotion, say changed. */
+    const changes = async (said: string, page: string) => {
+      const { content, bundle: sent } = mixed(said, page);
+      for (const file of [...FILES.map((one) => one.content), content]) {
+        await alice.put(`${at}/bundle-assets/${sha(file)}`, file);
+      }
+      const uploaded = await alice.post(`${at}/bundles`, sent);
+      expect(uploaded.status, JSON.stringify(uploaded.body)).toBe(201);
+      const deployed = await alice.post(`${at}/deployments`, { bundleId: uploaded.body.id });
+      expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+      const preview = await alice.get(`${at}/promotion-preview`);
+      const promoted = await alice.post(`${at}/promotions`);
+      expect(promoted.status, JSON.stringify(promoted.body)).toBe(201);
+      expect(preview.body.summary).toEqual(promoted.body.summary);
+      expect(promoted.body.summary.changes).toEqual(deployed.body.summary.changes);
+      return deployed.body.summary;
+    };
+
+    expect(await changes("Hello", "<p>One</p>")).toMatchObject({ created: 3 });
+    expect(await changes("Hi", "<p>One</p>")).toMatchObject({
+      updated: 1,
+      unchanged: 2,
+      changes: [{ change: "updated", kind: "script", path: "greet" }],
+    });
+    expect(await changes("Hi", "<p>Two</p>")).toMatchObject({
+      updated: 1,
+      unchanged: 2,
+      changes: [{ change: "updated", kind: "app", path: "site" }],
+    });
+  });
+});

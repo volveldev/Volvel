@@ -6,6 +6,7 @@ import {
   DateField,
   EmptyState,
   FieldMarks,
+  halfTypedIn,
   type JsonSchema,
   MoneyField,
   MultiSelectField,
@@ -13,12 +14,16 @@ import {
   NumberField,
   type Option,
   SelectField,
+  stopAtHalfTyped,
   TextAreaField,
   TextField,
+  useToastIfAny,
 } from "@volvel/ui";
 import type { ColumnInfo, RecordData, WidgetViewProps } from "@volvel/widgets";
 import { moneyFormatOf, mustGive } from "@volvel/widgets";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { defaultColumns } from "./cells.tsx";
+import { offeredFor } from "./format.ts";
 
 /** One field of the form, as `config.fields` lists it. */
 interface FieldConfig {
@@ -117,13 +122,16 @@ export function moneyOf(column: FormColumn): { currency: string; minorUnits: boo
   };
 }
 
-/** The schema of one column, so the checks are the kit's own (`checkValue`). */
-function schemaOf(column: FormColumn, kind: Kind): JsonSchema {
+/** The schema of one column, so the checks are the kit's own (`checkValue`). `held` is what the record has. */
+function schemaOf(column: FormColumn, kind: Kind, held: unknown): JsonSchema {
   let one: JsonSchema;
   switch (kind) {
     case "integer":
-    case "money":
       one = { type: "integer" };
+      break;
+    case "money":
+      // Kept in whole units, a column of numbers takes a part of one: 12.50 dollars.
+      one = { type: column.type.toLowerCase() === "number" ? "number" : "integer" };
       break;
     case "number":
       one = { type: "number" };
@@ -138,7 +146,8 @@ function schemaOf(column: FormColumn, kind: Kind): JsonSchema {
       one = { type: "string", format: "date-time" };
       break;
     case "enum":
-      one = { enum: (column.values ?? []).map((value) => value.value) };
+      // A list keeps a value it held and no longer offers, beside the ones added to it.
+      one = { enum: offeredFor(column, held).map((value) => value.value) };
       break;
     case "json":
     case "file":
@@ -158,13 +167,12 @@ const isEmpty = (value: unknown) =>
 const same = (a: unknown, b: unknown) =>
   (isEmpty(a) && isEmpty(b)) || JSON.stringify(a) === JSON.stringify(b);
 
-/** A json column is typed as text and sent as the value it spells. */
+/**
+ * A json column is typed as text and sent as the value it spells. Text it holds is written with
+ * its quotes: without them "12" would read back as a number, and "hello" as no JSON at all.
+ */
 const jsonText = (value: unknown) =>
-  value === undefined || value === null
-    ? ""
-    : typeof value === "string"
-      ? value
-      : JSON.stringify(value, null, 2);
+  value === undefined || value === null ? "" : JSON.stringify(value, null, 2);
 
 /** A moment as the reader's clock writes it, `2026-03-09T14:30`: what a time field is given. */
 export function localTime(instant: string): string {
@@ -178,6 +186,33 @@ export function localTime(instant: string): string {
 export function instantOf(typed: string): string {
   const at = new Date(typed);
   return Number.isNaN(at.getTime()) ? typed : at.toISOString();
+}
+
+/** JSON as one text for each value: the order of an object's keys says nothing. */
+const spelt = (value: unknown) =>
+  JSON.stringify(value ?? null, (_key, one: unknown) =>
+    one !== null && typeof one === "object" && !Array.isArray(one)
+      ? Object.fromEntries(Object.entries(one).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : one,
+  );
+
+/**
+ * Whether two values of a column are one to the person at its field. What the field makes of a
+ * value is not always written as the record writes it: a time without its seconds, text without
+ * its carriage returns, JSON in another layout. Neither is a change.
+ */
+function agree(kind: Kind, a: unknown, b: unknown): boolean {
+  if (kind === "json") return spelt(a) === spelt(b);
+  if (same(a, b)) return true;
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  // The moment, not the clock: the hour that comes twice when clocks go back is two hours.
+  if (kind === "timestamp") {
+    const minute = (text: string) => Math.floor(new Date(text).getTime() / 60_000);
+    return minute(a) === minute(b);
+  }
+  if (kind === "date") return a.slice(0, 10) === b.slice(0, 10);
+  const lines = (text: string) => text.replace(/\r\n?/g, "\n");
+  return lines(a) === lines(b);
 }
 
 /** Today as the page reads it: the day on the clock of the browser, as its date filters do. */
@@ -277,6 +312,7 @@ function FormBody({
   choices,
   viewer,
   close: onClose,
+  unsaved,
 }: FormViewProps & { record: RecordData }) {
   const edit = config.mode === "edit";
   const columns = data.columns as readonly FormColumn[];
@@ -313,15 +349,72 @@ function FormBody({
   const seen = useRef<Values | null>(original);
   const live = useRef(values);
   live.current = values;
-  const [typed, setTyped] = useState<Record<string, string>>({});
+  // What is typed in a json field, by column. A field that is not here holds what the record does.
+  // A JSON field that the page starts as text starts as that text, as if typed: `{"a":1}` is an
+  // object. A default of the table is a value already: its text is text.
+  const beginTyped = () => {
+    const out: Record<string, string> = {};
+    if (edit) return out;
+    for (const { column: name, initial } of fields) {
+      const json = kindOf(byName.get(name) as FormColumn) === "json";
+      if (json && initial?.kind === "value" && typeof initial.value === "string") {
+        out[name] = initial.value;
+      }
+    }
+    return out;
+  };
+  const [typed, setTyped] = useState<Record<string, string>>(beginTyped);
+  const liveTyped = useRef(typed);
+  liveTyped.current = typed;
   const [errors, setErrors] = useState<Record<string, string>>({});
   // What is typed in a money field and is not an amount: it blocks sending, in words.
   const [problems, setProblems] = useState<Record<string, string>>({});
+  const liveProblems = useRef(problems);
+  liveProblems.current = problems;
+  // What this form saved and has not yet read back, by column: its own save is not someone else's.
+  const saved = useRef<Values>({});
+  // What is being sent. What is read back before the answer comes is not `saved`: it is the record.
+  const sending = useRef<Values>({});
+  /** What a field is compared with: this form's last save of it, or else the record as last read. */
+  const baseOf = (name: string, record: Values | null) =>
+    Object.hasOwn(saved.current, name) ? saved.current[name] : record?.[name];
   const [failure, setFailure] = useState<string>();
   const [note, setNote] = useState<string>();
   const [pending, setPending] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const off = building || pending;
+  // A form is sent by its own button, so another record chosen under it does not send it: the host
+  // says what was typed and not saved. One that was being sent goes on, and says if it fails.
+  const toast = useToastIfAny();
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const [name] = defaultColumns(columns);
+  const named = name ? original?.[name.name] : undefined;
+  const about =
+    typeof named === "string" || typeof named === "number" ? String(named) : "the record before";
+  // A field keeps half a value to itself: the form looks once the field has read what was typed.
+  const [half, setHalf] = useState(false);
+  const look = () => queueMicrotask(() => setHalf(halfTypedIn(form.current) !== undefined));
+  // What was sent and taken is saved, though the record is not read again yet: `baseOf` has it.
+  const dirty =
+    edit &&
+    !pending &&
+    (half ||
+      fields.some(({ column }) => {
+        const kind = kindOf(byName.get(column) as FormColumn);
+        const base = baseOf(column, original);
+        const text = typed[column];
+        const read = text === undefined ? { ok: true, value: values[column] } : readJson(text);
+        return problems[column] !== undefined || !read.ok || !agree(kind, read.value, base);
+      }));
+  useEffect(() => {
+    unsaved?.(dirty ? `What you typed for ${about} was not saved.` : undefined);
+  }, [unsaved, dirty, about]);
 
   // The record read again with another value for a column: a field nobody touched takes it, and
   // one that was touched keeps what was typed, said so.
@@ -330,30 +423,65 @@ function FormBody({
     const before = seen.current;
     seen.current = original;
     if (!edit || !before || !original) return;
-    const changed = fields.filter((field) => !same(before[field.column], original[field.column]));
+    const kindIn = (name: string) => kindOf(byName.get(name) as FormColumn);
+    for (const [name, value] of Object.entries(sending.current)) {
+      if (byName.has(name) && agree(kindIn(name), value, original[name])) {
+        delete sending.current[name];
+      }
+    }
+    // A field that was saved is looked at even when the record reads as it did before the save:
+    // someone put the old value back.
+    const changed = fields.filter(
+      ({ column }) =>
+        Object.hasOwn(saved.current, column) ||
+        !agree(kindIn(column), before[column], original[column]),
+    );
     if (changed.length === 0) return;
     const now = live.current;
     const next = { ...now };
-    const kept: string[] = [];
+    const kept = new Set<string>();
+    const others: string[] = [];
+    // Saved, and the record reads as it did before that save: its action does not write the
+    // column, or the old value was put back. Nobody can say which, so nobody is named.
+    const notTaken: string[] = [];
     for (const field of changed) {
       const name = field.column;
-      if (same(now[name], before[name]) || (isEmpty(now[name]) && isEmpty(before[name]))) {
-        if (isEmpty(original[name])) delete next[name];
-        else next[name] = original[name];
-      } else if (!same(now[name], original[name])) {
-        kept.push(field.label?.trim() || byName.get(name)?.label || words(name));
+      const kind = kindIn(name);
+      // JSON being typed is not in the values. Text that is not a value yet is like no value.
+      const text = liveTyped.current[name];
+      const read = text === undefined ? { ok: true, value: now[name] } : readJson(text);
+      const holds = (value: unknown) =>
+        read.ok && !liveProblems.current[name] && agree(kind, read.value, value);
+      const base = baseOf(name, before);
+      const ownSave = agree(kind, base, original[name]);
+      delete saved.current[name];
+      if (!holds(base) && !holds(original[name])) {
+        kept.add(name);
+        const label = field.label?.trim() || byName.get(name)?.label || words(name);
+        if (!ownSave) (agree(kind, before[name], original[name]) ? notTaken : others).push(label);
+        continue;
       }
+      const none = kind === "json" ? (original[name] ?? null) === null : isEmpty(original[name]);
+      if (none) delete next[name];
+      else next[name] = original[name];
     }
     setValues(next);
     setTyped((held) => {
       const rest = { ...held };
-      for (const field of changed) if (!kept.includes(field.column)) delete rest[field.column];
+      for (const field of changed) if (!kept.has(field.column)) delete rest[field.column];
       return rest;
     });
-    if (kept.length > 0)
-      setNote(
-        `${kept.join(", ")} ${kept.length === 1 ? "was" : "were"} changed by someone else. What you typed is kept.`,
-      );
+    const says = [
+      ...(others.length > 0
+        ? [`${others.join(", ")} ${others.length === 1 ? "was" : "were"} changed by someone else.`]
+        : []),
+      ...(notTaken.length > 0
+        ? [
+            `${notTaken.join(", ")} ${notTaken.length === 1 ? "does" : "do"} not hold what you saved.`,
+          ]
+        : []),
+    ];
+    if (says.length > 0) setNote(`${says.join(" ")} What you typed is kept.`);
   }, [original]);
 
   const info = (field: FieldConfig) => {
@@ -391,13 +519,13 @@ function FormBody({
     const subject: Values = {};
     for (const field of fields) {
       const { column, kind, required } = info(field);
+      const value = values[column.name];
       if (kind === "json") {
-        const text = typed[column.name] ?? jsonText(values[column.name]);
+        const text = typed[column.name] ?? jsonText(value);
         if (readJson(text).ok === false) found[column.name] = "This is not valid JSON.";
         else if (required && text.trim() === "") found[column.name] = "This is required.";
         continue;
       }
-      const value = values[column.name];
       const typedWrong = problems[column.name];
       if (typedWrong) {
         found[column.name] = typedWrong;
@@ -407,7 +535,10 @@ function FormBody({
         found[column.name] = "This is required.";
         continue;
       }
-      properties[column.name] = schemaOf(column, kind);
+      // What the record held already is not this person's to correct, and is not sent.
+      const held = edit ? baseOf(column.name, original) : undefined;
+      if (edit && agree(kind, held, value)) continue;
+      properties[column.name] = schemaOf(column, kind, held);
       if (!isEmpty(value)) subject[column.name] = value;
     }
     const checked = checkValue({ type: "object", properties }, subject);
@@ -423,6 +554,7 @@ function FormBody({
     if (off || !act) return;
     setFailure(undefined);
     setNote(undefined);
+    if (stopAtHalfTyped(form.current)) return;
     const found = check();
     setErrors(found);
     const first = Object.keys(found)[0];
@@ -435,14 +567,18 @@ function FormBody({
     const inputs: Values = {};
     for (const field of fields) {
       const { column, kind } = info(field);
-      let value: unknown = values[column.name];
-      if (kind === "json") {
-        const text = typed[column.name] ?? jsonText(value);
-        value = readJson(text).value;
+      const value: unknown = values[column.name];
+      const text = kind === "json" ? typed[column.name] : undefined;
+      if (text !== undefined) {
+        // JSON says itself what is empty: an empty list or text is a value, and only no text is none.
+        const spelled = readJson(text).value ?? null;
+        if (edit ? !agree(kind, spelled, baseOf(column.name, original)) : spelled !== null) {
+          inputs[column.name] = spelled;
+        }
+        continue;
       }
       if (edit) {
-        const before = original?.[column.name];
-        if (same(before, value)) continue;
+        if (agree(kind, baseOf(column.name, original), value)) continue;
         inputs[column.name] = isEmpty(value) ? null : value;
       } else if (!isEmpty(value)) {
         inputs[column.name] = value;
@@ -455,6 +591,7 @@ function FormBody({
 
     const id = original?.id;
     setPending(true);
+    sending.current = { ...inputs };
     let outcome: Awaited<ReturnType<typeof act>>;
     try {
       outcome = await act("config/submit", {
@@ -463,20 +600,28 @@ function FormBody({
       });
     } catch (caught) {
       setPending(false);
-      setFailure(caught instanceof Error ? caught.message : "It could not be sent. Try again.");
+      const message = caught instanceof Error ? caught.message : "It could not be sent. Try again.";
+      if (here.current) setFailure(message);
+      else toast?.danger(`What you typed for ${about} was not saved. ${message}`);
       return;
     }
     setPending(false);
     if (outcome.ok) {
-      if (!edit) {
+      if (edit) {
+        saved.current = { ...saved.current, ...sending.current };
+      } else {
         setValues(begin());
-        setTyped({});
+        setTyped(beginTyped());
         setProblems({});
         setErrors({});
       }
       return;
     }
     if ("cancelled" in outcome) return;
+    if (!here.current) {
+      toast?.danger(`What you typed for ${about} was not saved. ${outcome.message}`);
+      return;
+    }
     const fromServer: Record<string, string> = {};
     for (const [path, message] of Object.entries(outcome.fields ?? {})) {
       fromServer[columnOf(path)] = message;
@@ -535,10 +680,8 @@ function FormBody({
       );
     }
     if (holdsList(column) && kind === "enum") {
-      const options: Option[] = (column.values ?? []).map((one) => ({
-        value: one.value,
-        label: one.label ?? one.value,
-      }));
+      const had = edit ? original?.[name] : undefined;
+      const options: Option[] = offeredFor(column, [had ?? [], held ?? []].flat());
       return (
         <MultiSelectField
           key={name}
@@ -576,10 +719,8 @@ function FormBody({
       case "enum": {
         const options = [
           { value: "", label: required ? "Select one" : "None" },
-          ...(column.values ?? []).map((one) => ({
-            value: one.value,
-            label: one.label ?? one.value,
-          })),
+          // What the record held stays on offer, so that a change can be put back.
+          ...offeredFor(column, edit ? original?.[name] : held),
         ];
         return (
           <SelectField
@@ -692,6 +833,8 @@ function FormBody({
         noValidate
         aria-busy={pending}
         onSubmit={submit}
+        onInput={look}
+        onBlur={look}
         className="flex min-w-0 flex-col gap-4"
       >
         {failure ? <Notice tone="danger">{failure}</Notice> : null}

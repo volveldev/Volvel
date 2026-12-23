@@ -51,6 +51,7 @@ export const ALWAYS = [
   "apps/control-plane/src/platform-events.test.ts",
   "apps/control-plane/src/product-words.test.ts",
   "apps/control-plane/src/rows-dialect.test.ts",
+  "apps/control-plane/src/whole-rows.test.ts",
   "packages/docs/src/locks.test.ts",
   "packages/docs/src/screenshots.test.ts",
   "packages/docs/src/versions.test.ts",
@@ -58,6 +59,7 @@ export const ALWAYS = [
   "packages/manifest/src/schema-safety.test.ts",
   "packages/sdk/src/pattern-examples.test.ts",
   "scripts/boundaries.test.mjs",
+  "scripts/baseline.test.mjs",
   "scripts/changeset-headings.test.mjs",
   "scripts/duplication.test.mjs",
   "scripts/unused.test.mjs",
@@ -65,6 +67,9 @@ export const ALWAYS = [
   "scripts/security-policy.test.mjs",
   "scripts/workflows.test.mjs",
   // They read a file of another package, the examples, deploy/, the docs or their fixtures.
+  "packages/app/src/example-acme-portal.test.ts",
+  "packages/app/src/example-clinic-load.test.ts",
+  "packages/app/src/example-front-desk.test.ts",
   "apps/console/src/SsoWords.test.tsx",
   "apps/console/src/help/around.test.ts",
   "apps/console/src/screens/CaseSentence.test.ts",
@@ -209,6 +214,7 @@ export const WHEN = {
   "packages/assistant/src/gemini.test.ts": ["packages/assistant/"],
   "packages/assistant/src/openai.test.ts": ["packages/assistant/"],
   // The migrations: a change to them runs the full lane anyway.
+  "apps/control-plane/src/inputs-triggers.test.ts": ["packages/db/migrations/"],
   "apps/control-plane/src/pipeline-file.test.ts": ["packages/db/migrations/"],
   // Fernhill's inventory and handbook, as the folder tree reads them (#761).
   "apps/control-plane/src/folders.test.ts": ["examples/fernhill/"],
@@ -232,6 +238,7 @@ export const WHEN = {
  *   - `name.test.ts` reads every tracked file, for the company's name.
  *   - `console-session.test.ts` and `security-policy.test.mjs` read SECURITY.md.
  *   - `generators.test.ts` reads CHANGELOG.md.
+ *   - `versions.test.ts` reads README.md.
  *   - `changeset-headings.test.mjs` reads every changeset.
  *   - `fix-test.test.mjs` reads the bug report's form and the pull request template.
  * A new reader of those paths is added here, or it is the one that missed it (#337).
@@ -241,6 +248,7 @@ export const DOCS_ONLY = {
   "apps/control-plane/src/console-session.test.ts": ["SECURITY.md"],
   "scripts/security-policy.test.mjs": ["SECURITY.md"],
   "packages/docs/src/generators.test.ts": ["CHANGELOG.md"],
+  "packages/docs/src/versions.test.ts": ["README.md"],
   "scripts/changeset-headings.test.mjs": [".changeset/"],
   "scripts/fix-test.test.mjs": [
     ".github/ISSUE_TEMPLATE/bug_report.yml",

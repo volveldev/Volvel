@@ -28,6 +28,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { arch, platform } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -160,6 +161,27 @@ function binary() {
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+/**
+ * What an address answers with. GitHub's downloads fail now and then for a moment: an answer of
+ * 5xx, 408 or 429, or a broken connection, is asked again, with a longer pause each time.
+ */
+export async function download(url, { tries = 5, pauseMs = 5000 } = {}) {
+  for (let one = 1; ; one += 1) {
+    let problem;
+    try {
+      const response = await fetch(url);
+      if (response.ok) return Buffer.from(await response.arrayBuffer());
+      problem = new Error(`${url} answered ${response.status}`);
+      if (response.status < 500 && ![408, 429].includes(response.status)) one = tries;
+    } catch (error) {
+      problem = new Error(`${url} could not be read`, { cause: error });
+    }
+    if (one >= tries) throw problem;
+    console.error(`${problem.message}: try ${one} of ${tries}, asked again`);
+    await sleep(one * pauseMs);
+  }
+}
+
 /** The path of the pinned Opengrep, downloaded and checked first when it is not there. */
 export async function install() {
   if (process.env.OPENGREP) return process.env.OPENGREP;
@@ -168,9 +190,7 @@ export async function install() {
   const path = join(dir, name);
   if (existsSync(path) && sha256(readFileSync(path)) === expected) return path;
   const url = `https://github.com/opengrep/opengrep/releases/download/v${VERSION}/${name}`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const bytes = await download(url);
   const actual = sha256(bytes);
   if (actual !== expected) {
     throw new Error(`${url} has SHA-256 ${actual}, where ${expected} is pinned: not installed.`);

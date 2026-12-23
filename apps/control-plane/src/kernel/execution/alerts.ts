@@ -69,6 +69,8 @@ interface Failure {
   title?: string | undefined;
   attempt: number;
   error: string;
+  /** It has not ended: its database gives no answer. Its failure, if it comes, is another alert. */
+  noAnswer?: boolean;
   /** What the failed thing asks for itself. Wins over the workspace's default. */
   own?: FailureAlert | undefined;
   /** The pool of the run that failed. A flow has none of its own. */
@@ -136,7 +138,11 @@ export async function alertFlowFailure(
   }
 }
 
-/** The same for a pipeline run that failed (#401): the workspace's alert, as for a flow. */
+/**
+ * The same for a pipeline run that failed (#401): the workspace's alert, as for a flow. With
+ * `noAnswer`, for one that goes on, but whose database has not said for minutes if it kept a
+ * model's rows (decision 0014 §3).
+ */
 export async function alertPipelineFailure(
   kernel: Kernel,
   run: {
@@ -148,6 +154,7 @@ export async function alertPipelineFailure(
     trigger_detail: Record<string, unknown> | null;
     error: { message: string } | null;
   },
+  noAnswer = false,
 ): Promise<void> {
   // A run of a whole pipeline is called by the pipeline, as every place calls it (#812).
   const title = pipelineRunTitleText(run);
@@ -163,6 +170,7 @@ export async function alertPipelineFailure(
       ...(title !== run.model_path ? { title } : {}),
       attempt: 1,
       error: run.error?.message ?? "The pipeline run failed.",
+      noAnswer,
     }),
   );
 }
@@ -254,7 +262,10 @@ async function alert(
   if (!wanted.script && !wanted.notify) return undefined;
 
   // One alert per script or flow per window: the rest are counted on it, not sent.
-  const gated = await gate(kernel, table, failure);
+  // A run with no answer is told of once by itself, and a person has to act: it is always sent.
+  const gated = failure.noAnswer
+    ? { suppressed: false as const, missed: 0 }
+    : await gate(kernel, table, failure);
   if (gated.suppressed) {
     observe.alert(kernel.metrics, "suppressed");
     return { suppressed: true, sameAs: gated.sameAs };
@@ -282,7 +293,7 @@ async function alert(
           input: { run: summary },
           trigger: { type: "alert", detail: { failedRunId: failure.id } },
           startedBy: { type: "system", id: null },
-          idempotencyKey: `alert:${failure.id}`,
+          idempotencyKey: `alert:${failure.noAnswer ? "no-answer:" : ""}${failure.id}`,
         });
         await audit({
           action: "run.alert_started",
@@ -320,7 +331,7 @@ async function alert(
         request: {
           connection: wanted.notify,
           payload: {
-            text: `${ALERT_TITLE[table]}: ${failure.title ?? summary.script} in ${workspace.slug}. ${summary.error}`,
+            text: `${failure.noAnswer ? "No answer from the database" : ALERT_TITLE[table]}: ${failure.title ?? summary.script} in ${workspace.slug}. ${summary.error}`,
             run: { ...summary, workspace: workspace.slug },
           },
         },

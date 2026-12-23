@@ -236,7 +236,7 @@ test("inviting an end user shows the link once, and says to pass it on when no m
   const dialog = screen.getByRole("dialog").textContent ?? "";
   expect(dialog).toContain("This instance sends no mail, so pass the link on yourself.");
   expect(dialog).toContain("It works once");
-  expect(screen.getByRole("button", { name: "Copy link" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy the link" })).toBeTruthy();
   await screen.findByText("Invited");
 });
 
@@ -283,11 +283,15 @@ test("a link that was emailed says so and shows none, and the search is sent to 
   fireEvent.click(await screen.findByText(ada.email));
   // Ada has a password, so she is offered a reset and not a new invitation.
   expect(screen.queryByText("New invitation link")).toBeNull();
-  fireEvent.click(await screen.findByText("Password reset link"));
+  // The same question, dialog and words as a member's link (#935).
+  fireEvent.click(await screen.findByText("Create a password reset link"));
+  const said = await answer("Create a password reset link");
+  expect(said).toContain(`Create a password reset link for ${ada.email}?`);
+  expect(said).toContain("ends all their other sign-ins");
   await waitFor(() =>
     expect(screen.getByRole("dialog").textContent).toContain(`It was emailed to ${ada.email}.`),
   );
-  expect(screen.queryByText("Copy link")).toBeNull();
+  expect(screen.queryByText("Copy the link")).toBeNull();
   expect(sent("POST")[0]?.body).toEqual({ purpose: "reset" });
 
   fireEvent.input(screen.getByLabelText("Find an end user"), { target: { value: "ada" } });
@@ -319,7 +323,7 @@ test("an end user is disabled and deleted through their own routes, and both ask
 
   // A disabled account is offered no link, and can be enabled again.
   await screen.findByRole("button", { name: "Enable" });
-  expect(screen.queryByText("Password reset link")).toBeNull();
+  expect(screen.queryByText("Create a password reset link")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   expect(await answer("Cancel")).toContain("Their rows in tables are kept.");
@@ -331,12 +335,50 @@ test("an end user is disabled and deleted through their own routes, and both ask
   expect(sent("DELETE")[0]?.url).toBe(`/api/v1${base}/end-users/u1`);
 });
 
+test("#1050: Next pressed twice goes one page on, and Previous comes back in one press", async () => {
+  const person = (id: string) => ({
+    id,
+    email: `${id}@example.test`,
+    name: id,
+    status: "active",
+    groups: [],
+    createdAt: "2026-11-01T10:00:00.000Z",
+    lastSeenAt: null,
+  });
+  const before = globalThis.fetch;
+  let late: (() => void) | undefined;
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    if (address.includes("cursor=")) {
+      await new Promise<void>((done) => (late = done));
+      calls.push({ method: "GET", url: address, body: undefined, headers: {} });
+      return new Response(JSON.stringify({ items: [person("second")], nextCursor: "c2" }));
+    }
+    return before(address, init);
+  });
+  routes[`GET /api/v1${base}/end-users`] = () => [
+    200,
+    { items: [person("first")], nextCursor: "c1" },
+  ];
+  routes[`GET /api/v1${base}/end-user-groups`] = () => [200, { items: [] }];
+  show(<EndUsers base={base} />);
+  await screen.findByText("first@example.test");
+  const next = screen.getByRole("button", { name: "Next" });
+  fireEvent.click(next);
+  await waitFor(() => expect(late).toBeTruthy());
+  fireEvent.click(next);
+  late?.();
+  await screen.findByText("second@example.test");
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+  await screen.findByText("first@example.test");
+});
+
 // ----- Branding -----
 
 const portal = {
   signUp: false,
   theme: { tokens: { action: "#7c3aed" }, dark: {} },
   logo: false,
+  logoVersion: null as string | null,
   mail: false,
   portalUrl: "https://apps.example.test/portal/acme/",
 };
@@ -457,7 +499,7 @@ test("self sign-up is saved with the page, and a logo is checked before it is se
   routes[`GET /api/v1${base}/portal`] = () => [200, current];
   routes[`PUT /api/v1${base}/portal`] = () => [200, current];
   routes[`PUT /api/v1${base}/portal/logo`] = () => {
-    current = { ...portal, logo: true };
+    current = { ...portal, logo: true, logoVersion: "v2" };
     return [204, null];
   };
   show(<Branding base={base} />);
@@ -487,7 +529,8 @@ test("self sign-up is saved with the page, and a logo is checked before it is se
   const logo = new File(["png bytes"], "logo.png", { type: "image/png" });
   fireEvent.change(input, { target: { files: [logo] } });
   const image = await screen.findByAltText("The tenant's logo");
-  expect(image.getAttribute("src")).toContain(`/api/v1${base}/portal/logo`);
+  // The address follows the logo stored, whoever put it there: a kept image is not shown (#1051).
+  expect(image.getAttribute("src")).toBe(`/api/v1${base}/portal/logo?v=v2`);
   const upload = sent("PUT")[1];
   expect(upload?.url).toBe(`/api/v1${base}/portal/logo`);
   expect(upload?.headers["content-type"]).toBe("image/png");
