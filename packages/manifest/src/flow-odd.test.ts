@@ -107,6 +107,20 @@ describe("a flow's step with a value of the wrong kind", () => {
     ]);
   });
 
+  test("the editor's own object stays the one it gave, with a wrong value beside it or without", () => {
+    // The rows of a step tell their own change from an undo by it.
+    for (const values of [{ a: "1" }, { a: 5 }]) {
+      const step = setStepAside<Step>({ type: "set", values: { ...values, b: "1" } });
+      const given = { ...(step.values as object), b: "2" };
+      const plain = Object.fromEntries(Object.entries(given));
+      expect(changeStep(step, { values: plain }).values).toBe(plain);
+      expect((putStepBack(changeStep(step, { values: plain })) as Step).values).toEqual({
+        ...values,
+        b: "2",
+      });
+    }
+  });
+
   test("a value that is replaced is forgotten, also when the new one is cleared", () => {
     const step = setStepAside<Step>({ type: "set", values: { a: 5 } });
     const typed = changeStep(step, { values: { a: "1" } });

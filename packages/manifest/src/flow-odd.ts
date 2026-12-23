@@ -228,36 +228,39 @@ export function changeStep<N extends object>(step: N, change: Partial<N>): N {
   return withKept(next, kept) as N;
 }
 
-/** What the old value remembered, given to the one made from it. */
+/**
+ * The new value of a place, with what the old one remembered and nothing took the place of. It is
+ * the same object wherever it can be: an editor's rows tell their own change from another by it.
+ */
 function carry(before: unknown, after: unknown): unknown {
-  if (Array.isArray(before) && Array.isArray(after)) {
+  if (after === before) return after;
+  if (Array.isArray(after)) {
     // An item that was moved, added or removed brings its own memory with it.
-    return before.length === after.length
-      ? after.map((one, at) => (isSameItem(before[at], one) ? carry(before[at], one) : settle(one)))
-      : after.map(settle);
+    const was = Array.isArray(before) && before.length === after.length ? before : [];
+    const out = after.map((one, at) => carry(isSameItem(was[at], one) ? was[at] : undefined, one));
+    return out.every((one, at) => one === after[at]) ? after : out;
   }
-  if (!isObject(before) || !isObject(after) || before.type !== after.type) return settle(after);
-  const inner = Object.fromEntries(
-    Object.entries(after).map(([name, one]) => [name, carry(before[name], one)]),
+  if (!isObject(after)) return after;
+  const from = isObject(before) && before.type === after.type ? before : {};
+  const entries = Object.entries(after).map(([name, one]) => [name, carry(from[name], one)]);
+  const same = entries.every(([name, one]) => one === after[name as string]);
+  const value: Json = same ? after : { ...after, ...Object.fromEntries(entries) };
+  const own = keptOf(after);
+  const kept = Object.fromEntries(
+    Object.entries({ ...keptOf(from), ...own }).filter(([name, one]) =>
+      untouched(value, name, one),
+    ),
   );
-  return settle({ ...inner, [ASIDE]: { ...keptOf(before), ...keptOf(after) } });
+  const names = Object.keys(kept);
+  if (names.length === Object.keys(own).length && names.every((name) => kept[name] === own[name]))
+    return value;
+  // An object that the editor just made, from one that remembered.
+  if (Object.keys(own).length === 0) return Object.assign(value, { [ASIDE]: kept });
+  return withKept(value, kept);
 }
 
 const isSameItem = (one: unknown, other: unknown) =>
   isObject(one) && isObject(other) && one.name === other.name;
-
-/** The value without the memory of what was replaced in it. */
-function settle(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(settle);
-  if (!isObject(value)) return value;
-  const inner = Object.fromEntries(Object.entries(value).map(([name, one]) => [name, settle(one)]));
-  return withKept(
-    inner,
-    Object.fromEntries(
-      Object.entries(keptOf(value)).filter(([name, one]) => untouched(value, name, one)),
-    ),
-  );
-}
 
 /** A value of a step that is not of its kind. */
 export interface OddValue {
