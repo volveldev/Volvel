@@ -35,6 +35,19 @@ export const askToDelete = (paths: string[], where: string) =>
     elsewhere: true,
   });
 
+/** Asks whether a pull may delete what is in files that are on the branch and no longer read. */
+export const askToDeleteUnread = (paths: string[]) => {
+  const named = paths.slice(0, 5).join(", ");
+  const more = paths.length > 5 ? ` and ${paths.length - 5} more` : "";
+  return ask.confirm({
+    // A long title is cut on a phone, so it says how many, and the text says which.
+    title: `Delete ${paths.length === 1 ? "1 resource" : `${paths.length} resources`} in this workspace?`,
+    text: `This deletes ${named}${more}. The files stay on the branch. A table's rows are kept, and nobody can read them until the table is back. To keep everything, select Cancel and do what the message on the page says.`,
+    action: "Delete and pull",
+    danger: true,
+  });
+};
+
 /**
  * The two things a promotion may need said before it goes: a deletion the
  * server took for a rename ("Delete them anyway"), and names that something

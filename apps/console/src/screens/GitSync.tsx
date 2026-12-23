@@ -18,7 +18,7 @@ import { Junction, Wire } from "../kit/motifs.tsx";
 import { Mono, Tag } from "../kit/status.tsx";
 import { Link, useNavigationGuard } from "../router.tsx";
 import { GitPanel } from "./Git.tsx";
-import { askToDelete } from "./PromotionConfirm.tsx";
+import { askToDelete, askToDeleteUnread } from "./PromotionConfirm.tsx";
 
 interface Compare {
   branch: string;
@@ -102,8 +102,12 @@ export function GitSync({
     "Your commit message and your choices for the conflicts are not used yet.",
   );
   const [said, setSaid] = useState<{ tone: "success" | "danger" | "attention"; text: string }>();
-  // Paths a pull stopped at because it took their deletion for a rename.
+  // Paths a pull stopped at because it took their deletion for a rename, or because their files are
+  // still on the branch (`unread`).
   const [suspected, setSuspected] = useState<string[]>([]);
+  const [unread, setUnread] = useState(false);
+  // Paths already said to be deletable: a pull may stop at some more after them.
+  const [allowed, setAllowed] = useState<string[]>([]);
   const tenantLink = link.split("/workspaces/")[0] as string;
 
   if (production) {
@@ -113,17 +117,31 @@ export function GitSync({
   }
 
   const act = async (
-    work: () => Promise<{ status: string; problem?: string; suspected?: string[] }>,
+    work: () => Promise<{
+      status: string;
+      problem?: string;
+      suspected?: string[];
+      unread?: boolean;
+    }>,
     done: string,
-    /** A push: what it writes has the message. */
-    pushes = false,
+    {
+      pushes = false,
+      allowing = [],
+    }: {
+      /** A push: what it writes has the message. */
+      pushes?: boolean;
+      /** A pull that may delete these paths. */
+      allowing?: string[];
+    } = {},
   ) => {
     setBusy(true);
     setSaid(undefined);
     setSuspected([]);
+    setAllowed(allowing);
     try {
       const result = await work();
       setSuspected(result.suspected ?? []);
+      setUnread(result.unread ?? false);
       setSaid(
         result.status === "failed" || result.status === "refused"
           ? {
@@ -135,7 +153,8 @@ export function GitSync({
               text: result.status === "nothing" ? "Already the same: nothing to write." : done,
             },
       );
-      setChoices({});
+      // A pull that asks what it may delete is sent again with the same choices.
+      if (!result.suspected?.length) setChoices({});
       if (pushes && !["failed", "refused", "nothing"].includes(result.status)) setUsed(message);
       compare.reload();
       status.reload();
@@ -257,7 +276,7 @@ export function GitSync({
                 act(
                   () => api.post(`${root}/git/push`, { message: commitMessage }),
                   "Committed what is deployed here to the branch.",
-                  true,
+                  { pushes: true },
                 )
               }
             >
@@ -299,7 +318,7 @@ export function GitSync({
                           : commitMessage,
                     }),
                   "Committed what is deployed and what is drafted, for a developer to pick up. A plain push leaves these files on the branch while their drafts are saved.",
-                  true,
+                  { pushes: true },
                 )
               }
             >
@@ -314,14 +333,19 @@ export function GitSync({
                 variant="danger"
                 disabled={busy}
                 onClick={async () => {
-                  if (!(await askToDelete(suspected, "this workspace"))) return;
+                  const sure = await (unread
+                    ? askToDeleteUnread(suspected)
+                    : askToDelete(suspected, "this workspace"));
+                  if (!sure) return;
+                  const allowDelete = [...allowed, ...suspected];
                   await act(
                     () =>
                       api.post(`${root}/git/pull`, {
                         ...(Object.keys(choices).length > 0 ? { resolutions: choices } : {}),
-                        allowDelete: suspected,
+                        allowDelete,
                       }),
                     "Deployed what changed on the branch.",
+                    { allowing: allowDelete },
                   );
                 }}
               >
