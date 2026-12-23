@@ -5,7 +5,7 @@ import {
   isApproved,
   isUnroutedOutcome,
 } from "./kernel/flows/approval-outcome.js";
-import { keptNodes } from "./kernel/flows/engine.js";
+import { retryPlan } from "./kernel/flows/retry.js";
 
 describe("what an approval ended as", () => {
   test("approved only by its outcome, whether the step succeeded or failed", () => {
@@ -41,18 +41,21 @@ describe("a retry keeps an approval only when it was approved", () => {
     ],
   } as unknown as FlowBody;
   const steps = (output_name: string | null, status = "succeeded") => [
-    { node_id: "start", item_key: "", status: "succeeded", handled: false },
+    { node_id: "start", item_key: "", status: "succeeded", handled: false, output_name: null },
     { node_id: "gate", item_key: "", status, handled: false, output_name },
-    { node_id: "after", item_key: "", status: "failed", handled: false },
+    { node_id: "after", item_key: "", status: "failed", handled: false, output_name: null },
   ];
 
-  test("an approved one is kept, with what came before it", () => {
-    expect([...keptNodes(body, steps("approved"), "start")].sort()).toEqual(["gate", "start"]);
+  const kept = (...ended: Parameters<typeof steps>) =>
+    retryPlan({ ranOn: body, runsOn: body, steps: steps(...ended), triggerNode: "start" }).kept;
+
+  test("an approved one is kept", () => {
+    expect(kept("approved")).toEqual(["gate"]);
   });
 
   test("a refused one, routed or not, and one that timed out, are asked again", () => {
-    expect([...keptNodes(body, steps("refused"), "start")]).toEqual(["start"]);
-    expect([...keptNodes(body, steps("refused", "failed"), "start")]).toEqual(["start"]);
-    expect([...keptNodes(body, steps("timed_out"), "start")]).toEqual(["start"]);
+    expect(kept("refused")).toEqual([]);
+    expect(kept("refused", "failed")).toEqual([]);
+    expect(kept("timed_out")).toEqual([]);
   });
 });

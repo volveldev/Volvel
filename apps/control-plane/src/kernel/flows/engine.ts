@@ -72,15 +72,13 @@ export interface StartFlowRun {
   keyIfTaken?: string | undefined;
   /** Tags the flow run starts with, from its trigger or the run it repeats. */
   tags?: string[] | undefined;
-  /** The flow run this one retries. With `seed`, what it already did is kept. */
+  /** The flow run this one retries. */
   retryOf?: string | undefined;
-  /** Keep what the retried flow run already did, and run only what failed and what follows. */
-  seed?: boolean | undefined;
   /**
-   * With `seed`: run this node and everything after it again even where it was
-   * done, keeping only what comes before it. Testing a flow from one step.
+   * With `retryOf`: the nodes whose steps are copied from it, as `retryPlan` gives them. The rest
+   * runs. Left out, everything runs.
    */
-  rerunFrom?: string | undefined;
+  kept?: string[] | undefined;
 }
 
 type StepRow = {
@@ -192,7 +190,7 @@ export async function checkFlowStart(
  * again with the same idempotency key returns the first run.
  */
 export async function startFlowRun(kernel: Kernel, trx: Trx, startRequest: StartFlowRun) {
-  const { request, bundle, manifest, body, alias, triggerNode } = await checkFlowStart(
+  const { request, bundle, manifest, alias, triggerNode } = await checkFlowStart(
     kernel,
     trx,
     startRequest,
@@ -298,84 +296,14 @@ export async function startFlowRun(kernel: Kernel, trx: Trx, startRequest: Start
       finished_at: new Date(),
     })
     .execute();
-  if (request.seed && request.retryOf) {
+  if (request.kept && request.retryOf) {
     await seedRetry(kernel, trx, {
       from: request.retryOf,
       to: id,
-      body,
-      triggerNode,
-      rerunFrom: request.rerunFrom,
+      kept: new Set(request.kept),
     });
   }
   return { created: true, flowRun, alias };
-}
-
-/**
- * The nodes of a finished flow run that a retry keeps: done, skipped, or failed
- * with the failure handled, and with everything before them kept too. The rest
- * runs again. The trigger that fired is kept: the retry gets the same input.
- */
-export function keptNodes(
-  body: FlowBody,
-  steps: {
-    node_id: string;
-    item_key: string;
-    status: string;
-    handled: boolean;
-    output_name?: string | null;
-  }[],
-  triggerNode: string,
-): Set<string> {
-  const top = new Map(
-    steps.filter((step) => step.item_key === "").map((one) => [one.node_id, one]),
-  );
-  const done = (node: string) => {
-    const step = top.get(node);
-    // An approval that was refused, or timed out, is asked again, as it was before it was an outcome.
-    if (
-      step?.status === "succeeded" &&
-      body.nodes[node]?.type === "approval" &&
-      approvalOutcomeOf({ status: step.status, output_name: step.output_name ?? null }) !==
-        "approved"
-    ) {
-      return false;
-    }
-    return (
-      step !== undefined &&
-      (step.status === "succeeded" ||
-        step.status === "skipped" ||
-        (step.status === "failed" && step.handled))
-    );
-  };
-  const kept = new Set([triggerNode]);
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const node of Object.keys(body.nodes)) {
-      if (kept.has(node) || !done(node)) continue;
-      // A node before it that never ran sent nothing this way; one that ran must be kept.
-      const before = body.edges.filter((edge) => edge.to === node).map((edge) => edge.from);
-      if (before.every((from) => kept.has(from) || !top.has(from))) {
-        kept.add(node);
-        changed = true;
-      }
-    }
-  }
-  return kept;
-}
-
-/** A node and every node after it, by the flow's edges. */
-export function downstreamOf(body: FlowBody, start: string): Set<string> {
-  const found = new Set([start]);
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const edge of body.edges) {
-      if (found.has(edge.from) && !found.has(edge.to)) {
-        found.add(edge.to);
-        changed = true;
-      }
-    }
-  }
-  return found;
 }
 
 /**
@@ -390,15 +318,11 @@ async function seedRetry(
   {
     from,
     to,
-    body,
-    triggerNode,
-    rerunFrom,
+    kept,
   }: {
     from: string;
     to: string;
-    body: FlowBody;
-    triggerNode: string;
-    rerunFrom?: string | undefined;
+    kept: ReadonlySet<string>;
   },
 ) {
   const steps = await trx
@@ -406,8 +330,6 @@ async function seedRetry(
     .selectAll()
     .where("flow_run_id", "=", from)
     .execute();
-  const kept = keptNodes(body, steps, triggerNode);
-  if (rerunFrom) for (const node of downstreamOf(body, rerunFrom)) kept.delete(node);
   /** What was copied for this retry: removed again when it does not start. */
   const copied: string[] = [];
   const copyStored = async (
@@ -427,7 +349,7 @@ async function seedRetry(
     return key;
   };
   const seed = async (step: (typeof steps)[number]) => {
-    if (step.node_id === triggerNode || !kept.has(step.node_id)) return;
+    if (!kept.has(step.node_id)) return;
     let output: unknown = step.output;
     let outputRef = step.output_ref;
     if (step.run_id) {

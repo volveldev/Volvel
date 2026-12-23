@@ -44,16 +44,11 @@ import {
 } from "../kernel/flows/approvers.js";
 import { type ContextStep, expressionContext } from "../kernel/flows/context.js";
 import { decidedVia, decidedWords, deciderLabel } from "../kernel/flows/decided-words.js";
-import {
-  decideApproval,
-  deciderOf,
-  keptNodes,
-  kickFlow,
-  startFlowRun,
-} from "../kernel/flows/engine.js";
+import { decideApproval, deciderOf, kickFlow, startFlowRun } from "../kernel/flows/engine.js";
 import { eventSchema, publishEvent } from "../kernel/flows/events.js";
 import { ExpressionError } from "../kernel/flows/expressions.js";
 import { flowKnown } from "../kernel/flows/known.js";
+import { retryPlan, stableJson } from "../kernel/flows/retry.js";
 import {
   type FlowRunRow,
   flowRunDetail,
@@ -198,15 +193,6 @@ const Step = Type.Object({
     }),
   ),
 });
-
-/** JSON with object keys in order, so two equal values always read the same. */
-function stableJson(value: unknown): string {
-  return JSON.stringify(value, (_key, inner) =>
-    inner && typeof inner === "object" && !Array.isArray(inner)
-      ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => a.localeCompare(b)))
-      : inner,
-  );
-}
 
 const Approval = Type.Object({
   flowRunId: Id,
@@ -897,8 +883,11 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
 
     // ----- Retrying a flow run -----
 
-    /** A finished flow run, with what a retry of it would keep and run again. */
-    const retryPlanOf = async (workspaceId: string, id: string) => {
+    /**
+     * A finished flow run, with what a retry of it on a version would keep and run again. The
+     * question before a retry and the retry both come here, so they cannot differ.
+     */
+    const retryPlanOf = async (workspaceId: string, id: string, version: string | undefined) => {
       const row = await flowRuns(workspaceId).where("flow_run.id", "=", id).executeTakeFirst();
       if (!row) throw notFound("The flow run");
       const bundle = await db
@@ -933,24 +922,27 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         ])
         .where("step_run.flow_run_id", "=", id)
         .execute();
-      const kept = keptNodes(body, steps, row.trigger_node);
-      const nodes = Object.keys(body.nodes).filter(
-        (node) => node !== row.trigger_node && body.nodes[node]?.type !== "trigger",
-      );
+      const target = await retryTarget(workspaceId, row, version);
+      const plan = retryPlan({
+        ranOn: body,
+        runsOn: target.body,
+        steps,
+        triggerNode: row.trigger_node,
+      });
+      const kept = new Set(plan.kept);
       return {
         row,
-        body,
+        target,
         // The files that a retry copies, and the step that each is of.
         files: steps
-          .filter((step) => step.node_id !== row.trigger_node && kept.has(step.node_id))
+          .filter((step) => kept.has(step.node_id))
           .flatMap((step) =>
             [step.input_ref, step.output_ref, step.run_output_ref, step.child_output_ref].map(
               (ref) => ({ node: step.node_id, ref }),
             ),
           ),
         plan: {
-          kept: nodes.filter((node) => kept.has(node)),
-          again: nodes.filter((node) => !kept.has(node)),
+          ...plan,
           approvalsKept: steps
             .filter(
               (step) =>
@@ -1034,14 +1026,6 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         body: manifest.body as unknown as FlowBody,
       };
     };
-    /** The kept steps that a version draws differently: retrying from them would not be the same. */
-    const changedKept = (kept: string[], from: FlowBody, to: FlowBody) =>
-      kept.filter(
-        (node) =>
-          stableJson(from.nodes[node] ?? null) !== stableJson(to.nodes[node] ?? null) ||
-          stableJson(from.edges.filter((edge) => edge.to === node)) !==
-            stableJson(to.edges.filter((edge) => edge.to === node)),
-      );
 
     const RetryPlan = Type.Object({
       flow: Type.String({
@@ -1188,8 +1172,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, query }) => {
         await authorizeRun(ctx, params, "flow_run:read");
-        const { row, body, plan, files } = await retryPlanOf(params.w, params.id);
-        const target = await retryTarget(params.w, row, query.bundle);
+        const { target, plan, files } = await retryPlanOf(params.w, params.id, query.bundle);
         const gone = await missingFrom(
           kernel,
           files.map((file) => file.ref),
@@ -1201,7 +1184,6 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           ...plan,
           flow: target.path,
           bundleVersion: target.version,
-          changed: changedKept(plan.kept, body, target.body),
           missing: plan.kept.filter((node) => without.has(node)),
         };
       },
@@ -1235,7 +1217,11 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, body, raw }, reply) => {
         await authorizeRun(ctx, params, "flow_run:write");
-        const { row, body: ranOn, plan } = await retryPlanOf(params.w, params.id);
+        const { row, target, plan } = await retryPlanOf(
+          params.w,
+          params.id,
+          body.bundleId ?? body.bundle,
+        );
         if (row.status === "running") {
           throw new HttpError(409, "conflict", "The flow run has not ended. Cancel it first.");
         }
@@ -1259,16 +1245,12 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           );
         }
         // On another version, such as the fix just promoted, what is kept must still be the same.
-        const target = await retryTarget(params.w, row, body.bundleId ?? body.bundle);
-        if (fromFailed && target.bundleId !== row.bundle_id) {
-          const changed = changedKept(plan.kept, ranOn, target.body);
-          if (changed.length > 0) {
-            throw new HttpError(
-              409,
-              "conflict",
-              `Version ${target.version} changes steps this retry would keep (${changed.join(", ")}). Retry from the start.`,
-            );
-          }
+        if (fromFailed && plan.changed.length > 0) {
+          throw new HttpError(
+            409,
+            "conflict",
+            `Version ${target.version} changes steps this retry would keep (${plan.changed.join(", ")}). Retry from the start.`,
+          );
         }
         const input =
           body.input !== undefined
@@ -1299,7 +1281,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             bundleId: target.bundleId,
             tags: row.tags,
             retryOf: row.id,
-            seed: fromFailed,
+            kept: fromFailed ? plan.kept : undefined,
           });
           await audit({
             action: "flow_run.retried",
