@@ -104,13 +104,13 @@ Model runs have a pool of their own, so a run that takes minutes never holds a c
 
 A model whose SELECT sorts or joins more than fits in memory spills to temporary files on the database's disk. `MODEL_TEMP_FILE_LIMIT_MB` is set on each model connection as `temp_file_limit`. Postgres lets only a superuser set it, unless it was granted: on Postgres 15 and later, Volvel grants it to its data role when its owner role may (`grant set on parameter temp_file_limit`). Where it may not, the log says so once, and model runs are held only by the server's own `temp_file_limit`: set one there.
 
-Each replica opens up to `DATABASE_POOL_SIZE + DATA_POOL_SIZE + MODEL_POOL_SIZE + 3` connections: 2 more for the queue and 1 to listen for changes to runs. While a replica clones workspaces, it opens 1 more. A dedicated database adds 5, 5 and `MODEL_POOL_SIZE` for each replica, and a data source adds 4. Keep the total across replicas under the database's `max_connections`.
+Each replica opens up to `DATABASE_POOL_SIZE + DATA_POOL_SIZE + MODEL_POOL_SIZE + 3` connections: 2 more for the queue and 1 to listen for changes to runs. While a replica clones workspaces, it opens 1 more. For each tenant that it exports, it opens 1 more, so at most `EXPORTS_AT_ONCE`. A dedicated database adds 5, 5 and `MODEL_POOL_SIZE` for each replica, and a data source adds 4. Keep the total across replicas under the database's `max_connections`.
 
 `volvel_db_pool{pool,state}` shows each pool's total, idle and waiting connections. A `waiting` above 0 that does not go away means a pool too small or a database too slow.
 
 ## Replicas
 
-Run more than one control plane when you need it. Every replica runs the background loop, counts its own requests and holds its own pools. What must agree between them is in the database: the queue, the rate limits, which replica does a retention pass.
+Run more than one control plane when you need it. Every replica runs the background loop, counts its own requests and holds its own pools. What must agree between them is in the database: the queue, the rate limits, which replica does a retention pass, how many exports of one tenant are written. `EXPORTS_AT_ONCE` is for each replica.
 
 When there are several replicas:
 
