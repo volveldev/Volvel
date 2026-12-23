@@ -15,12 +15,12 @@ A dashboard is edited in the same page editor as a page of an app. What [the app
 
 | Control | What it does |
 | --- | --- |
-| Title and status | The dashboard's name, then "Saved." when every change is kept, "Saving…" while one is on its way, or "Not saved: <why>", for example "Not saved: someone else saved this dashboard". Leaving with a change not yet saved asks first. |
+| Title and status | The dashboard's name, then "Saved." when every change is kept, "Saving…" while one is on its way, or "Not saved: <why>", for example "Not saved: someone else saved this dashboard". A change that could not be saved stays on the page. Volvel tries again by itself, up to five times. :kbd[Ctrl+S] (:kbd[⌘S]) and the next change try again at once. Leaving with a change not yet saved asks first. |
 | **Undo**, **Redo** | Take back or redo a change to the widgets and to how often it refreshes, a hundred back. :kbd[Ctrl+Z] (:kbd[⌘Z]), and :kbd[Shift+Ctrl+Z] or :kbd[Ctrl+Y], outside a text field. A change to the name, the description or who sees it is not in this history. |
 | **Refreshes** | **Never by itself**, **Every minute**, **Every 5 minutes**, **Every 15 minutes** or **Every hour**. It starts at **Every 5 minutes**. |
 | **Share** | For your own dashboard. The same dialog as on the dashboard. A resource has no **Share**. |
 | **⋯** | The same menu as on the dashboard: **Name and description…**, **Keep it as a resource of the workspace…** and **Delete…** for your own; **Description…** for a resource. |
-| **Done** | Closes the editor. |
+| **Done** | Saves what is not saved yet, and closes the editor. If a change cannot be saved, the editor stays open. |
 | Panel buttons | **Hide pages and widgets** / **Show pages and widgets** and **Hide the settings** / **Show the settings**. |
 
 On a narrow window **Undo**, **Redo**, **Refreshes**, **Share** and **⋯** are behind one button, "More: undo, redo and the screen size", and the outline and the settings open as side sheets.
