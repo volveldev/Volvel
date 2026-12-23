@@ -32,7 +32,7 @@ By the end the instance keeps bundles, uploaded files and large payloads in a bu
 
 ## The result
 
-`GET /api/v1/readyz` shows `objectStore` `ok`. The control plane checks the bucket at start and in each readiness check. Requests to the store time out after 60 seconds, and connecting after 5.
+`GET /api/v1/readyz` shows `objectStore` `ok`. The control plane checks the bucket at start and in each readiness check. Volvel gives up on a store that is silent for 60 seconds, and tries up to three times. So a person waits about 3 minutes at most for the error. A large file on a slow line is not cut off. The readiness check waits 3 seconds.
 
 ## If it does not work
 

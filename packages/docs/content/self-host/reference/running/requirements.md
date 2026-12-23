@@ -40,7 +40,7 @@ An S3-compatible store with one bucket (`S3_BUCKET`).
 | `CreateBucket` | Only when `HeadBucket` answers 404. |
 | `GetObject`, `PutObject`, `DeleteObject` | For files, bundles, payloads and archived audit months. |
 
-The instance lists nothing, and needs no bucket policy, versioning or lifecycle rule. Requests time out after 60 seconds, and connecting after 5.
+The instance lists nothing, and needs no bucket policy, versioning or lifecycle rule. Volvel gives up on a store that is silent for 60 seconds, and tries up to three times. To connect, it waits 5 seconds. A large file on a slow line is not cut off.
 
 ## What it does not need
 
