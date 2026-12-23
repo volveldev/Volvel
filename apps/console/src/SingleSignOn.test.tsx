@@ -811,3 +811,29 @@ test("removing a domain of a required provider of end users says who can use a p
     `This is the provider's last proved domain, so single sign-on is no longer required: the end users it covers ${again}.`,
   );
 });
+
+test("a provider that came with an imported tenant says, before it is turned on, that it is not required", async () => {
+  const paused: IdentityProvider = { ...saml, enforce: true, paused: true };
+  let current = paused;
+  routes[`GET ${base}`] = () => [200, { items: [current] }];
+  routes[`GET ${base}/p2/group-maps`] = () => [200, { items: [] }];
+  routes[`GET ${base}/p2/domains`] = () => [200, { items: [] }];
+  routes[`PATCH ${base}/p2`] = () => {
+    current = { ...current, enforce: false, paused: false };
+    return [200, current];
+  };
+  show(<SingleSignOn base="/tenants/t1" />);
+  fireEvent.click(await screen.findByRole("button", { name: paused.name }));
+  // Paused, it requires nothing.
+  expect(screen.queryByText("Required")).toBeNull();
+  expect(screen.queryByText("On and required")).toBeNull();
+  expect(
+    screen.getByText(/It is not required after that, until you press Require it/),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(await answer("Turn on")).toContain(
+    "End users can then sign in with it or with a password.",
+  );
+  await screen.findByRole("button", { name: "Require it" });
+  expect(sent("PATCH").map((call) => call.body)).toEqual([{ enabled: true }]);
+});

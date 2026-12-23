@@ -99,7 +99,7 @@ One measurement: an archive of 20 MB was written in 2.1 to 2.6 seconds with one 
 - Give each member a way in. The accounts the import created have no password unless you used `--keep-sign-ins`: make each person a link, see [All members](../../reference/console/members), **Create a password reset link**. A member who already had an account on this instance keeps it and its password, whichever way you imported.
 - Make new API keys and worker credentials. They are never in an export.
 - Point whatever calls the tenant's webhooks at the new address. The part after the host is unchanged.
-- Hostnames, identity providers and domains need to be set up again. Single sign-on providers and git sync arrive paused, domains unproved.
+- Hostnames, identity providers and domains need to be set up again. Single sign-on providers and git sync arrive paused, domains unproved. Where single sign-on was required, require it again after you turn the provider on.
 - Stop the tenant where it was: pause its workspaces' triggers there, or [pause every trigger](pausing-triggers) on that instance.
 - Resume each workspace's triggers on the new instance. Each arrives paused.
 - When you are satisfied, [delete the tenant](deleting-a-tenant) on the old instance. Its history stays there.

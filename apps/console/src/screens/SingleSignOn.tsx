@@ -133,7 +133,7 @@ function State({ provider }: { provider: IdentityProvider }) {
   return (
     <span className="flex flex-wrap items-center gap-3">
       <StatePill state={provider.paused ? "paused" : provider.enabled ? "on" : "off"} />
-      {provider.enforce ? <Tag>Required</Tag> : null}
+      {provider.enforce && !provider.paused ? <Tag>Required</Tag> : null}
     </span>
   );
 }
@@ -458,7 +458,7 @@ function afterRemoving(provider: IdentityProvider, row: Domain, domains: Domain[
   if (provider.audience === "members") {
     return `${stay} Nobody new in this domain will be. A provider of members with no proved domain left is turned off.`;
   }
-  if (!provider.enforce || !row.verified) return stay;
+  if (!provider.enforce || provider.paused || !row.verified) return stay;
   return domains.some((other) => other.verified && other.id !== row.id)
     ? `${stay} End users with an email in this domain can use a password again.`
     : `${stay} This is the provider's last proved domain, so single sign-on is no longer required: the end users it covers can use a password again.`;
@@ -1381,7 +1381,7 @@ function ProviderDetail({
     {
       key: "enforce",
       label: "Switch on",
-      detail: provider.enforce ? "On and required" : on ? "On; passwords still work" : "Off",
+      detail: !on ? "Off" : provider.enforce ? "On and required" : "On; passwords still work",
       done: on,
     },
   ];
@@ -1506,6 +1506,14 @@ function ProviderDetail({
                     danger: true,
                   });
                   if (!sure) return;
+                } else if (provider.paused && provider.enforce) {
+                  // Required where the tenant came from, and by nobody's choice here.
+                  const sure = await ask.confirm({
+                    title: `Turn on ${provider.name}?`,
+                    text: `${provider.audience === "members" ? "Members" : "End users"} can then sign in with it or with a password. It was required at the instance this tenant came from, and is not required here until you press Require it.`,
+                    action: "Turn on",
+                  });
+                  if (!sure) return;
                 }
                 await patch({ enabled: !on }, on ? "The provider is off." : "The provider is on.");
               }}
@@ -1533,6 +1541,9 @@ function ProviderDetail({
           This tenant came from another instance, so the provider is paused. Give the provider's
           administrator the addresses under Set up, which belong to this instance, prove the domains
           again, then turn it on.
+          {provider.enforce
+            ? " It is not required after that, until you press Require it. Saving a change under Set up turns it on too."
+            : null}
         </Notice>
       ) : null}
       <Tabs

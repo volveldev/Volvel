@@ -84,7 +84,7 @@ An import does these, in this order:
 | Checks the names | Refuses when the tenant's ID or slug is taken. A different slug can be given. |
 | Matches members | By email. A member who already has an account keeps it, with their own password. The import leaves out their single sign-on links, and what a directory pushed about them. |
 | Loads the tables | Keeping the IDs, and holding each row to the file's own tenant. |
-| Pauses | Every workspace's triggers, the repository's sync and every identity provider, and marks every provider's domains as not proved. A paused provider signs nobody in and requires nothing. |
+| Pauses | Every workspace's triggers, the repository's sync and every identity provider, and marks every provider's domains as not proved. A paused provider signs nobody in and requires nothing. After it is turned on, it is required only when someone presses **Require it**. |
 | Counts | What arrived against `counts`. Any difference undoes the whole import. |
 
 Either the whole tenant arrives or none of it does. The steps after an import, for single sign-on, are in [Connect an OIDC provider](../../how-to/sso/connect-an-oidc-provider).

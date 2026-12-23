@@ -59,7 +59,7 @@ The header shows the provider's name, its state (and **Required**), and "OIDC, f
 
 Under the header, a steps bar shows four steps and opens the tab of each: **Connect** ("A try passed" or "Enter the addresses, then try it"), **Prove domains** ("Proved", "Needed for members" or "Optional for end users"), **Map groups** (a count, or "Optional"; not shown for the instance's provider) and **Switch on** ("Off", "On; passwords still work" or "On and required").
 
-Two notices can appear. Before you require sign-in for members, a plain notice says owners should make recovery codes in **Account** first. On a provider that came in with an imported tenant, a notice says "This tenant came from another instance, so the provider is paused" and tells you to give the provider's administrator the new addresses, prove the domains again, and turn it on.
+Two notices can appear. Before you require sign-in for members, a plain notice says owners should make recovery codes in **Account** first. On a provider that came in with an imported tenant, a notice says "This tenant came from another instance, so the provider is paused" and tells you to give the provider's administrator the new addresses, prove the domains again, and turn it on. If the provider was required at the other instance, the notice and the dialog of **Turn on** say that it is not required here until you press **Require it**.
 
 ### Set up
 

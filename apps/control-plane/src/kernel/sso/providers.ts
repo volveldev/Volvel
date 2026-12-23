@@ -608,14 +608,19 @@ export async function updateProvider(
     : current.protocol === "saml" &&
       (current.config as SamlConfig).idpIssuer !== (config as SamlConfig).idpIssuer;
   const enabled = input.enabled ?? current.enabled;
-  // Turning a provider off stops it being required too.
-  const enforce = input.enforce ?? (enabled ? current.enforce : false);
-  if (enforce && !enabled) {
-    throw badRequest("Single sign-on can only be required through a provider that is on.");
-  }
   const resumes =
     input.enabled === true ||
     (input.config !== undefined && JSON.stringify(config) !== JSON.stringify(current.config));
+  // Turning a provider off stops it being required too. One that an import paused was required at
+  // the instance it came from: here it is required once someone chooses it.
+  const lapses = current.paused && resumes;
+  if (input.enforce && current.paused && !resumes) {
+    throw badRequest("This provider is paused. Turn it on first, then require it.");
+  }
+  const enforce = input.enforce ?? (enabled && !lapses ? current.enforce : false);
+  if (enforce && !enabled) {
+    throw badRequest("Single sign-on can only be required through a provider that is on.");
+  }
   const row = await trx
     .updateTable("identity_provider")
     .set({
@@ -678,13 +683,17 @@ export async function updateProvider(
       ...(current.paused ? { resumed: true } : {}),
     },
   });
+  // A paused provider requires nothing, whatever it says.
+  const requires = (one: Provider) => one.enforce && !one.paused;
+  const requiredNow = requires(provider) && !requires(current);
   // Each of these lowers the bar or changes who may sign in how, so each is its own entry.
   const notable: [boolean, ProviderChange, Record<string, unknown>][] = [
     [current.enabled !== provider.enabled, provider.enabled ? "enabled" : "disabled", {}],
+    [requiredNow, "enforced", {}],
     [
-      current.enforce !== provider.enforce,
-      provider.enforce ? "enforced" : "enforcement_lifted",
-      {},
+      current.enforce && !provider.enforce,
+      "enforcement_lifted",
+      lapses ? { because: "it came with an imported tenant" } : {},
     ],
     [
       sha1(current.config) !== sha1(provider.config),
@@ -699,8 +708,7 @@ export async function updateProvider(
   ];
   // Requiring the provider makes a password no way in for the people it covers. A password
   // session that is open is a way in too, so those end now, except the one of whoever pressed it.
-  const ended =
-    !current.enforce && provider.enforce ? await endCoveredSessions(trx, provider, by) : undefined;
+  const ended = requiredNow ? await endCoveredSessions(trx, provider, by) : undefined;
   for (const [changed, what, details] of notable) {
     if (!changed) continue;
     await audit({
