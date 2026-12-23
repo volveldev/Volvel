@@ -514,10 +514,6 @@ export async function inspectImport(
   }
 }
 
-/**
- * Brings an exported tenant into this instance as a new tenant. Either all of
- * it arrives or none of it does.
- */
 /** Files that the import counted on were removed meanwhile, by another import or a deletion. */
 const filesWent = () =>
   conflict(
@@ -593,6 +589,10 @@ function validBundle(kernel: Kernel, bytes: Buffer, digest: string): boolean {
   );
 }
 
+/**
+ * Brings an exported tenant into this instance as a new tenant. Either all of
+ * it arrives or none of it does.
+ */
 export async function importTenant(
   kernel: Kernel,
   actor: Actor,

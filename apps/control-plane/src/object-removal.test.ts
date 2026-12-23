@@ -7,6 +7,7 @@ import {
   postponeRemoval,
   removeDueObjects,
   removeObjectsLater,
+  removeUnkept,
 } from "./kernel/object-removal.js";
 import { MemoryObjectStore } from "./storage.js";
 import { type Client, startTestApp, type TestApp, tenantWith } from "./testing.js";
@@ -271,6 +272,37 @@ describe("the background step", () => {
     expect(await removeDueObjects(a.kernel)).toBe(1);
     expect(store.objects.has("files/new/four")).toBe(false);
   });
+});
+
+test("a file whose row is being saved when its upload fails stays, once the row is there", async () => {
+  await expectObjects(b.db, ["files/new/five"]);
+  await storeB.put("files/new/five", "x");
+  let commit = () => {};
+  const saved = new Promise<void>((resolve) => {
+    commit = resolve;
+  });
+  let keeping = () => {};
+  const kept = new Promise<void>((resolve) => {
+    keeping = resolve;
+  });
+  // The row is saved and its commit goes on. The answer to it was lost, so the upload fails.
+  const row = b.db.transaction().execute(async (trx) => {
+    expect((await keepObjects(trx, ["files/new/five"])).size).toBe(1);
+    keeping();
+    await saved;
+  });
+  await kept;
+  let ended = false;
+  const failed = removeUnkept(b.kernel, ["files/new/five"]).finally(() => {
+    ended = true;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  // It waits to know how the commit ends.
+  expect(ended).toBe(false);
+  commit();
+  await Promise.all([row, failed]);
+  expect(storeB.objects.has("files/new/five")).toBe(true);
+  expect(await entries(b)).toEqual([]);
 });
 
 describe("an import", () => {
