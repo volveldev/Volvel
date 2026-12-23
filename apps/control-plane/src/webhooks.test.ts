@@ -50,6 +50,19 @@ function bundle(): Bundle {
       script("take"),
       hook("plain"),
       hook("whole", { input: "request" }),
+      {
+        kind: "flow",
+        schemaVersion: 1,
+        path: "flow",
+        ownership: "code",
+        body: {
+          nodes: {
+            start: { type: "trigger", trigger: { type: "manual" } },
+            after: { type: "set", values: { n: "1" } },
+          },
+          edges: [{ from: "start", to: "after" }],
+        },
+      } as BundleManifest,
       hook("signed", { input: "request", verify: github }),
       hook("shop", {
         verify: {
@@ -298,5 +311,71 @@ describe("what a webhook hands to its script", () => {
       payload: "<a/>",
     });
     expect(response.statusCode).toBe(404);
+  });
+});
+
+describe("a run whose input had numbers with too many digits", () => {
+  const LONG = "1234567890123456789";
+  const json = { "content-type": "application/json" };
+  const read = async (id: string, kind = "runs") => (await alice.get(`${ws()}/${kind}/${id}`)).body;
+  /** Starts something with a body as text: `JSON.stringify` cannot write the number. */
+  const start = async (path: string, payload: string) => {
+    const url = `/api/v1${ws()}${path}`;
+    const headers = { ...alice.headers, ...json };
+    const answer = await t.app.inject({ method: "POST", url, headers, payload });
+    expect(answer.statusCode, answer.body).toBe(201);
+    return (answer.json().id ?? answer.json().runId) as string;
+  };
+
+  test("says so when a webhook sent them, with where and never which", async () => {
+    const body = `{"id":${LONG},"items":[{"ref":${LONG}}],"text":"${LONG}","n":5}`;
+    const run = await read((await send("plain", body, json)).json().runId);
+    expect(run.trigger).toEqual({
+      type: "webhook",
+      trigger: "plain",
+      roundedNumbers: { paths: ["/id", "/items/0/ref"], count: 2 },
+    });
+    expect(JSON.stringify(run.trigger)).not.toContain("12345");
+    const whole = await read((await send("whole", body, json)).json().runId);
+    expect(whole.trigger.roundedNumbers.paths).toEqual(["/body/id", "/body/items/0/ref"]);
+    expect(whole.input.rawBody).toBe(body);
+    const none = await read((await send("plain", '{"id":5}', json)).json().runId);
+    expect(none.trigger).toEqual({ type: "webhook", trigger: "plain" });
+  });
+
+  test("says so when the API started it, for a script and a flow, and holds for a run again", async () => {
+    const input = `{"id":${LONG}}`;
+    const id = await start("/runs", `{"script":"take","input":${input},"idempotencyKey":"k"}`);
+    const note = { paths: ["/id"], count: 1 };
+    expect((await read(id)).trigger).toEqual({ type: "manual", roundedNumbers: note });
+    const flow = await start("/flow-runs", `{"flow":"flow","input":${input}}`);
+    expect((await read(flow, "flow-runs")).trigger).toMatchObject({ roundedNumbers: note });
+    const again = await start(`/runs/${id}/rerun`, "{}");
+    expect((await read(again)).trigger).toEqual({ type: "rerun", of: id, roundedNumbers: note });
+    const retried = await start(`/flow-runs/${flow}/retry`, '{"from":"start"}');
+    expect((await read(retried, "flow-runs")).trigger).toMatchObject({ roundedNumbers: note });
+    const from = `{"flow":"flow","testFrom":{"flowRunId":"${flow}","node":"after"}}`;
+    const stepped = await start("/test-runs", from);
+    expect((await read(stepped, "flow-runs")).trigger).toMatchObject({ roundedNumbers: note });
+    // Another input has a note of its own, or none.
+    const plain = await start(`/runs/${id}/rerun`, '{"input":{"id":5}}');
+    expect((await read(plain)).trigger).toEqual({ type: "rerun", of: id });
+    const other = await start(`/runs/${id}/rerun`, `{"input":{"b":${LONG}}}`);
+    expect((await read(other)).trigger.roundedNumbers.paths).toEqual(["/b"]);
+    // A list has no input, so it says nothing of what is in one.
+    const listed = (await alice.get(`${ws()}/runs?limit=200`)).body.items as { id: string }[];
+    expect(listed.find((one) => one.id === id)).toMatchObject({ trigger: { type: "manual" } });
+    expect(JSON.stringify(listed)).not.toContain("roundedNumbers");
+  });
+
+  test("names no more than a few, and none under a name that is masked", async () => {
+    const many = `{"token":${LONG},"card":{"secret":[${LONG}]},"${"k".repeat(300)}":${LONG},"ids":[${Array(30).fill(LONG)}]}`;
+    const { trigger } = await read((await send("plain", many, json)).json().runId);
+    expect(trigger.roundedNumbers.count).toBe(33);
+    expect(trigger.roundedNumbers.paths).toHaveLength(20);
+    expect(trigger.roundedNumbers.paths[0]).toBe("/ids/0");
+    const more = `{"ids":[${Array(5000).fill(LONG)}]}`;
+    const cut = (await read((await send("plain", more, json)).json().runId)).trigger;
+    expect(cut.roundedNumbers).toMatchObject({ count: 1000, more: true });
   });
 });

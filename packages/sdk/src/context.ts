@@ -16,7 +16,16 @@ export interface RunInfo {
    * retried run does not repeat what the first attempt already did.
    */
   idempotencyKey: string;
-  trigger: { type: string; [detail: string]: unknown };
+  trigger: {
+    type: string;
+    /**
+     * Set when numbers in the input had more digits than a number in a script holds, so `input` has
+     * other numbers. `paths` says where (JSON Pointers into the input, at most 20), `count` how many
+     * there are, and `more` that others were not counted. The sender can send them as text.
+     */
+    roundedNumbers?: { paths: string[]; count: number; more?: boolean };
+    [detail: string]: unknown;
+  };
   /**
    * Who started the run: a `member`, an `end_user` or a `service_account`, with
    * their ID, or `system` for a schedule, a webhook or an event. A script started

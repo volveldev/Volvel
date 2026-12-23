@@ -137,6 +137,8 @@ export interface RequestOptions {
   /** GET when left out. */
   method?: string;
   body?: unknown;
+  /** A body that is JSON text already, in place of `body`. */
+  json?: string;
   headers?: Record<string, string>;
   /** False for a request that is not a GET and changes nothing a person would look for. */
   changes?: false;
@@ -161,6 +163,7 @@ export async function request(
   token?: string,
   send?: RequestOptions,
 ): Promise<ApiReply> {
+  const sent = send?.json ?? (send?.body !== undefined ? JSON.stringify(send.body) : undefined);
   const changes = (send?.method ?? "GET") !== "GET" && send?.changes !== false;
   /** It was sent, and no answer of the instance came back: it can be done, or not. */
   const unknown = (happened: string) =>
@@ -178,10 +181,10 @@ export async function request(
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         // A run the instance starts for this request records that it came from the CLI.
         "x-volvel-client": "cli",
-        ...(send?.body !== undefined ? { "content-type": "application/json" } : {}),
+        ...(sent !== undefined ? { "content-type": "application/json" } : {}),
         ...send?.headers,
       },
-      ...(send?.body !== undefined ? { body: JSON.stringify(send.body) } : {}),
+      ...(sent !== undefined ? { body: sent } : {}),
       ...(send?.signal ? { signal: send.signal } : {}),
     });
     text = await response.text();
@@ -1361,7 +1364,8 @@ async function runRemote(args: string[], io: Io): Promise<number> {
   const started = await request(settings.url, `${base}/test-runs`, settings.token, {
     method: "POST",
     look: `To see whether the run was started: volvel runs ${target}.`,
-    body: { [kind]: path, bundleId: uploaded.body.id, input },
+    // The input is sent as it was written, so that the run can say which numbers were rounded.
+    json: `${JSON.stringify({ [kind]: path, bundleId: uploaded.body.id }).slice(0, -1)},"input":${input.text}}`,
   });
   if (started.status >= 300) throw refusal(started, `start ${path}`);
   io.out(

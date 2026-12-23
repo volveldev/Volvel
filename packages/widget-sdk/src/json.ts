@@ -66,7 +66,7 @@ const isDigit = (code: number) => (code >= 48 && code <= 57) || code === 46;
  * Whether the text has a run of digits long enough to be such a number. It is asked of every JSON
  * value that is read, so it looks at one character in 16: a run of 16 has one of them.
  */
-function hasLongRun(text: string): boolean {
+export function hasLongRun(text: string): boolean {
   for (let at = LONG - 1; at < text.length; at += LONG) {
     if (!isDigit(text.charCodeAt(at))) continue;
     let start = at;
@@ -389,19 +389,31 @@ function put(
 ): unknown {
   const root = { value: structuredClone(value) };
   numbers.forEach((one, index) => {
-    const keys = one.path.split("/").map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
+    const keys = keysOf(one.path);
     keys[0] = "value";
     const last = keys.pop() as string;
-    let inside: unknown = root;
-    for (const key of keys) {
-      inside =
-        isObject(inside) && Object.hasOwn(inside, key) ? Reflect.get(inside, key) : undefined;
-    }
+    const inside = within(root, keys);
     if (isObject(inside) && Object.hasOwn(inside, last))
       Reflect.set(inside, last, what(one, index));
   });
   return root.value;
 }
+
+/** The keys of a JSON Pointer. The first is empty: a path begins with a slash. */
+const keysOf = (path: string) =>
+  path.split("/").map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
+
+const within = (value: unknown, keys: readonly string[]): unknown => {
+  let inside = value;
+  for (const key of keys) {
+    inside = isObject(inside) && Object.hasOwn(inside, key) ? Reflect.get(inside, key) : undefined;
+  }
+  return inside;
+};
+
+/** What a value has at a path (a JSON Pointer), or nothing. */
+export const valueAt = (value: unknown, path: string): unknown =>
+  within(value, keysOf(path).slice(1));
 
 /** What a text starts with when some numbers in it can be rounded: it is then no JSON. */
 const NOT_EXACT = "Numbers here can be rounded: ";

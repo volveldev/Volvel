@@ -203,7 +203,7 @@ test.each(["run", "flow_run"])(
     `.execute(t.db);
     await expect(copy).rejects.toMatchObject({
       code: "23505",
-      constraint: expect.stringContaining("idempotency_key"),
+      constraint: `${table}_resource_key_idx`,
     });
   },
 );
