@@ -37,6 +37,26 @@ describe("a database read through a worker", () => {
     expect(endedEarly(answerRows("postgres", { ...answer, more: false }))).toBe(false);
   });
 
+  test("JSON is read by the reader it is given, in Postgres and MySQL, and a cut value is not", () => {
+    const readJson = (text: string) => ({ read: text });
+    const of = (engine: "postgres" | "mysql", type: number) =>
+      answerRows(
+        engine,
+        {
+          columns: ["j"],
+          types: [{ type }],
+          rows: [["[1]"], ["[1,2"]],
+          more: false,
+          cut: [[1, 0, 9]],
+        },
+        readJson,
+      );
+    const read = [{ j: { read: "[1]" } }, { j: "[1,2… (cut: 9 characters in all)" }];
+    expect(of("postgres", 114)).toEqual(read);
+    expect(of("postgres", 3802)).toEqual(read);
+    expect(of("mysql", 245)).toEqual(read);
+  });
+
   test("Postgres's text is read by its type, as pg reads it, and a cut value says so", () => {
     const rows = answerRows("postgres", {
       columns: ["big", "yes", "at", "j", "day", "long", "n"],

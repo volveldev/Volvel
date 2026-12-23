@@ -1,5 +1,5 @@
 import type { PageWidget } from "@volvel/manifest";
-import type { ColumnFilter, WidgetData, WidgetState } from "@volvel/widgets";
+import type { ColumnFilter, RoundedValue, WidgetData, WidgetState } from "@volvel/widgets";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FilterValues, PageDataClient, WireData } from "./types.ts";
 import { isEmpty, toWidgetData } from "./wire.ts";
@@ -16,7 +16,8 @@ export interface Reading {
   more: { loading: boolean; error?: string; retry: () => void } | undefined;
   /**
    * Every row of the rows input that has more, up to `DOWNLOAD_ROWS`, for a download: what the
-   * page shows is a page of them. Resolves to what was read when nothing is waiting.
+   * page shows is a page of them. Resolves to what was read when nothing is waiting. Rejects, with
+   * words for the reader, when a page does not come: a part of the rows is never given as all.
    */
   all: () => Promise<Readonly<Record<string, WireData>> | undefined>;
   /** The page of a rows input after a cursor, without drawing it: for stepping past what is shown. */
@@ -42,12 +43,36 @@ export interface Reading {
 
 const NO_FILTERS: readonly ColumnFilter[] = [];
 
+type RowsRead = { rows: readonly unknown[]; roundedNumbers?: readonly RoundedValue[] };
+
+/** What two pages of rows say of the numbers that were rounded, for the rows of both, one after the other. */
+function roundedInBoth(held: RowsRead, next: RowsRead): { roundedNumbers?: RoundedValue[] } {
+  const after = (next.roundedNumbers ?? []).map((one) => ({
+    ...one,
+    row: one.row + held.rows.length,
+  }));
+  const rounded = [...(held.roundedNumbers ?? []), ...after];
+  return rounded.length > 0 ? { roundedNumbers: rounded } : {};
+}
+
 /** The most rows a download reads. */
 export const DOWNLOAD_ROWS = 10_000;
 
+/** What a later page that is not rows is: with a part of the rows, nobody would know of the rest. */
+const NO_ROWS = "The next rows did not come. Reload the page and try again.";
+
+/** A dropped connection comes in the browser's own words, such as "Failed to fetch": said plainly. */
+const inWords = (error: unknown): unknown =>
+  error instanceof TypeError
+    ? new Error("The server could not be reached. Check your connection and try again.", {
+        cause: error,
+      })
+    : error;
+
 const sentence = (error: unknown): { forbidden: boolean; message: string } => {
   const status = (error as { status?: unknown } | null)?.status;
-  const message = error instanceof Error && error.message ? error.message : "It could not be read.";
+  const said = inWords(error);
+  const message = said instanceof Error && said.message ? said.message : "It could not be read.";
   return { forbidden: status === 403, message };
 };
 
@@ -240,8 +265,11 @@ export function useWidgetData({
           (read) => {
             if (controller.signal.aborted) return;
             const next = read.inputs[input];
+            if (next?.shape !== "rows") {
+              setMore({ loading: false, input, error: `More could not be loaded. ${NO_ROWS}` });
+              return;
+            }
             setMore({ loading: false });
-            if (next?.shape !== "rows") return;
             setInputs((before) => {
               const held = before?.[input];
               if (held?.shape !== "rows") return before;
@@ -257,6 +285,7 @@ export function useWidgetData({
                   ...kept,
                   ...fresh,
                   rows: [...held.rows, ...next.rows],
+                  ...roundedInBoth(held, next),
                   names,
                   ...(after !== undefined ? { next: after } : {}),
                 },
@@ -337,20 +366,26 @@ export function useWidgetData({
     for (const [name, wire] of Object.entries(inputs)) {
       if (wire.shape !== "rows" || wire.next === undefined) continue;
       let rows = [...wire.rows];
+      let rounded = roundedInBoth({ rows: [] }, wire);
       const names = { ...wire.names };
       let cursor: string | undefined = wire.next;
       while (cursor !== undefined && rows.length < DOWNLOAD_ROWS) {
-        const read = await client.read(widget.id, filterValues, {
-          input: name,
-          cursor,
-          size: Math.min(1000, DOWNLOAD_ROWS - rows.length),
-          ...(chosen ? { chosen } : {}),
-          ...(sortOf ? { sort: sortOf } : {}),
-          ...(filterOf ? { filter: filterOf } : {}),
-          ...(zone ? { zone } : {}),
-        });
+        const read: Awaited<ReturnType<PageDataClient["read"]>> = await client
+          .read(widget.id, filterValues, {
+            input: name,
+            cursor,
+            size: Math.min(1000, DOWNLOAD_ROWS - rows.length),
+            ...(chosen ? { chosen } : {}),
+            ...(sortOf ? { sort: sortOf } : {}),
+            ...(filterOf ? { filter: filterOf } : {}),
+            ...(zone ? { zone } : {}),
+          })
+          .catch((error: unknown) => {
+            throw inWords(error);
+          });
         const next = read.inputs[name];
-        if (next?.shape !== "rows") break;
+        if (next?.shape !== "rows") throw new Error(NO_ROWS);
+        rounded = roundedInBoth({ rows, ...rounded }, next);
         rows = [...rows, ...next.rows];
         for (const [column, found] of Object.entries(next.names ?? {})) {
           names[column] = { ...names[column], ...found };
@@ -358,7 +393,7 @@ export function useWidgetData({
         cursor = next.next;
       }
       const { next: _after, ...rest } = wire;
-      whole[name] = { ...rest, rows, names };
+      whole[name] = { ...rest, rows, names, ...rounded };
     }
     return whole;
   }, [client, inputs, asked]);
