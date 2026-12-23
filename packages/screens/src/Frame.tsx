@@ -246,9 +246,16 @@ export function Frame({
     0,
   );
   const capped = total > DOWNLOAD_ROWS ? ` (the first ${countText(DOWNLOAD_ROWS)} rows)` : "";
+  // A download that failed: why, and what it was to save. No file comes, so it is said.
+  const [undone, setUndone] = useState<{ why: string; save: (result: Result) => void }>();
   const keep = async (save: (result: Result) => void) => {
-    const whole = resultOf(await reading.all(), widget) ?? kept;
-    if (whole) save(whole);
+    setUndone(undefined);
+    try {
+      const whole = resultOf(await reading.all(), widget) ?? kept;
+      if (whole) save(whole);
+    } catch (error) {
+      setUndone({ why: error instanceof Error ? error.message : "", save });
+    }
   };
   // More groups than a read gives: the widget draws a part of them, and that is said.
   const cut = Object.values(reading.read ?? {}).some(
@@ -477,6 +484,18 @@ export function Frame({
             <Notice tone="attention">
               Names <code>{followed.names}</code>, now <code>{followed.now}</code>: change it in the
               repository.
+            </Notice>
+          ) : null}
+          {undone && !building ? (
+            <Notice
+              tone="danger"
+              action={
+                <Button size="small" onClick={() => void keep(undone.save)}>
+                  Try again
+                </Button>
+              }
+            >
+              {`The file was not downloaded. ${undone.why}`.trim()}
             </Notice>
           ) : null}
           {cut && state.status === "ready" ? (
