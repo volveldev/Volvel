@@ -377,7 +377,13 @@ ${fields}
 
 export function messagePage(
   frame: PageFrame,
-  message: { title: string; text: string; link?: { href: string; label: string } },
+  message: {
+    title: string;
+    text: string;
+    link?: { href: string; label: string };
+    /** What was sent to a form that did not take it. */
+    answers?: readonly FormAnswer[];
+  },
   signOut?: { portal: string; who: string },
 ): string {
   return page(
@@ -385,6 +391,7 @@ export function messagePage(
     message.title,
     `<h1>${escapeHtml(message.title)}</h1>
 <p>${escapeHtml(message.text)}</p>
+${answerList("Your answers were not sent. Copy them if you still need them.", message.answers)}
 ${message.link ? `<a class="button" href="${escapeHtml(message.link.href)}">${escapeHtml(message.link.label)}</a>` : ""}
 ${
   signOut

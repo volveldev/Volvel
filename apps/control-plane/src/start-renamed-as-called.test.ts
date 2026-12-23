@@ -180,7 +180,10 @@ describe.each(["webhook", "form"] as const)("a %s", (kind) => {
     changesAt(moment, () => at.p.deploy(letters(kind)));
     const answer = await at.call();
     expect(answer.statusCode).toBe(404);
-    if (kind === "form") expect(answer.body).toContain("This form is not here");
+    if (kind === "form") {
+      expect(answer.body).toContain("This form is not here");
+      expect(answer.body).toContain("<dt>Letter</dt><dd>a</dd>");
+    }
     expect((await at.rows()).flows).toEqual([]);
   });
 
@@ -379,7 +382,8 @@ describe("a form that a deploy gave other fields", () => {
   });
   const NOTE = text("note", "Allergies");
   const CHANGED = "The form changed. Check your answers and send it again.";
-  const PEANUTS = { note: "<b>Peanuts</b>" };
+  // As the page sends it, with the key that was made with the page.
+  const PEANUTS = { note: "<b>Peanuts</b>", key: randomUUID() };
   const listed = (label: string) => `<dt>${label}</dt><dd>&lt;b&gt;Peanuts&lt;/b&gt;</dd>`;
   const asking = async (...fields: object[]) => {
     const at = await called("form");
@@ -419,6 +423,36 @@ describe("a form that a deploy gave other fields", () => {
     // The form's own hidden fields, and a question left empty, are no answers.
     const empty = await at.call({}, "a", { note: " ", key: randomUUID(), website: "" });
     expect(empty.statusCode).toBe(200);
+  });
+
+  test("does not refuse a program, which sends no key of a page: what is no field is left out", async () => {
+    const at = await asking();
+    const answer = await at.call({}, "a", { note: "Peanuts" });
+    expect(answer.statusCode).toBe(200);
+    expect((await at.rows()).flows).toEqual(["arrived"]);
+  });
+
+  test("a form that is paused or gone shows the answers that it did not take", async () => {
+    const at = await asking(NOTE);
+    const NOT_SENT = "Your answers were not sent. Copy them if you still need them.";
+    const pause = (triggers_paused: boolean) =>
+      t.db
+        .updateTable("workspace")
+        .set({ triggers_paused })
+        .where("id", "=", at.p.workspace)
+        .execute();
+    await pause(true);
+    const paused = await at.call({}, "a", PEANUTS);
+    expect(paused.statusCode).toBe(503);
+    expect(paused.body).toContain(NOT_SENT);
+    expect(paused.body).toContain(listed("Allergies"));
+    await pause(false);
+    await at.p.deploy(letters("form"));
+    const gone = await at.call({}, "a", PEANUTS);
+    expect(gone.statusCode).toBe(404);
+    expect(gone.body).toContain(NOT_SENT);
+    expect(gone.body).toContain(listed("note"));
+    expect((await at.rows()).flows).toEqual([]);
   });
 
   test("an answer that its field cannot show any more is shown beside it", async () => {

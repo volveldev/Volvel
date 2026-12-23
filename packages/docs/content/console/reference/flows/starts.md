@@ -72,7 +72,7 @@ A webhook takes 120 requests a minute. A request that repeats an `idempotency-ke
 
 Also: **Title of the form**, **Text under the title (optional)**, **What the button says (optional)**, **What is shown once it was sent (optional)**, and **Who may send it**: **Anyone with the address** or **Only people signed in to the portal**.
 
-If you deploy a change of the form while someone has it open, no answer is lost without a word. When an answer has no field any more, the form is not sent: the person sees the form as it is now, with "The form changed. Check your answers and send it again." Answers that still have a field stay in it. The others are listed above the form. If the form now needs a sign-in, the page lists the answers, so that the person can copy them before they sign in.
+If you deploy a change of the form while someone has it open, no answer is lost without a word. When an answer has no field any more, the form is not sent: the person sees the form as it is now, with "The form changed. Check your answers and send it again." Answers that still have a field stay in it. The others are listed above the form. If the form now needs a sign-in, is paused or is gone, the page lists the answers, so that the person can copy them.
 
 ## What each start sends
 
