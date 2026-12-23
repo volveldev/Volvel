@@ -1,6 +1,5 @@
 import type { PageWidget } from "@volvel/manifest";
-import type { ColumnFilter, WidgetData, WidgetState } from "@volvel/widgets";
-import type { RoundedValue } from "@volvel/widgets/internal/json";
+import type { ColumnFilter, RoundedValue, WidgetData, WidgetState } from "@volvel/widgets";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FilterValues, PageDataClient, WireData } from "./types.ts";
 import { isEmpty, toWidgetData } from "./wire.ts";
@@ -41,13 +40,16 @@ export interface Reading {
 
 const NO_FILTERS: readonly ColumnFilter[] = [];
 
-type RowsRead = { rows: readonly unknown[]; rounded?: readonly RoundedValue[] };
+type RowsRead = { rows: readonly unknown[]; roundedNumbers?: readonly RoundedValue[] };
 
 /** What two pages of rows say of the numbers that were rounded, for the rows of both, one after the other. */
-function roundedInBoth(held: RowsRead, next: RowsRead): { rounded?: RoundedValue[] } {
-  const after = (next.rounded ?? []).map((one) => ({ ...one, row: one.row + held.rows.length }));
-  const rounded = [...(held.rounded ?? []), ...after];
-  return rounded.length > 0 ? { rounded } : {};
+function roundedInBoth(held: RowsRead, next: RowsRead): { roundedNumbers?: RoundedValue[] } {
+  const after = (next.roundedNumbers ?? []).map((one) => ({
+    ...one,
+    row: one.row + held.rows.length,
+  }));
+  const rounded = [...(held.roundedNumbers ?? []), ...after];
+  return rounded.length > 0 ? { roundedNumbers: rounded } : {};
 }
 
 /** The most rows a download reads. */

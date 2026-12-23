@@ -105,7 +105,7 @@ describe("a result as a file", () => {
 test("a long number in JSON is in the file as the table has it", () => {
   const answer = keepAnswer({
     items: [{ extra: { id: Number("1234567890123456789") } }],
-    rounded: [
+    roundedNumbers: [
       { row: 0, column: "extra", numbers: [{ path: "/id", number: "1234567890123456789" }] },
     ],
   });

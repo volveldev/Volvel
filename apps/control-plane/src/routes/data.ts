@@ -71,7 +71,7 @@ export const RowsQuery = Type.Object({
 export const RowsPage = Type.Object({
   items: Type.Array(AnyObject),
   nextCursor: NullableString,
-  rounded: Type.Optional(RoundedValues),
+  roundedNumbers: Type.Optional(RoundedValues),
 });
 
 export function parseRowsQuery(query: {

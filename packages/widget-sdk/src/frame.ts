@@ -19,7 +19,7 @@
  */
 
 import { type ColumnFilter, columnFiltersProblem } from "./columns.js";
-import type { RowsData, ViewSize, WidgetData, WidgetState } from "./index.js";
+import type { RecordData, RowsData, ViewSize, WidgetData, WidgetState } from "./index.js";
 
 /** The protocol's name and version, on every message. */
 export const FRAME_PROTOCOL = "volvel-widget/1" as const;
@@ -77,15 +77,30 @@ export interface HostMessage {
   props: WireProps;
 }
 
+/**
+ * The same data with a plain number for each JSON value that is a rounded number itself. The page
+ * holds an object in its place (`keepRounded`), and a view that a tenant wrote takes a number.
+ */
+function plainNumbers<T extends RowsData | RecordData>(data: T): T {
+  if (!data.roundedNumbers) return data;
+  const plain = (row: Readonly<Record<string, unknown>>) =>
+    Object.fromEntries(
+      Object.entries(row).map(([name, one]) => [name, one instanceof Number ? one.valueOf() : one]),
+    );
+  return data.shape === "rows"
+    ? { ...data, rows: data.rows.map(plain) }
+    : { ...data, record: data.record && plain(data.record) };
+}
+
 /** Plain data from what a page's view is given: the functions of a rows input become flags. */
 export function toWireData(data: Readonly<Record<string, WidgetData>>): Record<string, WireData> {
   const wire: Record<string, WireData> = {};
   for (const [name, one] of Object.entries(data)) {
     if (one.shape !== "rows") {
-      wire[name] = one;
+      wire[name] = one.shape === "record" ? plainNumbers(one) : one;
       continue;
     }
-    const { more, sortBy, filterBy, ...plain } = one;
+    const { more, sortBy, filterBy, ...plain } = plainNumbers(one);
     wire[name] = {
       ...plain,
       ...(more ? { hasMore: true } : {}),

@@ -81,8 +81,8 @@ export type WireData =
       /** For a reference column: the name of the row each id points to. */
       names?: Record<string, Record<string, string>>;
       followed?: { names: string; now: string };
-      /** The numbers in `json` values that were rounded: to save such a value changes them. */
-      rounded?: RoundedValue[];
+      /** The numbers in `json` columns that this answer could not give exactly. */
+      roundedNumbers?: RoundedValue[];
     }
   | {
       shape: "summary";
@@ -120,8 +120,8 @@ export type WireData =
       followed?: { names: string; now: string };
       /** Why there is no record, in words: "Choose a row in Invoices". */
       empty?: string;
-      /** The numbers in `json` values that were rounded: to save such a value changes them. */
-      rounded?: RoundedValue[];
+      /** The numbers in `json` columns that this answer could not give exactly. */
+      roundedNumbers?: RoundedValue[];
     };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

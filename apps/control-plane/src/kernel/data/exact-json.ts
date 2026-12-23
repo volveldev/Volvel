@@ -1,11 +1,15 @@
 import type { IncomingMessage } from "node:http";
 import {
   exactJson,
-  type RoundedNumber,
+  type Found,
+  findRounded,
+  foundIn,
+  isChanged,
+  numberProblem,
+  type Place,
   type RoundedValue,
   roundedHeader,
-  roundedNumbers,
-  roundedOf,
+  withNumbersAsText,
 } from "@volvel/widgets/internal/json";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { Type } from "typebox";
@@ -14,57 +18,107 @@ import type { Row, RowTarget } from "./rows.js";
 
 /**
  * A `json` value has numbers of any length, and a double does not (#1160). What is answered stays
- * the parsed value. Beside it, what reading it changed is kept by the value itself (`readJsonValue`), so that
- * whoever answers can say it (`roundedIn`), and an export can write the true text (`exactText`).
+ * the parsed value. The text it came from is kept beside it (`readJsonValue`), so that whoever
+ * answers can say which numbers were changed (`roundedIn`), and what is written has the true ones
+ * (`exactText`).
  */
 
-/** By a row and a column: a JSON value that is a rounded number itself, which `roundedOf` cannot know. */
-const bare = new WeakMap<Row, Map<string, readonly RoundedNumber[]>>();
+/** By a row and a column: a JSON value that is a rounded number itself, as the object that stands for it. */
+const bare = new WeakMap<Row, Map<string, unknown>>();
 
 /** Makes a row's `json` value that is a rounded number (`readJsonValue`) a plain number, and keeps that it was. */
 export function keepBare(row: Row, column: string): void {
   const value = row[column];
   if (!(value instanceof Number)) return;
-  bare.set(row, (bare.get(row) ?? new Map()).set(column, roundedOf(value)));
+  bare.set(row, (bare.get(row) ?? new Map()).set(column, value));
   row[column] = value.valueOf();
 }
 
-const roundedAt = (row: Row, column: string): readonly RoundedNumber[] =>
-  bare.get(row)?.get(column) ?? roundedOf(row[column]);
+/** A row's value, or the object that stands for it: what `exactJson` and `foundIn` know. */
+const heldAt = (row: Row, column: string): unknown => bare.get(row)?.get(column) ?? row[column];
 
-/** How many numbers of one value an answer names. */
-const NAMED = 100;
+/** The most characters of paths and numbers that one answer names. Past them it says only that there are more. */
+const ANSWER = 1_000_000;
+
+/** What `roundedIn` says of values, each with the row and the column it is in. */
+function named(values: Iterable<[row: number, column: string, value: unknown]>): {
+  roundedNumbers?: RoundedValue[];
+} {
+  const out: RoundedValue[] = [];
+  let room = ANSWER;
+  for (const [row, column, value] of values) {
+    const { numbers, more } = foundIn(value);
+    if (numbers.length === 0 && !more) continue;
+    let count = 0;
+    for (const { path, number } of numbers) {
+      room -= path.length + number.length;
+      if (room < 0) break;
+      count++;
+    }
+    out.push({
+      row,
+      column,
+      numbers: numbers.slice(0, count),
+      ...(more || count < numbers.length ? { more: true } : {}),
+    });
+  }
+  return out.length > 0 ? { roundedNumbers: out } : {};
+}
 
 /** What an answer with these rows says of the numbers in them that were rounded: nothing when none was. */
-export function roundedIn(rows: readonly Row[]): { rounded?: RoundedValue[] } {
-  const rounded: RoundedValue[] = [];
-  rows.forEach((row, at) => {
-    for (const column of Object.keys(row)) {
-      const numbers = roundedAt(row, column);
-      if (numbers.length === 0) continue;
-      rounded.push({
-        row: at,
-        column,
-        numbers: numbers.slice(0, NAMED),
-        ...(numbers.length > NAMED ? { more: true } : {}),
-      });
-    }
-  });
-  return rounded.length > 0 ? { rounded } : {};
+export function roundedIn(rows: readonly Row[]): { roundedNumbers?: RoundedValue[] } {
+  return named(
+    (function* () {
+      for (const [at, row] of rows.entries()) {
+        for (const column of Object.keys(row)) yield [at, column, heldAt(row, column)];
+      }
+    })(),
+  );
+}
+
+/** The same for a query's result, whose rows are lists in the order of its columns. */
+export function roundedInResult(result: {
+  columns: readonly { name: string }[];
+  rows: readonly (readonly unknown[])[];
+}): { roundedNumbers?: RoundedValue[] } {
+  const names = result.columns.map(({ name }) => name);
+  const found = named(
+    (function* () {
+      for (const [at, row] of result.rows.entries()) {
+        for (const [index, value] of row.entries()) yield [at, names[index] ?? "", value];
+      }
+    })(),
+  );
+  // Two columns can have one name. Whose a number is cannot be said then, so none is named.
+  const twice = new Set(names.filter((name, index) => names.indexOf(name) !== index));
+  if (twice.size === 0 || !found.roundedNumbers) return found;
+  return {
+    roundedNumbers: found.roundedNumbers.map((one) =>
+      twice.has(one.column) ? { ...one, numbers: [], more: true } : one,
+    ),
+  };
 }
 
 /** Says the same of an answer that is one row, in the header `volvel-rounded`. */
 export function sayRounded(reply: FastifyReply, row: Row): void {
-  const { rounded } = roundedIn([row]);
-  if (rounded) reply.header("volvel-rounded", roundedHeader(rounded));
+  const { roundedNumbers } = roundedIn([row]);
+  if (roundedNumbers) reply.header("volvel-rounded", roundedHeader(roundedNumbers));
 }
 
 /** A row's value with the numbers the database has: the JSON text where one was rounded, else the value. */
 export function exactText(row: Row, column: string): unknown {
-  const numbers = roundedAt(row, column);
-  if (numbers.length === 0) return row[column];
-  return new ExactJson(exactJson(row[column], undefined, numbers));
+  const value = heldAt(row, column);
+  return isChanged(value) ? new ExactJson(exactJson(value)) : row[column];
 }
+
+/** A row whose rounded numbers are the true ones as text, for a reader that takes a value as it is. */
+export const longAsText = (row: Row): Row =>
+  Object.fromEntries(
+    Object.keys(row).map((column) => {
+      const value = heldAt(row, column);
+      return [column, isChanged(value) ? withNumbersAsText(value) : row[column]];
+    }),
+  );
 
 /** JSON text that is written as it is. */
 export class ExactJson {
@@ -73,26 +127,25 @@ export class ExactJson {
 
 export const RoundedValues = Type.Array(
   Type.Object({
-    row: Type.Integer({ description: "The row's place among the rows sent, from 0." }),
+    row: Type.Integer({ description: "The row's place in the rows of this answer, from 0." }),
     column: Type.String(),
     numbers: Type.Array(
       Type.Object({
         path: Type.String({
           description: "Where in the value the number is, as a JSON Pointer: `/owner/id`.",
         }),
-        number: Type.String({ description: "The number as the database has it." }),
+        number: Type.String({ description: "The exact number, as text." }),
       }),
     ),
     more: Type.Optional(
-      Type.Boolean({
-        description: `The value has more such numbers than the ${NAMED} that are named.`,
-      }),
+      Type.Boolean({ description: "The value has more such numbers than are named here." }),
     ),
   }),
   {
     description:
-      "The numbers in `json` values that are rounded in this answer, because they have more " +
-      "digits than a double holds. To write such a value back changes them. Left out when there are none.",
+      "Numbers in `json` columns that this answer could not give exactly, because they have more " +
+      "digits than a double holds. Do not save such a value back: that stores the rounded number. " +
+      "Left out when there are none.",
   },
 );
 
@@ -113,34 +166,53 @@ export function keepBodies(app: FastifyInstance): void {
   );
 }
 
-/** The numbers of a request's JSON body that reading it changed. */
-const roundedInBody = (request: IncomingMessage) => roundedNumbers(bodies.get(request) ?? "");
-
-const refuse = (found: readonly RoundedNumber[]) => {
-  if (found.length === 0) return;
-  throw badRequest(
-    "The request has a number with more digits than Volvel can keep in JSON.",
-    found.slice(0, NAMED).map(({ path, number }) => ({
-      path,
-      message: `${number} has too many digits for a JSON number. Send it as text: "${number}"`,
-    })),
-  );
+const refuse = ({ numbers, more, at }: Found) => {
+  if (numbers.length === 0 && !more) return;
+  throw badRequest("The request has a number that Volvel cannot keep in JSON as it is.", [
+    ...numbers.map(({ path, number }) => ({ path, message: numberProblem(number) })),
+    ...(more
+      ? [
+          {
+            path: at || "/",
+            message:
+              "There are more such numbers here. Send each one as text, in quotes, or with at most 15 digits.",
+          },
+        ]
+      : []),
+  ]);
 };
+
+/** How many numbers one refusal names. */
+const NAMED = 100;
+
+/**
+ * The numbers of a request's body that reading it changes, in the places `wanted` says yes to.
+ */
+const roundedInBody = (request: IncomingMessage, wanted: (place: Place) => boolean): Found =>
+  findRounded(bodies.get(request) ?? "", { most: NAMED, wanted });
 
 /** Refuses a body of rows with a number in a `json` column that would be stored as another one. */
 export function refuseRounded(request: IncomingMessage, target: RowTarget, batch: boolean): void {
   const json = new Set(
     target.columns.filter((column) => column.type === "json").map((column) => column.name),
   );
-  refuse(
-    roundedInBody(request).filter(({ path }) => {
-      const name = path.split("/")[batch ? 3 : 1];
-      return name !== undefined && json.has(name.replaceAll("~1", "/").replaceAll("~0", "~"));
-    }),
-  );
+  if (json.size === 0) return;
+  const at = batch ? 2 : 0;
+  refuse(roundedInBody(request, (place) => place.depth > at && json.has(place.key(at))));
 }
 
-/** Refuses an action's inputs with such a number inside a JSON value. */
-export function refuseRoundedInputs(request: IncomingMessage): void {
-  refuse(roundedInBody(request).filter(({ path }) => /^\/inputs\/[^/]+\//.test(path)));
+/**
+ * Refuses an action's inputs with such a number inside a JSON value. A number that is the whole of
+ * an input is refused only where it is for a `json` column, `columns`: a number field takes it.
+ */
+export function refuseRoundedInputs(request: IncomingMessage, columns: ReadonlySet<string>): void {
+  refuse(
+    roundedInBody(
+      request,
+      (place) =>
+        place.depth > 1 &&
+        place.key(0) === "inputs" &&
+        (place.depth > 2 || columns.has(place.key(1))),
+    ),
+  );
 }

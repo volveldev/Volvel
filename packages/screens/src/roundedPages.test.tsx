@@ -21,10 +21,10 @@ const client: PageDataClient = {
   read: async (_widget, _filters, options) => ({
     inputs: {
       rows: options?.cursor
-        ? page({ rows: [plain, long], rounded: [{ row: 1, column: "extra", numbers }] })
+        ? page({ rows: [plain, long], roundedNumbers: [{ row: 1, column: "extra", numbers }] })
         : page({
             rows: [long, plain],
-            rounded: [{ row: 0, column: "extra", numbers }],
+            roundedNumbers: [{ row: 0, column: "extra", numbers }],
             next: "second",
           }),
     },
@@ -54,8 +54,8 @@ test("two pages shown together, and a download of both, each name their own rows
   );
   await waitFor(() => expect(result.current.data.rows).toMatchObject({ shape: "rows" }));
   const all = await result.current.all();
-  expect(all?.rows).toMatchObject({ rounded: both });
+  expect(all?.rows).toMatchObject({ roundedNumbers: both });
   const shown = result.current.data.rows as { more?: () => void };
   act(() => shown.more?.());
-  await waitFor(() => expect(result.current.data.rows).toMatchObject({ rounded: both }));
+  await waitFor(() => expect(result.current.data.rows).toMatchObject({ roundedNumbers: both }));
 });

@@ -174,7 +174,7 @@ describe("a JSON field", () => {
     /** The record as the server sends it: the number rounded, and beside it which one it was. */
     const read = (id = "1234567890123456789") => {
       const answer = JSON.parse(
-        `{"inputs":{"record":{"record":{"name":"Ann","extra":{"a":1,"id":${id}}},"rounded":[{"row":0,"column":"extra","numbers":[{"path":"/id","number":"${id}"}]}]}}}`,
+        `{"inputs":{"record":{"record":{"name":"Ann","extra":{"a":1,"id":${id}}},"roundedNumbers":[{"row":0,"column":"extra","numbers":[{"path":"/id","number":"${id}"}]}]}}}`,
       );
       return keepAnswer(answer).inputs.record.record;
     };

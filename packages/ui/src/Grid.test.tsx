@@ -179,7 +179,7 @@ describe("grid", () => {
     const onEdit = vi.fn(async () => undefined);
     const row = keepAnswer({
       items: [{ id: "r", extra: { id: Number("1234567890123456789") }, bare: 1e18 }],
-      rounded: [
+      roundedNumbers: [
         { row: 0, column: "extra", numbers: [{ path: "/id", number: "1234567890123456789" }] },
         { row: 0, column: "bare", numbers: [{ path: "", number: "1000000000000000001" }] },
       ],

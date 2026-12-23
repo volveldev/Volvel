@@ -606,10 +606,12 @@ export interface RowsData {
    */
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /**
-   * The numbers in `json` values that were rounded, because they have more digits than a double
-   * holds. To save such a value changes them. Left out when there are none.
+   * Numbers in `json` columns that this answer could not give exactly. Each names the row (its place
+   * in `rows`, from 0; always 0 for a record), the column, the path in the value (a JSON Pointer) and
+   * the exact number as text. Show that text. Do not save the value back: it would store the rounded
+   * number. Left out when there are none.
    */
-  rounded?: readonly RoundedValue[];
+  roundedNumbers?: readonly RoundedValue[];
 }
 
 /** What a widget that reads a summary is given: rows gathered into groups with the values worked out for each. */
@@ -680,10 +682,12 @@ export interface RecordData {
    */
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /**
-   * The numbers in `json` values that were rounded, because they have more digits than a double
-   * holds. To save such a value changes them. Left out when there are none.
+   * Numbers in `json` columns that this answer could not give exactly. Each names the row (its place
+   * in `rows`, from 0; always 0 for a record), the column, the path in the value (a JSON Pointer) and
+   * the exact number as text. Show that text. Do not save the value back: it would store the rounded
+   * number. Left out when there are none.
    */
-  rounded?: readonly RoundedValue[];
+  roundedNumbers?: readonly RoundedValue[];
 }
 
 /**
@@ -1097,5 +1101,6 @@ export interface WidgetPack<View = unknown> {
 }
 
 export * from "./columns.js";
+export type { RoundedNumber, RoundedValue } from "./json.js";
 export { readerLocale } from "./locale.js";
 export * from "./money.js";

@@ -1486,7 +1486,7 @@ function RowEditor({
           // Text put back as it was is no change: it may hold a number that cannot be saved.
           if (!column || (column.type === "json" && typed === shown(column))) continue;
           try {
-            values[name] = parseValue(column.type, typed);
+            values[name] = parseValue(column.type, typed, row[name]);
           } catch (error) {
             wrong[name] = (error as Error).message;
           }

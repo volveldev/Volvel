@@ -1,12 +1,15 @@
 import { describe, expect, test } from "vitest";
 import {
   exactJson,
+  findRounded,
+  foundIn,
   fromRoundedHeader,
   keepRounded,
   longNumberProblem,
+  type RoundedValue,
   readJson,
   roundedHeader,
-  roundedNumbers,
+  withNumbersAsText,
 } from "./json.js";
 
 const ID = "1234567890123456789";
@@ -29,8 +32,12 @@ describe("the numbers that JSON.parse changes", () => {
     "5e-324",
     "1.7976931348623157e308",
     "0e999",
+    // A double written with 17 digits, as some programs write one.
+    "0.10000000000000001",
+    "1.1000000000000001",
+    `0.${"1".padEnd(40_000, "0")}`,
   ])("%s is not one", (text) => {
-    expect(roundedNumbers(text)).toEqual([]);
+    expect(findRounded(text).numbers).toEqual([]);
   });
 
   test.each([
@@ -42,20 +49,23 @@ describe("the numbers that JSON.parse changes", () => {
     "1e-400",
     `${ID}e2`,
   ])("%s is one", (text) => {
-    expect(roundedNumbers(text)).toEqual([{ path: "", number: text }]);
+    expect(findRounded(text).numbers).toEqual([{ path: "", number: text }]);
   });
 
   test("are named by where they are, and digits in text are not numbers", () => {
     const text = `{"a": [1, {"x/y~z": ${ID}}], "\\"${ID}": "${ID}", "t": "a \\" ${ID} \\\\", "b": {"c": -${ID}}, "d": [[], ${ID}]}`;
-    expect(roundedNumbers(text)).toEqual([
+    expect(findRounded(text).numbers).toEqual([
       { path: "/a/1/x~1y~0z", number: ID },
       { path: "/b/c", number: `-${ID}` },
       { path: "/d/1", number: ID },
     ]);
-    expect(roundedNumbers(text, 1)).toHaveLength(1);
+    expect(findRounded(text, { most: 1 })).toMatchObject({
+      numbers: [{ path: "/a/1/x~1y~0z" }],
+      more: true,
+    });
     // Written again, each is what it was, whatever its layout.
     const again = exactJson(readJson(text), 2);
-    expect(roundedNumbers(again)).toEqual(roundedNumbers(text));
+    expect(findRounded(again).numbers).toEqual(findRounded(text).numbers);
     expect(JSON.parse(again)).toEqual(JSON.parse(text));
   });
 });
@@ -79,8 +89,90 @@ test("what the server says of its rows is kept, for a value that is the number i
   expect(exactJson(rows[1]?.bare)).toBe(ID);
 });
 
+test("a key that comes twice has its last value", () => {
+  const found = (text: string) => findRounded(text).numbers;
+  expect(found(`{"id":${ID},"id":5}`)).toEqual([]);
+  expect(found(`{"id":5,"id":${ID}}`)).toEqual([{ path: "/id", number: ID }]);
+  expect(found(`{"id":1234567890123456788,"id":${ID}}`)).toEqual([{ path: "/id", number: ID }]);
+  expect(found(`{"o":{"id":${ID}},"id":${ID},"o":{"x":1}}`)).toEqual([{ path: "/id", number: ID }]);
+  expect(found(`[{"id":${ID}},{"id":5}]`)).toEqual([{ path: "/0/id", number: ID }]);
+});
+
+test("text that looks like what holds a number's place stays text", () => {
+  const text = `{"id":${ID},"a":"\\u00010\\u0001","b":"0","c":":0"}`;
+  const [row] = [{ extra: JSON.parse(text) as unknown }];
+  keepRounded(
+    [row as Record<string, unknown>],
+    [{ row: 0, column: "extra", numbers: [{ path: "/id", number: ID }] }],
+  );
+  expect(exactJson(row?.extra)).toBe(text);
+});
+
+test("the true numbers can stand in a value as text", () => {
+  expect(withNumbersAsText(readJson(`{"a":[${ID},1]}`))).toEqual({ a: [ID, 1] });
+});
+
+test("JSON as it was read is written as it was, less its space", () => {
+  expect(exactJson(readJson(`{ "a b" : [ ${ID} ,\n 1.0 ] , "t" : " \\" , " }`))).toBe(
+    `{"a b":[${ID},1.0],"t":" \\" , "}`,
+  );
+});
+
+describe("the check of numbers has limits", () => {
+  const timed = <T>(run: () => T): T => {
+    const start = performance.now();
+    const out = run();
+    expect(performance.now() - start).toBeLessThan(1000);
+    return out;
+  };
+  const size = (value: unknown) => JSON.stringify(value).length;
+
+  test("of digits", () => {
+    const zeros = `1.${"0".repeat(500_000)}1`;
+    expect(timed(() => findRounded(`{"a":${zeros}}`))).toEqual({
+      numbers: [],
+      more: true,
+      at: "/a",
+    });
+    const digits = "9".repeat(1_000_000);
+    expect(timed(() => findRounded(`[${digits}]`))).toEqual({ numbers: [], more: true, at: "/0" });
+    expect(size(longNumberProblem(`{"a":${"9".repeat(900)}}`))).toBeLessThan(200);
+  });
+
+  test("of numbers", () => {
+    const text = `[${Array.from({ length: 50_000 }, () => ID).join()}]`;
+    const found = timed(() => findRounded(text));
+    expect(found.numbers).toHaveLength(1000);
+    expect(found.more).toBe(true);
+  });
+
+  test("of places", () => {
+    const deep = timed(() =>
+      findRounded(`${"[".repeat(200_000)}${`${ID},`.repeat(20_000)}1${"]".repeat(200_000)}`),
+    );
+    expect(deep).toMatchObject({ numbers: [], more: true });
+    expect(size(deep)).toBeLessThan(2000);
+    const key = "k".repeat(500_000);
+    const under = timed(() => findRounded(`{"${key}":[${Array(20_000).fill(ID).join()}]}`));
+    expect(under).toEqual({ numbers: [], more: true, at: "" });
+    // One that is not wanted costs no path either.
+    const wanted = timed(() =>
+      findRounded(`{"${key}":[${Array(20_000).fill(ID).join()}]}`, {
+        wanted: (place) => place.key(0) === "a",
+      }),
+    );
+    expect(wanted).toEqual({ numbers: [] });
+  });
+
+  test("and a value past them is not one to change", () => {
+    const value = readJson(`[${Array(1001).fill(ID).join()}]`);
+    expect(foundIn(value).more).toBe(true);
+    expect(longNumberProblem("[1]", value)).toMatch(/cannot be changed here/);
+  });
+});
+
 test("a header says it of one row, for any name of a column or a key", () => {
-  const values = [
+  const values: RoundedValue[] = [
     { row: 0, column: "extra", numbers: [{ path: "", number: ID }] },
     {
       row: 0,
@@ -93,13 +185,26 @@ test("a header says it of one row, for any name of a column or a key", () => {
   ];
   const header = roundedHeader(values);
   expect(header).toMatch(/^[!-~ ]+$/);
-  expect(fromRoundedHeader(header)).toEqual(values);
-  expect(fromRoundedHeader(null)).toEqual([]);
-  const many = Array.from({ length: 1000 }, (_, at) => ({ path: `/${at}`, number: ID }));
-  const cut = roundedHeader([{ row: 0, column: "extra", numbers: many }]);
+  expect(fromRoundedHeader(header, {})).toEqual(values);
+  expect(fromRoundedHeader(null, {})).toEqual([]);
+  const numbers = Array.from({ length: 1000 }, (_, at) => ({ path: `/${at}`, number: ID }));
+  // Each column that is cut says so, and so does one that comes after the header is full.
+  const cut = roundedHeader(["one", "two"].map((column) => ({ row: 0, column, numbers })));
   expect(cut.length).toBeLessThan(4100);
-  expect(cut.endsWith(", ...")).toBe(true);
-  expect(fromRoundedHeader(cut)[0]?.numbers[0]).toEqual({ path: "/0", number: ID });
+  const read = fromRoundedHeader(cut, {});
+  expect(read.map(({ column, more }) => [column, more])).toEqual([
+    ["one", true],
+    ["two", true],
+  ]);
+  expect(read[0]?.numbers[0]).toEqual({ path: "/0", number: ID });
+  // With more columns than it can name, each JSON value may have one.
+  const wide = roundedHeader(
+    Array.from({ length: 200 }, (_, at) => ({ row: 0, column: `${"c".repeat(50)}${at}`, numbers })),
+  );
+  expect(wide).toBe("...");
+  expect(fromRoundedHeader(wide, { a: {}, b: 1 })).toEqual([
+    { row: 0, column: "a", numbers: [], more: true },
+  ]);
 });
 
 test("a person is told which number, where, and what to do", () => {
@@ -107,4 +212,8 @@ test("a person is told which number, where, and what to do", () => {
   expect(longNumberProblem(`{"owner":{"ids":[${ID}]}}`)).toBe(
     `The number ${ID} at owner.ids.0 has too many digits to save as a number. To save it as text, put it in quotes.`,
   );
+  expect(longNumberProblem('{"a":1e400}')).toBe(
+    "The number 1e400 at a is larger than a number in JSON can be here. To save it as text, put it in quotes.",
+  );
+  expect(longNumberProblem('{"a":1e-400}')).toMatch(/is closer to 0 than/);
 });

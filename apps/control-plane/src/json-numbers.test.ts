@@ -7,6 +7,7 @@ import {
 } from "@volvel/db/testing-sources";
 import { readJsonValue, roundedOf } from "@volvel/widgets/internal/json";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { readTools } from "./kernel/assistant/read-tools.js";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import { type Boards, manifest, startBoards } from "./testing-board.js";
 
@@ -74,13 +75,36 @@ beforeAll(async () => {
               },
             },
           },
+          {
+            id: "copy",
+            type: "core/button",
+            at: { x: 0, y: 8, w: 6, h: 2 },
+            config: { label: "Copy" },
+            on: {
+              click: {
+                steps: [
+                  { do: "update", record: "this", set: { copied: { record: "extra" } } },
+                  {
+                    do: "create",
+                    table: "notes",
+                    set: { title: { value: "made" }, extra: { record: "extra" } },
+                  },
+                ],
+              },
+            },
+          },
         ],
       },
     ],
   };
   on = await startBoards([
     manifest("table", "notes", {
-      columns: { title: { type: "text" }, extra: { type: "json" }, amount: { type: "number" } },
+      columns: {
+        title: { type: "text" },
+        extra: { type: "json" },
+        copied: { type: "json" },
+        amount: { type: "number" },
+      },
     }),
     manifest("data_source", "old", { connector: "postgres" }),
     manifest("data_source", "shop", { connector: "mysql" }),
@@ -153,8 +177,8 @@ describe("an answer says which numbers it rounded", () => {
     expect(body.items[of("exact")].extra).toEqual({ a: 1, b: 100, c: 0.1, d: ID });
     expect(body.items[of("text")].extra).toBe("12");
     expect(body.items[of("bare")].extra).toBe(Number(ID));
-    expect(body.rounded).toHaveLength(2);
-    expect(body.rounded).toEqual(
+    expect(body.roundedNumbers).toHaveLength(2);
+    expect(body.roundedNumbers).toEqual(
       expect.arrayContaining([
         { row: of("sql"), column: "extra", numbers: NUMBERS },
         { row: of("bare"), column: "extra", numbers: [{ path: "", number: ID }] },
@@ -172,7 +196,7 @@ describe("an answer says which numbers it rounded", () => {
     const filter = encodeURIComponent('{"column":"title","op":"eq","value":"deep"}');
     const { body } = await on.alice.get(`${on.ws}/rows/notes?filter=${filter}`);
     expect(body.items[0].extra).toEqual(JSON.parse(doc));
-    expect(body.rounded).toEqual([
+    expect(body.roundedNumbers).toEqual([
       {
         row: 0,
         column: "extra",
@@ -195,7 +219,7 @@ describe("an answer says which numbers it rounded", () => {
     });
     for (const { title, body } of await Promise.all(reads)) {
       expect(body.items).toHaveLength(1);
-      expect(body.rounded?.[0].numbers).toEqual(
+      expect(body.roundedNumbers?.[0].numbers).toEqual(
         title === "exact" ? undefined : [{ path: title === "sql" ? "/id" : "", number: ID }],
       );
     }
@@ -259,7 +283,7 @@ describe("an answer says which numbers it rounded", () => {
   ])("a widget over %s", async (_, from, column) => {
     const read = await (await on.board(from))();
     expect(read.rows[0][column].id).toBe(Number(ID));
-    expect(read.rounded).toEqual([{ row: 0, column, numbers: NUMBERS }]);
+    expect(read.roundedNumbers).toEqual([{ row: 0, column, numbers: NUMBERS }]);
   });
 
   test("the record of a form", async () => {
@@ -272,13 +296,15 @@ describe("an answer says which numbers it rounded", () => {
     });
     const { body } = await on.alice.get(`${on.ws}/widget-data?${query}`);
     expect(body.inputs.record.record.extra).toEqual({ a: 1, id: Number(ID) });
-    expect(body.inputs.record.rounded).toEqual([{ row: 0, column: "extra", numbers: NUMBERS }]);
+    expect(body.inputs.record.roundedNumbers).toEqual([
+      { row: 0, column: "extra", numbers: NUMBERS },
+    ]);
   });
 
   test("rows of a data source, from both its types of JSON", async () => {
     const { body } = await on.alice.get(`${on.ws}/source-rows/visit/old`);
     expect(body.items[0]).toMatchObject({ doc: { id: Number(ID) }, plain: { id: Number(ID) } });
-    expect(body.rounded).toEqual([
+    expect(body.roundedNumbers).toEqual([
       { row: 0, column: "doc", numbers: NUMBERS },
       { row: 0, column: "plain", numbers: NUMBERS },
     ]);
@@ -290,7 +316,7 @@ describe("an answer says which numbers it rounded", () => {
       { n: 1, doc: { id: Number(ID), é: "ñ" } },
       { n: 2, doc: "12" },
     ]);
-    expect(body.rounded).toEqual([{ row: 0, column: "doc", numbers: NUMBERS }]);
+    expect(body.roundedNumbers).toEqual([{ row: 0, column: "doc", numbers: NUMBERS }]);
   });
 
   test("the CSV export has the numbers that the database has", async () => {
@@ -303,9 +329,61 @@ describe("an answer says which numbers it rounded", () => {
   });
 });
 
+describe("where a value goes on from the row", () => {
+  test("a page's action copies the number that the record has", async () => {
+    const answer = await raw(
+      "POST",
+      `${on.ws}/page-actions`,
+      `{"of":"interface","path":"s","page":"edit","widget":"copy","at":"on/click","records":{"this":"${id}"}}`,
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(await stored("made")).toBe(`{"a": 1, "id": ${ID}}`);
+    const copied = await sql<{ x: string }>`
+      select copied::text as x from ${sql.id(workspaceSchema(workspace), "t_notes")} where id = ${id}
+    `.execute(on.t.db);
+    expect(copied.rows[0]?.x).toBe(`{"a": 1, "id": ${ID}}`);
+  });
+
+  test("the result of a query says which numbers it rounded", async () => {
+    const text = "select title, extra from notes where title = 'sql'";
+    const { body } = await on.alice.post(`${on.ws}/queries/run`, { sql: text });
+    expect(body.rows[0][1].id).toBe(Number(ID));
+    expect(body.roundedNumbers).toEqual([{ row: 0, column: "extra", numbers: NUMBERS }]);
+    // Whose a number is cannot be said of two columns with one name.
+    const twice = await on.alice.post(`${on.ws}/queries/run`, {
+      sql: "select extra as x, copied as x from notes where title = 'sql'",
+    });
+    expect(twice.body.roundedNumbers[0]).toEqual({ row: 0, column: "x", numbers: [], more: true });
+  });
+
+  test("the assistant is given the number as text", async () => {
+    const caller = {
+      principal: { type: "member", id: "0190a6f0-0000-7000-8000-000000000001" },
+      allowed: async () => true,
+      allowedMany: async (_: string, all: unknown[]) => all.map(() => true),
+      authorize: async () => {},
+      mutate: async () => ({ allowed: true }),
+    };
+    const tools = await readTools(
+      on.t.kernel,
+      caller as unknown as Parameters<typeof readTools>[1],
+      { id: workspace, tenantId: on.ws.split("/")[2], slug: "dev" } as Parameters<
+        typeof readTools
+      >[2],
+    );
+    const given = await tools
+      .find((one) => one.name === "read_rows")
+      ?.call({ table: "notes", filter: { column: "title", op: "eq", value: "sql" } });
+    expect(JSON.stringify(given)).toContain(`"id":"${ID}"`);
+  });
+});
+
 describe("a body that would store another number is refused", () => {
   const said = (path: string) => [
-    { path, message: `${ID} has too many digits for a JSON number. Send it as text: "${ID}"` },
+    {
+      path,
+      message: `The number ${ID} has too many digits to save as a number. To save it as text, put it in quotes.`,
+    },
   ];
   test.each([
     [
@@ -364,6 +442,44 @@ describe("a body that would store another number is refused", () => {
     expect(answer.body.errors).toEqual(said(path));
     expect(await stored("new")).toBeUndefined();
     expect(await stored("sql")).toBe(`{"a": 1, "id": ${ID}}`);
+  });
+
+  test("the whole of an input for a json column, and a number with an exponent no double has", async () => {
+    const form = (extra: string) =>
+      raw(
+        "POST",
+        `${on.ws}/page-actions`,
+        `{"of":"interface","path":"s","page":"edit","widget":"f","at":"config/submit","records":{"this":"${id}"},"inputs":{"extra":${extra}}}`,
+      );
+    expect((await form(ID)).body.errors).toEqual(said("/inputs/extra"));
+    const large = await form('{"a":1e400}');
+    expect(large.status).toBe(400);
+    expect(large.body.errors[0].message).toMatch(/1e400 is larger than/);
+    expect(await stored("sql")).toBe(`{"a": 1, "id": ${ID}}`);
+  });
+
+  test("the check of numbers has limits", async () => {
+    const many = Array(20_000).fill(ID).join();
+    const body = `{"title":"new","extra":[${many}]}`;
+    const start = performance.now();
+    const answer = await raw("POST", `${on.ws}/rows/notes`, body);
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(answer.status).toBe(400);
+    expect(answer.body.errors).toHaveLength(101);
+    // A number in another column is not the check's.
+    const other = await raw(
+      "POST",
+      `${on.ws}/rows/notes`,
+      `{"title":"other","amount":0.${"1".repeat(30)}}`,
+    );
+    expect(other.status, JSON.stringify(other.body)).toBe(201);
+    const stranger = await on.t.app.inject({
+      method: "POST",
+      url: `/api/v1${on.ws}/page-actions`,
+      headers: { "content-type": "application/json" },
+      payload: `{"of":"interface","path":"s","page":"edit","widget":"f","at":"config/submit","inputs":{"extra":[${ID}]}}`,
+    });
+    expect([401, 403, 404]).toContain(stranger.statusCode);
   });
 
   test("the same number as text is taken, and so is each number that is not changed", async () => {

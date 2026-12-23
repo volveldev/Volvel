@@ -19,18 +19,28 @@ export interface RoundedNumber {
 function decimal(text: string): string {
   const [mantissa = "", exponent = "0"] = text.toLowerCase().split("e");
   const [whole = "", fraction = ""] = mantissa.replace("-", "").split(".");
-  const digits = `${whole}${fraction}`.replace(/^0+/, "");
-  const kept = digits.replace(/0+$/, "");
-  if (kept === "") return "0";
-  const power = Number(exponent) - fraction.length + digits.length - kept.length;
-  return `${text.startsWith("-") ? "-" : ""}${kept}e${power}`;
+  const digits = `${whole}${fraction}`;
+  let from = 0;
+  let to = digits.length;
+  while (from < to && digits.charCodeAt(from) === 48) from++;
+  while (to > from && digits.charCodeAt(to - 1) === 48) to--;
+  if (from === to) return "0";
+  const power = Number(exponent) - fraction.length + digits.length - to;
+  return `${text.startsWith("-") ? "-" : ""}${digits.slice(from, to)}e${power}`;
 }
 
-/** Whether a number written as `text` is another number once it is read and written again. */
+/**
+ * Whether a number written as `text` is another number once it is read. Some programs write a
+ * double with 17 digits, and 0.1 is then 0.10000000000000001: that is the same double, not another.
+ */
 export function isRounded(text: string): boolean {
   if (text.length <= 15 && !/e/i.test(text)) return false;
-  const written = String(Number(text));
-  return written !== text && decimal(written) !== decimal(text);
+  const value = Number(text);
+  if (!Number.isFinite(value)) return true;
+  const written = String(value);
+  if (written === text) return false;
+  const number = decimal(text);
+  return number !== decimal(written) && number !== decimal(value.toPrecision(17));
 }
 
 /** A key as a JSON Pointer writes it. */
@@ -79,15 +89,73 @@ function afterNumber(text: string, from: number): number {
   return at;
 }
 
+/** What is named of the numbers found in one JSON text: how many, and how long a path and a number. */
+const MOST = { numbers: 1000, path: 1000, digits: 1000 };
+
+/** The numbers found in a JSON text. */
+export interface Found {
+  numbers: RoundedNumber[];
+  /** There is one more, or more than one, that `numbers` does not name: the search ended there. */
+  more?: boolean;
+  /** Where the first one is that is not named, as far as the path may be long. */
+  at?: string;
+}
+
+/** An object or a list around a place in a text. */
+interface Around {
+  list: boolean;
+  /** The index in a list; in an object, where the key begins. */
+  index: number;
+  /** Where the key ends. */
+  end: number;
+  /** The key, once it was asked for. */
+  key?: string;
+  /** The keys under which a number was found. */
+  found?: Set<string>;
+}
+
+/** Where a place is: its keys, by how deep they are, and how many. */
+export interface Place {
+  depth: number;
+  key(at: number): string;
+}
+
 /**
- * The numbers in valid JSON `text` that `JSON.parse` changes, in their order, at most `most`. The
- * value is compared and not its length: 1.0, 1e2 and 0.1 are not changed. A JSON value of 100 KB
- * is walked for each row of a page, so this makes nothing for what it does not find.
+ * The numbers in valid JSON `text` that `JSON.parse` changes, in their order. The value is compared
+ * and not its length: 1.0, 1e2 and 0.1 are not changed. With `wanted`, only those in the places it
+ * says yes to. The search ends at the first number past the limits (`MOST`).
  */
-export function roundedNumbers(text: string, most = Number.POSITIVE_INFINITY): RoundedNumber[] {
-  const found: RoundedNumber[] = [];
-  /** Each object or list around the place: the index in a list, or where the key is in the text. */
-  const around: { list: boolean; index: number; end: number }[] = [];
+export function findRounded(
+  text: string,
+  { most = MOST.numbers, wanted }: { most?: number; wanted?: (place: Place) => boolean } = {},
+): Found {
+  let numbers: RoundedNumber[] = [];
+  const around: Around[] = [];
+  const keyOf = (one: Around): string => {
+    if (one.list) return String(one.index);
+    one.key ??= JSON.parse(text.slice(one.index, one.end)) as string;
+    return one.key;
+  };
+  /** The path to the place, or as much of it as is not too long. */
+  const pathTo = (): { path: string; whole: boolean } => {
+    let path = "";
+    for (const one of around) {
+      if (!one.list && one.end - one.index > MOST.path) return { path, whole: false };
+      const next = `${path}/${escapedKey(keyOf(one))}`;
+      if (next.length > MOST.path) return { path, whole: false };
+      path = next;
+    }
+    return { path, whole: true };
+  };
+  const place: Place = {
+    get depth() {
+      return around.length;
+    },
+    key: (at) => {
+      const one = around[at];
+      return one ? keyOf(one) : "";
+    },
+  };
   let isKey = false;
   let at = 0;
   while (at < text.length) {
@@ -98,21 +166,28 @@ export function roundedNumbers(text: string, most = Number.POSITIVE_INFINITY): R
       if (isKey && inside) {
         inside.index = at;
         inside.end = end;
+        delete inside.key;
         isKey = false;
+        // A key that comes twice has its last value: what was found under the first is not there.
+        if (inside.found && inside.found.size > 0 && inside.found.delete(keyOf(inside))) {
+          const { path } = pathTo();
+          numbers = numbers.filter((one) => one.path !== path && !one.path.startsWith(`${path}/`));
+        }
       }
       at = end;
     } else if (code === 45 || isDigit(code)) {
       const end = afterNumber(text, at);
       // A number of up to four characters is what it is: 1e99 is the largest.
       const number = end - at > 4 ? text.slice(at, end) : "";
-      if (number && isRounded(number)) {
-        const path = around
-          .map(({ list, index, end }) =>
-            list ? `/${index}` : `/${escapedKey(JSON.parse(text.slice(index, end)) as string)}`,
-          )
-          .join("");
-        found.push({ path, number });
-        if (found.length >= most) return found;
+      if (number && isRounded(number) && (!wanted || wanted(place))) {
+        const { path, whole } = pathTo();
+        if (!whole || number.length > MOST.digits || numbers.length >= most) {
+          return { numbers, more: true, at: path };
+        }
+        numbers.push({ path, number });
+        for (const one of around) {
+          if (!one.list) one.found = (one.found ?? new Set()).add(keyOf(one));
+        }
       }
       at = end;
     } else {
@@ -129,23 +204,49 @@ export function roundedNumbers(text: string, most = Number.POSITIVE_INFINITY): R
       at++;
     }
   }
-  return found;
+  return { numbers };
 }
 
-/** By an object or a list as read: the numbers in it that reading changed. The value is all that names it. */
-const changed = new WeakMap<object, readonly RoundedNumber[]>();
+/** JSON text without the space between its parts, and with each number and each text as it is. */
+function compact(text: string): string {
+  let out = "";
+  let from = 0;
+  let at = 0;
+  while (at < text.length) {
+    const code = text.charCodeAt(at);
+    if (code === 34) at = afterString(text, at);
+    else if (code === 32 || code === 10 || code === 13 || code === 9) {
+      out += text.slice(from, at);
+      at++;
+      from = at;
+    } else at++;
+  }
+  return out + text.slice(from);
+}
+
+/**
+ * By an object or a list as read: the text it was read from, or what the server said of it. The
+ * value is all that names it, so a copy of the value has nothing here.
+ */
+const kept = new WeakMap<object, { text?: string; found?: Found }>();
+/** Whether anything was ever kept: most pages never have such a number. */
+let anyKept = false;
+const keep = (value: object, what: { text?: string; found?: Found }) => {
+  kept.set(value, what);
+  anyKept = true;
+};
 
 const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;
 
-/** Reads JSON, and keeps which numbers of an object or a list that changed. Throws when it is no JSON. */
+/**
+ * Reads JSON. The text of an object or a list that may have a long number is kept, and is looked
+ * through only when it is asked for (`foundIn`). Throws when it is no JSON.
+ */
 export function readJson(text: string): unknown {
   const value: unknown = JSON.parse(text);
   // A short number whose power of ten no double has (1e400) is not looked for here: it would be a
   // walk through every value, and neither `jsonb` nor MySQL gives one.
-  if (isObject(value) && hasLongRun(text)) {
-    const numbers = roundedNumbers(text);
-    if (numbers.length > 0) changed.set(value, numbers);
-  }
+  if (isObject(value) && hasLongRun(text)) keep(value, { text });
   return value;
 }
 
@@ -156,130 +257,238 @@ export function readJson(text: string): unknown {
  */
 export function readJsonValue(text: string): unknown {
   const value = readJson(text);
-  if (typeof value !== "number") return value;
-  const numbers = roundedNumbers(text);
-  if (numbers.length === 0) return value;
-  const kept = Object(value) as object;
-  changed.set(kept, numbers);
-  return kept;
+  if (typeof value !== "number" || !isRounded(text.trim())) return value;
+  const number = Object(value) as object;
+  keep(number, { text });
+  return number;
 }
 
-/** The numbers in a value that were changed when it was read, by `readJson` or on the server (`keepRounded`). */
-export const roundedOf = (value: unknown): readonly RoundedNumber[] =>
-  (isObject(value) && changed.get(value)) || [];
+/** The numbers in a value that were changed when it was read, here or on the server (`keepRounded`). */
+export function foundIn(value: unknown): Found {
+  const one = isObject(value) ? kept.get(value) : undefined;
+  if (!one) return { numbers: [] };
+  one.found ??= findRounded(one.text ?? "");
+  return one.found;
+}
 
-/** What stands for the number at an index while the value is written: no text that a person types. */
-const HELD = /"\\u0001(\d+)\\u0001"/g;
+/** The ones of them that are named. */
+export const roundedOf = (value: unknown): readonly RoundedNumber[] => foundIn(value).numbers;
 
-/** A value as JSON text, with the numbers its own text had where reading changed them. */
-export function exactJson(value: unknown, indent?: number, rounded = roundedOf(value)): string {
-  if (rounded.length === 0) return JSON.stringify(value, null, indent) ?? "";
-  const root = { value: structuredClone(value) };
-  rounded.forEach(({ path }, index) => {
-    const keys = path.split("/").map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
-    keys[0] = "value";
-    const last = keys.pop() as string;
-    let inside: unknown = root;
-    for (const key of keys) inside = isObject(inside) ? Reflect.get(inside, key) : undefined;
-    if (isObject(inside) && Object.hasOwn(inside, last)) {
-      Reflect.set(inside, last, `\u0001${index}\u0001`);
-    }
-  });
-  const text = JSON.stringify(root.value, null, indent) ?? "";
-  return text.replace(HELD, (held, index) => rounded[Number(index)]?.number ?? held);
+/** Whether reading changed a number in a value. */
+export function isChanged(value: unknown): boolean {
+  const { numbers, more } = foundIn(value);
+  return numbers.length > 0 || more === true;
 }
 
 /**
- * The numbers that were rounded in one JSON value of the rows of an answer: `row` is the row's
- * place among the rows sent, from 0. `more` says that the value has others, which are not named.
+ * Whether a value, or anything in it, has a number that reading changed. Two such values can look
+ * the same and stand for different numbers, so neither may take the place of the other.
  */
+export function holdsChanged(value: unknown): boolean {
+  if (!anyKept) return false;
+  const open: unknown[] = [value];
+  while (open.length > 0) {
+    const one = open.pop();
+    if (!isObject(one)) continue;
+    if (isChanged(one)) return true;
+    for (const inside of Object.values(one)) if (isObject(inside)) open.push(inside);
+  }
+  return false;
+}
+
+/** The same value with each changed number as text, for a reader that has no other way to be told. */
+export function withNumbersAsText(value: unknown): unknown {
+  if (!isChanged(value)) return value;
+  return put(value, roundedOf(value), (one) => one.number);
+}
+
+/** A copy of a value with something else in the place of each number. */
+function put(
+  value: unknown,
+  numbers: readonly RoundedNumber[],
+  what: (one: RoundedNumber, index: number) => string,
+): unknown {
+  const root = { value: structuredClone(value) };
+  numbers.forEach((one, index) => {
+    const keys = one.path.split("/").map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
+    keys[0] = "value";
+    const last = keys.pop() as string;
+    let inside: unknown = root;
+    for (const key of keys) {
+      inside =
+        isObject(inside) && Object.hasOwn(inside, key) ? Reflect.get(inside, key) : undefined;
+    }
+    if (isObject(inside) && Object.hasOwn(inside, last))
+      Reflect.set(inside, last, what(one, index));
+  });
+  return root.value;
+}
+
+/** A value as JSON text, with the numbers its own text had where reading changed them. */
+export function exactJson(value: unknown, indent?: number): string {
+  const plain = JSON.stringify(value, null, indent) ?? "";
+  if (!isChanged(value)) return plain;
+  const text = kept.get(value as object)?.text;
+  if (text !== undefined && indent === undefined) return compact(text);
+  const numbers = roundedOf(value);
+  // What holds a number's place is text that the value does not have.
+  let mark = "";
+  do mark += Math.random().toString(36).slice(2);
+  while (plain.includes(mark));
+  const held = put(value, numbers, (_one, index) => `${mark}:${index}`);
+  return (JSON.stringify(held, null, indent) ?? "").replace(
+    new RegExp(`"${mark}:(\\d+)"`, "g"),
+    (all, index) => numbers[Number(index)]?.number ?? all,
+  );
+}
+
+/** The numbers in one JSON value of an answer that the answer could not give exactly. */
 export interface RoundedValue {
+  /** The row's place in the rows of the answer, from 0. It is 0 for a record. */
   row: number;
+  /** The column's name. */
   column: string;
+  /** Each number: where it is in the value, and the exact number as text. */
   numbers: RoundedNumber[];
+  /** The value has more such numbers than are named here. */
   more?: boolean;
 }
 
 /**
  * Keeps what the server said of the rows it sent, so that `exactJson` writes their values with the
- * numbers the database has. A value that is a rounded number itself is replaced by an object that
- * stands for it: a number cannot be told from another.
+ * numbers the database has. A value that is a rounded number itself becomes a `Number` object: a
+ * plain number has nothing to be known by.
  */
 export function keepRounded(
-  rows: readonly Record<string, unknown>[],
+  rows: readonly (Record<string, unknown> | unknown[])[],
   rounded: readonly RoundedValue[] | undefined,
+  columns?: readonly { name: string }[],
 ): void {
-  for (const { row: at, column, numbers } of rounded ?? []) {
+  for (const { row: at, column, numbers, more } of rounded ?? []) {
     const row = rows[at];
     if (!row) continue;
-    if (!isObject(row[column])) row[column] = {};
-    changed.set(row[column] as object, numbers);
+    // A query's rows are lists, in the order of its columns. The server names no numbers of columns
+    // that have one name between them, so what it says of the name is true of each.
+    const places = columns
+      ? columns.flatMap(({ name }, index) => (name === column ? [String(index)] : []))
+      : [column];
+    for (const place of places) {
+      const value: unknown = Reflect.get(row, place);
+      if (value === null || value === undefined) continue;
+      if (!isObject(value)) Reflect.set(row, place, Object(value));
+      const held = Reflect.get(row, place) as object;
+      keep(held, { found: { numbers, ...(more ? { more } : {}) } });
+    }
   }
 }
 
-/** What is wrong with a JSON text that would be saved as another number, or nothing. */
-export function longNumberProblem(text: string): string | undefined {
-  const [first] = roundedNumbers(text, 1);
-  if (!first) return undefined;
-  const place = first.path === "" ? "" : ` at ${first.path.slice(1).replaceAll("/", ".")}`;
-  return `The number ${first.number}${place} has too many digits to save as a number. To save it as text, put it in quotes.`;
+/** Why a number of a JSON text cannot be saved. */
+const whyNot = (number: string): string => {
+  const value = Number(number);
+  if (!Number.isFinite(value)) return "is larger than a number in JSON can be here";
+  if (value === 0) return "is closer to 0 than a number in JSON can be here";
+  return "has too many digits to save as a number";
+};
+
+/** The text of a number for a message: not all of a very long one. */
+export const shortNumber = (number: string) =>
+  number.length > 60 ? `${number.slice(0, 60)}...` : number;
+
+/** What to say of a number that would be saved as another one. */
+export const numberProblem = (number: string, place = "") =>
+  `The number ${shortNumber(number)}${place} ${whyNot(number)}. To save it as text, put it in quotes.`;
+
+/**
+ * What is wrong with a JSON text that would be saved as another number, or nothing. `held` is the
+ * value the text was made from.
+ */
+export function longNumberProblem(text: string, held?: unknown): string | undefined {
+  if (foundIn(held).more) {
+    return "This value has more long numbers than can be shown here exactly, so it cannot be changed here.";
+  }
+  const { numbers, more } = findRounded(text, { most: 1 });
+  const [first] = numbers;
+  if (first) {
+    const at = first.path === "" ? "" : ` at ${first.path.slice(1).replaceAll("/", ".")}`;
+    return numberProblem(first.number, at);
+  }
+  return more ? "A number in this value has too many digits to save as a number." : undefined;
 }
 
 /** The most characters of the header `volvel-rounded`: proxies refuse long headers. */
-const HEADER = 4000;
+const HEADER = { numbers: 3000, all: 4000 };
 
 /**
  * Says the rounded numbers of an answer that is one row in a header, because the keys of the answer
- * are the row's columns: `/extra/id=1234567890123456789`, with the column first. It ends with `...`
- * when there are more than a header can hold.
+ * are the row's columns: `/extra/id=1234567890123456789`, with the column first. A column with more
+ * than the header has room for ends with `/extra=...`. The header is `...` alone when it cannot
+ * name each column.
  */
 export function roundedHeader(values: readonly RoundedValue[]): string {
-  let header = "";
-  for (const { column, numbers } of values) {
+  const parts: string[] = [];
+  let length = 0;
+  for (const { column, numbers, more } of values) {
+    const start = `/${encodeURIComponent(escapedKey(column))}`;
+    let whole = !more;
     for (const { path, number } of numbers) {
-      const place = `/${escapedKey(column)}${path}`.split("/").map(encodeURIComponent).join("/");
-      const next = `${header ? `${header}, ` : ""}${place}=${number}`;
-      if (next.length > HEADER) return `${header}${header ? ", " : ""}...`;
-      header = next;
+      const one = `${start}${path.split("/").map(encodeURIComponent).join("/")}=${number}`;
+      if (length + one.length > HEADER.numbers) {
+        whole = false;
+        break;
+      }
+      parts.push(one);
+      length += one.length + 2;
     }
+    if (whole) continue;
+    parts.push(`${start}=...`);
+    length += start.length + 6;
+    if (length > HEADER.all) return "...";
   }
-  return header;
+  return parts.join(", ");
 }
 
 /** What a `volvel-rounded` header says, for `keepRounded` of the one row it came with. */
-export function fromRoundedHeader(header: string | null): RoundedValue[] {
-  const byColumn = new Map<string, RoundedNumber[]>();
+export function fromRoundedHeader(header: string | null, row: object): RoundedValue[] {
+  if (header === "...") {
+    return Object.entries(row).flatMap(([column, value]) =>
+      isObject(value) ? [{ row: 0, column, numbers: [], more: true }] : [],
+    );
+  }
+  const byColumn = new Map<string, RoundedValue>();
   for (const one of (header ?? "").split(", ")) {
     const [place = "", number] = one.split("=");
     const [, column, ...rest] = place.split("/").map(decodeURIComponent);
     if (column === undefined || number === undefined) continue;
     const name = column.replaceAll("~1", "/").replaceAll("~0", "~");
-    const numbers = byColumn.get(name) ?? [];
-    numbers.push({ path: rest.map((key) => `/${key}`).join(""), number });
-    byColumn.set(name, numbers);
+    const value = byColumn.get(name) ?? { row: 0, column: name, numbers: [] };
+    if (number === "...") value.more = true;
+    else value.numbers.push({ path: rest.map((key) => `/${key}`).join(""), number });
+    byColumn.set(name, value);
   }
-  return [...byColumn].map(([column, numbers]) => ({ row: 0, column, numbers }));
+  return [...byColumn.values()];
 }
 
-/** `keepRounded` for an answer of the API: a page of rows, or what a widget's inputs were given. It gives the answer back. */
+/** `keepRounded` for an answer of the API: a page of rows, a query's result, or what a widget's inputs were given. It gives the answer back. */
 export function keepAnswer<T>(answer: T): T {
   if (!isObject(answer)) return answer;
-  const { items, rounded, inputs } = answer as {
-    items?: Record<string, unknown>[];
-    rounded?: RoundedValue[];
+  type Rows = (Record<string, unknown> | unknown[])[];
+  const { items, rows, columns, roundedNumbers, inputs } = answer as {
+    items?: Rows;
+    rows?: Rows;
+    columns?: { name: string }[];
+    roundedNumbers?: RoundedValue[];
     inputs?: Record<
       string,
-      {
-        rows?: Record<string, unknown>[];
-        record?: Record<string, unknown>;
-        rounded?: RoundedValue[];
-      }
+      { rows?: Rows; record?: Record<string, unknown>; roundedNumbers?: RoundedValue[] }
     >;
   };
-  if (Array.isArray(items) && Array.isArray(rounded)) keepRounded(items, rounded);
+  if (Array.isArray(roundedNumbers)) {
+    if (Array.isArray(items)) keepRounded(items, roundedNumbers);
+    else if (Array.isArray(rows)) keepRounded(rows, roundedNumbers, columns);
+  }
   if (!isObject(inputs)) return answer;
-  for (const { rows, record, rounded } of Object.values(inputs)) {
-    if (rounded) keepRounded(rows ?? (record ? [record] : []), rounded);
+  for (const { rows, record, roundedNumbers } of Object.values(inputs)) {
+    if (roundedNumbers) keepRounded(rows ?? (record ? [record] : []), roundedNumbers);
   }
   return answer;
 }

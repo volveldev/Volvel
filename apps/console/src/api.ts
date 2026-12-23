@@ -1,6 +1,17 @@
-import { keepPreviousData, QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  QueryClient,
+  QueryClientContext,
+  replaceEqualDeep,
+  useQuery,
+} from "@tanstack/react-query";
 import { grants, isErrorCode } from "@volvel/manifest";
-import { fromRoundedHeader, keepAnswer, keepRounded } from "@volvel/widgets/internal/json";
+import {
+  fromRoundedHeader,
+  holdsChanged,
+  keepAnswer,
+  keepRounded,
+} from "@volvel/widgets/internal/json";
 import { useCallback, useContext } from "react";
 import { sessionIsOpen, whenRenewed } from "./session.ts";
 
@@ -150,7 +161,10 @@ export async function read<T>(response: Response): Promise<T> {
   // field shows them and does not save the rounded ones (`exactJson`).
   keepAnswer(parsed);
   const inRow = response.headers.get("volvel-rounded");
-  if (inRow) keepRounded([parsed as Record<string, unknown>], fromRoundedHeader(inRow));
+  if (inRow) {
+    const row = parsed as Record<string, unknown>;
+    keepRounded([row], fromRoundedHeader(inRow, row));
+  }
   // A change to a tenant's access that waits for a second person changed nothing. Whoever
   // asked for it is told so where a failure would be told, in the server's words.
   if (response.status === 202 && (parsed as { waiting?: unknown } | null)?.waiting === true) {
@@ -236,6 +250,11 @@ export function makeQueryClient(): QueryClient {
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,
         staleTime: 0,
+        // A read that says what the last one said keeps its objects, so nothing is drawn again. Not
+        // where one of them has numbers that were rounded: a value is known by the object it is, and
+        // two that read the same can stand for different numbers.
+        structuralSharing: (before, now) =>
+          holdsChanged(before) || holdsChanged(now) ? now : replaceEqualDeep(before, now),
       },
     },
   });

@@ -482,7 +482,10 @@ function FormBody({
         const text = typed[column.name] ?? jsonText(value);
         // What the record holds and nobody changed is not sent, so it may hold any number.
         const untouched = edit && text === jsonText(original?.[column.name]);
-        const long = untouched || !jsonIn(text).ok ? undefined : longNumberProblem(text);
+        const long =
+          untouched || !jsonIn(text).ok
+            ? undefined
+            : longNumberProblem(text, edit ? original?.[column.name] : undefined);
         if (jsonIn(text).ok === false) found[column.name] = "This is not valid JSON.";
         else if (long) found[column.name] = long;
         else if (required && text.trim() === "") found[column.name] = "This is required.";

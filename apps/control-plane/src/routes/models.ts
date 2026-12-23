@@ -21,6 +21,7 @@ import type { Db } from "../kernel/audit.js";
 import { loadCatalog, rulePathProblems } from "../kernel/data/apply.js";
 import { countSeenRows } from "../kernel/data/check-as.js";
 import { seenAs } from "../kernel/data/enter.js";
+import { RoundedValues, roundedInResult } from "../kernel/data/exact-json.js";
 import { previewTests, testLabel } from "../kernel/data/query/preview-tests.js";
 import { reader } from "../kernel/data/query/reader.js";
 import { refusal, runQuery } from "../kernel/data/query/run.js";
@@ -672,6 +673,7 @@ export const modelRoutes =
                 description: "Each row's values, in the order of `columns`.",
               }),
               truncated: Type.Boolean({ description: "There were more rows than were returned." }),
+              roundedNumbers: Type.Optional(RoundedValues),
               tables: Type.Array(Type.String(), { description: "The tables it read." }),
               tookMs: Type.Number({ description: "How long the sample took to run, in ms." }),
               timeoutSeconds: Type.Integer({
@@ -827,6 +829,7 @@ export const modelRoutes =
           columns: result.columns,
           rows: result.rows,
           truncated: result.truncated,
+          ...roundedInResult(result),
           tables: result.tables,
           tookMs,
           timeoutSeconds: Math.round(kernel.config.limits.sqlStatementTimeoutMs / 1000),

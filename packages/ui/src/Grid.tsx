@@ -315,7 +315,7 @@ function editText(type: string, value: unknown): string {
  * Turns typed text into a value of the column's type. Empty text means no value.
  * Throws with a message for text that cannot be that type.
  */
-export function parseValue(type: string, text: string): unknown {
+export function parseValue(type: string, text: string, held?: unknown): unknown {
   const trimmed = text.trim();
   if (trimmed === "") return null;
   if (NUMERIC.has(type)) {
@@ -342,7 +342,7 @@ export function parseValue(type: string, text: string): unknown {
     } catch {
       throw new Error("Enter valid JSON.");
     }
-    const problem = longNumberProblem(trimmed);
+    const problem = longNumberProblem(trimmed, held);
     if (problem) throw new Error(problem);
     return value;
   }
@@ -513,7 +513,7 @@ function EditableCell<Row extends Record<string, unknown>>({
       return;
     }
     try {
-      return save(parseValue(column.type, text));
+      return save(parseValue(column.type, text, value));
     } catch (caught) {
       setError((caught as Error).message);
     }
