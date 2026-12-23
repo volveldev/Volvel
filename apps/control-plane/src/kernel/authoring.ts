@@ -608,6 +608,27 @@ export function checkedDraftBody(
   return body;
 }
 
+/**
+ * Takes the draft at a path when it is at this revision still, and says whether it was. Where it is
+ * not, nothing stays taken: a draft that this waited for, and that another save changed meanwhile,
+ * is no answer to the query and is locked by it all the same. Kept, that lock would stop a deploy
+ * that removes the draft, while the save waits for that deploy.
+ */
+async function heldAt(trx: Trx, workspaceId: string, path: string, revision: number) {
+  await sql`savepoint vx_draft`.execute(trx);
+  const draft = await trx
+    .selectFrom("resource_draft")
+    .select("key")
+    .where("workspace_id", "=", workspaceId)
+    .where("path", "=", path)
+    .where("revision", "=", revision)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!draft) await sql`rollback to savepoint vx_draft`.execute(trx);
+  await sql`release savepoint vx_draft`.execute(trx);
+  return draft !== undefined;
+}
+
 export async function saveDraft(
   kernel: Kernel,
   trx: Trx,
@@ -621,14 +642,7 @@ export async function saveDraft(
     input.revision !== undefined &&
     !input.deleted &&
     (input.moveTo ?? input.path) === input.path &&
-    (await trx
-      .selectFrom("resource_draft")
-      .select("key")
-      .where("workspace_id", "=", workspace.id)
-      .where("path", "=", input.path)
-      .where("revision", "=", input.revision)
-      .forUpdate()
-      .executeTakeFirst());
+    (await heldAt(trx, workspace.id, input.path, input.revision));
   // A deploy that runs removes the draft at the revision it deploys, which this is no more. One
   // that has removed it already was waited for above, and this save is refused below.
   if (!free) await holdWorkspace(trx, workspace.id);

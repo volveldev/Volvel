@@ -8,6 +8,7 @@ import {
   removeOldPreviews,
   storeBundle,
 } from "./kernel/execution/bundles.js";
+import { dropDrafts } from "./kernel/execution/deploy.js";
 import type { WorkspaceRef } from "./kernel/http.js";
 import { lockWorkspace } from "./kernel/workspace-lock.js";
 import type { MemoryObjectStore } from "./storage.js";
@@ -402,6 +403,45 @@ describe("a draft changed while a deploy is made", () => {
       expect(answers.map((one) => one.status)).toEqual([200, 201, 200]);
     });
     expect(await drafts(id)).toEqual({ one: "2" });
+  }, 20_000);
+
+  test("a save that another one overtook does not hold the draft that a deploy takes", async () => {
+    const id = await space();
+    const { revision } = await save(id, "one", variable("1"));
+    let late: Promise<Any> | undefined;
+    const overtaking = await t.db.startTransaction().execute();
+    const deploying = await t.db.startTransaction().execute();
+    try {
+      // Another save of the same draft, for which the late one waits.
+      await overtaking
+        .updateTable("resource_draft")
+        .set({ revision: revision + 1 })
+        .where("workspace_id", "=", id)
+        .where("path", "=", "one")
+        .execute();
+      late = alice.put(`${ws(id)}/drafts/one`, { ...variable("2"), revision });
+      await waits(1);
+      await lockWorkspace(deploying, id);
+      await overtaking.commit().execute();
+      // Now it waits for the deploy, which takes the draft at its new revision.
+      await expect
+        .poll(async () => {
+          const { rows } = await sql<{ n: number }>`select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'
+              and query like '%"workspace"%for share%'`.execute(t.db);
+          return rows[0]?.n;
+        })
+        .toBe(1);
+      await dropDrafts(deploying, id, [{ key: "one", revision: revision + 1 }]);
+      await deploying.commit().execute();
+    } finally {
+      for (const one of [overtaking, deploying]) {
+        if (!one.isCommitted) await one.rollback().execute();
+      }
+    }
+    const answer = await late;
+    expect([answer.status, answer.body.code]).toEqual([409, "draft_changed"]);
+    expect(await drafts(id)).toEqual({});
   }, 20_000);
 
   test("the workspace is free while a deploy is composed: a save does not wait", async () => {
