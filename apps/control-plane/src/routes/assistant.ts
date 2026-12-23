@@ -3,6 +3,7 @@ import { type AssistantProvider, sql } from "@volvel/db";
 import { MODEL_KIND } from "@volvel/manifest";
 import type { FastifyRequest } from "fastify";
 import { Type } from "typebox";
+import { capWords } from "../kernel/assistant/words.js";
 import {
   assistantStateOf,
   checkAssistantKey,
@@ -13,6 +14,7 @@ import {
   sealAssistantKey,
 } from "../kernel/assistant.js";
 import { check } from "../kernel/authorize.js";
+import { capReached } from "../kernel/conversations.js";
 import { CredentialSet, credentialSetters } from "../kernel/credentials.js";
 import {
   badRequest,
@@ -170,6 +172,12 @@ const State = Type.Object({
     Type.Boolean({
       description:
         "With `ready`: whether the caller may turn on Auto in a chat. False when a tenant admin turned Auto off (#288).",
+    }),
+  ),
+  capped: Type.Optional(
+    Type.String({
+      description:
+        "With `ready`: the tenant used its monthly cap of tokens, in words for the person, with the day the assistant starts again. A message is refused with `cap_reached` until then. A change that waits can still be decided. Absent under the cap.",
     }),
   ),
   readChats: Type.Optional(
@@ -343,10 +351,16 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         if (state.state !== "ready") return state;
         const row = await db
           .selectFrom("tenant_assistant")
-          .select("auto_allowed")
+          .select(["auto_allowed", "monthly_cap_tokens"])
           .where("tenant_id", "=", params.t)
           .executeTakeFirst();
-        return { ...state, auto: row?.auto_allowed ?? true };
+        const cap = row?.monthly_cap_tokens ?? null;
+        const capped = await capReached(db, params.t, cap === null ? null : Number(cap));
+        return {
+          ...state,
+          auto: row?.auto_allowed ?? true,
+          ...(capped ? { capped: capWords() } : {}),
+        };
       },
     );
 

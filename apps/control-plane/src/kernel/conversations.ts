@@ -296,7 +296,7 @@ export async function addUsage(
 }
 
 /** The tokens, in and out together, a tenant used in a month (this one by default). */
-export async function tenantMonthTokens(
+async function tenantMonthTokens(
   db: Db | Trx,
   tenantId: string,
   month = thisMonth(),
@@ -307,6 +307,10 @@ export async function tenantMonthTokens(
   `.execute(db);
   return Number(row.rows[0]?.tokens ?? 0);
 }
+
+/** Whether a tenant used its monthly cap of tokens. Never without a cap. */
+export const capReached = async (db: Db | Trx, tenantId: string, cap: number | null) =>
+  cap !== null && (await tenantMonthTokens(db, tenantId)) >= cap;
 
 /**
  * Adds tool results to a `tool` message already kept, as the writes of a step are decided one

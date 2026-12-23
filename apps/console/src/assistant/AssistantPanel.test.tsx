@@ -27,6 +27,14 @@ let onAbort: (() => void) | undefined;
 let onStop: (() => void) | undefined;
 /** The rest of a reply, for the console to read again after its stream dropped (#725). */
 let again: [string, unknown][] | undefined;
+/** Whether the instance found a reply to stop. */
+let asked = true;
+/** What Stop comes to, when it does not reach the instance or is refused. */
+let stopFails: "network" | { status: number; code: string; detail: string } | undefined;
+/** Holds the answer to Stop back, until the test lets it come. */
+let stopWaits: Promise<void> | undefined;
+/** Whether the conversation cannot be read, because the network is gone. */
+let unreachable = false;
 /** Whether the reply's stream was aborted from the console. */
 let aborted = false;
 
@@ -56,6 +64,10 @@ beforeEach(() => {
   stream = null;
   onAbort = undefined;
   onStop = undefined;
+  stopWaits = undefined;
+  stopFails = undefined;
+  unreachable = false;
+  asked = true;
   again = undefined;
   aborted = false;
   seq = 0;
@@ -77,6 +89,7 @@ beforeEach(() => {
       return json(kept, 201);
     }
     if (url === `${BASE}/conversations/c1` && method === "GET") {
+      if (unreachable) throw new TypeError("Failed to fetch");
       return kept ? json(structuredClone(kept)) : json({ detail: "Gone." }, 404);
     }
     if (url === `${BASE}/conversations/c1/messages` && method === "POST") {
@@ -129,9 +142,13 @@ beforeEach(() => {
     if (url === `${BASE}/conversations/c1/stop` && method === "POST") {
       // Stop is told to the instance while the reply is still open (#359), and the instance ends
       // the reply on its stream (#725).
-      posts.push({ url, body: { open: stream !== undefined && !aborted } });
+      const named = JSON.parse(String(init.body)) as Record<string, unknown>;
+      posts.push({ url, body: { open: stream !== undefined && !aborted, ...named } });
+      await stopWaits;
+      if (stopFails === "network") throw new TypeError("Failed to fetch");
+      if (stopFails) return json(stopFails, stopFails.status);
       onStop?.();
-      return json({ asked: true });
+      return json({ asked });
     }
     return json({ detail: "Not found" }, 404);
   });
@@ -358,6 +375,189 @@ describe("a reply streams in (#268)", () => {
     expect(aborted).toBe(false);
   });
 
+  test.each([
+    {
+      why: "did not reach the instance",
+      fails: "network" as const,
+      line: "Stop did not reach the instance, so the reply goes on. Press Stop to try again.",
+    },
+    {
+      why: "was refused",
+      fails: { status: 429, code: "rate_limited", detail: "Too many requests. Wait a minute." },
+      line: "The reply was not stopped. Too many requests. Wait a minute.",
+    },
+  ])("a Stop that $why is said, and pressed again it stops the reply", async ({ fails, line }) => {
+    stopFails = fails;
+    onStop = () => setTimeout(() => finish("Half of it", "stopped", "Stopped. Kept."));
+    await ask("Go on and on");
+    act(() => stream?.push("text", { delta: "Half of it" }));
+    await within(panel()).findByText("Half of it");
+    fireEvent.click(within(panel()).getByRole("button", { name: "Stop" }));
+    expect((await within(panel()).findByRole("alert")).textContent).toBe(line);
+    // The reply goes on, and nothing says that it stopped.
+    act(() => stream?.push("text", { delta: ", and more" }));
+    await within(panel()).findByText("Half of it, and more");
+    expect(panel().textContent).not.toContain("Stopped");
+    expect(aborted).toBe(false);
+    stopFails = undefined;
+    fireEvent.click(within(panel()).getByRole("button", { name: "Stop" }));
+    await within(panel()).findByText("Stopped. Kept.");
+    expect(within(panel()).queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(within(panel()).getByRole("button", { name: "Send" })).toBeTruthy());
+  });
+
+  test("a Stop before the instance took the message says so, and can be pressed again", async () => {
+    await ask("Go on and on");
+    asked = false;
+    fireEvent.click(within(panel()).getByRole("button", { name: "Stop" }));
+    expect((await within(panel()).findByRole("alert")).textContent).toBe(
+      "The reply has not started yet, so it was not stopped. Press Stop to try again.",
+    );
+    asked = true;
+    onStop = () => setTimeout(() => finish("", "stopped", "Stopped. Kept."));
+    fireEvent.click(within(panel()).getByRole("button", { name: "Stop" }));
+    await within(panel()).findByText("Stopped. Kept.");
+  });
+
+  test("a Stop for a reply that has ended does not say that it stops one", async () => {
+    await ask("Go on and on");
+    act(() => stream?.push("reply", { id: "r1" }));
+    act(() => stream?.push("text", { delta: "Half" }));
+    await within(panel()).findByText("Half");
+    asked = false;
+    fireEvent.click(within(panel()).getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(posts.some((one) => one.url.endsWith("/stop"))).toBe(true));
+    await waitFor(() => expect(panel().textContent).not.toContain("Stopping the reply"));
+    expect(within(panel()).queryByRole("alert")).toBeNull();
+  });
+
+  test("a second press on Stop does not send the message that is written", async () => {
+    onStop = () => setTimeout(() => finish("Half", "stopped", "Stopped. Kept."));
+    await ask("Go on and on");
+    act(() => stream?.push("text", { delta: "Half" }));
+    await within(panel()).findByText("Half");
+    fireEvent.change(composer(), { target: { value: "Next" } });
+    fireEvent.click(within(panel()).getByRole("button", { name: "Stop" }));
+    const sent = () => posts.filter((one) => one.url.endsWith("/messages")).length;
+    const send = await within(panel()).findByRole<HTMLButtonElement>("button", { name: "Send" });
+    fireEvent.click(send);
+    fireEvent.keyDown(composer(), { key: "Enter" });
+    expect(sent()).toBe(1);
+    expect(composer().value).toBe("Next");
+    // A moment later it is sent as ever.
+    await waitFor(() => expect(send.disabled).toBe(false));
+    fireEvent.click(send);
+    await waitFor(() => expect(sent()).toBe(2));
+  });
+
+  test("a double-click on Send does not stop the reply it asks for, and one press on Stop does", async () => {
+    await ask("Go on and on");
+    const stop = () => within(panel()).getByRole("button", { name: "Stop" });
+    const asks = () => posts.filter((one) => one.url.endsWith("/stop")).length;
+    fireEvent.click(stop(), { detail: 2 });
+    // Long enough for a request to be made.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(asks()).toBe(0);
+    fireEvent.click(stop(), { detail: 1 });
+    await waitFor(() => expect(asks()).toBe(1));
+  });
+
+  test("Stop names the reply that it is for, and not the one before it", async () => {
+    await ask("Go on and on");
+    act(() => stream?.push("reply", { id: "r1" }));
+    act(() => stream?.push("text", { delta: "Half" }));
+    await within(panel()).findByText("Half");
+    const stop = () => fireEvent.click(within(panel()).getByRole("button", { name: "Stop" }));
+    const stops = () =>
+      posts.filter((one) => one.url.endsWith("/stop")).map((one) => one.body.reply);
+    stop();
+    await waitFor(() => expect(stops()).toEqual(["r1"]));
+    finish("Half", "stopped", "Stopped. Kept.");
+    const send = await within(panel()).findByRole<HTMLButtonElement>("button", { name: "Send" });
+    await waitFor(() => expect(send.disabled || composer().value === "").toBe(true));
+    stream = null;
+    fireEvent.change(composer(), { target: { value: "Next" } });
+    await waitFor(() => expect(send.disabled).toBe(false));
+    fireEvent.click(send);
+    await waitFor(() => expect(stream).toBeTruthy());
+    // The next reply has not said its ID yet.
+    stop();
+    await waitFor(() => expect(stops()).toEqual(["r1", undefined]));
+  });
+
+  test.each([
+    ["has said its ID", "r1"],
+    ["has not said its ID", undefined],
+  ])(
+    "a Stop that fails after the next reply began says nothing there (the first %s)",
+    async (_, id) => {
+      stopFails = "network";
+      let fail = () => {};
+      stopWaits = new Promise((resolve) => {
+        fail = resolve;
+      });
+      await ask("Go on and on");
+      if (id) act(() => stream?.push("reply", { id }));
+      act(() => stream?.push("text", { delta: "Half" }));
+      await within(panel()).findByText("Half");
+      fireEvent.click(within(panel()).getByRole("button", { name: "Stop" }));
+      await within(panel()).findByText(/^Stopping the reply\./);
+      // It ends by itself, and the next one begins, before the request for Stop fails.
+      finish("Half and the rest");
+      const send = await within(panel()).findByRole<HTMLButtonElement>("button", { name: "Send" });
+      stream = null;
+      fireEvent.change(composer(), { target: { value: "Next" } });
+      await waitFor(() => expect(send.disabled).toBe(false));
+      fireEvent.click(send);
+      await waitFor(() => expect(stream).toBeTruthy());
+      act(() => stream?.push("reply", { id: "r2" }));
+      act(() => stream?.push("text", { delta: "Another answer" }));
+      await within(panel()).findByText("Another answer");
+      await act(async () => {
+        fail();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(within(panel()).queryByRole("alert")).toBeNull();
+      expect(panel().textContent).not.toContain("Stop did not reach the instance");
+      expect(within(panel()).getByRole("button", { name: "Stop" })).toBeTruthy();
+    },
+  );
+
+  test("a Stop that was taken, and then no line: the reply is not shown as ended until the instance says so", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await ask("Go on and on");
+      act(() => stream?.push("text", { delta: "Half" }));
+      await within(panel()).findByText("Half");
+      fireEvent.click(within(panel()).getByRole("button", { name: "Stop" }));
+      await within(panel()).findByText(/^Stopping the reply\./);
+      unreachable = true;
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(aborted).toBe(true);
+      expect(within(panel()).getByRole("button", { name: "Stop" })).toBeTruthy();
+      expect(within(panel()).getByText("Half")).toBeTruthy();
+      expect(panel().textContent).toContain("Stopping the reply.");
+      unreachable = false;
+      keep("assistant", "Half", "stopped", "Stopped. Kept.");
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      await within(panel()).findByText("Stopped. Kept.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("Stop says that it is on its way until the instance ends the reply", async () => {
+    await ask("Go on and on");
+    act(() => stream?.push("text", { delta: "Half" }));
+    await within(panel()).findByText("Half");
+    fireEvent.click(within(panel()).getByRole("button", { name: "Stop" }));
+    await within(panel()).findByText(/^Stopping the reply\./);
+    expect(panel().textContent).not.toContain("Stopped");
+    finish("Half", "stopped", "Stopped. Kept.");
+    await within(panel()).findByText("Stopped. Kept.");
+    await waitFor(() => expect(panel().textContent).not.toContain("Stopping the reply"));
+  });
+
   test("a dropped connection reads the reply again from where it was, and it streams on (#725)", async () => {
     await ask("Go on and on");
     act(() => stream?.push("text", { delta: "Part" }));
@@ -499,6 +699,12 @@ describe("what a failure says, with the typed words kept (POLISH-001, -009, -012
 });
 
 describe("the assistant's states, from what the instance says (#260)", () => {
+  test("past the monthly cap, the cap's line takes the place of the box as the panel opens", async () => {
+    const words = "Stopped for this month: the assistant starts again on 2027-01-01 (UTC).";
+    expect((await blocked({ state: "ready", auto: true, capped: words })).textContent).toBe(words);
+    expect(within(panel()).queryByRole("textbox", { name: "Message the assistant" })).toBeNull();
+  });
+
   const blocked = async (answer: Record<string, unknown>) => {
     state = answer;
     show(<Screen />);

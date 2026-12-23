@@ -20,6 +20,8 @@ let sent: string[];
 let refusal: { status: number; code: string; detail: string } | undefined;
 let onDecide: (action: Action, decision: string) => void;
 let seq = 0;
+/** What the instance says of the assistant. */
+let state: Record<string, unknown>;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -92,6 +94,7 @@ function answered(content: unknown, isError = false) {
 
 beforeEach(() => {
   seq = 0;
+  state = { state: "ready" };
   decided = [];
   sent = [];
   refusal = undefined;
@@ -107,7 +110,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = String(input);
     const method = init.method ?? "GET";
-    if (url === BASE) return json({ state: "ready" });
+    if (url === BASE) return json(state);
     if (url === `${BASE}/conversations/c1` && method === "GET") return json(structuredClone(kept));
     if (url.startsWith(`${BASE}/conversations?`) && method === "GET") {
       return json({ items: [], nextCursor: null, keptDays: 90 });
@@ -196,6 +199,21 @@ describe("a card to start a flow (#269)", () => {
     // The marker beside the composer leads to it.
     fireEvent.click(within(panel()).getByRole("button", { name: "Waiting for you" }));
     expect(document.activeElement).toBe(region);
+  });
+
+  test("past the monthly cap a change that waits can still be made, though no message can be sent", async () => {
+    waiting(START);
+    state = { state: "ready", capped: "Stopped for this month." };
+    onDecide = (one) => {
+      one.status = "done";
+      one.decidedAt = new Date().toISOString();
+    };
+    await opened();
+    await within(panel()).findByText("Stopped for this month.");
+    expect(within(panel()).queryByRole("textbox", { name: "Message the assistant" })).toBeNull();
+    fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
+    await within(panel()).findByText(/Done by you/);
+    expect(decided).toEqual([{ action: "a1", body: { decision: "do" } }]);
   });
 
   test("Enter in the composer never confirms", async () => {

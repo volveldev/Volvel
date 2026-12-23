@@ -58,7 +58,7 @@ import {
 import { assistantAdapter, assistantStateOf, openAssistantKey } from "../kernel/assistant.js";
 import type { Db } from "../kernel/audit.js";
 import { discardDraft } from "../kernel/authoring.js";
-import { appendMessage, PERSON_TEXT_MAX, tenantMonthTokens } from "../kernel/conversations.js";
+import { appendMessage, capReached, PERSON_TEXT_MAX } from "../kernel/conversations.js";
 import { saveDraftAs } from "../kernel/drafts.js";
 import {
   badRequest,
@@ -93,7 +93,7 @@ const REPLY_LIMIT = {
 };
 
 const STREAM_DESCRIPTION =
-  "A `text/event-stream`. Each event's `data` is JSON: `text` `{delta}` as the reply is written; `tool` `{id, name, phase, summary}` as a tool runs (`running`, `done` or `failed`), in words, never its input; `action` `{id, tool, summary, diff?}` for a change that waits for the person; `usage` `{input, output}` after each call to the provider; `saved` `{messageId}` once the reply is kept; and last `stop` `{reason, message}`. `reason` is `end`, `waiting` (a change waits for Do it), `length`, `refusal`, `error`, `rate_limited`, `cap_reached`, `limit` (the most steps or time one reply may take), `stopped` or `cut_off`; `message` says what happened and what to do, empty when nothing needs saying. Each event's `id` is its number in the reply, from 1. The reply runs on the instance apart from the connection (#725): closing it, when the page closes or reloads or the network goes, leaves the reply running, and `GET …/reply?after=<id>` reads what was missed, then the rest. Only `/stop` (`stopped`) and the time limit (`limit`) end a reply early; `cut_off` says the instance stopped while it wrote. Proxies in front must not buffer the response.";
+  "A `text/event-stream`. Each event's `data` is JSON: first `reply` `{id}`, which names the reply for `POST …/stop` and has no number; `text` `{delta}` as the reply is written; `tool` `{id, name, phase, summary}` as a tool runs (`running`, `done` or `failed`), in words, never its input; `action` `{id, tool, summary, diff?}` for a change that waits for the person; `usage` `{input, output}` after each call to the provider; `saved` `{messageId}` once the reply is kept; and last `stop` `{reason, message}`. `reason` is `end`, `waiting` (a change waits for Do it), `length`, `refusal`, `error`, `rate_limited`, `cap_reached`, `limit` (the most steps or time one reply may take), `stopped` or `cut_off`; `message` says what happened and what to do, empty when nothing needs saying. Each event's `id` is its number in the reply, from 1. The reply runs on the instance apart from the connection (#725): closing it, when the page closes or reloads or the network goes, leaves the reply running, and `GET …/reply?after=<id>` reads what was missed, then the rest. Only `/stop` (`stopped`) and the time limit (`limit`) end a reply early; `cut_off` says the instance stopped while it wrote. Proxies in front must not buffer the response.";
 
 const Stream = Type.String({ description: STREAM_DESCRIPTION });
 
@@ -178,9 +178,6 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         thinking: settings.thinking,
       };
     };
-
-    const capReached = async (tenantId: string, cap: number | null) =>
-      cap !== null && (await tenantMonthTokens(db, tenantId)) >= cap;
 
     /**
      * Marks the conversation as answering, at most one reply at a time in it and at most
@@ -331,13 +328,14 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             keepPreparing: stop === "waiting",
           }),
       });
-      return follow(request, reply, (send, end) => turn.follow(0, send, end));
+      return follow(request, reply, turnId, (send, end) => turn.follow(0, send, end));
     };
 
-    /** Sends a turn's events on a new stream, each with its number as its id. */
+    /** Names the turn on a new stream, then sends its events, each with its number as its id. */
     const follow = (
       request: FastifyRequest,
       reply: FastifyReply,
+      turnId: string,
       attach: (send: (event: TurnEvent) => void, end: () => void) => () => void,
     ) =>
       new Promise<void>((resolve) => {
@@ -349,6 +347,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           resolve();
         };
         reply.raw.once("close", end);
+        sse.send("reply", { id: turnId });
         letGo = attach((event) => sse.send(event.type, event.data, String(event.seq)), end);
       });
 
@@ -489,7 +488,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         if (body.text.trim() === "")
           throw new HttpError(400, "bad_request", "Say something to the assistant.");
         const settings = await readySettings(params.t);
-        if (await capReached(params.t, settings.cap)) {
+        if (await capReached(db, params.t, settings.cap)) {
           throw new HttpError(429, "cap_reached", capWords());
         }
         const screen = screenContext(body.context ?? null);
@@ -551,7 +550,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               trimAt: kernel.config.limits.assistantTrimAt,
               signal,
               ended,
-              capReached: () => capReached(params.t, settings.cap),
+              capReached: () => capReached(db, params.t, settings.cap),
               emit,
             });
           },
@@ -603,11 +602,11 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         const after = query.after ?? 0;
         const here = kernel.assistantTurns.here(params.id);
         if (here?.turnId === turnId) {
-          await follow(request, reply, (send, end) => here.follow(after, send, end));
+          await follow(request, reply, turnId, (send, end) => here.follow(after, send, end));
           return;
         }
         // Written on another replica, or over: read from what is kept, and look again for more.
-        await follow(request, reply, (send, end) => {
+        await follow(request, reply, turnId, (send, end) => {
           let last = after;
           let gone = false;
           let looks = 0;
@@ -668,13 +667,15 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         schema: {
           summary: "Stop the reply being written",
           description:
-            "Stops the reply being written in one of their own conversations, whichever replica writes it. It ends `stopped`, keeping what was written, and every stream that reads it says so. Closing a stream does not stop a reply: it goes on, and `GET …/reply` reads it again. `asked` is false when no reply was being written. Needs `assistant:write`.",
+            "Stops the reply being written in one of their own conversations, whichever replica writes it. It ends `stopped`, keeping what was written, and every stream that reads it says so. Closing a stream does not stop a reply: it goes on, and `GET …/reply` reads it again. `reply` says which reply, by the ID that its stream gave first: a Stop that comes after that reply ended then does nothing, and does not end the next one. Without `reply`, it stops the one that is being written now. `asked` is false when there was nothing to stop: no reply was being written, or not that one. Needs `assistant:write`.",
           tags: ["assistant"],
           params: Type.Object({ t: Id, id: Id }),
+          body: Type.Optional(Type.Union([Type.Object({ reply: Type.Optional(Id) }), Type.Null()])),
           response: { 200: Type.Object({ asked: Type.Boolean() }) },
         },
       },
-      async ({ ctx, params }) => {
+      async ({ ctx, params, body }) => {
+        const turnId = body?.reply;
         const member = personOf(ctx);
         await conversationOf(params.t, member, params.id);
         const marked = await ctx.keepPreference((keep) =>
@@ -683,10 +684,11 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             .set({ stop_asked_at: new Date() })
             .where("id", "=", params.id)
             .where("replying_since", "is not", null)
+            .$if(turnId !== undefined, (q) => q.where("turn_id", "=", turnId as string))
             .executeTakeFirst(),
         );
         // Ended at once when this replica runs it; another reads the note within a second.
-        kernel.assistantTurns.stopHere(params.id);
+        kernel.assistantTurns.stopHere(params.id, turnId);
         return { asked: Number(marked.numUpdatedRows) > 0 };
       },
     );
@@ -944,7 +946,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               trimAt: kernel.config.limits.assistantTrimAt,
               signal,
               ended,
-              capReached: () => capReached(params.t, settings.cap),
+              capReached: () => capReached(db, params.t, settings.cap),
               emit,
             });
           },

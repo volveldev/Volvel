@@ -2,7 +2,7 @@ import { useLoadOf } from "../api.ts";
 
 /** What `GET /tenants/:t/assistant` says (#260): whether the person may use the assistant now. */
 export type AssistantState =
-  | { state: "ready"; auto?: boolean }
+  | { state: "ready"; auto?: boolean; capped?: string }
   | { state: "off"; offBy?: "instance" | "operator" | "tenant" }
   | { state: "not_set_up" }
   | { state: "no_permission"; readChats?: true };

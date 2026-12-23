@@ -12,7 +12,7 @@ import {
   scriptedAdapter,
 } from "@volvel/assistant";
 import { sql } from "@volvel/db";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   fitHistory,
   loadHistory,
@@ -265,6 +265,7 @@ const decide = (id: string, actionId: string, decision: "do" | "decline", who = 
 function attach(id: string, after = 0, who = "uma") {
   const client = people[who]?.client as Client;
   const events: (Sent & { id: number })[] = [];
+  let name: string | undefined;
   const req = httpRequest(
     `${url}/api/v1/tenants/${tenant}/assistant/conversations/${id}/reply?after=${after}`,
     { method: "GET", headers: { ...client.headers, origin: t.config.publicUrl } },
@@ -285,7 +286,9 @@ function attach(id: string, after = 0, who = "uma") {
           const event = block.match(/^event: (.*)$/m)?.[1];
           const data = block.match(/^data: (.*)$/m)?.[1];
           const seq = block.match(/^id: (.*)$/m)?.[1];
-          if (event && data) events.push({ event, data: JSON.parse(data), id: Number(seq) });
+          // Its name comes first, and has no number.
+          if (event === "reply" && data) name = JSON.parse(data).id;
+          else if (event && data) events.push({ event, data: JSON.parse(data), id: Number(seq) });
         }
       });
       res.on("end", resolve);
@@ -296,6 +299,7 @@ function attach(id: string, after = 0, who = "uma") {
   req.end();
   return {
     events,
+    name: () => name,
     close: () => req.destroy(),
     async done() {
       await finished;
@@ -904,9 +908,14 @@ describe("before any stream opens", () => {
       const refused = await ask(id, "hello").done();
       expect(refused.status).toBe(429);
       expect(refused.json).toMatchObject({ code: "cap_reached", detail: capWords() });
+      // Said before anything is written, too: a console that opens then draws the cap's line.
+      const state = await people.uma?.client.get(`/tenants/${tenant}/assistant`);
+      expect(state?.body).toMatchObject({ state: "ready", capped: capWords() });
     } finally {
       await settings({ monthlyCapTokens: null });
     }
+    const under = await people.uma?.client.get(`/tenants/${tenant}/assistant`);
+    expect(under?.body.capped).toBeUndefined();
   });
 });
 
@@ -1257,6 +1266,32 @@ describe("limits", () => {
     // A later reply is not stopped by the earlier Stop.
     const again = ask(id, "hello");
     expect(stopOf((await again.done()).events)?.reason).toBe("end");
+    await settled();
+  });
+
+  test("a Stop names its reply: one that comes late does not end the next reply", async () => {
+    await settled();
+    const id = await conversation();
+    const path = `/tenants/${tenant}/assistant/conversations/${id}/stop`;
+    const uma = people.uma?.client as Client;
+    const named = (events: Sent[]) => events.find((one) => one.event === "reply")?.data.id;
+    const first = await ask(id, "hello").done();
+    const ended = named(first.events);
+    expect(first.events[0]?.event).toBe("reply");
+    const next = ask(id, "tell a long story");
+    await next.next((one) => one.event === "text" && next.events.length > 5);
+    const now = named(next.events);
+    expect(now).not.toBe(ended);
+    // Read again, on this or another connection, it has the same name.
+    const again = attach(id);
+    await vi.waitFor(() => expect(again.name()).toBe(now));
+    const read = next.events.length;
+    expect((await uma.post(path, { reply: ended })).body).toEqual({ asked: false });
+    await next.next(() => next.events.length > read + 5);
+    expect(stopOf(next.events)).toBeUndefined();
+    expect((await uma.post(path, { reply: now })).body).toEqual({ asked: true });
+    expect(stopOf((await next.done()).events)?.reason).toBe("stopped");
+    await again.done();
     await settled();
   });
 });
