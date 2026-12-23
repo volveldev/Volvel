@@ -44,6 +44,11 @@ export const ERROR_CODES = {
     "Not allowed",
     "The response names the permission this needs. Someone who manages access gives it by binding a role that holds it.",
   ),
+  membership_suspended: code(
+    403,
+    "Suspended in this tenant",
+    "The roles of a suspended member are kept and do not count. A member with `member:write` resumes them under **Members & access**. Another role changes nothing until then.",
+  ),
   cross_site: code(
     403,
     "The request came from another site",

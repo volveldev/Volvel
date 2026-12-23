@@ -149,6 +149,7 @@ test("a suspended member is told that they are suspended, and not to ask for a r
   expect(await refused()).toBe(
     "You are suspended in this tenant, so your roles here do not count. Ask an administrator of the tenant to resume you.",
   );
+  expect((await person.get(`/tenants/${left}/bindings`)).body.code).toBe("membership_suspended");
   // Someone who is not in the tenant is told nothing about it.
   const { person: other } = await inTwo("other");
   expect((await other.get(`/tenants/${left}/bindings`)).status).toBe(404);

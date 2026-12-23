@@ -36,3 +36,10 @@ test("WLK-12: a refused name is said in the characters it may have, not as the s
   expect(error.fields[0]?.message).toBe("Use only lowercase letters, digits and hyphens.");
   expect(error.fields[0]?.message).not.toContain("pattern");
 });
+
+test("a suspended member is told of the suspension, and not to ask for a role", () => {
+  const detail =
+    "You are suspended in this tenant, so your roles here do not count. Ask an administrator of the tenant to resume you.";
+  render(<ErrorState error={new ApiError(403, { code: "membership_suspended", detail })} />);
+  expect(screen.getByRole("alert").textContent).toBe(detail);
+});

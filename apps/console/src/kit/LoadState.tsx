@@ -69,6 +69,8 @@ export function ErrorState({
   const requestId = (error as Partial<ApiError> | undefined)?.requestId;
   // A refusal does not pass by asking again: say whom to ask instead.
   const forbidden = (error as Partial<ApiError> | undefined)?.status === 403;
+  // A suspended member is told whom to ask by the refusal itself, and a role would not help them.
+  const suspended = (error as Partial<ApiError> | undefined)?.code === "membership_suspended";
   return (
     <div
       role="alert"
@@ -79,7 +81,7 @@ export function ErrorState({
           {what ? <strong className="font-medium">Could not load {what}. </strong> : null}
           {messageOf(error)}
         </span>
-        {forbidden && !messageOf(error).includes(askForAccess()) ? (
+        {forbidden && !suspended && !messageOf(error).includes(askForAccess()) ? (
           <span>{askForAccess()}</span>
         ) : null}
         {help ? <span>{help}</span> : null}
