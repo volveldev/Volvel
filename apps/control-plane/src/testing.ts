@@ -224,6 +224,22 @@ export async function startTestApp(
     return Number(result.rows[0]?.count);
   }
 
+  /**
+   * What the audit log says was done by a caller and not from where. Entries that Volvel writes
+   * by itself have no address. Must stay empty, where every change is made by a request.
+   */
+  async function withoutAddress(): Promise<string[]> {
+    const found = await db
+      .selectFrom("audit_entry")
+      .select("action")
+      .distinct()
+      .where("ip_address", "is", null)
+      .where("actor_type", "!=", "system")
+      .orderBy("action")
+      .execute();
+    return found.map((entry) => entry.action);
+  }
+
   function client(headers: Record<string, string>): Client {
     const call = async (
       method: string,
@@ -367,6 +383,7 @@ export async function startTestApp(
     routes,
     audited,
     unaudited,
+    withoutAddress,
     anonymous: client({}),
     admin: operator,
     signIn,

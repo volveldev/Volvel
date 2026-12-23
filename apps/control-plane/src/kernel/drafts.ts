@@ -256,7 +256,7 @@ export async function saveDraftAs(
     (input.kind === "script" || (input.kind === MODEL_KIND && isCodeModel(input.body))) &&
     !input.deleted &&
     input.readCode !== false
-      ? await deriveSchemas(kernel, workspace, caller.principal, saved.draft)
+      ? await deriveSchemas(kernel, workspace, caller, saved.draft)
       : undefined;
   const problems = input.deleted
     ? undefined

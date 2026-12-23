@@ -28,7 +28,7 @@ import {
 import { CORE_NODES } from "@volvel/nodes";
 import { CORE_RANGE, SDK_VERSION } from "@volvel/sdk";
 import { renameTables } from "@volvel/sql";
-import { type Audit, type Db, mutate, type Principal, type Trx } from "./audit.js";
+import type { Audit, Db, Principal, Trx } from "./audit.js";
 import {
   dashboardsNaming,
   type PageBody,
@@ -41,7 +41,7 @@ import { deployBundle } from "./execution/deploy.js";
 import type { ScriptBody } from "./execution/runs.js";
 import { onTaskEnded, queueTask } from "./execution/tasks.js";
 import { folderMoveOf } from "./folder-move.js";
-import type { WorkspaceRef } from "./http.js";
+import type { RequestContext, WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
 import { keyForNew, sourceWithKey } from "./keys.js";
 import { INSTANCE_ROLES } from "./kinds.js";
@@ -1386,7 +1386,7 @@ const MAX_DERIVED_SCHEMA_BYTES = 64 * 1024;
 export async function deriveSchemas(
   kernel: Kernel,
   workspace: WorkspaceRef,
-  principal: Principal,
+  caller: Pick<RequestContext, "principal" | "mutate">,
   draft: {
     path: string;
     key: string;
@@ -1404,7 +1404,7 @@ export async function deriveSchemas(
     return await describeIn(
       kernel,
       workspace,
-      principal,
+      caller,
       { ...draft, pool: typeof worker === "string" ? worker : null },
       bundle,
     );
@@ -1417,12 +1417,20 @@ export async function deriveSchemas(
 async function describeIn(
   kernel: Kernel,
   workspace: WorkspaceRef,
-  principal: Principal,
+  caller: Pick<RequestContext, "principal" | "mutate">,
   draft: { path: string; key: string; revision: number; kind?: string; pool?: string | null },
   bundle: Bundle,
 ): Promise<string> {
-  return mutate(kernel.db, { principal }, async (trx, audit) => {
-    const stored = await storeBundle(kernel, trx, audit, workspace, principal, bundle, "preview");
+  return caller.mutate(async (trx, audit) => {
+    const stored = await storeBundle(
+      kernel,
+      trx,
+      audit,
+      workspace,
+      caller.principal,
+      bundle,
+      "preview",
+    );
     const task = await queueTask(trx, {
       tenantId: workspace.tenantId,
       workspaceId: workspace.id,

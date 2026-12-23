@@ -1370,3 +1370,7 @@ describe("reading the audit log", () => {
     expect(listed.some((one) => one.email === "eve@acme.example")).toBe(false);
   });
 });
+
+test("every entry of a request names its address", async () => {
+  expect(await t.withoutAddress()).toEqual([]);
+});

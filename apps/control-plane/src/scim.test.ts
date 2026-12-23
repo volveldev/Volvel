@@ -1371,6 +1371,10 @@ describe("the write path", () => {
     expect(t.unaudited).toEqual([]);
   });
 
+  test("every entry of a request names its address", async () => {
+    expect(await t.withoutAddress()).toEqual([]);
+  });
+
   test("every route for setting provisioning up was exercised and audited", () => {
     expect(
       t.unexercised(
