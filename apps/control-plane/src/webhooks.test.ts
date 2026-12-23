@@ -56,8 +56,11 @@ function bundle(): Bundle {
         path: "flow",
         ownership: "code",
         body: {
-          nodes: { start: { type: "trigger", trigger: { type: "manual" } } },
-          edges: [],
+          nodes: {
+            start: { type: "trigger", trigger: { type: "manual" } },
+            after: { type: "set", values: { n: "1" } },
+          },
+          edges: [{ from: "start", to: "after" }],
         },
       } as BundleManifest,
       hook("signed", { input: "request", verify: github }),
@@ -321,7 +324,7 @@ describe("a run whose input had numbers with too many digits", () => {
     const headers = { ...alice.headers, ...json };
     const answer = await t.app.inject({ method: "POST", url, headers, payload });
     expect(answer.statusCode, answer.body).toBe(201);
-    return answer.json().id as string;
+    return (answer.json().id ?? answer.json().runId) as string;
   };
 
   test("says so when a webhook sent them, with where and never which", async () => {
@@ -351,6 +354,9 @@ describe("a run whose input had numbers with too many digits", () => {
     expect((await read(again)).trigger).toEqual({ type: "rerun", of: id, roundedNumbers: note });
     const retried = await start(`/flow-runs/${flow}/retry`, '{"from":"start"}');
     expect((await read(retried, "flow-runs")).trigger).toMatchObject({ roundedNumbers: note });
+    const from = `{"flow":"flow","testFrom":{"flowRunId":"${flow}","node":"after"}}`;
+    const stepped = await start("/test-runs", from);
+    expect((await read(stepped, "flow-runs")).trigger).toMatchObject({ roundedNumbers: note });
     // Another input has a note of its own, or none.
     const plain = await start(`/runs/${id}/rerun`, '{"input":{"id":5}}');
     expect((await read(plain)).trigger).toEqual({ type: "rerun", of: id });
