@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createServer as createTcpServer, type Server as TcpServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -1077,6 +1078,60 @@ describe("the core nodes, and nodes of a tenant's own", () => {
     expect(delivered[0]?.data).toContain("The service answered 200.");
     const events = await alice.get(`${ws(dev)}/events?name=notes/added`);
     expect(events.body.items).toHaveLength(1);
+  });
+
+  test("an HTTP request step says in its run's log which numbers of the answer it rounded", async () => {
+    const api = createServer((_, response) => {
+      response.setHeader("content-type", "application/json");
+      response.end('{"order":{"id":1234567890123456789},"total":12.5}');
+    });
+    await new Promise<void>((done) => api.listen(0, "127.0.0.1", done));
+    try {
+      const { port } = api.address() as AddressInfo;
+      for (const [path, kind, body] of [
+        ["orders-api", "connection", { connector: "http" }],
+        [
+          "long-id",
+          "flow",
+          {
+            nodes: {
+              start: manual,
+              ask: core(
+                "http-request",
+                { connection: "'orders-api'", url: "'/orders/1'" },
+                { connections: ["orders-api"] },
+              ),
+            },
+            edges: [{ from: "start", to: "ask" }],
+          },
+        ],
+      ] as const) {
+        expect((await draft(path, kind, body)).status).toBe(200);
+      }
+      const bound = await alice.put(`${ws(dev)}/connection-bindings/orders-api`, {
+        config: { baseUrl: `http://127.0.0.1:${port}` },
+      });
+      expect(bound.status).toBe(204);
+      const deployed = await alice.post(`${ws(dev)}/changes/deploy`, {
+        paths: ["orders-api", "long-id"],
+      });
+      expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+      const done = await flowRun("long-id", {});
+      expect(done.status, JSON.stringify(done.steps)).toBe("succeeded");
+      expect(step(done, "ask").output.body).toEqual({
+        order: { id: 1234567890123456800 },
+        total: 12.5,
+      });
+      const logs = await alice.get(`${ws(dev)}/runs/${step(done, "ask").runId}/logs`);
+      expect(logs.body.items).toContainEqual(
+        expect.objectContaining({
+          level: "warn",
+          message: expect.stringContaining("the rounded number at /order/id."),
+        }),
+      );
+    } finally {
+      await new Promise((closed) => api.close(closed));
+    }
   });
 
   test("a node reaches what its step hands it, and nothing else", async () => {

@@ -108,14 +108,79 @@ interface Input {
   failOnError?: boolean;
 }
 
+/** A number's digits and its power of ten, so that 1.0, 1 and 10e-1 are one text. */
+const decimal = (text: string): string => {
+  const [mantissa = "", exponent = "0"] = (text[0] === "-" ? text.slice(1) : text).toLowerCase().split("e");
+  const [whole = "", fraction = ""] = mantissa.split(".");
+  const digits = whole + fraction;
+  let from = 0;
+  let to = digits.length;
+  while (from < to && digits[from] === "0") from++;
+  while (to > from && digits[to - 1] === "0") to--;
+  if (from === to) return "0";
+  return digits.slice(from, to) + "e" + (Number(exponent) - fraction.length + digits.length - to);
+};
+
+/** Whether a number is another one once it is read. 0.10000000000000001 is 0.1 written long: the same. */
+const isRounded = (source: string, value: number): boolean => {
+  if (source === String(value)) return false;
+  if (!Number.isFinite(value)) return true;
+  const exact = decimal(source);
+  return exact !== decimal(String(value)) && exact !== decimal(value.toPrecision(17));
+};
+
+/** Where in a JSON text the numbers are that are other numbers once they are read, as JSON Pointers. */
+const roundedIn = (text: string): string[] => {
+  const above = new Map<unknown, [object, string]>();
+  const found: [object, string][] = [];
+  const each = function (this: object, key: string, value: unknown, at?: { source?: string }) {
+    if (typeof value === "object" && value !== null) above.set(value, [this, key]);
+    if (typeof value === "number" && at?.source && isRounded(at.source, value)) found.push([this, key]);
+    return value;
+  };
+  JSON.parse(text, each as (key: string, value: unknown) => unknown);
+  return found.map((one) => {
+    let path = "";
+    for (let at: [object, string] | undefined = one; at && above.has(at[0]); at = above.get(at[0])) {
+      path = "/" + at[1].replaceAll("~", "~0").replaceAll("/", "~1") + path;
+    }
+    return path;
+  });
+};
+
+/** The log says where numbers were rounded, and never which: an answer can hold what is not for the log. */
+const sayRounded = (text: string, ctx: ScriptContext) => {
+  const paths = roundedIn(text);
+  if (paths.length === 0) return;
+  const named = paths.slice(0, 5).map((path) => path.slice(0, 200) || "the answer itself").join(", ");
+  ctx.log.warn(
+    "The answer has " +
+      (paths.length === 1 ? "1 number" : paths.length + " numbers") +
+      " with too many digits. The output of this step has the rounded number at " +
+      named +
+      (paths.length > 5 ? " and " + (paths.length - 5) + " more" : "") +
+      ". To get each digit, call the API from a script and use the text of the answer.",
+  );
+};
+
 /** JSON when the answer says it is JSON and is, and the text otherwise. */
-const read = (type: string | undefined, text: string): unknown => {
+const read = (type: string | undefined, text: string, ctx: ScriptContext): unknown => {
   if (!(type ?? "").includes("json") || text === "") return text;
+  let answer: unknown;
   try {
-    return JSON.parse(text);
+    answer = JSON.parse(text);
   } catch {
     return text;
   }
+  // Most answers have no number so long, and are read once.
+  if (/[0-9.]{16}/.test(text)) {
+    try {
+      sayRounded(text, ctx);
+    } catch {
+      // JSON in too many levels to be looked through: the answer is as good as it was.
+    }
+  }
+  return answer;
 };
 
 export default async (input: Input, ctx: ScriptContext) => {
@@ -136,7 +201,7 @@ export default async (input: Input, ctx: ScriptContext) => {
     return {
       status: answer.status,
       headers: answer.headers,
-      body: read(answer.headers["content-type"], answer.text),
+      body: read(answer.headers["content-type"], answer.text, ctx),
     };
   }
   const url = new URL(input.url);
@@ -153,7 +218,7 @@ export default async (input: Input, ctx: ScriptContext) => {
   const body = await answer.text();
   if (fail && !answer.ok) throw new Error(method + " " + url.origin + url.pathname + " answered " + answer.status + ".");
   const headers = Object.fromEntries(answer.headers);
-  return { status: answer.status, headers, body: read(headers["content-type"], body) };
+  return { status: answer.status, headers, body: read(headers["content-type"], body, ctx) };
 };
 `,
   },

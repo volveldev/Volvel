@@ -107,6 +107,8 @@ Five steps are in the **Core** group. Their paths start with `core/`, which is k
 | **Write a row** | `core/table-write` | a table | Adds a row, changes one or deletes one. | 60 seconds |
 | **Publish an event** | `core/publish-event` | an event | Publishes an event of the workspace. Whatever listens for it is started. | 30 seconds |
 
+**HTTP request** reads a JSON answer as JavaScript does, with about 15 digits for each number. A longer number, such as the ID `1234567890123456789`, is rounded in the output of the step. The log of the step's run says how many such numbers there were and where they are. To get each digit, call the API from a script: `text` of the answer has it as it was sent.
+
 ## If it does not work
 
 - **The step is not in the list.** The script needs a **Step name**, and the script must be deployed.
