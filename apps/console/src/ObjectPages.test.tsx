@@ -442,6 +442,7 @@ const scriptList = (path: string, extra = {}) => {
 
 test("R-last: a script that has only a draft shows the draft's settings, and says it is a draft", async () => {
   scriptList("orders/new", { draft: "new" });
+  routes[`${root}/drafts`] = () => [200, { items: [{ path: "orders/new" }] }];
   routes[`${root}/drafts/orders/new`] = () => [
     200,
     {
@@ -472,6 +473,7 @@ test("R-last: a script with a draft over a deployed version reads the draft and 
       body: { timeoutSeconds: 90 },
     },
   ];
+  routes[`${root}/drafts`] = () => [200, { items: [{ path: "orders/sync" }] }];
   routes[`${root}/drafts/orders/sync`] = () => [
     200,
     {

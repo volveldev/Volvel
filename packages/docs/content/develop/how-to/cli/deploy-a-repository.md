@@ -35,7 +35,7 @@ By the end the repository's resources are in a dev workspace as a new version, a
    Nothing was changed. Run it again without --preview to deploy.
    ```
 
-   The first lines are what `volvel build` lists. The counts are of resources and tables. The list names resources whose definitions change. A script whose `run` changed, with nothing else in its definition, is counted `updated`. A change only in a helper shared by several scripts, outside the script's own statement, is not seen, and the script stays `unchanged`. A preview that the instance would refuse ends with `It cannot be deployed.` and the reasons, and the exit code is 1. `--preview` uploads the app files of the repository and stores the bundle as one made only to try, which the instance removes after 7 days; it changes no resource.
+   The first lines are what `volvel build` lists. The counts are of resources and tables. The list names resources whose definitions change. A script whose `run` changed, with nothing else in its definition, is counted `updated`. An app made of files, and a custom widget, is counted `updated` when one of its files changed. A change only in a helper shared by several scripts, outside the script's own statement, is not seen, and the script stays `unchanged`. A preview that the instance would refuse ends with `It cannot be deployed.` and the reasons, and the exit code is 1. `--preview` uploads the app files of the repository and stores the bundle as one made only to try, which the instance removes after 7 days; it changes no resource.
 2. Deploy, with a note kept beside the version:
 
    ```bash

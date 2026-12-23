@@ -12,6 +12,7 @@ import { viaWords } from "../kernel/flows/decided-words.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { INSTANCE_ONLY_ROLE } from "../kernel/kinds.js";
+import { openGrantsOf } from "../kernel/member-reset.js";
 import { createMember, setMemberDisabled } from "../kernel/members.js";
 import { generateApiKey } from "../kernel/principal.js";
 import { effectivePolicy } from "../kernel/retention.js";
@@ -1098,13 +1099,22 @@ export function identityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             200: pageOf(
               Type.Object({
                 ...Member.properties,
-                tenants: Type.Array(Type.Object({ id: Id, name: Type.String() })),
+                tenants: Type.Array(
+                  Type.Object({
+                    id: Id,
+                    name: Type.String(),
+                    accessOpen: Type.Boolean({
+                      description:
+                        "Whether the caller has operator access open to this tenant now. A member's password link is made only with access open to each of their tenants.",
+                    }),
+                  }),
+                ),
               }),
             ),
           },
         },
       },
-      async ({ query }) => {
+      async ({ ctx, query }) => {
         const args = pageArgs(query);
         let select = kernel.db
           .selectFrom("member")
@@ -1140,11 +1150,14 @@ export function identityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 .where("tenant_member.member_id", "in", ids)
                 .orderBy("tenant.name")
                 .execute();
+        const open = await openGrantsOf(kernel.db, ctx.principal.id ?? "", [
+          ...new Set(belongs.map((one) => one.id)),
+        ]);
         return toPage(rows, args, found?.key ?? ((row) => row.id), (row) => ({
           ...toMember(row),
           tenants: belongs
             .filter((one) => one.member_id === row.id)
-            .map((one) => ({ id: one.id, name: one.name })),
+            .map((one) => ({ id: one.id, name: one.name, accessOpen: open.has(one.id) })),
         }));
       },
     );

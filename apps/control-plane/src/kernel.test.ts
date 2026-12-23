@@ -147,11 +147,11 @@ describe("tenancy", () => {
     expect(
       (await alice.client.get("/tenants")).body.items.map((x: { slug: string }) => x.slug),
     ).toEqual(["acme"]);
-    // The instance's list of members says where each belongs.
+    // The instance's list of members says where each belongs, and that the operator has no access open there.
     const listed = (await t.admin.get("/members")).body.items;
     expect(
       listed.find((one: { email: string }) => one.email === "alice@acme.example").tenants,
-    ).toEqual([{ id: acme, name: "Acme" }]);
+    ).toEqual([{ id: acme, name: "Acme", accessOpen: false }]);
     expect(listed.find((one: { email: string }) => one.email === ADMIN.email).tenants).toEqual([]);
   });
 

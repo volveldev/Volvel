@@ -159,14 +159,34 @@ export function textWidth(text: string, font: string): number {
   return canvas.measureText(text).width;
 }
 
+interface Look {
+  font: string;
+  /** Cut on purpose, or said only to a screen reader: no word of it needs the room. */
+  cut: boolean;
+  /** Said under the value: it wraps there, and does not ask for a line of its own. */
+  detail: boolean;
+  around: number;
+}
+
+/**
+ * Whether an element is drawn. One that draws no box of its own (`display: contents`, as the
+ * wrapper of a folder list's cells) is drawn when what holds it is, but `checkVisibility` says it
+ * is not: so what holds it is asked (#930).
+ */
+function isDrawn(element: Element, cell: Element): boolean {
+  let at = element;
+  while (at !== cell && at.parentElement && getComputedStyle(at).display === "contents")
+    at = at.parentElement;
+  return at.checkVisibility ? at.checkVisibility() : true;
+}
+
 /**
  * The pieces of text a cell draws, each with its own font: a name in mono is measured in mono.
- * What is not drawn (a line shown only while another column is hidden, #876), a detail and what a
- * cell cuts on purpose are left out.
+ * What is not drawn (a line shown only while another column is hidden, #876) is left out.
  */
-function drawnTexts(cell: Element): { text: string; font: string; cut: boolean; around: number }[] {
-  const out: { text: string; font: string; cut: boolean; around: number }[] = [];
-  const fonts = new Map<Element, { font: string; cut: boolean; around: number } | null>();
+function drawnTexts(cell: Element): (Look & { text: string })[] {
+  const out: (Look & { text: string })[] = [];
+  const fonts = new Map<Element, Look | null>();
   const inside = (found: Element | null) => found !== null && cell.contains(found);
   const walker = cell.ownerDocument.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -175,16 +195,14 @@ function drawnTexts(cell: Element): { text: string; font: string; cut: boolean; 
     let look = fonts.get(parent);
     if (look === undefined) {
       const style = getComputedStyle(parent);
-      look =
-        (parent.checkVisibility ? !parent.checkVisibility() : false) ||
-        inside(parent.closest("[data-detail]"))
-          ? null
-          : {
-              font: style.font || `${style.fontSize} ${style.fontFamily}`,
-              // Cut on purpose, or said only to a screen reader: no word of it needs the room.
-              cut: style.textOverflow === "ellipsis" || inside(parent.closest(".sr-only")),
-              around: around(parent, cell),
-            };
+      look = !isDrawn(parent, cell)
+        ? null
+        : {
+            font: style.font || `${style.fontSize} ${style.fontFamily}`,
+            cut: style.textOverflow === "ellipsis" || inside(parent.closest(".sr-only")),
+            detail: inside(parent.closest("[data-detail]")),
+            around: around(parent, cell),
+          };
       fonts.set(parent, look);
     }
     if (look !== null) out.push({ text: node.textContent, ...look });
@@ -221,7 +239,7 @@ function around(element: Element, cell: Element): number {
 function lineWidth(cell: Element, font: string): number {
   const full = cell.querySelector<HTMLElement>("[data-full]")?.dataset.full;
   if (full) return textWidth(full, font);
-  const pieces = drawnTexts(cell);
+  const pieces = drawnTexts(cell).filter((one) => !one.detail);
   const sum = pieces.reduce((total, one) => total + textWidth(one.text, one.font), 0);
   // Spaces at the ends of the cell are not drawn.
   const first = pieces[0];
@@ -259,9 +277,9 @@ export function naturalWidth(cells: readonly Element[], cap = MAX_NATURAL): numb
 /**
  * The width the longest word in the cells needs, with the cell's padding (#876): a column narrower
  * than that breaks the word inside it. A word ends at a space or after a hyphen, and where two
- * pieces of text meet, such as at a `<wbr>` (`Breakable` puts one after a path's slash). What is
- * not drawn (a line shown only while another column is hidden) and what a cell cuts on purpose
- * are not counted.
+ * pieces of text meet, such as at a `<wbr>` (`Breakable` puts one after a path's slash). The words
+ * of a detail under a state count too (#930). What is not drawn (a line shown only while another
+ * column is hidden) and what a cell cuts on purpose are not counted.
  */
 export function longestWord(cells: readonly Element[], cap = MAX_NATURAL): number {
   let widest = 0;
