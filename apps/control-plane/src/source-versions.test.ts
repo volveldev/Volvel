@@ -10,6 +10,7 @@ import { check, checkMany } from "./kernel/authorize.js";
 import { pruneVersions, readDueSchemas } from "./kernel/data/source-versions.js";
 import { forbidden } from "./kernel/errors.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
+import { until } from "./testing-flows.js";
 
 /**
  * A data source's schema kept as versions, and a change checked against what reads it (decision
@@ -247,6 +248,16 @@ describe("a source's schema as versions (decision 0026 §1, §3)", () => {
     await sql`alter table visit drop column status`.execute(there());
     await alice.post(`${ws()}/data-source-reads/old-records`, {});
     await readsEnded();
+    // The finding is made after the read is committed, and `notified` is written last, in a step
+    // of its own after `alertedAt`.
+    const kept = await until(async () => {
+      const findings = await t.db
+        .selectFrom("data_source_finding")
+        .selectAll()
+        .where("workspace_id", "=", dev)
+        .execute();
+      return typeof findings[0]?.alert?.notified === "boolean" && findings;
+    }, 30_000);
     const body = await schema();
     expect(body.findings).toHaveLength(1);
     const [finding] = body.findings;
@@ -285,11 +296,6 @@ describe("a source's schema as versions (decision 0026 §1, §3)", () => {
     });
 
     // Sent once, through the workspace's failure alert, and kept on the finding.
-    const kept = await t.db
-      .selectFrom("data_source_finding")
-      .selectAll()
-      .where("workspace_id", "=", dev)
-      .execute();
     expect(kept).toHaveLength(1);
     expect(kept[0]?.alert).toMatchObject({ alertedAt: expect.any(String), notified: false });
 
