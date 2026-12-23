@@ -5,6 +5,7 @@ import { badRequest, conflict, notFound } from "../kernel/errors.js";
 import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { requireToCloneAccess, runClone } from "../kernel/tenancy/clone.js";
+import { cloneHolds } from "../kernel/tenancy/clone-holds.js";
 import {
   deleteTenant,
   deleteWorkspace,
@@ -67,7 +68,8 @@ const toClone = (row: CloneRow) => ({
   withData: row.with_data,
   safe: row.safe,
   report: row.report,
-  error: row.error,
+  // An older replica can finish a copy that was ended as lost: then the reason is not true.
+  error: row.status === "failed" ? row.error : null,
   createdAt: iso(row.created_at),
   finishedAt: isoOrNull(row.finished_at),
 });
@@ -142,7 +144,11 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           await ctx.authorize("data_source:write", at);
         }
 
-        const clone = await ctx.mutate(async (trx, audit) => {
+        // Held before anyone can see it, so that the background loop does not take it for lost.
+        const cloneId = newId();
+        const holds = cloneHolds(kernel);
+        await holds.hold(cloneId);
+        const making = ctx.mutate(async (trx, audit) => {
           const taken = await trx
             .selectFrom("workspace")
             .select("id")
@@ -180,7 +186,7 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           const row = await trx
             .insertInto("workspace_clone")
             .values({
-              id: newId(),
+              id: cloneId,
               tenant_id: params.t,
               source_workspace_id: source.id,
               workspace_id: workspaceId,
@@ -211,6 +217,10 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             },
           });
           return row;
+        });
+        const clone = await making.catch(async (error) => {
+          await holds.release(cloneId);
+          throw error;
         });
         void runClone(kernel, ctx.actor, clone.id);
         return reply.code(202).send(toClone(clone));

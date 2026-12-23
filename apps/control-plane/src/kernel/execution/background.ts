@@ -22,6 +22,7 @@ import { rekeyIfRotating } from "../rekey.js";
 import { removeExpiredAliases } from "../resolve.js";
 import { pruneOnce } from "../retention.js";
 import { removeExpiredSso } from "../sso/flow.js";
+import { endLostClones } from "../tenancy/clone-end.js";
 import { removeExpiredImports } from "../tenancy/staging.js";
 import { removeOldPreviews } from "./bundles.js";
 import { removeExpiredAuthorizations } from "./oauth.js";
@@ -134,6 +135,8 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["source answers", answers],
     ["tasks", () => sweepTasks(kernel)],
     ["flows", () => advanceDueFlows(kernel)],
+    // Clones whose process is gone (#1220).
+    ["lost clones", () => endLostClones(kernel)],
     // Each table's change log into its mark (#423): on one replica per database at a time.
     ["change marks", () => foldAllChanges(kernel)],
     // Model runs from the `models` queue, started without waiting for them (decision 0014 §3).

@@ -61,4 +61,14 @@ describe("a database set to another time zone", () => {
       landing?.release();
     }
   });
+
+  test("the connection that holds locks outside the pool works in UTC", async () => {
+    const session = await database.openSession(() => {});
+    try {
+      // A session gives no rows back, so this fails when the zone is another one.
+      await session.query("select 1 / (current_setting('TimeZone') = $1)::int", ["UTC"]);
+    } finally {
+      session.close();
+    }
+  });
 });
