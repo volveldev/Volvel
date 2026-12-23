@@ -47,6 +47,8 @@ export interface ResourceInput {
    * deploy passes it: a bundle is the one thing that may say who manages what.
    */
   switchOwnership?: boolean;
+  /** As `AppliedResource.referencesLater`. */
+  referencesLater?: boolean;
 }
 
 export function findResource(db: Db | Trx, workspaceId: string, path: string) {
@@ -211,6 +213,7 @@ export async function putResource(
     workspaceId: workspace.id,
     path: input.path,
     body: input.body,
+    ...(input.referencesLater ? { referencesLater: true } : {}),
   });
 
   // The path it had keeps answering for a while. An alias at the path it has now is over.

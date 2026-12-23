@@ -840,6 +840,7 @@ export async function deployBundle(
       // A resource taken over in the console, or handed back to the repository.
       switchOwnership: true,
       takenOver,
+      referencesLater: true,
     });
     // What it was in code is what the repository has: a deploy that still defines it is refused
     // for the console's change, and does not take it back unseen.

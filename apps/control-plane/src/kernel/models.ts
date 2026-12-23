@@ -75,7 +75,8 @@ export async function modelRanks(
 /**
  * Makes every deployed model's derived table what its SELECT gives now, in the graph's order:
  * one whose model did not change may read a table that did (#399). Run once a deploy has put
- * everything else in place. A table that is already right is left as it is.
+ * everything else in place, and before it looks at the references. A table that is already right
+ * is left as it is.
  */
 export async function refreshDerivedTables(
   hooks: Map<string, KindHook>,
@@ -98,6 +99,7 @@ export async function refreshDerivedTables(
       workspaceId: workspace.id,
       path: row.path,
       body: row.body,
+      referencesLater: true,
     });
   }
 }

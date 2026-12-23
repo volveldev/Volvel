@@ -472,6 +472,7 @@ async function copyWorkspace(
       schemaVersion: resource.schema_version,
       ownership: "ui",
       body: resource.body,
+      referencesLater: true,
     });
     report.resources += 1;
   }
