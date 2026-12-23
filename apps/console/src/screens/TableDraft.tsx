@@ -166,7 +166,13 @@ export function TableDraftNotice({
             state={draft.deleted ? "removed" : "draft"}
             onDone={onDiscarded}
           />
-          <DeployMenu root={root} link={link} path={draft.path} onDeployed={onChanged} />
+          <DeployMenu
+            root={root}
+            link={link}
+            path={draft.path}
+            draft={undefined}
+            onDeployed={onChanged}
+          />
         </span>
       </div>
       <p className="m-0 max-w-measure text-ink-muted">{lead}</p>

@@ -32,6 +32,7 @@ import {
 import { contextFromContracts } from "../kit/celScope.ts";
 import { ago } from "../kit/format.ts";
 import { useGroupKeys } from "../kit/inspector/groupChoices.tsx";
+import { useLater } from "../kit/later.ts";
 import { glide } from "../kit/motion.ts";
 import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import "@xyflow/react/dist/style.css";
@@ -551,6 +552,8 @@ export function FlowEditor({
     const wanted = testing ? testRunId : undefined;
     if (wanted !== runParam) setRunParam(wanted);
   }, [testing, testRunId, runParam, setRunParam]);
+  // What a press leads to a moment later: it ends with the editor.
+  const { after, onFrame } = useLater();
   /** The steps added here from the palette: a schedule among them takes the workspace's zone. */
   const addedIds = useRef(new Set<string>());
   const shelves = useRef(new Map<string, Map<string, StartSettings>>());
@@ -820,13 +823,13 @@ export function FlowEditor({
           ...(id === chosenInAddress ? { selected: true } : {}),
         })),
       );
-      setTimeout(() => {
+      after(() => {
         restoring.current = false;
       });
       setEdges(body.edges.map((edge, at) => toCanvasEdge(edge, at, (id) => body.nodes[id]?.type)));
       setLoaded(true);
     },
-    [setNodes, setEdges, clearHistory],
+    [setNodes, setEdges, clearHistory, after],
   );
 
   useEffect(() => {
@@ -869,6 +872,8 @@ export function FlowEditor({
           .catch(() => undefined);
         if (!current) return;
         open(arranged ? { ...resource.body, layout: arranged } : resource.body);
+        // There is no draft: what this editor held of one, or a clash over it, is over.
+        draft.reset(null);
         setState(resource.ownership === "ui" ? "deployed" : "repository");
       }
     })().catch((error) => current && setProblem(failureText(error)));
@@ -983,8 +988,8 @@ export function FlowEditor({
     setSelected(id);
     touch();
     // The focus goes to the new step's drawer, at the pencil of its name, not to the page.
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() =>
+    onFrame(() =>
+      onFrame(() =>
         document
           .querySelector<HTMLElement>(
             '[aria-label="The chosen step"] :is([data-step-drawer] header button[aria-label^="Rename "], input, select, textarea)',
@@ -993,7 +998,7 @@ export function FlowEditor({
       ),
     );
     // Brought into view where it is, at the same zoom: the rest of the graph stays put.
-    setTimeout(() => {
+    after(() => {
       if (!canvas) return;
       canvas.setCenter(at.x + 90, at.y + 30, { zoom: canvas.getZoom(), duration: glide(200) });
     }, 50);
@@ -1017,7 +1022,7 @@ export function FlowEditor({
     setBetween(undefined);
     if (!focus) return;
     // Back to what opened it: the button, or the connection's +.
-    requestAnimationFrame(() => {
+    onFrame(() => {
       const back = opener.current;
       (back?.isConnected ? back : addStepButton())?.focus();
     });
@@ -1259,8 +1264,8 @@ export function FlowEditor({
   /** After steps are removed, the focus is never lost: it goes to the step before them. */
   const focusAfterRemoving = (gone: ReadonlySet<string>) => {
     const to = stepBefore(gone);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
+    onFrame(() =>
+      onFrame(() => {
         if (to) focusStep(to);
         else canvasBox.current?.querySelector<HTMLElement>(".react-flow")?.focus();
       }),
@@ -1552,8 +1557,8 @@ export function FlowEditor({
   const goToProblem = (problem: Problem) => {
     if (!problem.node) return;
     choose(problem.node);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
+    onFrame(() =>
+      onFrame(() => {
         const panel = inspector.current;
         if (!panel) return;
         // The field itself first: `input` is the expression, not `input-mode` that begins the same.
@@ -1585,8 +1590,8 @@ export function FlowEditor({
     problemCursor.current = 0;
     setSelected(undefined);
     setNodes((before) => before.map((one) => (one.selected ? { ...one, selected: false } : one)));
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() =>
+    onFrame(() =>
+      onFrame(() =>
         inspector.current?.querySelector<HTMLElement>('[data-section="problems"] h3')?.focus(),
       ),
     );
@@ -1599,14 +1604,14 @@ export function FlowEditor({
     const positions = autoLayout(flowNodes, flowEdges, way);
     if (glide(TIDY_MS) > 0) {
       setGliding(true);
-      setTimeout(() => setGliding(false), TIDY_MS + 60);
+      after(() => setGliding(false), TIDY_MS + 60);
     }
     setNodes((before) =>
       before.map((one) => ({ ...one, position: positions[one.id] ?? one.position })),
     );
     touch();
     // Fitted as the next render draws it: in the direction just chosen, with the new places.
-    setTimeout(() => fitFlowRef.current(glide(200)), 30);
+    after(() => fitFlowRef.current(glide(200)), 30);
   };
   /**
    * Draws the flow the other way and tidies it for that way (#217), as one history entry: one Undo
@@ -1694,8 +1699,8 @@ export function FlowEditor({
   /** Enter on a step: it is chosen, and the focus goes to the first of its settings. */
   const openStep = (id: string) => {
     choose(id);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() =>
+    onFrame(() =>
+      onFrame(() =>
         inspector.current
           ?.querySelector<HTMLElement>(
             '[data-step-drawer] header button[aria-label^="Rename "], input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button[role=combobox]',
@@ -1709,12 +1714,12 @@ export function FlowEditor({
     const id = selected;
     setSelected(undefined);
     setNodes((before) => before.map((one) => (one.selected ? { ...one, selected: false } : one)));
-    if (id) requestAnimationFrame(() => requestAnimationFrame(() => focusStep(id)));
+    if (id) onFrame(() => onFrame(() => focusStep(id)));
   };
   /** Escape in the settings: back to the chosen step on the canvas. */
   const backToStep = () => {
     const id = selected;
-    if (id) requestAnimationFrame(() => focusStep(id));
+    if (id) onFrame(() => focusStep(id));
   };
   /** Where a way out comes among a step's ports: the arrows follow the cases in their order. */
   const portRank = (step: string, handle: string) => {
@@ -2291,7 +2296,7 @@ export function FlowEditor({
           ) : null}
           <Appear
             open={testing && (testRunId !== undefined || startingTest || live.error !== undefined)}
-            className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-32 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
+            className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-36 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
           >
             <RunBanner
               root={root}
@@ -2986,7 +2991,7 @@ export function FlowEditor({
         onClose={() => {
           // Back to the step it was opened from, still chosen; or to the canvas.
           const id = selected;
-          requestAnimationFrame(() => {
+          onFrame(() => {
             if (id && stepElement(id)) focusStep(id);
             else canvasBox.current?.querySelector<HTMLElement>(".react-flow")?.focus();
           });
@@ -3040,9 +3045,15 @@ export function FlowEditor({
             ownership: state === "repository" ? "code" : "ui",
           }}
           unsaved={dirty}
+          draft={draft}
           onDone={(next) => {
             if (next !== opened) navigate(`${link}/flows/edit/${next}`);
-            else setState("draft");
+            // Only the title changed: what is on the screen stays, with what was typed since and Undo.
+            else {
+              setState("draft");
+              setSavedAt(Date.now());
+              drafts.reload();
+            }
           }}
         />
       ) : null}
@@ -3133,9 +3144,7 @@ export function FlowEditor({
                           before.map((one) => (one.selected ? { ...one, selected: false } : one)),
                         );
                         setSheet("half");
-                        requestAnimationFrame(() =>
-                          requestAnimationFrame(() => sheetHeading.current?.focus()),
-                        );
+                        onFrame(() => onFrame(() => sheetHeading.current?.focus()));
                       }}
                     >
                       This flow
@@ -3215,9 +3224,10 @@ export function FlowEditor({
                   root={root}
                   link={link}
                   path={path}
-                  disabled={busy}
-                  onDeployed={() => setState("deployed")}
+                  draft={draft}
                   onRefused={takeRefusal}
+                  onDeployed={() => setState("deployed")}
+                  disabled={busy}
                 />
               ) : null}
             </>

@@ -2,6 +2,7 @@ import { iconClassesOf, Tooltip } from "@volvel/ui";
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { middle } from "./format.ts";
+import { useLater } from "./later.ts";
 
 /**
  * A quiet copy control beside an identifier. It says what it copied, and falls
@@ -9,6 +10,7 @@ import { middle } from "./format.ts";
  */
 export function CopyIcon({ value, label }: { value: string; label: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const { after } = useLater();
   return (
     <Tooltip
       label={state === "failed" ? "Select it and copy" : state === "copied" ? "Copied" : label}
@@ -24,7 +26,7 @@ export function CopyIcon({ value, label }: { value: string; label: string }) {
           } catch {
             setState("failed");
           }
-          setTimeout(() => setState("idle"), 1500);
+          after(() => setState("idle"), 1500);
         }}
         className={iconClassesOf("quiet", "tiny", "align-middle")}
       >
