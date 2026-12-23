@@ -341,16 +341,32 @@ async function readRepository(
   };
 }
 
-/** Whether a commit has a file, whatever `volvel.yaml` says of its folder. */
-const hasFile = (tip: { gitdir: string; commit: string }, filepath: string) =>
-  git.readBlob({ fs, gitdir: tip.gitdir, oid: tip.commit, filepath }).then(
-    () => true,
-    (error) => {
+/**
+ * Of files that reading the branch did not give, those that a commit has all the same: they are in
+ * a folder Volvel does not read, and nobody deleted them. A pull and the comparison both ask this.
+ */
+async function leftUnread(
+  tip: { gitdir: string; commit: string },
+  files: readonly string[],
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  // One for all of them, or the pack is read again for each file.
+  const cache = {};
+  for (const filepath of files) {
+    try {
+      await git.readBlob({ fs, gitdir: tip.gitdir, oid: tip.commit, filepath, cache });
+      found.add(filepath);
+    } catch (error) {
       const { NotFoundError, ObjectTypeError } = git.Errors;
-      if (error instanceof NotFoundError || error instanceof ObjectTypeError) return false;
-      throw error;
-    },
-  );
+      if (!(error instanceof NotFoundError || error instanceof ObjectTypeError)) throw error;
+    }
+  }
+  return found;
+}
+
+/** What to change in the repository, or in the console, so that Volvel reads these files again. */
+const adviceFor = (files: readonly string[], { config, folder }: Repository) =>
+  howToRead(files, { ...config, folder, docs: docsRoots(config, folder) }, ON_THE_BRANCH);
 
 /** Keeps what `volvel.yaml` said about the folder, for the Repository page to show. */
 async function rememberFolder(db: Db, tenantId: string, repository: Repository) {
@@ -1668,26 +1684,16 @@ export async function pull(
           !options.allowDelete?.includes(one.path),
       );
       const leaving = new Set(leaves.map((one) => one.path));
-      const leftThere: { file: string; path: string }[] = [];
-      for (const file of Object.keys(mine).sort()) {
-        const held = sides.heldIn(file).filter((path) => leaving.has(path));
-        if (held.length === 0 || theirs[file] !== undefined || !(await hasFile(tip, file)))
-          continue;
-        leftThere.push(...held.map((path) => ({ file, path })));
-      }
+      const heldIn = (file: string) => sides.heldIn(file).filter((path) => leaving.has(path));
+      const gone = Object.keys(mine).filter(
+        (file) => theirs[file] === undefined && heldIn(file).length > 0,
+      );
+      const leftThere = [...(await leftUnread(tip, gone.sort()))];
       if (leftThere.length > 0) {
         return {
           ...(await stopped(
-            `Nothing was changed. The branch still has these files, but Volvel does not read them now, so this pull would delete what they hold: ${firstOf(leftThere.map((one) => one.file))}. ${howToRead(
-              leftThere.map((one) => one.file),
-              {
-                ...repository.config,
-                folder: repository.folder,
-                docs: docsRoots(repository.config, repository.folder),
-              },
-              ON_THE_BRANCH,
-            )} Then pull again.`,
-            [...new Set(leftThere.map((one) => one.path))],
+            `Nothing was changed. The branch still has these files, but Volvel does not read them now, so this pull would delete what they hold: ${firstOf(leftThere)}. ${adviceFor(leftThere, repository)} Then pull again.`,
+            [...new Set(leftThere.flatMap(heldIn))],
           )),
           unread: true,
         };
@@ -1941,8 +1947,9 @@ export interface CompareFile {
    * What the difference is. A file only the workspace has is new here, unless the two last
    * agreed on it: then the branch removed it. The same the other way round. `new_here` is
    * what a resource made in the console, or taken over from the repository's code, looks like.
+   * `unread_there` is a file the branch still has, in a folder Volvel does not read (#1253).
    */
-  change: "new_here" | "removed_here" | "new_there" | "removed_there" | "changed";
+  change: "new_here" | "removed_here" | "new_there" | "removed_there" | "unread_there" | "changed";
   /** For a conflict, both versions, so they can be set side by side. */
   mine?: string | null;
   theirs?: string | null;
@@ -2000,6 +2007,12 @@ export async function compareWithBranch(
       resources(here),
       tip.exists ? resources((path) => theirs[path] !== base[path]) : new Set(),
     ];
+    const unread = tip.exists
+      ? await leftUnread(
+          tip,
+          paths.filter((path) => theirs[path] === undefined && mine[path] !== undefined),
+        )
+      : new Set<string>();
     const files: CompareFile[] = [];
     for (const path of paths) {
       if (theirs[path] === mine[path]) continue;
@@ -2011,8 +2024,9 @@ export async function compareWithBranch(
         here: here(path) || writes(path),
         branch: tip.exists && theirs[path] !== base[path],
         conflict,
-        change:
-          theirs[path] === undefined
+        change: unread.has(path)
+          ? "unread_there"
+          : theirs[path] === undefined
             ? base[path] === undefined
               ? "new_here"
               : "removed_there"
@@ -2046,6 +2060,7 @@ export async function compareWithBranch(
       behind: files.filter((file) => file.branch).length,
       conflicts: files.filter((file) => file.conflict).length,
       files,
+      ...(unread.size > 0 ? { unreadAdvice: adviceFor([...unread], repository) } : {}),
       // What the branch holds now: an old file a developer upgraded since the last pull is not said.
       warnings: sides.warnings,
     };

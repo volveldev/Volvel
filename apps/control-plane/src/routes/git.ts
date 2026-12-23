@@ -382,6 +382,12 @@ export function gitRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                     "What reading the branch's files says now that stops nothing, as a pull says it.",
                 }),
               ),
+              unreadAdvice: Type.Optional(
+                Type.String({
+                  description:
+                    "What to change so that Volvel reads the files with `unread_there` again.",
+                }),
+              ),
               files: Type.Array(
                 Type.Object({
                   path: Type.String({ description: "From the repository's root." }),
@@ -399,13 +405,15 @@ export function gitRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                       Type.Literal("removed_here"),
                       Type.Literal("new_there"),
                       Type.Literal("removed_there"),
+                      Type.Literal("unread_there"),
                       Type.Literal("changed"),
                     ],
                     {
                       description:
                         "What the difference is. `new_here` is a file only the workspace has: a " +
                         "resource made in the console, or one taken over from the repository's " +
-                        "code, which had no file until then.",
+                        "code, which had no file until then. `unread_there` is a file that the " +
+                        "branch still has, in a folder that Volvel does not read.",
                     },
                   ),
                   mine: Type.Optional(NullableString),
