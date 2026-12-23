@@ -11,6 +11,7 @@ import {
 } from "react";
 import { type CelSource, celMarkers } from "../editor/celCompletion.ts";
 import { useMonaco } from "../editor/useMonaco.ts";
+import { useLater } from "../kit/later.ts";
 
 /** How long after the last key the editor checks the expression. */
 export const CHECK_DELAY_MS = 150;
@@ -267,18 +268,22 @@ export function CelEditor({
     remark.current();
   }, [source.scope, source.samples, check]);
 
-  const insertPlain = useCallback((text: string) => {
-    const box = plain.current;
-    if (!box) return;
-    const from = box.selectionStart;
-    const to = box.selectionEnd;
-    const next = box.value.slice(0, from) + text + box.value.slice(to);
-    latest.current.onChange(next);
-    requestAnimationFrame(() => {
-      box.focus();
-      box.setSelectionRange(from + text.length, from + text.length);
-    });
-  }, []);
+  const { onFrame } = useLater();
+  const insertPlain = useCallback(
+    (text: string) => {
+      const box = plain.current;
+      if (!box) return;
+      const from = box.selectionStart;
+      const to = box.selectionEnd;
+      const next = box.value.slice(0, from) + text + box.value.slice(to);
+      latest.current.onChange(next);
+      onFrame(() => {
+        box.focus();
+        box.setSelectionRange(from + text.length, from + text.length);
+      });
+    },
+    [onFrame],
+  );
   if (!ready) {
     insertAt.current = insertPlain;
     focusIt.current = () => plain.current?.focus();
