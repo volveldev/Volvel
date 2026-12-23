@@ -22,6 +22,10 @@ const BINARY = new Set(["binary", "varbinary", "tinyblob", "blob", "mediumblob",
 /** The scales a MySQL decimal may have, 0 to 30. */
 const SCALES = Array.from({ length: 31 }, (_, scale) => scale);
 
+/** A `float` as a `double`, whose text has every digit; `float32Text` then gives it its own. */
+const whole = (column: ColumnMeta, value: Sql) =>
+  column.single ? sql`(${value} + 0e0)` : undefined;
+
 /** A column in a select list, under its logical name. */
 function selected(column: ColumnMeta): Sql {
   const ref = sql.ref(column.physicalName);
@@ -31,7 +35,7 @@ function selected(column: ColumnMeta): Sql {
   // A `\` by its number: in quotes, `NO_BACKSLASH_ESCAPES` changes what it is.
   if (BINARY.has(column.type))
     return sql`concat(char(92 using utf8mb4), 'x', lower(hex(${ref}))) as ${as}`;
-  return sql`${ref} as ${as}`;
+  return sql`${whole(column, ref) ?? ref} as ${as}`;
 }
 
 /**
@@ -115,6 +119,7 @@ function bucket(
 export const mysqlDialect: RowDialect = {
   connector: "mysql",
   selected,
+  whole,
   text: (ref) => sql`cast(${ref} as char)`,
   always: () => sql`true`,
   contains,

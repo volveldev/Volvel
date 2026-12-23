@@ -77,6 +77,8 @@ export function describedRowTarget(
         ...(connector === "sqlserver" ? { sourceType: column.type } : {}),
         ...(column.collation ? { collation: column.collation } : {}),
         ...(connector === "mysql" ? mysqlSourceType(column.type) : {}),
+        // MySQL writes a `float` with six digits.
+        ...(connector === "mysql" && column.type === "float" ? { single: true as const } : {}),
         required: !column.nullable,
         hasDefault: false,
         writable: false,

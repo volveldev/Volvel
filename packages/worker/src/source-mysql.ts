@@ -16,6 +16,7 @@
 import { checkedConnect } from "@volvel/manifest/addresses";
 import {
   boundsSql,
+  float32Text,
   type MysqlType,
   mysqlTextSql,
   mysqlName as name,
@@ -247,16 +248,22 @@ export function openMysqlReader(
       return mysqlTextSql(typeOf(column), name(column.name));
     });
 
-  /** Turns each wall time read into the moment it is in its column's zone. */
-  const moments = (table: SourceTable, columns: ReadColumn[]) => {
+  /**
+   * Turns each wall time read into the moment it is in its column's zone, and each `float` into its
+   * own fewest digits: it is read as a `double`, whose text has more (`mysqlTextSql`).
+   */
+  const shapedBy = (table: SourceTable, columns: ReadColumn[]) => {
     const at = columns.flatMap((asked, index) => {
       const column = table.columns.find((one) => one.name === asked.name);
-      return column && isWall(column) ? [{ index, zone: zoneOf(asked) }] : [];
+      if (!column) return [];
+      const zone = zoneOf(asked);
+      if (isWall(column)) return [{ index, turn: (value: string) => wallToMoment(value, zone) }];
+      return column.type === "float" ? [{ index, turn: float32Text }] : [];
     });
     return (row: Value[]): SourceRow => {
-      for (const { index, zone } of at) {
+      for (const { index, turn } of at) {
         const value = row[index];
-        if (value != null) row[index] = wallToMoment(value, zone);
+        if (value != null) row[index] = turn(value);
       }
       return row;
     };
@@ -301,7 +308,7 @@ export function openMysqlReader(
         await run(db, "start transaction with consistent snapshot, read only");
         try {
           const found = await described(db, table);
-          const shaped = moments(found, columns);
+          const shaped = shapedBy(found, columns);
           const read = await run<Value[][]>(
             db,
             `select ${selectOf(found, columns).join(", ")} from ${from(table)} limit ${Math.max(0, Math.floor(rows))}`,
@@ -419,7 +426,7 @@ export function openMysqlReader(
             highMark =
               high == null ? null : wall ? trimmed(wallToMoment(high, zone)) : trimmed(high);
           }
-          const shaped = moments(found, columns);
+          const shaped = shapedBy(found, columns);
           const query = db.query({
             sql: `select ${selectOf(found, columns).join(", ")} from ${from(table)}${where.length > 0 ? ` where ${where.join(" and ")}` : ""}`,
             values,

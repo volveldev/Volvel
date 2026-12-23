@@ -15,6 +15,7 @@
 import { checkedConnector } from "@volvel/manifest/addresses";
 import {
   boundsSql,
+  float32Text,
   type SourceTypeAnswer,
   SQLSERVER_TYPE_SQL,
   type SqlServerType,
@@ -341,6 +342,10 @@ export function openSqlServerReader(
           typeof column.conversion === "object" ? column.conversion.zone : ("UTC" as const);
         turned.push(index);
         turn.push(toMoment(zone));
+      } else if (found.type === "real") {
+        // Style 3 writes the digits of the `float` a `real` widens to: 0.10000000149011612.
+        turned.push(index);
+        turn.push(float32Text);
       }
     });
     const convert = (row: Value[]): SourceRow => {

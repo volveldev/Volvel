@@ -10,6 +10,7 @@ import {
   type SourceColumnType,
   sourceColumnType,
 } from "./source-types.js";
+import { mysqlColumnType } from "./source-types-mysql.js";
 import { sqlserverColumnType } from "./source-types-sqlserver.js";
 
 /** The connectors a description may come from (decision 0023 §1). Absent is Postgres. */
@@ -52,69 +53,13 @@ export interface PlatformTyped {
   conversion: string | null;
 }
 
-const MYSQL_INTEGER = new Set([
-  "tinyint",
-  "smallint",
-  "mediumint",
-  "int",
-  "integer",
-  "bigint",
-  "year",
-]);
-const MYSQL_TEXT = new Set([
-  "char",
-  "varchar",
-  "tinytext",
-  "text",
-  "mediumtext",
-  "longtext",
-  "enum",
-  "set",
-]);
-const MYSQL_LEFT_OUT = new Set([
-  "binary",
-  "varbinary",
-  "tinyblob",
-  "blob",
-  "mediumblob",
-  "longblob",
-]);
-const MYSQL_SPATIAL = new Set([
-  "geometry",
-  "point",
-  "linestring",
-  "polygon",
-  "multipoint",
-  "multilinestring",
-  "multipolygon",
-  "geometrycollection",
-  "geomcollection",
-]);
-
 /** MySQL's map (decision 0023 §7), keyed by `data_type`, with `column_type` where it counts. */
 function mysqlTyped(column: AnyDescribedColumn): PlatformTyped {
   const type = column.type.toLowerCase();
-  const written = (column.columnType ?? type).toLowerCase();
-  const answer = (to: SourceColumnType | null, conversion: string | null = null) => ({
-    shown: written,
-    type: to,
-    conversion,
-  });
-  if (type === "tinyint" && /^tinyint\(1\)/.test(written)) return answer("boolean");
-  if (MYSQL_INTEGER.has(type)) return answer("integer");
-  if (type === "decimal" || type === "numeric" || type === "float" || type === "double") {
-    return answer("number");
-  }
-  if (type === "bit") return answer(/^bit\(1\)$/.test(written) ? "boolean" : "integer", "unsigned");
-  if (MYSQL_TEXT.has(type)) return answer("text");
-  if (type === "date") return answer("date", "zero dates");
-  if (type === "datetime") return answer("timestamp", "zone");
-  if (type === "timestamp") return answer("timestamp", "utc");
-  if (type === "time") return answer("text", "text");
-  if (type === "json") return answer("json");
-  if (MYSQL_LEFT_OUT.has(type)) return answer(null);
-  if (MYSQL_SPATIAL.has(type)) return answer("text", "wkt");
-  return answer("text", "text");
+  const shown = (column.columnType ?? type).toLowerCase();
+  // The one type map an extract reads by, so a change is weighed as its next run reads it.
+  const answer = mysqlColumnType({ connector: "mysql", type, columnType: shown });
+  return { shown, type: answer.type, conversion: answer.conversion ?? null };
 }
 
 const SQLSERVER_TEXT = new Set(["char", "varchar", "nchar", "nvarchar", "text", "ntext"]);
