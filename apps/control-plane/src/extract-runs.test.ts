@@ -40,6 +40,9 @@ const manifest = (kind: string, path: string, body: Record<string, unknown>): Bu
   body,
 });
 
+/** The upper bound of a read: the moment it was asked for, today (decision 0034). */
+const ASKED = expect.stringMatching(new RegExp(`^${new Date().toISOString().slice(0, 4)}-`));
+
 const SOURCE = manifest("data_source", "old-records", { connector: "postgres" });
 const extract = (more: Record<string, unknown> = {}) =>
   manifest("model", "old_records_reader", {
@@ -197,7 +200,7 @@ describe("an extract's run on the worker", () => {
     expect(read.window).toEqual({
       by: "changed_at",
       from: null,
-      to: null,
+      to: ASKED,
       watermark: "2026-01-01 05:00:00+00",
     });
     expect(read.tests).toEqual([expect.objectContaining({ passed: true })]);
@@ -228,12 +231,12 @@ describe("an extract's run on the worker", () => {
     const second = await ran({ model: "old_records_reader" });
     expect(second.pipelineRun.status, JSON.stringify(second.modelRuns)).toBe("succeeded");
     const next = runOf(second, "old_records_reader");
-    // From the highest kept less the lookback, included, to the snapshot's highest, included:
+    // From the highest kept less the lookback, included, to the moment it was asked for:
     // the rows of the hour before 05:00 (240 to 300), the change and the new row.
     expect(next.window).toEqual({
       by: "changed_at",
       from: "2026-01-01 04:00:00+00",
-      to: "2026-01-02 00:30:00+00",
+      to: ASKED,
       watermark: "2026-01-02 00:30:00+00",
     });
     expect(next.snapshot.rows).toBe(63);
@@ -277,6 +280,72 @@ describe("an extract's run on the worker", () => {
     expect((await rowsOf("old_records_reader")).some((row) => row.visit_no === 2)).toBe(false);
   }, 60_000);
 
+  test("a row dated in the future waits, and does not stop the reads after it (#1068)", async () => {
+    await sql`create table booking (booking_no int primary key, starts timestamptz)`.execute(
+      there(),
+    );
+    await sql`insert into booking values (1, now() - interval '1 hour'), (2, now() + interval '1 year'), (3, null)`.execute(
+      there(),
+    );
+    const bookings = (mode: string) =>
+      manifest("model", `bookings_${mode}`, {
+        extract: { source: "old-records", table: "booking" },
+        writeMode: mode,
+        ...(mode === "merge" ? { mergeKey: ["booking_no"] } : {}),
+        incremental: { by: "starts", lookback: "1 day" },
+      });
+    const paths = ["bookings_merge", "bookings_replace"];
+    const held = async (path: string) =>
+      ((await alice.get(`${ws()}/rows/${path}?limit=100`)).body.items as Any[])
+        .map((row) => row.booking_no)
+        .sort();
+    try {
+      await deploy([SOURCE, extract(), READER, bookings("merge"), bookings("replace")]);
+      for (const path of paths) {
+        // Every row is read; the one to come is not written, and the one with no time is.
+        const first = runOf(await ran({ model: path }), path);
+        expect(first.status, JSON.stringify(first.error)).toBe("succeeded");
+        expect(first.snapshot.rows).toBe(3);
+        expect(first.rows).toMatchObject({ given: 2, inserted: 2 });
+        expect(await held(path)).toEqual([1, 3]);
+      }
+      await sql`insert into booking values (4, now() - interval '1 minute')`.execute(there());
+      for (const path of paths) {
+        // The worker is asked for no row past the start of the read.
+        const next = runOf(await ran({ model: path }), path);
+        expect(next.status, JSON.stringify(next.error)).toBe("succeeded");
+        expect(next.snapshot.rows).toBe(2);
+        expect(await held(path)).toEqual([1, 3, 4]);
+        const full = runOf(await ran({ model: path, full: true }), path);
+        expect(full.rows).toMatchObject({ given: 3 });
+        expect(await held(path)).toEqual([1, 3, 4]);
+      }
+      // The reader's own highest value is that row a year ahead, after a window and after a
+      // backfill too. The next read starts from the table's rows, so it skips nothing between.
+      const today = new Date().toISOString().slice(0, 10);
+      const soon = async (path: string) => {
+        const next = runOf(await ran({ model: path }), path);
+        expect(next.status, JSON.stringify(next.error)).toBe("succeeded");
+        expect(Date.parse(next.window.from)).toBeLessThan(Date.now());
+        expect(Date.parse(next.window.to)).toBeLessThanOrEqual(Date.now());
+      };
+      await sql`insert into booking values (5, now())`.execute(there());
+      for (const path of paths) {
+        await soon(path);
+        expect(await held(path)).toEqual([1, 3, 4, 5]);
+        const filled = await ran({ model: path, range: { from: today, to: today } });
+        expect(filled.pipelineRun.status, JSON.stringify(filled.modelRuns)).toBe("succeeded");
+      }
+      await sql`insert into booking values (6, now())`.execute(there());
+      for (const path of paths) {
+        await soon(path);
+        expect(await held(path)).toEqual([1, 3, 4, 5, 6]);
+      }
+    } finally {
+      await deploy([SOURCE, extract(), READER]);
+    }
+  }, 90_000);
+
   test("a replace reads its window and replaces only that window", async () => {
     await deploy([SOURCE, extract({ writeMode: "replace", mergeKey: undefined }), READER]);
     const before = (await rowsOf("old_records_reader")).length;
@@ -298,6 +367,33 @@ describe("an extract's run on the worker", () => {
     ]);
     await deploy([SOURCE, extract(), READER]);
   }, 60_000);
+
+  test("a replace by window keeps the rows of the hour the clocks go back over (#1019)", async () => {
+    // Madrid, 25 October 2026: 02:00 to 03:00 happens twice. The source keeps wall times. The
+    // newest row less the lookback is 00:30Z, the first 02:30 of that night.
+    await sql`create table booked (visit_no int primary key, at timestamp not null)`.execute(
+      there(),
+    );
+    await sql`insert into booked values (1, '2026-10-25 01:30'), (2, '2026-10-25 02:10'),
+      (3, '2026-10-25 02:50'), (4, '2026-10-26 01:30')`.execute(there());
+    const BOOKED = manifest("model", "booked_copy", {
+      extract: { source: "old-records", table: "booked", zones: { at: "Europe/Madrid" } },
+      writeMode: "replace",
+      incremental: { by: "at", lookback: "1 day" },
+    });
+    try {
+      await deploy([SOURCE, extract(), READER, BOOKED]);
+      // Nothing changes at the source between the runs.
+      for (const _ of ["every row", "its window", "its window again"]) {
+        const detail = await ran({ model: "booked_copy" });
+        expect(detail.pipelineRun.status, JSON.stringify(detail.modelRuns)).toBe("succeeded");
+        expect((await rowsOf("booked_copy")).map((row) => row.visit_no)).toEqual([1, 2, 3, 4]);
+      }
+    } finally {
+      await deploy([SOURCE, extract(), READER]);
+      await sql`drop table booked`.execute(there());
+    }
+  });
 
   test("the source's faults are said in its words, and the table keeps its rows", async () => {
     const before = (await rowsOf("old_records_reader")).length;

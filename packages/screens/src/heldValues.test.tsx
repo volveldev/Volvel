@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { WidgetViewProps } from "@volvel/widgets";
 import { keepAnswer } from "@volvel/widgets/internal/json";
 import { corePack } from "@volvel/widgets-core/views";
-import { type ReactNode, useState } from "react";
+import { cloneElement, type ReactNode, useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { useWidgetData } from "./useWidgetData.ts";
 
@@ -233,6 +233,25 @@ describe("a JSON field", () => {
       expect(await sent(act)).toEqual({ name: "Bea" });
     });
 
+    test("put back as it was, it is not said to be unsaved", async () => {
+      const { record } = keepAnswer({
+        inputs: {
+          record: {
+            record: { id: "r", name: "Ann", extra: { id: Number("1234567890123456789") } },
+            roundedNumbers: [{ row: 0, column: "extra", numbers: [], more: true }],
+          },
+        },
+      }).inputs.record;
+      const unsaved = vi.fn();
+      const form = edit([name, extra], record, saves());
+      render(cloneElement(form, { unsaved }));
+      const before = box().value;
+      type(/More/, "{}");
+      await waitFor(() => expect(unsaved.mock.lastCall?.[0]).toMatch(/was not saved/));
+      type(/More/, before);
+      await waitFor(() => expect(unsaved.mock.lastCall).toEqual([undefined]));
+    });
+
     test("shows the new number when another person changes only that", () => {
       const act = saves();
       const view = render(edit([name, extra], read(), act));
@@ -428,6 +447,32 @@ describe("after a save, a form compares with what it saved", () => {
       expect(await sent(act)).toEqual({ name: "Bea" });
     },
   );
+
+  test("a field that the record did not take, typed on in, blames nobody", async () => {
+    // Its action gives the text to a flow only, or somebody put the old value back.
+    const act = saves();
+    const view = render(edit(columns, { name: "Ann", notes: "a" }, act));
+    type(/Notes/, "b");
+    await sent(act);
+    type(/Notes/, "b and more");
+    view.rerender(edit(columns, { name: "Ann", notes: "a" }, act));
+    expect(shown(/Notes/)).toBe("b and more");
+    expect(conflict()).toBe(false);
+    expect(
+      screen.getByText("Notes does not hold what you saved. What you typed is kept."),
+    ).toBeTruthy();
+  });
+
+  test("a third value that is read after a save is still someone else's", async () => {
+    const act = saves();
+    const view = render(edit(columns, { name: "Ann", notes: "a" }, act));
+    type(/Notes/, "b");
+    await sent(act);
+    type(/Notes/, "b and more");
+    view.rerender(edit(columns, { name: "Ann", notes: "z" }, act));
+    expect(conflict()).toBe(true);
+    expect(screen.queryByText(/does not hold what you saved/)).toBeNull();
+  });
 
   test("a second save before the first is read back does not send it again", async () => {
     const act = saves();

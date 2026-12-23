@@ -1,19 +1,15 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { frontmatterOf } from "@volvel/docs-engine";
 import {
-  type BundleManifest,
   type DashboardBody,
-  docsRoots,
   type FlowBody,
   type InterfaceBody,
-  newFileOf,
   PATH_PATTERN,
   pagesOnlyFolders,
   platformKinds,
   RESOURCE_FOLDER,
   renderRepositoryFiles,
   renderResourceFiles,
-  resourceFileName,
 } from "@volvel/manifest";
 import { Type } from "typebox";
 import {
@@ -30,6 +26,7 @@ import { dashboardsNaming } from "../kernel/dashboard-queries.js";
 import { keepBodies } from "../kernel/data/exact-json.js";
 import { describeExtracts } from "../kernel/data/source-descriptions.js";
 import { describeChange } from "../kernel/describe.js";
+import { keyAt, pathNowOf, restoreDraft } from "../kernel/draft-restore.js";
 import {
   enterDrafts,
   fitsHeldAt,
@@ -290,15 +287,27 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "that runs until it is deployed.",
           tags: ["authoring"],
           params: WorkspaceParams,
+          querystring: Type.Object({
+            path: Type.Optional(
+              Type.String({
+                pattern: PATH_PATTERN,
+                maxLength: 255,
+                description:
+                  "Only the draft at this path. The list is empty when there is none, or none you may see.",
+              }),
+            ),
+          }),
           response: { 200: listOf(DraftSummary) },
         },
       },
-      async ({ ctx, params }) => {
+      async ({ ctx, params, query }) => {
         const { workspace, full, held } = await enter(ctx, params, "resource:read");
+        const { path } = query;
         const all = await db
           .selectFrom("resource_draft")
           .selectAll()
           .where("workspace_id", "=", workspace.id)
+          .$if(path !== undefined, (rows) => rows.where("path", "=", path as string))
           .orderBy("path")
           .execute();
         const rows = [];
@@ -379,21 +388,6 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 description:
                   "The repository's roots, as its `volvel.yaml` lists them, separated by commas. " +
                   "A file under one is not made to say its path.",
-              }),
-            ),
-            docs: Type.Optional(
-              Type.String({
-                maxLength: 2000,
-                description:
-                  "The repository's folders of pages, as `docs` in its `volvel.yaml` lists them, " +
-                  "separated by commas. A page made in the console is given in one of them. Left " +
-                  "out, it is in `docs` in the console's folder.",
-              }),
-            ),
-            folder: Type.Optional(
-              Type.String({
-                maxLength: 255,
-                description: "The console's folder in the repository. Left out, it is `platform`.",
               }),
             ),
           }),
@@ -501,24 +495,20 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // A resource the repository keeps outside the console's folder is written back where it is.
         // A folder of pages only keeps its file beside its pages: worked out from every resource.
         const pagesOnly = pagesOnlyFolders(manifests);
-        const listed = (names: string | undefined) => (names ?? "").split(",").filter(Boolean);
-        const roots = listed(query.roots);
-        const folder = query.folder ?? RESOURCE_FOLDER;
-        const docs = docsRoots({ docs: listed(query.docs) }, folder);
-        // So is a page the console made, when the repository keeps its pages elsewhere (#990).
-        const inFolder = (manifest: BundleManifest) =>
-          manifest.source === undefined &&
-          newFileOf(manifest, folder, pagesOnly, docs) ===
-            `${folder}/${resourceFileName(manifest.kind, manifest.path, pagesOnly)}`;
-        const files = renderResourceFiles(manifests.filter(inFolder), platformKinds, pagesOnly);
+        // `volvel pull` puts each file where its own `volvel.yaml` has it read back (#1113).
+        const files = renderResourceFiles(
+          manifests.filter((manifest) => manifest.source === undefined),
+          platformKinds,
+          pagesOnly,
+        );
+        const roots = (query.roots ?? "").split(",").filter(Boolean);
         const elsewhere = manifests
-          .filter((manifest) => !inFolder(manifest))
+          .filter((manifest) => manifest.source !== undefined)
           .flatMap((manifest) =>
             renderRepositoryFiles([manifest], platformKinds, {
-              folder,
+              folder: RESOURCE_FOLDER,
               roots,
               pagesOnly,
-              docs,
             }).map((file) => ({ ...file, resource: manifest.path })),
           )
           .sort((a, b) => (a.path < b.path ? -1 : 1));
@@ -1102,7 +1092,8 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           summary: "Earlier versions of a draft, newest first",
           description:
             "What each save replaced, and each draft that was deleted. The newest thirty " +
-            "are kept. Needs what reading the draft needs.",
+            "are kept. They are of the resource that is at the path now, also from when it had " +
+            "another path. Needs what reading the draft needs.",
           tags: ["authoring"],
           params: PathParams,
           response: {
@@ -1110,6 +1101,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               items: Type.Array(
                 Type.Object({
                   id: Id,
+                  path: Type.String({ description: "The path it had then." }),
                   kind: Type.String(),
                   revision: Type.Integer(),
                   deleted: Type.Boolean(),
@@ -1128,16 +1120,20 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const { workspace, full, held } = await enter(ctx, params, "resource:read");
         const path = pathOf(params);
         if (!full && !(await screenAt(workspace, path, held))) throw forbidden("resource:read");
+        // By key, as every draft is found: another resource may have had this path before. At a path
+        // where nothing is now, what was kept there is all there is to go by.
+        const key = await keyAt(db, workspace.id, path);
         const rows = await db
           .selectFrom("resource_draft_history")
           .selectAll()
           .where("workspace_id", "=", workspace.id)
-          .where("path", "=", path)
+          .where(key === undefined ? "path" : "key", "=", key ?? path)
           .orderBy("kept_at", "desc")
           .execute();
         return {
           items: rows.map((row) => ({
             id: row.id,
+            path: row.path,
             kind: row.kind,
             revision: row.revision,
             deleted: row.deleted,
@@ -1214,8 +1210,10 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         schema: {
           summary: "Make an earlier version the draft again",
           description:
-            "Saves it as the draft, as any save does: what the draft held before is kept in the " +
-            "history in turn. Needs what saving the draft needs.",
+            "Saves it as the draft of the same resource, as any save does: what the draft held before " +
+            "is kept in the history in turn. It has the path it had, so a deleted " +
+            "draft of a rename is the rename again. Refused as `path_taken` when another resource " +
+            "has that path now. Needs what saving the draft needs.",
           tags: ["authoring"],
           params: Type.Object({ t: Id, w: Id, id: Id }),
           response: { 200: DraftSummary },
@@ -1230,26 +1228,28 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .executeTakeFirst();
         if (!kept) throw notFound("That earlier version");
         const { workspace, full, held } = await enter(ctx, params, "resource:write");
-        if (!full && !(await screenAt(workspace, kept.path, held)))
-          throw forbidden("resource:write");
+        if (!full) {
+          // Where it goes, when something is there, and where the resource it is of is now.
+          const there = await screenAt(workspace, kept.path, held);
+          const now = await pathNowOf(db, workspace.id, kept.key);
+          const theirs = await fitsHeldAt(kernel, workspace, held, kept);
+          if (!theirs || there === false) throw forbidden("resource:write");
+          if (now !== undefined && !(await screenAt(workspace, now, held)))
+            throw forbidden("resource:write");
+        }
         if (isCodeKind(kept.kind, kept.body)) await mayWriteCode(ctx, workspace);
         await requireStanding(kernel, ctx, workspace, [
           { kind: kept.kind, path: kept.path, body: kept.body, deleted: kept.deleted },
         ]);
-        const saved = await ctx.mutate((trx, audit) =>
-          saveDraft(kernel, trx, audit, workspace, ctx.principal, {
-            path: kept.path,
-            kind: kept.kind,
-            schemaVersion: kept.schema_version,
-            body: kept.body as Record<string, unknown>,
-            deleted: kept.deleted,
-            replace: true,
+        const draft = await ctx.mutate((trx, audit) =>
+          restoreDraft(kernel, trx, audit, workspace, ctx.principal, kept, {
+            renameDashboards: full,
           }),
         );
-        const owned = await ownership(workspace.id, [saved.draft.key]);
+        const owned = await ownership(workspace.id, [draft.key]);
         return summarize(
-          saved.draft,
-          owned.get(saved.draft.key),
+          draft,
+          owned.get(draft.key),
           await folderTitles(db, workspace.id, { drafts: true }),
         );
       },

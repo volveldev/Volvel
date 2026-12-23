@@ -76,7 +76,8 @@ function buildable(kind: string, body: Record<string, unknown>, words: string): 
     return {
       title: "a",
       description: words,
-      pages: [{ id: "a", title: words || "a", widgets: [] }],
+      // A page's title is at most 100 characters.
+      pages: [{ id: "a", title: [...words].slice(0, 100).join("") || "a", widgets: [] }],
     };
   return kind.startsWith("connection") ? { ...body, connector: "http" } : body;
 }

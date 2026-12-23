@@ -49,7 +49,7 @@ import {
 } from "./filters.js";
 import { dayValue } from "./reader-days.js";
 import { checkFor, momentColumns, QUERY_ROWS, type QueryResult, refusal, runQuery } from "./run.js";
-import { type RowsGroup, rowsGroupKey } from "./visual.js";
+import { type RowsGroup, rowsGroupKey, rowsGroupOrder } from "./visual.js";
 import { wholeNumbers } from "./whole-numbers.js";
 import {
   asRows,
@@ -548,24 +548,27 @@ export async function readWidget(
     return { pointed: { table: target, display } };
   };
 
-  /** How many rows each group has, of those a query finds. */
+  /** How many rows each group has, of those a query finds, in the order the rows have. */
   const groupsOf = async (
     asked: WidgetQuery,
     lead: RowsGroup,
     type: string,
   ): Promise<{ groups?: { key: unknown; count: number }[] }> => {
     const parameters = [...asked.parameters];
-    const key = rowsGroupKey(lead, type, `vx_c."${lead.column.replaceAll('"', '""')}"`, (value) => {
+    const bind = (value: unknown) => {
       parameters.push(value);
       return `$${parameters.length}`;
-    });
+    };
+    const key = rowsGroupKey(lead, type, `vx_c."${lead.column.replaceAll('"', '""')}"`, bind);
+    const order = rowsGroupOrder(lead, type, "vx_k.k", () => "vx_k.k", bind).join(", ");
     try {
       const counted = await run(
         {
           ...asked,
           text: await holdQuery(
             await writtenAgain(asked.text),
-            (query) => `select ${key} as k, count(*) as n from (${query}) as vx_c group by 1`,
+            (query) =>
+              `select k, n from (select ${key} as k, count(*) as n from (${query}) as vx_c group by 1) as vx_k order by ${order}`,
           ),
           parameters,
         },

@@ -660,6 +660,7 @@ function ScriptRunPage({ root, link, id }: { root: string; link: string; id: str
             title={`Run ${run.script} again`}
             action="Run again"
             schema={scripts.data?.items.find((one) => one.path === run.script)?.inputSchema}
+            schemaFrom={scripts}
             initial={run.input}
             onSubmit={async (input) => {
               await rerun({ input });
@@ -695,6 +696,8 @@ function FlowRunHeader({
     what: "this flow run",
     resource: { kind: "flow", path: run.flow },
   });
+  // The read that `flow` is from, which can end after the page is drawn.
+  const flowRead = useLoad<FlowDetail>(`${root}/flows/${run.flow}`);
   const live = LIVE.includes(run.state);
   const finishedBadly = run.state === "failed" || run.state === "canceled";
   const trigger = flow?.nodes[run.triggerNode] as
@@ -952,6 +955,7 @@ function FlowRunHeader({
             title={`Run ${run.flow} again`}
             action="Run again"
             schema={trigger?.trigger?.input}
+            schemaFrom={flowRead}
             initial={run.input}
             onSame={async () => {
               await retry({ from: "start" });

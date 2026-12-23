@@ -8,6 +8,7 @@ import { type PoolStats, statsOf } from "./pool-stats.js";
 import { JobQueue, type QueueTuning } from "./queue.js";
 import { TenantRouter } from "./router.js";
 import type { PlatformSchema } from "./schema.js";
+import { inUtc } from "./utc.js";
 
 /** How long a request for a connection waits when all are in use. */
 const CONNECTION_WAIT_MS = 5_000;
@@ -61,6 +62,7 @@ export class Database {
       // When every connection is busy, fail and say so. Waiting without limit turns
       // a pool that is too small, or work that holds connections, into a silent stop.
       connectionTimeoutMillis: CONNECTION_WAIT_MS,
+      ...inUtc,
     });
     this.#pool.on("error", (error) => options.onConnectionError?.(error));
     surviveLostConnections(this.#pool, options.onConnectionError);

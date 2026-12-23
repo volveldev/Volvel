@@ -20,7 +20,24 @@ export interface ExternalPostgres {
   stream?: (() => Socket) | undefined;
   /** Reads the JSON in rows. Default: `JSON.parse`. */
   readJson?: JsonReader | undefined;
+  /**
+   * Makes the shortest text of a `real` from the text of all its digits, which a Postgres before 12
+   * gives (`float32Text` of `@volvel/manifest`): 0.1, not 0.100000001.
+   */
+  real?: ((text: string) => string) | undefined;
 }
+
+/**
+ * The session every connection reads in: statements cut off after fifteen seconds, and each value
+ * written the same way whatever the server, the database or the user is set to, as the worker's
+ * reader sets it (`TEXT_SETTINGS`): `pg` reads dates written as `ISO` only, and
+ * `extra_float_digits` gives every digit of a float, which a Postgres before 12 rounds (#1022, #1023).
+ */
+const SESSION = `select set_config('statement_timeout', '15000', false),
+  set_config('TimeZone', 'UTC', false),
+  set_config('DateStyle', 'ISO, YMD', false),
+  set_config('IntervalStyle', 'postgres', false),
+  set_config('extra_float_digits', '3', false)`;
 
 /**
  * Opens a small pool to a database that is not the platform's own: an
@@ -39,9 +56,13 @@ export function openExternalPostgres(config: ExternalPostgres): Kysely<any> {
     max: 4,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
-    options: "-c statement_timeout=15000 -c TimeZone=UTC",
     application_name: "volvel",
-    types: typesWith(config.readJson),
+    // Set once connected, not as startup options, which a pooler such as PgBouncer refuses. A
+    // connection whose session the server refuses is closed, never read from.
+    onConnect: async (client) => {
+      await client.query(SESSION);
+    },
+    types: typesWith(config.readJson, config.real),
     ...(config.stream ? { stream: config.stream } : {}),
   });
   // An idle connection the source closes must not take the control plane down.

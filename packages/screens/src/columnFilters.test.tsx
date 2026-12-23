@@ -274,6 +274,51 @@ describe("money", () => {
   });
 });
 
+describe("a percentage", () => {
+  test.each([
+    ["25", 0.25, "Share from 25%"],
+    ["12.345", 0.12345, "Share from 12.345%"],
+    ["7", 0.07, "Share from 7%"],
+  ])("is typed as it is shown: %s", (typed, kept, words) => {
+    const Shares = () => {
+      const [filtered, filterBy] = useState<readonly ColumnFilter[]>([]);
+      return (
+        <>
+          <output>{JSON.stringify(filtered)}</output>
+          <View
+            config={{ columns: [{ column: "share", format: { style: "percent" } }] }}
+            data={{
+              rows: {
+                shape: "rows",
+                columns: [col("id", "uuid", "Id"), col("share", "number", "Share")],
+                rows: [
+                  { id: "a", share: 0.05 },
+                  { id: "b", share: 0.5 },
+                ],
+                filterBy,
+                filtered,
+              },
+            }}
+            size={{ w: 12, h: 8, narrow: false }}
+            emit={() => {}}
+            building={false}
+          />
+        </>
+      );
+    };
+    render(<Shares />);
+    fireEvent.click(screen.getByRole("button", { name: "Filter by Share" }));
+    const box = screen.getByLabelText("Share from (%)") as HTMLInputElement;
+    fireEvent.change(box, { target: { value: typed } });
+    expect(JSON.parse(document.querySelector("output")?.textContent as string)).toEqual([
+      { column: "share", op: "gte", value: kept },
+    ]);
+    expect(bodyCells(0)).toEqual(["50%"]);
+    expect(screen.getByText(words)).toBeTruthy();
+    expect(box.value).toBe(typed);
+  });
+});
+
 describe("rearranging columns", () => {
   test("the person's order is drawn, and the author's changes since are taken in", () => {
     // `on` was added by the author after the order was kept, and `gone` removed.

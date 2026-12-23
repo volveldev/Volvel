@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -649,6 +649,169 @@ describe("seeing both sides, drafts and releases", () => {
     const checked = await alice.post(`/tenants/${tenant}/git-repository/check`, {});
     expect(checked.body).toMatchObject({ ok: true, problem: null });
     expect(checked.body.repository.verifiedAt).toEqual(expect.any(String));
+  });
+});
+
+/** A dev workspace of its own that follows a branch of its own, and what these tests do in it. */
+async function following(name: string) {
+  const made = await alice.post(`/tenants/${tenant}/workspaces`, {
+    slug: name,
+    name,
+    type: "dev",
+    linkedWorkspaceId: prod,
+  });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  const at = ws(made.body.id);
+  await alice.put(`/tenants/${tenant}/git-repository`, { url: repoUrl, token: TOKEN });
+  expect((await alice.put(`${at}/git`, { branch: `vx/${name}` })).status).toBe(200);
+  const save = async (path: string, value: string, extra: object = {}) => {
+    const draft = await alice.get(`${at}/drafts/${path}`);
+    const saved = await alice.put(`${at}/drafts/${path}`, {
+      kind: "variable",
+      schemaVersion: 1,
+      body: { default: value },
+      ...(draft.status === 200 ? { revision: draft.body.revision } : {}),
+      ...extra,
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+  };
+  const deploy = async (paths?: string[]) => {
+    const done = await alice.post(`${at}/changes/deploy`, paths ? { paths } : {});
+    expect(done.status, JSON.stringify(done.body)).toBe(201);
+  };
+  const push = async (drafts = false) =>
+    (await alice.post(`${at}/git/push`, drafts ? { drafts: true } : {})).body;
+  /** The variables on the branch, by file, with the value each says. */
+  const onBranch = () =>
+    Object.fromEntries(
+      sh(["ls-tree", "-r", "--name-only", `vx/${name}`, "platform"], bare())
+        .split("\n")
+        .filter((file) => file.endsWith(".variable.yaml"))
+        .map((file) => [
+          file.replace("platform/", "").replace(".variable.yaml", ""),
+          /default: "?([^"\n]*)/.exec(sh(["show", `vx/${name}:${file}`], bare()))?.[1],
+        ]),
+    );
+  const differ = async () =>
+    (await alice.get(`${at}/git/compare`)).body.files.map((file: { path: string }) => file.path);
+  return { at, save, deploy, push, onBranch, differ };
+}
+
+describe("a plain push after a push with drafts (#1079)", () => {
+  test("leaves a drafted rename as it is on the branch, through more saves, until the draft is deleted", async () => {
+    const w = await following("drafted-rename");
+    await w.save("one", "1");
+    await w.save("two", "2");
+    await w.deploy();
+    expect((await w.push()).status).toBe("done");
+    await w.save("one", "1", { path: "uno" });
+    expect((await w.push(true)).status).toBe("done");
+    expect(w.onBranch()).toEqual({ uno: "1", two: "2" });
+
+    // Something else is deployed and pushed. The comparison counts that alone.
+    await w.save("two", "3");
+    await w.deploy(["two"]);
+    expect(await w.differ()).toEqual(["platform/two.variable.yaml"]);
+    const pushed = await w.push();
+    expect(pushed, JSON.stringify(pushed)).toMatchObject({ status: "done", state: "synced" });
+    expect(w.onBranch()).toEqual({ uno: "1", two: "3" });
+
+    // Saved again, with another value and then at another path, the draft still holds its files.
+    await w.save("uno", "4");
+    expect((await w.push()).status).toBe("nothing");
+    await w.save("uno", "4", { path: "eins" });
+    expect((await w.push()).status).toBe("nothing");
+    expect(w.onBranch()).toEqual({ uno: "1", two: "3" });
+    // A pull takes nothing, and the push after it still knows.
+    expect((await alice.post(`${w.at}/git/pull`, {})).body).toMatchObject({
+      status: "nothing",
+      state: "synced",
+    });
+    expect((await w.push()).status).toBe("nothing");
+
+    // The draft is deleted: the branch is what is deployed again.
+    expect((await alice.delete(`${w.at}/drafts/eins`)).status).toBe(204);
+    expect(await w.differ()).toEqual(["platform/one.variable.yaml", "platform/uno.variable.yaml"]);
+    expect((await w.push()).status).toBe("done");
+    expect(w.onBranch()).toEqual({ one: "1", two: "3" });
+  });
+
+  test("leaves a drafted rename that is then deployed, and writes nothing more", async () => {
+    const w = await following("drafted-deployed");
+    await w.save("one", "1");
+    await w.deploy();
+    await w.push();
+    await w.save("one", "1", { path: "uno" });
+    await w.push(true);
+    await w.deploy();
+    expect((await w.push()).status).toBe("nothing");
+    expect(w.onBranch()).toEqual({ uno: "1" });
+  });
+
+  test("leaves a drafted deletion deleted, and puts the file back once the draft is deleted", async () => {
+    const w = await following("drafted-deletion");
+    await w.save("one", "1");
+    await w.save("two", "2");
+    await w.deploy();
+    await w.push();
+    await w.save("one", "1", { deleted: true });
+    expect((await w.push(true)).status).toBe("done");
+    expect(w.onBranch()).toEqual({ two: "2" });
+    expect(await w.differ()).toEqual([]);
+    expect((await w.push()).status).toBe("nothing");
+    expect(w.onBranch()).toEqual({ two: "2" });
+    expect((await alice.delete(`${w.at}/drafts/one`)).status).toBe(204);
+    expect((await w.push()).status).toBe("done");
+    expect(w.onBranch()).toEqual({ one: "1", two: "2" });
+  });
+
+  test("leaves a drafted move of a folder", async () => {
+    const w = await following("drafted-move");
+    await w.save("inventory/limit", "1");
+    await w.save("two", "2");
+    await w.deploy();
+    await w.push();
+    const moved = await alice.post(`${w.at}/drafts/batch`, {
+      move: { from: "inventory", to: "stock" },
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBeLessThan(300);
+    expect((await w.push(true)).status).toBe("done");
+    const plain = await w.push();
+    expect(plain, JSON.stringify(plain)).toMatchObject({ status: "nothing" });
+    expect(w.onBranch()).toEqual({ "stock/limit": "1", two: "2" });
+    expect((await alice.delete(`${w.at}/drafts/stock/limit`)).status).toBe(204);
+    expect((await w.push()).status).toBe("done");
+    expect(w.onBranch()).toEqual({ "inventory/limit": "1", two: "2" });
+  });
+
+  test("leaves a drafted value beside what else is pushed", async () => {
+    const w = await following("drafted-value");
+    await w.save("one", "1");
+    await w.save("two", "2");
+    await w.deploy();
+    await w.push();
+    await w.save("one", "drafted");
+    await w.push(true);
+    await w.save("two", "3");
+    await w.deploy(["two"]);
+    const pushed = await w.push();
+    expect(pushed, JSON.stringify(pushed)).toMatchObject({ status: "done" });
+    expect(w.onBranch()).toEqual({ one: "drafted", two: "3" });
+  });
+
+  test("writes what is deployed where no push with drafts put or removed anything", async () => {
+    const w = await following("drafted-unpushed");
+    await w.save("one", "1");
+    await w.deploy();
+    await w.push();
+    // Deployed since, and saved as drafts that were never pushed: one deleted, one as it was.
+    await w.save("one", "2");
+    await w.save("two", "2");
+    await w.deploy();
+    await w.save("two", "2", { deleted: true });
+    await w.save("one", "1");
+    expect((await w.push()).status).toBe("done");
+    expect(w.onBranch()).toEqual({ one: "2", two: "2" });
   });
 });
 
@@ -1618,6 +1781,29 @@ describe("safety", () => {
       .filter((path) => path.endsWith("/build/deploy.variable.yaml"));
     expect(written).toHaveLength(1);
     expect(sh(["show", `vx/dev:${written[0]}`], bare())).toContain('default: "1"');
+    // The next pull does not read it. It asks, and says what keeps the resource.
+    const asked = (await alice.post(`${ws()}/git/pull`, {})).body;
+    expect(asked, JSON.stringify(asked)).toMatchObject({
+      status: "failed",
+      suspected: ["build/deploy"],
+      unread: true,
+    });
+    expect(asked.problem).toContain("Rename the folder in the console. Then pull again.");
+    expect(asked.problem).not.toContain("volvel.yaml");
+    const renamed = await alice.put(`${ws()}/drafts/build/deploy`, {
+      kind: "variable",
+      schemaVersion: 1,
+      path: "built/deploy",
+      body: { default: "1" },
+    });
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    const after = (await alice.post(`${ws()}/git/pull`, {})).body;
+    expect(["done", "nothing"], JSON.stringify(after)).toContain(after.status);
+    const again = (await alice.post(`${ws()}/git/push`, {})).body;
+    expect(again.status, JSON.stringify(again)).toBe("done");
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("nothing");
+    expect((await alice.get(`${ws()}/resources/built/deploy`)).status).toBe(200);
   });
 
   test("a page made in the console is kept where docs: of volvel.yaml names, and the next pull does not remove it (#990)", async () => {
@@ -1645,19 +1831,6 @@ describe("safety", () => {
         .split("\n")
         .filter((path) => path.includes("guide990"));
     expect(onBranch()).toEqual(["handbook/guide990.md"]);
-
-    // `volvel pull` is given it in the same place, and in the console's folder when docs: names none.
-    const given = async (query: string) => {
-      const { files, elsewhere } = (await alice.get(`${ws()}/resource-files?${query}`)).body as {
-        files: { path: string }[];
-        elsewhere: { path: string; resource: string }[];
-      };
-      return [files, elsewhere].map((list) =>
-        list.map((file) => file.path).filter((path) => path.includes("guide990")),
-      );
-    };
-    expect(await given("docs=handbook&folder=platform")).toEqual([[], ["handbook/guide990.md"]]);
-    expect(await given("")).toEqual([["docs/guide990.md"], []]);
 
     // It stays the console's page after a pull that brings in something else.
     commitOnBranch(
@@ -1700,11 +1873,342 @@ describe("safety", () => {
     const pulled = await alice.post(`${ws()}/git/pull`, {});
     expect(pulled.body.status, JSON.stringify(pulled.body)).toBe("failed");
     expect(pulled.body.problem).toMatch(
-      /^Nothing was changed\. .*: platform\/docs\/.* and \d+ more\. No folder in the docs list of volvel\.yaml holds them\./,
+      /^Nothing was changed\. .*: platform\/docs\/.* and \d+ more\. Change roots, docs, ignore or resources in volvel\.yaml on the branch/,
     );
     expect((await alice.get(`${ws()}/resources/late990`)).status).toBe(200);
     commitOnBranch({ "volvel.yaml": "docs: [handbook]\n" }, "Pages in handbook/ again");
     expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+  });
+
+  test("a push writes nothing when Volvel would not read a file back, and names it (#1113)", async () => {
+    // The folder is a root itself: its file goes where it is read as the file of that folder.
+    commitOnBranch(
+      { "volvel.yaml": "docs: [handbook]\nroots: [platform/stock1113]\n" },
+      "A root inside the console's folder",
+    );
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+    const made = await alice.post(`${ws()}/drafts/batch`, {
+      changes: [
+        {
+          path: "stock1113/folder",
+          kind: "folder",
+          schemaVersion: 1,
+          title: "Stock",
+          body: { description: "What is on the shelves." },
+        },
+        { path: "stock1113/limit", kind: "variable", schemaVersion: 1, body: { default: "5" } },
+      ],
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    const pushed = await alice.post(`${ws()}/git/push`, {});
+    expect(pushed.body.status, JSON.stringify(pushed.body)).toBe("done");
+    const onBranch = () =>
+      sh(["ls-tree", "-r", "--name-only", "vx/dev"], bare())
+        .split("\n")
+        .filter((path) => path.includes("1113"));
+    expect(onBranch()).toEqual([
+      "handbook/stock1113/folder.yaml",
+      "platform/stock1113/limit.variable.yaml",
+    ]);
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("nothing");
+    expect((await alice.get(`${ws()}/resources/stock1113/folder`)).status).toBe(200);
+
+    // A folder the repository leaves unread: the file would be taken as deleted at the next pull.
+    commitOnBranch(
+      { "volvel.yaml": "docs: [handbook]\nignore: [platform/scratch1113]\n" },
+      "Leave a folder unread",
+    );
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+    const saved = await alice.put(`${ws()}/drafts/scratch1113/note`, {
+      kind: "variable",
+      schemaVersion: 1,
+      body: { default: "1" },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    const before = sh(["rev-parse", "vx/dev"], bare());
+    const refused = await alice.post(`${ws()}/git/push`, {});
+    expect(refused.body.status, JSON.stringify(refused.body)).toBe("failed");
+    expect(refused.body.problem).toContain("Nothing was written.");
+    expect(refused.body.problem).toContain("platform/scratch1113/note.variable.yaml");
+    expect(sh(["rev-parse", "vx/dev"], bare())).toBe(before);
+
+    // Two folders whose one place left is the same file: a pull would keep the first alone.
+    commitOnBranch({ "volvel.yaml": "docs: [handbook]\n" }, "Read every folder again");
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+    const folders = ["clinic1113/folder", "docs/clinic1113/folder"];
+    const two = await alice.post(`${ws()}/drafts/batch`, {
+      changes: [
+        { path: "clinic1113/page", source: "---\ntitle: A page\n---\n\nText.\n" },
+        {
+          path: "docs/clinic1113/limit",
+          kind: "variable",
+          schemaVersion: 1,
+          body: { default: "1" },
+        },
+        ...folders.map((path) => ({
+          path,
+          kind: "folder",
+          schemaVersion: 1,
+          title: path.replace("/folder", ""),
+          body: {},
+        })),
+      ],
+    });
+    expect(two.status, JSON.stringify(two.body)).toBe(200);
+    const deployed = await alice.post(`${ws()}/changes/deploy`, {});
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    commitOnBranch({ "volvel.yaml": "ignore: [platform]\n" }, "Leave the console's folder unread");
+    const stopped = await alice.post(`${ws()}/git/pull`, {});
+    expect(stopped.body.status, JSON.stringify(stopped.body)).toBe("failed");
+    expect(stopped.body.problem).toContain("Nothing was changed.");
+    expect(stopped.body.problem).toContain("platform/docs/clinic1113/folder.yaml");
+    for (const path of folders) {
+      expect((await alice.get(`${ws()}/resources/${path}`)).status, path).toBe(200);
+    }
+    commitOnBranch({ "volvel.yaml": "docs: [handbook]\n" }, "Read them all again");
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+    expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("done");
+  });
+
+  test("a pull asks before it deletes what is in a folder that volvel.yaml no longer reads (#1113)", async () => {
+    expect(["done", "nothing"]).toContain((await alice.post(`${ws()}/git/pull`, {})).body.status);
+    const saved = await alice.post(`${ws()}/drafts/batch`, {
+      changes: ["left1113/limit", "left1113/moved", "left1113/other"].map((path) => ({
+        path,
+        kind: "variable",
+        schemaVersion: 1,
+        body: { default: "1" },
+      })),
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("done");
+    // One file is deleted on the branch, which is taken as before. The other is left unread.
+    const other = "platform/left1113/other.variable.yaml";
+    commitOnBranch({ [other]: null }, "Delete one");
+    commitOnBranch(
+      { "volvel.yaml": "docs: [handbook]\nignore: [platform/left1113]\n" },
+      "Leave the folder unread",
+    );
+    const there = async (path: string) =>
+      (await alice.get(`${ws()}/resources/left1113/${path}`)).status;
+    const asked = (await alice.post(`${ws()}/git/pull`, {})).body;
+    expect(asked, JSON.stringify(asked)).toMatchObject({
+      status: "failed",
+      suspected: ["left1113/limit", "left1113/moved"],
+      unread: true,
+    });
+    expect(asked.problem).toContain("platform/left1113/limit.variable.yaml");
+    expect(asked.problem).not.toContain(other);
+    expect([await there("limit"), await there("other")]).toEqual([200, 200]);
+
+    expect(asked.problem).toContain(
+      "The list ignore: in volvel.yaml on the branch names platform/left1113. Take it out of that list, or move its resources to another folder in the console. Then pull again.",
+    );
+
+    // Moved in the console, a resource is kept by the next pull, which asks for the rest.
+    const moving = { kind: "variable", schemaVersion: 1, body: { default: "1" } };
+    const moved = await alice.put(`${ws()}/drafts/left1113/moved`, {
+      ...moving,
+      path: "kept1113/moved",
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.suspected).toEqual(["left1113/limit"]);
+
+    // Said to be deletable, it goes. Its file stays, and a pull that reads it brings it back.
+    const allowed = { allowDelete: ["left1113/limit"] };
+    expect((await alice.post(`${ws()}/git/pull`, allowed)).body.status).toBe("done");
+    expect((await alice.get(`${ws()}/resources/kept1113/moved`)).status).toBe(200);
+    expect([await there("limit"), await there("other")]).toEqual([404, 404]);
+    commitOnBranch(
+      { "volvel.yaml": "docs: [handbook]\n", "platform/left1113/moved.variable.yaml": null },
+      "Read the folder again, without the file of what moved",
+    );
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("done");
+    expect([await there("limit"), await there("other")]).toEqual([200, 404]);
+  });
+
+  test("a push writes over no file, symlink or folder that somebody made by hand (#1209)", async () => {
+    expect(["done", "nothing"]).toContain((await alice.post(`${ws()}/git/pull`, {})).body.status);
+    const paths = ["way1209/by/file", "way1209/link/file", "way1209/whole"];
+    const saved = await alice.post(`${ws()}/drafts/batch`, {
+      changes: paths.map((path) => ({
+        path,
+        kind: "variable",
+        schemaVersion: 1,
+        body: { default: "1" },
+      })),
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    // A file and a symlink with the name of a folder on the way, and a folder with the name of a file.
+    checkout();
+    mkdirSync(join(clone, "platform/way1209"), { recursive: true });
+    symlinkSync("../../src", join(clone, "platform/way1209/link"));
+    const whole = "platform/way1209/whole.variable.yaml";
+    commitHere(
+      { "platform/way1209/by": "Mine.\n", [`${whole}/note.txt`]: "Mine too.\n" },
+      "By hand",
+    );
+    const before = sh(["rev-parse", "vx/dev"], bare());
+    const refused = (await alice.post(`${ws()}/git/push`, {})).body;
+    expect(refused.status, JSON.stringify(refused)).toBe("failed");
+    expect(refused.problem).toContain(
+      `Nothing was written. The branch has something else at a path that this push writes to: platform/way1209/by, platform/way1209/link, ${whole}.`,
+    );
+    expect(sh(["rev-parse", "vx/dev"], bare())).toBe(before);
+
+    // Taken away on the branch, the push writes. What else is there by hand stays.
+    commitOnBranch(
+      {
+        "platform/way1209/by": null,
+        "platform/way1209/link": null,
+        [`${whole}/note.txt`]: null,
+        "platform/way1209/other": "Mine as well.\n",
+      },
+      "Out of the way",
+    );
+    const pushed = (await alice.post(`${ws()}/git/push`, {})).body;
+    expect(pushed.status, JSON.stringify(pushed)).toBe("done");
+    expect(sh(["show", `vx/dev:platform/way1209/other`], bare())).toBe("Mine as well.");
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+  });
+
+  /** Puts a file where a branch has a folder, as a person would, and gives how to undo it. */
+  const byHand = (branch: string, folder: string) => {
+    const was = sh(["rev-parse", branch], bare());
+    checkout(branch);
+    rmSync(join(clone, folder), { recursive: true });
+    writeFileSync(join(clone, folder), "Mine.\n");
+    sh(["add", "-A"], clone);
+    sh(["-c", "user.name=Dev", "-c", "user.email=d@acme.example", "commit", "-qm", "Mine"], clone);
+    sh(["push", "-q", "origin", `work:${branch}`], clone);
+    return () => sh(["update-ref", `refs/heads/${branch}`, was], bare());
+  };
+
+  test("a promotion writes over nothing that somebody made by hand on the release branch (#1209)", async () => {
+    // The console's folder itself can be a file, too.
+    for (const folder of ["platform/orders", "platform"]) {
+      const undo = byHand("release/main", folder);
+      expect((await alice.post(`${ws(prod)}/git/release`, {})).body).toMatchObject({
+        status: "failed",
+        problem: expect.stringContaining(`this push writes to: ${folder}.`),
+      });
+      expect(sh(["show", `release/main:${folder}`], bare())).toBe("Mine.");
+      undo();
+    }
+  });
+
+  test("an access change writes over no file with the name of its folder (#1209)", async () => {
+    const undoAccess = byHand("vx/access", "tenant");
+    const { pushTenantAccess } = await import("./kernel/git.js");
+    expect(
+      await pushTenantAccess(t.app.kernel, { principal: "system" } as never, tenant, { number: 1 }),
+    ).toMatchObject({
+      status: "failed",
+      problem: expect.stringContaining("this push writes to: tenant."),
+    });
+    expect(sh(["show", "vx/access:tenant"], bare())).toBe("Mine.");
+    undoAccess();
+  });
+
+  test("a page renamed in the console is pushed, though its file says no key", async () => {
+    const page = {
+      kind: "doc",
+      schemaVersion: 1,
+      body: { source: "---\ntitle: Moved\n---\n\nMoved.\n" },
+    };
+    const go = async (body: Record<string, unknown>) => {
+      const saved = await alice.put(`${ws()}/drafts/renamed_page/before`, body);
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+      const pushed = (await alice.post(`${ws()}/git/push`, {})).body;
+      expect(pushed.status, JSON.stringify(pushed)).toBe("done");
+    };
+    await go(page);
+    await go({ ...page, path: "renamed_page/after" });
+    const files = sh(["ls-tree", "-r", "--name-only", "vx/dev"], bare()).split("\n");
+    expect(files.filter((path) => path.includes("/renamed_page/"))).toEqual([
+      "handbook/renamed_page/after.md",
+    ]);
+    // Nobody touched the branch, and the page stays the one it was.
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("nothing");
+    expect((await alice.get(`${ws()}/resources/renamed_page/after`)).body.key).toBe(
+      "renamed_page/before",
+    );
+  });
+
+  test("a new resource at a renamed one's old path is pushed and pulled as itself, a page too (#1078)", async () => {
+    expect(["done", "nothing"]).toContain((await alice.post(`${ws()}/git/pull`, {})).body.status);
+    const save = async (path: string, body: Record<string, unknown>) => {
+      const saved = await alice.put(`${ws()}/drafts/${path}`, body);
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    };
+    const deploy = async () => {
+      const deployed = await alice.post(`${ws()}/changes/deploy`, {});
+      expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    };
+    const limit = (value: string) => ({
+      kind: "variable",
+      schemaVersion: 1,
+      body: { default: value },
+    });
+    const page = (text: string) => ({
+      kind: "doc",
+      schemaVersion: 1,
+      body: { source: `---\ntitle: ${text}\n---\n\n${text}.\n` },
+    });
+    await save("kept/one", limit("1"));
+    await save("kept/start", page("First"));
+    await deploy();
+    await save("kept/one", { ...limit("1"), path: "kept/uno" });
+    await save("kept/start", { ...page("First"), path: "kept/first" });
+    await deploy();
+    await save("kept/one", { ...limit("new"), create: true });
+    await save("kept/start", { ...page("Second"), create: true });
+    await deploy();
+    const held = async () =>
+      await t.db
+        .selectFrom("resource")
+        .select(["id", "path", "key"])
+        .where("workspace_id", "=", dev)
+        .where("path", "like", "kept/%")
+        .orderBy("path")
+        .execute();
+    const before = await held();
+    expect(before.map((row) => [row.path, row.key])).toEqual([
+      ["kept/first", "kept/start"],
+      ["kept/one", "kept/one-2"],
+      ["kept/start", "kept/start-2"],
+      ["kept/uno", "kept/one"],
+    ]);
+
+    const pushed = (await alice.post(`${ws()}/git/push`, {})).body;
+    expect(pushed.status, JSON.stringify(pushed)).toBe("done");
+    expect((await alice.get(`${ws()}/git/compare`)).body.files).toEqual([]);
+    // Someone changes all four on the branch, and each change comes to the resource it is of.
+    const names = sh(["ls-tree", "-r", "--name-only", "vx/dev"], bare()).split("\n");
+    const changed = Object.fromEntries(
+      names
+        .filter((name) => /\/kept\/[^/]+$/.test(name))
+        .map((name) => {
+          const text = `${sh(["show", `vx/dev:${name}`], bare())}\n`;
+          return [
+            name,
+            name.endsWith(".md") ? `${text}More.\n` : text.replace(/default: .*/, 'default: "9"'),
+          ];
+        }),
+    );
+    expect(Object.keys(changed)).toHaveLength(4);
+    commitOnBranch(changed, "Change them all");
+    const pulled = (await alice.post(`${ws()}/git/pull`, {})).body;
+    expect(pulled.status, JSON.stringify(pulled)).toBe("done");
+    expect(pulled.applied).toHaveLength(4);
+    expect(await held()).toEqual(before);
+    expect((await alice.get(`${ws()}/git/compare`)).body.files).toEqual([]);
   });
 
   test("disconnecting leaves the repository as it is", async () => {

@@ -23,6 +23,7 @@ import {
   RunStopped,
   runReadsOf,
   sliceBounds,
+  upperBound,
 } from "./model-run.js";
 import {
   builtFrom,
@@ -40,9 +41,9 @@ import { keepRead, reviewFindings } from "./source-versions.js";
  * model run, on the pool the data source names. The model run stays queued, waiting for a worker,
  * until one takes the task. The worker reads the table in one snapshot and lands its rows in the
  * run's session (decision 0016); the commit queues the write, which is a model's write like any
- * other (decision 0012). An incremental extract is given the lower bound of its window, its
- * table's highest value of `by` less the lookback, and reads to the highest value in its snapshot
- * (decision 0019 §9).
+ * other (decision 0012). An incremental extract is given the bounds of its window as a SQL
+ * model's run reads it (decision 0019 §9, decision 0034): its table's highest value of `by` less
+ * the lookback, and the moment it was asked for.
  */
 
 /** What the worker reports when its rows are committed. */
@@ -201,19 +202,22 @@ export async function startExtract(
       const bounds = slice
         ? await sliceBounds(store.owner, slice, by)
         : full
-          ? undefined
+          ? { from: null, to: await upperBound(store.owner, by) }
           : await boundsOf(store.owner, run.workspace_id, target.table.physicalName, by, lookback);
       window = {
         by: by.name,
-        from: bounds?.from ?? null,
-        // A slice's end is known now; a watermark's is the snapshot's highest value, once read.
-        to: slice && bounds ? bounds.to : null,
-        ...(bounds
+        from: bounds.from,
+        // Fixed before the snapshot, so that a row past it is read by a later run (decision 0034).
+        // An integer's is the snapshot's highest value, once read.
+        to: bounds.to,
+        // A read of every row takes no bound: its write leaves out the rows that wait, and keeps
+        // those with no `by`, which a comparison at the source would drop.
+        ...(bounds.from !== null
           ? {
               past: {
                 column: read.source,
                 after: bounds.from,
-                ...(slice && bounds.to ? { before: bounds.to } : {}),
+                ...(bounds.to ? { before: bounds.to } : {}),
                 ...(read.conversion === "zone" ? { zone: read.zone ?? "UTC" } : {}),
               },
             }
@@ -437,12 +441,13 @@ async function extractEnded(
             await sourceDatabase(db, task.workspace_id, String(task.request.source ?? "")),
           )
         : undefined;
-    // The snapshot, and an incremental read's upper bound: the highest value in it, included.
+    // The snapshot, and the upper bound of an incremental read by an integer: the highest value in
+    // it, included. A time's or a day's was fixed as the read was asked for.
     await db
       .updateTable("model_run")
       .set({
         snapshot: sql`coalesce(snapshot, '{}'::jsonb) || ${JSON.stringify({ at, rows, ...(isolation ? { isolation } : {}), ...(note ? { note } : {}) })}::jsonb`,
-        window_to: sql`case when window_from is not null and slice is null then ${high}::text else window_to end`,
+        window_to: sql`case when window_from is not null and slice is null and window_to is null then ${high}::text else window_to end`,
       })
       .where("id", "=", runId)
       .execute();

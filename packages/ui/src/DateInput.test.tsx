@@ -71,7 +71,7 @@ describe("the date box", () => {
     fireEvent.change(box, { target: { value: "soonish" } });
     fireEvent.blur(box);
     expect(box.value).toBe("soonish");
-    expect(screen.getByRole("alert").textContent).toMatch(/Couldn't read "soonish"/);
+    expect(screen.getByRole("alert").textContent).toMatch(/^This is not a date\. Try /);
     expect(box.getAttribute("aria-invalid")).toBe("true");
   });
 

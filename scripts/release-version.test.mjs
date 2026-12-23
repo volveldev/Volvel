@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,10 +31,12 @@ function copy() {
     "packages/sdk/src/index.ts",
     "packages/cli/src/local.ts",
     "deploy/worker/compose.yaml",
+    "README.md",
+    "packages/docs/content",
   ];
   for (const file of files) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
-    cpSync(join(ROOT, file), join(root, file));
+    cpSync(join(ROOT, file), join(root, file), { recursive: true });
   }
   return root;
 }
@@ -60,6 +62,29 @@ test("a release gives the control plane, console, worker, SDK and starter the sa
   expect(read(root, "deploy/worker/compose.yaml")).toContain(
     `image: volvel/worker:\${VOLVEL_VERSION:-0.6.0}`,
   );
+});
+
+test("the README and the pages name the images of the release, and keep every other version (#1146)", () => {
+  const root = copy();
+  const self = "packages/docs/content/self-host";
+  const page = `${self}/new.md`;
+  writeFileSync(
+    join(root, page),
+    "On Docker Hub from 0.6.0: `volvel/volvel:0.6.0`. Or volvel/worker:1.0.0-next.4be1c09a. Not volvel/volvel:local, other/volvel/volvel-x:0.6.0.\n",
+  );
+  setVersion(root, "9.8.7");
+  expect(read(root, page)).toBe(
+    "On Docker Hub from 0.6.0: `volvel/volvel:9.8.7`. Or volvel/worker:9.8.7. Not volvel/volvel:local, other/volvel/volvel-x:0.6.0.\n",
+  );
+  for (const [file, command] of [
+    ["README.md", "docker pull volvel/volvel:9.8.7"],
+    [`${self}/how-to/running/install-with-compose.md`, "VOLVEL_IMAGE=volvel/volvel:9.8.7"],
+    [`${self}/how-to/running/run-a-standalone-worker.md`, "volvel/worker:9.8.7 --url"],
+  ]) {
+    expect(read(root, file), file).toContain(command);
+  }
+  // Since when there are images does not change with a release.
+  expect(read(root, "README.md")).toContain("From 0.6.0, the first public release");
 });
 
 test("a prerelease is the version it leads to, for the range a bundle asks of a core (HOST-13)", () => {

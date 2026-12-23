@@ -126,7 +126,9 @@ beforeAll(async () => {
   source = new Database({ connectionString: sourceDb.connectionString });
   await sql
     .raw(
-      `create table visit (visit_no int primary key, doc jsonb, plain json);
+      `create table weight (n int primary key, kilos real, doc jsonb);
+       insert into weight values (1, 0.1, '{"id": 1234567890123456789}'), (2, 16777216, '{"id": 5}');
+       create table visit (visit_no int primary key, doc jsonb, plain json);
        insert into visit values (1, '{"id": ${ID}}', '{"id":  ${ID}}')`,
     )
     .execute(source.router.platform());
@@ -307,6 +309,17 @@ describe("an answer says which numbers it rounded", () => {
     expect(body.roundedNumbers).toEqual([
       { row: 0, column: "doc", numbers: NUMBERS },
       { row: 0, column: "plain", numbers: NUMBERS },
+    ]);
+  });
+
+  test("rows of a data source with a `real` beside the JSON", async () => {
+    const { body } = await on.alice.get(`${on.ws}/source-rows/weight/old?sort=n`);
+    expect(body.items).toEqual([
+      { n: 1, kilos: 0.1, doc: { id: Number("1234567890123456789") } },
+      { n: 2, kilos: 16777216, doc: { id: 5 } },
+    ]);
+    expect(body.roundedNumbers).toEqual([
+      { row: 0, column: "doc", numbers: [{ path: "/id", number: "1234567890123456789" }] },
     ]);
   });
 

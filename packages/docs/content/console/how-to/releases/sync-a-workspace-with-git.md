@@ -32,7 +32,9 @@ The first push creates the branch from the default branch.
 3. Press **Push N changes**.
 :::
 
-The console says "Committed what is deployed here to the branch." The commit is authored by you, and **Last agreed** now names its first seven characters. A push commits only what is deployed. To send drafts too, press **Push with drafts**; a plain push afterwards leaves those files on the branch while their drafts are saved.
+The console says "Committed what is deployed here to the branch." The commit is authored by you, and **Last agreed** now names its first seven characters. A push commits only what is deployed. To send drafts too, press **Push with drafts**.
+
+After a push with drafts, a plain push leaves alone what the drafts did on the branch. That is the files they wrote and the files they removed, such as the old file of a renamed resource. This lasts until you deploy or delete the drafts. After you delete them, the next push makes the branch the same as what is deployed.
 
 ## Pull what changed
 
@@ -78,8 +80,10 @@ A production workspace has no branch to follow. Its **Git sync** shows the relea
 ## If it does not work
 
 - **"Nothing was written: the branch changed. Pull first."** A resource file changed on the branch after the screen last compared. Pull, then push.
+- **"Nothing was written: the branch would not build afterwards."** The message names the files and what is wrong, for example one key in two files. Change or rename one of the resources in the console and deploy it, or correct its file on the branch and pull. Then push again.
 - **"Another push or pull of this workspace is in progress. Try again in a moment."** A push or pull holds the workspace for up to 120 seconds.
 - **"Sync is paused for this tenant."** Save the repository's settings to turn it on.
 - **A button "Delete them anyway" after a pull.** The pull would delete something that holds runs, rows or access, and create something of the same kind. If it was renamed, give the new file the old one's key as its first line, `key: <the old key>`. If not, press the button and confirm.
+- **"The branch still has these files, but Volvel does not read them now".** A change to `roots`, `docs`, `ignore` or `resources` in `volvel.yaml` left the folder of these files unread. The pull changed nothing, because it would delete their resources from the workspace. To keep them, do what the message says, and pull again: take the folder out of the list `ignore:`, or move the resources to another folder in the console. Volvel never reads a folder named `build`, `dist` or `node_modules`, whatever `volvel.yaml` says: rename such a folder in the console, and pull again. To delete the resources, press **Delete them anyway** and confirm. Their files stay on the branch, and a table that is deleted keeps its rows.
 - **"The branch holds more than a pull takes in."** A pull takes at most 2000 files or 8 MB. Leave out what is not the workspace's with `ignore:` in `volvel.yaml`.
 - **"A workspace cannot follow the default branch."** Choose another branch.

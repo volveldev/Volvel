@@ -11,7 +11,9 @@ import {
   parse,
   parseDocument,
   Scalar,
+  type ScalarTag,
   stringify,
+  type Tags,
   visit,
 } from "yaml";
 import type { BundleManifest } from "./bundle.js";
@@ -126,6 +128,38 @@ function folderFileOf(file: string): { folder: string; legacy: boolean } | undef
   return undefined;
 }
 
+/** The folders of a list, to look up. By the list itself, which nobody changes once it is made. */
+const listed = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+/**
+ * The longest folder of a list that holds a path; the path `itself` counts too when that is asked.
+ * It looks up each folder the path is in, so a long list in `volvel.yaml` costs no more than a short one.
+ */
+function holding(path: string, list: readonly string[], itself = false): string | undefined {
+  let folders = listed.get(list);
+  if (folders === undefined) {
+    folders = new Set(list);
+    listed.set(list, folders);
+  }
+  if (itself && folders.has(path)) return path;
+  for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) {
+    const folder = path.slice(0, at);
+    if (folders.has(folder)) return folder;
+  }
+  return undefined;
+}
+
+/** The longest root that holds a path: the console's folder is always one. */
+function rootHolding(
+  path: string,
+  { folder, roots = [] }: Pick<RepositoryPlaces, "folder" | "roots">,
+  itself = false,
+): string | undefined {
+  const root = holding(path, roots, itself);
+  const inFolder = path.startsWith(`${folder}/`) || (itself && path === folder);
+  return inFolder && folder.length >= (root?.length ?? 0) ? folder : root;
+}
+
 /**
  * The folder a folder's file names, by where it is: under the longest docs root that holds it
  * (a folder of pages keeps its file beside them), else under the longest root. `""` when it is
@@ -134,15 +168,10 @@ function folderFileOf(file: string): { folder: string; legacy: boolean } | undef
 function placedFolder(
   dir: string,
   docs: readonly string[],
-  roots: readonly string[],
+  places: Pick<RepositoryPlaces, "folder" | "roots">,
 ): string | undefined {
-  for (const list of [docs, roots]) {
-    const root = [...list]
-      .sort((a, b) => b.length - a.length)
-      .find((one) => dir === one || dir.startsWith(`${one}/`));
-    if (root !== undefined) return dir === root ? "" : dir.slice(root.length + 1);
-  }
-  return undefined;
+  const root = holding(dir, docs, true) ?? rootHolding(dir, places, true);
+  return root === undefined ? undefined : dir.slice(root.length + 1);
 }
 
 /** What is said of a file named as other kinds are, `<path>.folder.yaml`: the name it is to have. */
@@ -177,36 +206,10 @@ export function docsRoots(config: Pick<RepositoryConfig, "docs"> | undefined, fo
   return config?.docs && config.docs.length > 0 ? config.docs : [`${folder}/docs`];
 }
 
-/** The folder of pages that holds a file: the longest one. None when none does. */
-const docsRootOf = (file: string, docs: readonly string[]): string | undefined =>
-  [...docs].sort((a, b) => b.length - a.length).find((one) => file.startsWith(`${one}/`));
-
-/**
- * Where a file the console makes among the pages goes, from the repository's root (#990): `docs`
- * in the console's folder when that is one of the folders of pages, else the first of them. It is
- * always one the file is read back from as what it is. When no folder of pages is one, it is
- * `docs` in the console's folder, and nothing reads the file there: a push refuses that.
- */
-function amongPages(
-  /** The file under its folder of pages: `guide/refunds.md`. */
-  file: string,
-  folder: string,
-  docs: readonly string[] = docsRoots(undefined, folder),
-): string {
-  const home = `${folder}/docs`;
-  const root = [...(docs.includes(home) ? [home] : []), ...docs].find(
-    (one) =>
-      docsRootOf(`${one}/${file}`, docs) === one &&
-      // A folder no build reads, or one outside the repository, holds no pages.
-      (one === home || isSourceFile(`${one}/page.md`)),
-  );
-  return `${root ?? home}/${file}`;
-}
-
 /** The page a Markdown file is, by where it is under a folder of pages. None when it is under none. */
 function docStem(file: string, docs: readonly string[]): string | undefined {
   if (!file.endsWith(".md")) return undefined;
-  const root = docsRootOf(file, docs);
+  const root = holding(file, docs);
   return root === undefined ? undefined : file.slice(root.length + 1, -".md".length);
 }
 
@@ -281,7 +284,61 @@ export function entryFor(kind: string, path: string): string {
   return `ui_${kind}_${mangled}`;
 }
 
-const YAML_OPTIONS = { lineWidth: 0, version: "1.2" } as const;
+/** Characters YAML has no way to hold but in double quotes: every control character but a tab and a line end. */
+const CONTROL = /[^\P{Cc}\t\n]/u;
+
+/** Text of only spaces, tabs and line ends that is more than line ends. */
+const blank = (text: string) => /^[ \t\n]+$/.test(text) && /[ \t]/.test(text);
+
+/** Whether text cannot be written as a block, `|`, and read back as it was: it is in quotes. */
+const onlyInQuotes = (text: string) => CONTROL.test(text) || blank(text);
+
+/**
+ * How text is written, where the library's own way is not read back as it was (#987, #989):
+ * blank text goes in quotes, since a block of it does not say how far it is indented; and a
+ * literal block stays one when its last line is only spaces or tabs, where the library writes
+ * quotes. Everything else is written as it always was.
+ */
+const text = (string: ScalarTag): ScalarTag => ({
+  ...string,
+  stringify(item, ctx, onComment, onChompKeep) {
+    const write = (as: Partial<Scalar>) =>
+      string.stringify?.(
+        Object.assign(new Scalar(item.value), item, as),
+        ctx,
+        onComment,
+        onChompKeep,
+      ) ?? "";
+    const { value } = item;
+    if (typeof value !== "string") return write({});
+    if (blank(value) && (value.includes("\n") || item.type === Scalar.BLOCK_LITERAL))
+      return write({ type: Scalar.QUOTE_DOUBLE });
+    if (
+      item.type === Scalar.BLOCK_LITERAL &&
+      /\n[ \t]+$/.test(value) &&
+      !onlyInQuotes(value) &&
+      !ctx.implicitKey &&
+      !ctx.inFlow
+    ) {
+      // With a character after them, the last line's spaces are text like any other. It goes again.
+      return write({ value: `${value}.` }).slice(0, -1);
+    }
+    return write({});
+  },
+});
+
+/** How a resource file is read to be written again, and written. */
+const FILE_YAML = {
+  version: "1.2",
+  customTags: (tags: Tags): Tags =>
+    tags.map((tag) =>
+      typeof tag === "object" && tag.tag === "tag:yaml.org,2002:str" && !tag.collection
+        ? text(tag)
+        : tag,
+    ),
+} as const;
+
+const YAML_OPTIONS = { ...FILE_YAML, lineWidth: 0 } as const;
 
 /** The kind of a model. Its SQL is always a block in its file, so a line of SQL is a line of the file. */
 export const MODEL_KIND = "model";
@@ -289,7 +346,8 @@ export const MODEL_KIND = "model";
 /**
  * A model's file, with its SQL written as a literal block (`sql: |`) however
  * short it is, so the file is one `modelPlace` can read lines from. Line
- * ends are written as `\n`: a `\r` would make the writer quote the SQL.
+ * ends are written as `\n`: a `\r` would make the writer quote the SQL. SQL a
+ * block cannot hold is written in quotes (`onlyInQuotes`), and is read from them.
  */
 function modelFile(value: { body: unknown }): string {
   const body = value.body as { sql?: unknown; tests?: unknown };
@@ -311,7 +369,7 @@ function modelFile(value: { body: unknown }): string {
         ...(tests ? { tests } : {}),
       },
     },
-    { version: "1.2" },
+    FILE_YAML,
   );
   const sql = document.getIn(["body", "sql"], true);
   if (isScalar(sql) && typeof sql.value === "string") sql.type = Scalar.BLOCK_LITERAL;
@@ -332,6 +390,8 @@ function modelFile(value: { body: unknown }): string {
  * line `k` of the SQL line `header + k` of the file, with the block's indent
  * before it. A folded (`>`), plain or quoted scalar joins or escapes lines, so
  * no line of the SQL maps to one of the file; it is refused, on the key's line.
+ * The exception is SQL a block cannot hold, with a control character in it: it is
+ * read from its quotes, and a problem in it is said on the key's line (`quoted`).
  */
 export interface ModelPlace {
   /** The file, as it is to be named in a problem. */
@@ -340,6 +400,8 @@ export interface ModelPlace {
   line: number;
   /** How many characters come before a line of the SQL on its line of the file: the block's indent. */
   indent: number;
+  /** Set when the SQL is in quotes, all of it on `line`: no line of it is a line of the file. */
+  quoted?: true;
   /** The line of each field of the body, by its name, as `mergeKey` or `tests`; `""` is `body:`'s. */
   fields: Record<string, number>;
   /** Where each SQL test's SQL is, by the test's place in `tests`, when it is a block (#629). */
@@ -348,9 +410,10 @@ export interface ModelPlace {
 
 /** Where on its file's line a place in a model's SQL, or a SQL test's, is. Lines and columns count from 1. */
 export function fileAt(
-  place: Pick<ModelPlace, "line" | "indent">,
+  place: Pick<ModelPlace, "line" | "indent" | "quoted">,
   at: { line: number; column: number },
 ): { line: number; column: number } {
+  if (place.quoted) return { line: place.line, column: 1 };
   return { line: place.line + at.line - 1, column: place.indent + at.column };
 }
 
@@ -412,8 +475,12 @@ export function modelPlace(
   if (!isScalar(sql) || typeof sql.value !== "string") return undefined;
   if (sql.type !== Scalar.BLOCK_LITERAL) {
     const at = isScalar(pair.key) && pair.key.range ? pair.key.range[0] : (sql.range?.[0] ?? 0);
+    const { line } = lineCounter.linePos(at);
+    if (onlyInQuotes(sql.value)) {
+      return { place: { file, line, indent: 0, quoted: true, fields, ...placed } };
+    }
     return {
-      problem: `${file}:${lineCounter.linePos(at).line}: Write the SQL as a block, \`sql: |\`, with the SQL on the lines below it, so that a problem in it is reported on its line.`,
+      problem: `${file}:${line}: Write the SQL as a block, \`sql: |\`, with the SQL on the lines below it, so that a problem in it is reported on its line.`,
     };
   }
   return {
@@ -434,6 +501,9 @@ type Schema = {
  * after the named ones: the nodes of a flow stay as their author arranged them.
  */
 function ordered(value: unknown, schema: Schema | undefined): unknown {
+  // Own keys only, on both sides: a field may be named `__proto__` or `constructor` (#994).
+  const names = (one: Schema | undefined, key: string) =>
+    one?.properties !== undefined && Object.hasOwn(one.properties, key);
   if (Array.isArray(value)) return value.map((item) => ordered(item, schema?.items));
   if (value === null || typeof value !== "object") return value;
   const record = value as Record<string, unknown>;
@@ -442,17 +512,17 @@ function ordered(value: unknown, schema: Schema | undefined): unknown {
     schema?.oneOf
       ?.map((option) => ({
         option,
-        named: Object.keys(record).filter((key) => option.properties?.[key]).length,
+        named: Object.keys(record).filter((key) => names(option, key)).length,
       }))
       .sort((a, b) => b.named - a.named)[0]?.option ?? schema;
-  const named = Object.keys(shape?.properties ?? {}).filter((key) => key in record);
-  const rest = Object.keys(record).filter((key) => !shape?.properties?.[key]);
+  const named = Object.keys(shape?.properties ?? {}).filter((key) => Object.hasOwn(record, key));
+  const rest = Object.keys(record).filter((key) => !names(shape, key));
   const extra =
     typeof shape?.additionalProperties === "object" ? shape.additionalProperties : undefined;
-  const result: Record<string, unknown> = {};
-  for (const key of named) result[key] = ordered(record[key], shape?.properties?.[key]);
-  for (const key of rest) result[key] = ordered(record[key], extra);
-  return result;
+  return Object.fromEntries([
+    ...named.map((key) => [key, ordered(record[key], shape?.properties?.[key])]),
+    ...rest.map((key) => [key, ordered(record[key], extra)]),
+  ]);
 }
 
 /** One resource's files: its YAML at `file`, and its source beside it when it has code. */
@@ -531,7 +601,9 @@ export function pagesOnlyFolders(
  * The name of a resource's file, relative to the folder the console writes to:
  * `<path>.<kind>.yaml`; for a page of documentation `docs/<path>.md`; and for a folder's file
  * `<folder>/folder.yaml`, whose path is `<folder>/folder`, or `docs/<folder>/folder.yaml` beside
- * its pages when the folder is one of `pagesOnly` (`pagesOnlyFolders`). The one place that says
+ * its pages when the folder is one of `pagesOnly` (`pagesOnlyFolders`). The folder `docs` and those
+ * in it have their files there too, whatever they hold: `docs/guide/folder.yaml` is the file of the
+ * folder of pages `guide`, so the folder `docs/guide` has `docs/docs/guide/folder.yaml` (#988). The one place that says
  * it, for the files written, the files looked for and the reference.
  */
 export function resourceFileName(
@@ -542,7 +614,10 @@ export function resourceFileName(
   if (kind === DOC_KIND) return `docs/${path}.md`;
   if (kind === FOLDER_KIND) {
     const folder = folderOfFilePath(path);
-    return folder !== undefined && pagesOnly.has(folder) ? `docs/${path}.yaml` : `${path}.yaml`;
+    return folder !== undefined &&
+      (pagesOnly.has(folder) || folder === "docs" || folder.startsWith("docs/"))
+      ? `docs/${path}.yaml`
+      : `${path}.yaml`;
   }
   return `${path}.${kind}.yaml`;
 }
@@ -605,10 +680,11 @@ export function resourceOfFile(file: string): string {
  * the longest root that holds it. None when it is under no root, or when what
  * is left is not written as a path is.
  */
-function pathFromPlace(stem: string, roots: readonly string[]): string | undefined {
-  const root = [...roots]
-    .sort((a, b) => b.length - a.length)
-    .find((one) => stem.startsWith(`${one}/`));
+function pathFromPlace(
+  stem: string,
+  places: Pick<RepositoryPlaces, "folder" | "roots">,
+): string | undefined {
+  const root = rootHolding(stem, places);
   const inside = root === undefined ? undefined : stem.slice(root.length + 1);
   return inside !== undefined && new RegExp(PATH_PATTERN).test(inside) ? inside : undefined;
 }
@@ -624,44 +700,162 @@ export function withRepositorySource(manifest: BundleManifest): BundleManifest {
   return rest;
 }
 
+/** Where a repository's files are: the console's folder, and what `volvel.yaml` says of the rest. */
+export interface RepositoryPlaces {
+  /** The folder the console writes to. */
+  folder: string;
+  roots?: readonly string[] | undefined;
+  /** The folders of pages, as `docsRoots` gives them. Left out, the one inside `folder`. */
+  docs?: readonly string[] | undefined;
+  /** The folders left unread. */
+  ignore?: readonly string[] | undefined;
+  /** The folders of pages only (`pagesOnlyFolders`): a new file of one is kept beside its pages. */
+  pagesOnly?: ReadonlySet<string> | undefined;
+}
+
+/** Whether a folder is one no build reads by its name: `build`, `.github`, or one inside such a folder. */
+const neverRead = (folder: string) =>
+  folder.split("/").some((name) => name.startsWith(".") || NOT_THE_REPOSITORY.has(name));
+
 /**
- * Where the console keeps a new file of a resource, from the repository's root: in its folder, or
- * for a page and the file of a folder of pages, in a folder of pages (`docs`, as `docsRoots`
- * gives them).
+ * Whether a file is where nothing reads it: in a folder that `ignore` names, or in a console's
+ * folder that is never read. A console folder named `build` inside it is not said here (#962).
+ */
+const leftUnread = (file: string, { folder, ignore = [] }: RepositoryPlaces) =>
+  holding(file, ignore) !== undefined || (file.startsWith(`${folder}/`) && neverRead(folder));
+
+/**
+ * Where the console keeps a new file of a resource, from the repository's root. The rule (#1113):
+ * it is the first of the places the file can go that is read back as the same resource.
+ *
+ * - A page goes in a folder of pages: `docs` in the console's folder when it is one, else the
+ *   first of them.
+ * - A folder's file goes in the console's folder, then beside the pages, then under a root; beside
+ *   the pages first for a folder of pages only. `docs/guide/folder.yaml` in the console's folder is
+ *   the file of the folder of pages `guide`, and never of the folder `docs/guide` (#988).
+ * - Any other file goes in the console's folder, and says its path when its place does not.
+ *
+ * When there is no such place, it is the usual one, which nothing reads as the resource: a push
+ * asks (`notReadBack`), and refuses it.
  */
 export function newFileOf(
   { kind, path }: { kind: string; path: string },
-  folder: string,
-  pagesOnly?: ReadonlySet<string>,
-  docs?: readonly string[],
+  places: RepositoryPlaces,
 ): string {
-  if (kind === DOC_KIND) return amongPages(`${path}.md`, folder, docs);
+  const { folder, roots = [], docs = docsRoots(undefined, folder), pagesOnly } = places;
+  const home = `${folder}/docs`;
+  const pages = [...(docs.includes(home) ? [home] : []), ...docs];
   const holds = kind === FOLDER_KIND ? folderOfFilePath(path) : undefined;
-  if (holds !== undefined && pagesOnly?.has(holds)) {
-    return amongPages(`${path}.yaml`, folder, docs);
+  if (kind !== DOC_KIND && holds === undefined) {
+    return `${folder}/${resourceFileName(kind, path)}`;
   }
-  return `${folder}/${resourceFileName(kind, path)}`;
+  const ofPages = holds === undefined || pagesOnly?.has(holds) === true;
+  const under =
+    holds === undefined
+      ? pages
+      : ofPages
+        ? [...pages, folder, ...roots]
+        : [folder, ...pages, ...roots];
+  const name = holds === undefined ? `${path}.md` : `${path}.yaml`;
+  const found = under.find((one) => {
+    const file = `${one}/${name}`;
+    // A folder outside the repository, or one no build reads, holds nothing.
+    if (leftUnread(file, places)) return false;
+    if (one !== folder && one !== home && !isSourceFile(`${one}/${FOLDER_FILE}`)) return false;
+    return holds === undefined
+      ? docStem(file, docs) === path
+      : placedFolder(`${one}/${holds}`, docs, places) === holds;
+  });
+  return `${found ?? (ofPages ? home : folder)}/${name}`;
+}
+
+/**
+ * Of files written for resources, those that are not read back as the same resource (#1113): `read`
+ * is what the repository then says (`parseRepositoryFiles`). Whoever asks refuses to write them, or
+ * says so: what is not read back is taken as removed, and a person's work with it (#990).
+ */
+export function notReadBack(
+  written: readonly { file: string; path: string }[],
+  read: { manifests: readonly BundleManifest[]; files: ReadonlyMap<string, string> },
+  places: RepositoryPlaces,
+): string[] {
+  const at = new Map(
+    read.manifests.map((one) => [read.files.get(one.key ?? one.path), one.path] as const),
+  );
+  return written
+    .filter(
+      ({ file, path }) =>
+        leftUnread(file, places) || at.get(file.replace(/\.ts$/, ".yaml")) !== path,
+    )
+    .map(({ file }) => file);
+}
+
+/** The first five of a list, and how many more there are. */
+export const firstOf = (list: readonly string[]): string =>
+  list.length > 5 ? `${list.slice(0, 5).join(", ")} and ${list.length - 5} more` : list.join(", ");
+
+/**
+ * What to change so that files that nothing reads are read: the entry of `ignore` that covers them,
+ * the folder whose name no build reads, or else the lists in general. `config` is how the reader
+ * finds `volvel.yaml`.
+ */
+export function howToRead(
+  files: readonly string[],
+  places: RepositoryPlaces,
+  config = REPOSITORY_CONFIG,
+): string {
+  const { folder, ignore = [], docs = docsRoots(undefined, folder) } = places;
+  const within = (path: string, one: string) => path.startsWith(`${one}/`);
+  const covers = ignore.filter((one) => files.some((file) => within(file, one)));
+  // Another folder in the console is a way out only for a part of where the console keeps its files.
+  const movable = covers.every(
+    (one) => within(one, folder) && !docs.some((root) => root === one || within(root, one)),
+  );
+  const isNever = (file: string) =>
+    !neverRead(folder) &&
+    within(file, folder) &&
+    file.split("/").slice(folder.split("/").length, -1).some(neverRead);
+  const unnamed = files.filter(
+    (file) =>
+      !isNever(file) &&
+      !covers.some((one) => within(file, one)) &&
+      !(neverRead(folder) && within(file, folder)),
+  );
+  const [it, its] = covers.length > 1 ? ["them", "their"] : ["it", "its"];
+  return [
+    ...(covers.length > 0
+      ? [
+          `The list ignore: in ${config} names ${firstOf(covers)}. Take ${it} out of that list${movable ? `, or move ${its} resources to another folder in the console` : ""}.`,
+        ]
+      : []),
+    ...(files.some(isNever)
+      ? [
+          "Volvel never reads a folder named build, dist or node_modules. Rename the folder in the console.",
+        ]
+      : []),
+    ...(neverRead(folder) && files.some((file) => within(file, folder))
+      ? [`Volvel never reads the folder ${folder}. Give resources: in ${config} another folder.`]
+      : []),
+    ...(unnamed.length > 0
+      ? [
+          `Change roots, docs, ignore or resources in ${config}, so that Volvel reads the folder of each file.`,
+        ]
+      : []),
+  ].join(" ");
 }
 
 /**
  * Where a resource's YAML file is kept in a repository, from the repository's
  * root: where it was found, or where the console keeps a new one.
  */
-export function fileOf(
-  manifest: BundleManifest,
-  folder: string,
-  /** The folders of pages only (`pagesOnlyFolders`): a new file of one is kept beside its pages. */
-  pagesOnly: ReadonlySet<string> = new Set(),
-  /** The folders of pages, as `docsRoots` gives them. Left out, the one inside `folder`. */
-  docs?: readonly string[],
-): string {
+export function fileOf(manifest: BundleManifest, places: RepositoryPlaces): string {
   // A file kept anywhere is kept inside the repository: a path that leads out is not its file.
   const found =
     manifest.source && !manifest.source.generated && isSourceFile(manifest.source.file)
       ? manifest.source.file
       : undefined;
   if (manifest.kind === DOC_KIND) {
-    return found?.endsWith(".md") ? found : newFileOf(manifest, folder, pagesOnly, docs);
+    return found?.endsWith(".md") ? found : newFileOf(manifest, places);
   }
   if (manifest.kind === FOLDER_KIND && found !== undefined) {
     // A pipeline.yaml found there is written as the folder.yaml beside it, which replaces it.
@@ -670,7 +864,7 @@ export function fileOf(
       return named.legacy ? `${found.slice(0, -PIPELINE_FILE.length)}${FOLDER_FILE}` : found;
   }
   const named = `.${manifest.kind}.yaml`;
-  return found?.endsWith(named) ? found : newFileOf(manifest, folder, pagesOnly, docs);
+  return found?.endsWith(named) ? found : newFileOf(manifest, places);
 }
 
 /**
@@ -743,7 +937,7 @@ export function sameResourceFile(path: string, a: string, b: string): boolean {
 export function ontoWritten(written: string, next: string): string {
   if (written === next) return next;
   try {
-    const document = parseDocument(written, { version: "1.2" });
+    const document = parseDocument(written, FILE_YAML);
     const value = parse(next, { version: "1.2" });
     if (document.errors.length > 0 || !isMap(document.contents)) return next;
     document.contents = lay(document, document.contents, value, true) as typeof document.contents;
@@ -752,7 +946,11 @@ export function ontoWritten(written: string, next: string): string {
       ...YAML_OPTIONS,
       flowCollectionPadding: /[[{] \S/.test(written),
     });
-    return sameResourceFile("it.yaml", result, next) ? result : next;
+    // SQL new to the file, or in another form there, would not be the block a model's file needs.
+    const refused = (text: string) => "problem" in (modelPlace("", text) ?? {});
+    return sameResourceFile("it.yaml", result, next) && (refused(next) || !refused(result))
+      ? result
+      : next;
   } catch {
     return next;
   }
@@ -838,27 +1036,20 @@ function lay(document: Document, node: unknown, value: unknown, top = false): No
 export function renderRepositoryFiles(
   manifests: readonly BundleManifest[],
   kinds: readonly KindDefinition[],
-  options: {
-    folder: string;
-    roots: readonly string[];
-    /** The folders of pages only, of all the resources (`pagesOnlyFolders`). Left out, of these. */
-    pagesOnly?: ReadonlySet<string> | undefined;
-    /** The folders of pages, as `docsRoots` gives them. Left out, the one inside `folder`. */
-    docs?: readonly string[] | undefined;
-  },
+  /** `pagesOnly` is worked out from all the resources (`pagesOnlyFolders`). Left out, from these. */
+  options: RepositoryPlaces & { roots: readonly string[] },
 ): ResourceFile[] {
-  const roots = [...new Set([options.folder, ...options.roots])];
   const pagesOnly = options.pagesOnly ?? pagesOnlyFolders(manifests);
   return manifests
     .filter((manifest) => !manifest.path.startsWith("core/"))
     .flatMap((manifest) => {
-      const file = fileOf(manifest, options.folder, pagesOnly, options.docs);
+      const file = fileOf(manifest, { ...options, pagesOnly });
       // A folder's file says no path: where it is says it, under a root or a docs root.
       if (manifest.kind === DOC_KIND || manifest.kind === FOLDER_KIND) {
         return renderOne(manifest, kinds, file, false);
       }
       const stem = file.slice(0, -`.${manifest.kind}.yaml`.length);
-      return renderOne(manifest, kinds, file, pathFromPlace(stem, roots) !== manifest.path);
+      return renderOne(manifest, kinds, file, pathFromPlace(stem, options) !== manifest.path);
     })
     .sort(byPath);
 }
@@ -1234,6 +1425,9 @@ export interface RepositoryConfig {
 /** The name of the file at a repository's root that says where its resource files are. */
 export const REPOSITORY_CONFIG = "volvel.yaml";
 
+/** The most folders one list of `volvel.yaml` has. */
+const MAX_LISTED = 1000;
+
 /** Reads `volvel.yaml`. A repository without one keeps its resource files in the one folder. */
 export function parseRepositoryConfig(text: string | undefined): {
   config: RepositoryConfig;
@@ -1275,9 +1469,15 @@ export function parseRepositoryConfig(text: string | undefined): {
       problems.push(`${REPOSITORY_CONFIG}: ${name} is a list of folders.`);
       continue;
     }
-    config[name] = (value as string[]).map((one) =>
-      trimTrailingSlashes(one.replace(/^\.?\/+/, "")),
-    );
+    if (value.length > MAX_LISTED) {
+      problems.push(
+        `${REPOSITORY_CONFIG}: ${name} lists ${value.length} folders, and can list at most ${MAX_LISTED}. Name a folder that holds several of them instead.`,
+      );
+      continue;
+    }
+    config[name] = [
+      ...new Set((value as string[]).map((one) => trimTrailingSlashes(one.replace(/^\.?\/+/, "")))),
+    ];
   }
   for (const [name, value] of [
     ["entry", entry],
@@ -1305,7 +1505,7 @@ export function parseRepositoryConfig(text: string | undefined): {
 export function ignoredFolder(path: string, config: RepositoryConfig): boolean {
   const name = path.split("/").at(-1) ?? "";
   if (name.startsWith(".") || NOT_THE_REPOSITORY.has(name)) return true;
-  return config.ignore.some((one) => path === one || path.startsWith(`${one}/`));
+  return holding(path, config.ignore, true) !== undefined;
 }
 
 /**
@@ -1373,7 +1573,7 @@ export function parseRepositoryFiles(
     if (!isResourceFile(file.path, options.kinds)) continue;
     const named = folderFileOf(file.path);
     if (named !== undefined) {
-      const folder = placedFolder(named.folder, docs, roots);
+      const folder = placedFolder(named.folder, docs, options);
       // A file of that name outside every root is somebody else's: a CI system's, say.
       if (folder !== undefined) folderFile(file, named, folder);
       continue;
@@ -1389,7 +1589,7 @@ export function parseRepositoryFiles(
       continue;
     }
     // A folder whose name is no part of a path: the file has to say its path itself.
-    const resource = pathFromPlace(stem, roots);
+    const resource = pathFromPlace(stem, options);
     yaml.set(name, { ...file, resource, kind, stem: name });
   }
   const found = new Map<string, string>();
@@ -1424,7 +1624,7 @@ export function parseRepositoryFiles(
   const pagesOnly = pagesOnlyFolders(parsed.manifests);
   for (const [manifest, asRead] of folderFilesRead) {
     const places = [
-      `${options.folder}/${resourceFileName(manifest.kind, manifest.path)}`,
+      `${options.folder}/${manifest.path}.yaml`,
       `${options.folder}/${resourceFileName(manifest.kind, manifest.path, pagesOnly)}`,
     ];
     if (!places.includes(asRead)) {
