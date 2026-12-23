@@ -9,6 +9,7 @@ import { FOLDER_KIND, isFeedbackTable } from "@volvel/docs-engine";
 import { type DashboardBody, type InterfaceBody, isCodeModel, MODEL_KIND } from "@volvel/manifest";
 import { deployDrafts, deriveSchemas, isCodeKind, saveDraft } from "./authoring.js";
 import { forbidden, HttpError } from "./errors.js";
+import { refusalOf, waitBriefly } from "./execution/preview.js";
 import type { RequestContext, WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
 import { requireStanding } from "./pages/standing.js";
@@ -306,6 +307,7 @@ export async function previewDrafts(
       deploying: true,
     });
     await caller.mutate(async (trx, audit) => {
+      await waitBriefly(trx);
       summary = (
         await deployDrafts(kernel, trx, audit, workspace, caller.principal, {
           paths: paths ? [...paths] : undefined,
@@ -314,13 +316,8 @@ export async function previewDrafts(
       throw new DryRun();
     });
   } catch (error) {
-    if (error instanceof HttpError && error.statusCode < 500) {
-      return {
-        possible: false,
-        refusal: { code: error.problemCode, detail: error.message, errors: error.issues ?? [] },
-        summary: null,
-      };
-    }
+    const refusal = refusalOf(error, "this workspace");
+    if (refusal) return { possible: false, refusal, summary: null };
     if (!(error instanceof DryRun)) throw error;
   }
   return { possible: true, refusal: null, summary: summary ?? null };

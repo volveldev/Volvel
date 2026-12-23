@@ -22,7 +22,7 @@ import { definitionOf } from "./registry.ts";
 
 interface Preview {
   possible: boolean;
-  refusal: { detail: string; errors: { path: string; message: string }[] } | null;
+  refusal: { code?: string; detail: string; errors: { path: string; message: string }[] } | null;
   summary: { warnings?: { path: string; message: string }[] } | null;
 }
 
@@ -124,9 +124,14 @@ export function PublishCheck({
     ],
   );
   // What is drawn: the answer, or while it is asked again, the last one, dimmed as that.
+  // A check that gave way to another change in the workspace found nothing: it is asked again.
+  const gaveWay = (one: Preview | undefined) => one?.refusal?.code === "busy";
+  const answered = preview.answer ?? preview.last;
   const asked: Preview | undefined = nothing
     ? { possible: true, refusal: null, summary: null }
-    : (preview.answer ?? preview.last);
+    : gaveWay(answered)
+      ? undefined
+      : answered;
   const checks: CheckItem[] = useMemo(() => {
     // What could not be read cannot be checked, and is said: neither passed nor failed.
     const unread = [
@@ -172,7 +177,10 @@ export function PublishCheck({
   const tryName = keyed.groups.find((group) => group.key === tryGroup)?.name;
 
   // The check itself was refused or failed: said, with a way to ask again, and not waited for.
-  const unasked = nothing ? undefined : preview.error;
+  const unasked = nothing
+    ? undefined
+    : (preview.error?.message ??
+      (gaveWay(preview.answer) ? preview.answer?.refusal?.detail : undefined));
   const heading = unasked
     ? "The check could not be made"
     : !ready || preview.checking
@@ -201,7 +209,7 @@ export function PublishCheck({
       {unasked ? (
         <div role="alert" className="flex flex-col items-start gap-2 text-body-sm">
           <p className="m-0 text-danger">
-            {endSentence(unasked.message)} Publishing is off until the check can be made.
+            {endSentence(unasked)} Publishing is off until the check can be made.
           </p>
           <Button onClick={() => void preview.retry()}>Check again</Button>
         </div>

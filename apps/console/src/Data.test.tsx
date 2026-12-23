@@ -3687,6 +3687,51 @@ test("#272: a table with a draft says so, what it changes and what deploying hid
   expect((await screen.findAllByText("shelf")).length).toBeGreaterThan(0);
 });
 
+test("a table draft whose check gave way to another change says so, and checks again", async () => {
+  routes[`GET /api/v1${root}/tables/visits`] = () => [404, { status: 404, detail: "none" }];
+  routes[`GET /api/v1${root}/drafts`] = () => [
+    200,
+    { items: [{ path: "visits", kind: "table", deleted: false, revision: 1, change: "create" }] },
+  ];
+  routes[`GET /api/v1${root}/drafts/visits`] = () => [
+    200,
+    {
+      path: "visits",
+      kind: "table",
+      schemaVersion: 1,
+      deleted: false,
+      revision: 1,
+      body: { columns: { pet: { type: "text" } } },
+    },
+  ];
+  let busy = true;
+  routes[`GET /api/v1${root}/changes/preview`] = () => [
+    200,
+    busy
+      ? {
+          possible: false,
+          refusal: {
+            code: "busy",
+            detail: "Another change to this workspace is in progress. Check again in a moment.",
+            errors: [],
+          },
+          summary: null,
+        }
+      : {
+          possible: false,
+          refusal: { code: "conflict", detail: "Not yet.", errors: [] },
+          summary: null,
+        },
+  ];
+  show(<TableView root={root} name="visits" link="/t/t1/workspaces/w1" />);
+  const notice = await screen.findByRole("region", { name: "Draft of this table" });
+  expect(await within(notice).findByText(/Another change to this workspace/)).toBeTruthy();
+  expect(within(notice).queryByText(/It cannot be deployed yet/)).toBeNull();
+  busy = false;
+  fireEvent.click(within(notice).getByRole("button", { name: "Check again" }));
+  expect(await within(notice).findByText(/It cannot be deployed yet\./)).toBeTruthy();
+});
+
 test("#272: a table only a draft makes shows its definition, and no rows", async () => {
   routes[`GET /api/v1${root}/tables/visits`] = () => [404, { status: 404, detail: "none" }];
   routes[`GET /api/v1${root}/drafts`] = () => [
