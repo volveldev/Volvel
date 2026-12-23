@@ -3,6 +3,7 @@ import { folderFileWarnings, type ResourceLike } from "@volvel/docs-engine";
 import { DOCS_ICON_NAMES } from "@volvel/docs-site";
 import {
   addressedStarts,
+  type Bundle,
   type BundleManifest,
   bundleCompatibility,
   type FlowBody,
@@ -55,7 +56,7 @@ import {
   setBasis,
 } from "./basis.js";
 import { loadUpgradedBundle } from "./bundles.js";
-import { exportChanged } from "./code-slices.js";
+import { codeChanged } from "./code-slices.js";
 import { unfitBindings } from "./connectors.js";
 
 interface ScriptBody {
@@ -519,8 +520,8 @@ export async function deployBundle(
   // the bundle before it carried. A console-managed resource that no bundle carried,
   // such as a table made in the console, is left alone by every deploy.
   const carried = new Set<string>();
-  // The code the workspace runs now, to tell a script whose own code changed.
-  let codeBefore: string | undefined;
+  // The code the workspace runs now, to tell a script whose own code changed, and an app whose files did.
+  let ranBefore: Bundle | undefined;
   if (current.active_bundle_id) {
     const before = await trx
       .selectFrom("bundle")
@@ -529,7 +530,7 @@ export async function deployBundle(
       .executeTakeFirst();
     if (before) {
       const loadedBefore = await loadUpgradedBundle(kernel, before);
-      codeBefore = loadedBefore.code;
+      ranBefore = loadedBefore;
       const was = loadedBefore.manifests;
       for (const [manifest, row] of matchByKey(was, existing)) {
         if (manifest.ownership === "ui") carried.add(row.id);
@@ -782,12 +783,8 @@ export async function deployBundle(
       same(stored.body, manifest.body)
     ) {
       // A script's code is in the bundle's module, not in its manifest: a changed body is an update.
-      const entry = (manifest.body as { entry?: unknown }).entry;
-      if (
-        codeBefore !== undefined &&
-        typeof entry === "string" &&
-        exportChanged(codeBefore, content.code, entry)
-      ) {
+      // So are the files of an app and of a widget.
+      if (ranBefore !== undefined && codeChanged(ranBefore, content, manifest)) {
         summary.updated += 1;
         note("updated", manifest.kind, manifest.path);
       } else {
