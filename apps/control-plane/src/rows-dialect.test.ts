@@ -96,6 +96,7 @@ const stub: RowDialect = {
   order: (ref, descending) => sql`STUB_ORDER(${ref}, ${descending ? 1 : 0})`,
   page: (limit, offset) => sql`STUB_PAGE(${limit}, ${offset ?? null})`,
   time: (value) => ({ from: sql`STUB_FROM(${value})`, to: sql`STUB_TO(${value})` }),
+  number: (text) => sql`STUB_NUMBER(${text})`,
   bucket: (unit, ref, type) => sql`STUB_BUCKET(${unit}, ${ref}, ${type})`,
   groupBy: (groups) => sql`STUB_GROUP(${sql.join(groups.map((group) => group.expression))})`,
   count: () => sql`STUB_COUNT()`,

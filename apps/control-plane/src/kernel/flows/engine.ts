@@ -107,8 +107,7 @@ const isActive = (step: StepRow) => ACTIVE.includes(step.status);
  * a row keeps the key it was stored under, and nothing works a key out again to read it.
  */
 const ownPayload = (what: "input" | "output") => `run/${what}`;
-type StepName = { node_id: string; item_key: string };
-const stepPayload = (step: StepName, what: "input" | "output") =>
+const stepPayload = (step: { node_id: string; item_key: string }, what: "input" | "output") =>
   `steps/${step.node_id}/${step.item_key === "" ? "" : `${step.item_key}/`}${what}`;
 const stepKey = (node: string, item = "") => `${node}\u0000${item}`;
 
@@ -409,7 +408,11 @@ async function seedRetry(
   if (rerunFrom) for (const node of downstreamOf(body, rerunFrom)) kept.delete(node);
   /** What was copied for this retry: removed again when it does not start. */
   const copied: string[] = [];
-  const copyStored = async (ref: string, step: StepName, what: "input" | "output") => {
+  const copyStored = async (
+    ref: string,
+    step: (typeof steps)[number],
+    what: "input" | "output",
+  ) => {
     const content = await kernel.storage.find(ref);
     if (!content) {
       throw conflict(
