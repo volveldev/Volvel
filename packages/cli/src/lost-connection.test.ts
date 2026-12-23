@@ -264,6 +264,50 @@ test("run <model> that loses the instance exits 6, and logs -f follows that run"
   expect(followed).toMatchObject({ code: 0, out: "Succeeded.", err: "" });
 });
 
+/** A run canceled as its last model saved its rows: it ends as succeeded at the fourth look. */
+const canceledLate = (away?: (response: ServerResponse) => void) => {
+  let looks = 0;
+  return instance((path, response) => {
+    if (path === "/models/run")
+      return send(response, 201, { pipelineRun: { id: ID, status: "running", models: ["a"] } });
+    if (path !== `/pipeline-runs/${ID}`) return send(response, 404, { code: "not_found" });
+    looks += 1;
+    if (looks === 3 && away) return away(response);
+    const ended = looks > 3;
+    send(response, 200, {
+      pipelineRun: {
+        id: ID,
+        status: ended ? "succeeded" : "cancelled",
+        finishedAt: ended ? at : null,
+        model: "a",
+        models: ["a"],
+        error: ended ? "The cancel came too late." : null,
+      },
+      modelRuns: [{ id: "m", path: "a", status: ended ? "succeeded" : "running", tests: [] }],
+    });
+  });
+};
+test("a canceled run whose last model still succeeds is followed to its real end, also over a lost connection", async () => {
+  for (const away of [undefined, (response: ServerResponse) => void response.destroy()]) {
+    for (const command of [
+      ["run", "a"],
+      ["run", "a", "--from", "2026-12-01", "--until", "2026-12-02"],
+      ["logs", ID, "-f"],
+    ]) {
+      const { code, out, err } = await volvel(await canceledLate(away), ...command);
+      expect({ code, err }, command.join(" ")).toEqual({ code: 0, err: "" });
+      expect(out).toMatch(/Succeeded\.$/);
+      expect(out).not.toContain("Canceled.");
+      close();
+    }
+  }
+});
+test("a canceled run whose models go on is shown as one that has not ended", async () => {
+  const { code, out } = await volvel(await canceledLate(), "logs", ID);
+  expect(code).toBe(0);
+  expect(out).toContain("canceled. Not all of its models have ended yet.");
+});
+
 /** Takes requests that change something, counts them, and answers them with `away`. */
 async function counted(away: (response: ServerResponse) => void) {
   const sent: string[] = [];

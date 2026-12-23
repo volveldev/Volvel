@@ -102,6 +102,8 @@ interface PipelineRun {
   /** That pipeline's title when the run started (#812). Absent from an older instance. */
   pipelineTitle?: string | null;
   upstream?: boolean;
+  /** Null while a model of it still runs, also in one that was canceled. */
+  finishedAt?: string | null;
   error: string | null;
 }
 
@@ -473,6 +475,12 @@ export async function runModel(args: string[], io: Io): Promise<number> {
   }
 }
 
+/**
+ * Whether a pipeline run has ended. A canceled one ends once its models have: one whose rows were
+ * being saved can still succeed. An older instance does not say when, and its status is the end.
+ */
+const hasEnded = (run: PipelineRun): boolean => run.status !== "running" && run.finishedAt !== null;
+
 /** What a pipeline run's status is as an exit code. One that goes on is not a failure to show. */
 export const pipelineExit = (status: string): number =>
   status === "running" ? 0 : (EXIT[status as keyof typeof EXIT] ?? 1);
@@ -513,7 +521,7 @@ export async function followPipelineRun(
         for (const line of failedRuleLines(one.tests)) io.out(line);
       }
     }
-    if (pipelineRun.status !== "running") {
+    if (hasEnded(pipelineRun)) {
       const status = pipelineRun.status;
       if (json) io.out(JSON.stringify({ pipelineRun, modelRuns }));
       else {
@@ -531,8 +539,8 @@ export async function followPipelineRun(
 }
 
 /**
- * `runs <id>` for a pipeline run: what it ran and how each model ended. Gives its status, or
- * undefined when the ID is not a pipeline run's.
+ * `runs <id>` for a pipeline run: what it ran and how each model ended. Gives its status
+ * (`running` until it has ended), or undefined when the ID is not a pipeline run's.
  */
 export async function showPipelineRun(
   settings: Settings,
@@ -550,19 +558,20 @@ export async function showPipelineRun(
     io.out(JSON.stringify({ pipelineRun, modelRuns }));
     return pipelineRun.status;
   }
+  const ended = hasEnded(pipelineRun);
   const kind = pipelineRun.fullRefresh
     ? ", a full refresh"
     : pipelineRun.range
       ? `, a backfill, ${rangeLine(pipelineRun.range)}`
       : "";
   io.out(
-    `Pipeline run of ${pipelineRun.pipeline ? `the pipeline ${runTitleText(pipelineRun)}` : pipelineRun.model}${kind}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}`,
+    `Pipeline run of ${pipelineRun.pipeline ? `the pipeline ${runTitleText(pipelineRun)}` : pipelineRun.model}${kind}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}${ended || pipelineRun.status === "running" ? "" : ". Not all of its models have ended yet."}`,
   );
   for (const one of modelRuns) {
     io.out(`  ${modelRunLine(one, pipelineRun.fullRefresh === true)}`);
     for (const line of failedRuleLines(one.tests)) io.out(`  ${line}`);
   }
-  return pipelineRun.status;
+  return ended ? pipelineRun.status : "running";
 }
 
 /** A backfill's range from `--from`, `--until` and `--slice`, checked before anything is sent. */

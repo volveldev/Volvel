@@ -18,6 +18,7 @@ import type { Kernel } from "../kernel.js";
 import { afterLandingAttempt, failLanding, type LandedRows } from "./landing.js";
 import {
   boundsOf,
+  interrupted,
   lookbackOf,
   modelTarget,
   RunStopped,
@@ -302,11 +303,12 @@ export async function startExtract(
     const stopped =
       error instanceof RunStopped
         ? error
-        : new RunStopped(
+        : (interrupted(error) ??
+          new RunStopped(
             "failed",
             "internal",
             `The read could not be asked of a worker, on an error of Volvel's own: ${(error as Error).message}`,
-          );
+          ));
     if (!(error instanceof RunStopped)) {
       kernel.log.error({ err: error, modelRun: run.id }, "an extract could not be started");
     }

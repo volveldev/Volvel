@@ -395,8 +395,11 @@ const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 /** A string as a Postgres literal. */
 const literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
 
-/** A column's SELECT expression: its text, through its conversion. */
-function selected(column: ReadColumn): string {
+/**
+ * A column's SELECT expression: its text, through its conversion. `known` gives the source's own
+ * name of a time zone.
+ */
+function selected(column: ReadColumn, known: (zone: string) => string): string {
   const name = ident(column.name);
   const { conversion } = column;
   if (!conversion) return name;
@@ -404,8 +407,43 @@ function selected(column: ReadColumn): string {
   if (conversion === "numeric") return `${name}::numeric`;
   if (conversion === "json") return `to_jsonb(${name})`;
   // A timestamp without a time zone is a moment in the zone the extract names (UTC by default).
-  return `${name} at time zone ${literal(conversion.zone)}`;
+  return `${name} at time zone ${literal(known(conversion.zone))}`;
 }
+
+/** The name Node gives a time zone, the same for each of its names. */
+function nodeZone(name: string): string | undefined {
+  try {
+    return new Intl.DateTimeFormat("en", { timeZone: name }).resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The name `db` knows a time zone by. A server's list of zones is its own: Debian's Postgres does
+ * not know `Asia/Calcutta`, the name Node and a browser give, only `Asia/Kolkata`. The source is
+ * asked for the zone, then for its own name of the same zone, so no list of names is kept here.
+ */
+async function sourceZone(db: pg.Client, zone: string): Promise<string | undefined> {
+  try {
+    await db.query(`select now() at time zone ${literal(zone)}`);
+    return zone;
+  } catch (error) {
+    if ((error as { code?: string }).code !== "22023") throw error;
+  }
+  const asked = nodeZone(zone);
+  if (!asked) return undefined;
+  const names = await db.query<{ name: string }>(
+    "select name from pg_timezone_names order by name",
+  );
+  return names.rows.find(({ name }) => nodeZone(name) === asked)?.name;
+}
+
+/**
+ * How far from a bound's own wall time the wall times on its two sides can mix, on a day the
+ * clocks change: Samoa's moved by a whole day.
+ */
+const NEAR = "interval '26 hours'";
 
 /** Refuses an address the worker may not reach, with the words that say who may allow it. */
 export class AddressRefused extends Error {
@@ -559,6 +597,28 @@ export function openSourceReader(
   };
   const schema = source.schema;
 
+  /** The source's names of the zones asked of it. */
+  const zones = new Map<string, string>();
+  const known = (zone: string) => zones.get(zone) ?? zone;
+  /** Learns the source's names of the zones a read is given, before its transaction. */
+  const learnZones = async (db: pg.Client, columns: ReadColumn[], bound?: string) => {
+    const asked = columns.map(({ conversion }) =>
+      typeof conversion === "object" ? conversion.zone : undefined,
+    );
+    for (const zone of new Set([...asked, bound])) {
+      if (!zone || zones.has(zone)) continue;
+      const name = await sourceZone(db, zone);
+      if (!name)
+        throw new SourceError({
+          status: 502,
+          code: "source_refused",
+          message: `The database of the data source "${path}" does not know the time zone "${zone}". Under \`extract.zones\`, name a time zone that it knows.`,
+        });
+      zones.set(zone, name);
+    }
+  };
+  const listed = (columns: ReadColumn[]) => columns.map((one) => selected(one, known)).join(", ");
+
   const describeIn = async (db: pg.Client, tables?: string[]): Promise<SourceTable[]> => {
     const columns = await db.query<{
       table: string;
@@ -674,10 +734,11 @@ export function openSourceReader(
 
     sample: (table, columns, rows) =>
       hold(async (db) => {
+        await learnZones(db, columns);
         await db.query(`begin isolation level repeatable read read only; ${TEXT_SETTINGS}`);
         try {
           const found = await db.query({
-            text: `select ${columns.map(selected).join(", ")} from ${from(table)} limit ${Math.max(0, Math.floor(rows))}`,
+            text: `select ${listed(columns)} from ${from(table)} limit ${Math.max(0, Math.floor(rows))}`,
             rowMode: "array",
           });
           return found.rows as SourceRow[];
@@ -699,6 +760,7 @@ export function openSourceReader(
         let ended = false;
         try {
           db = await open();
+          await learnZones(db, columns, readOptions.past?.zone);
           await db.query(`begin isolation level repeatable read read only; ${TEXT_SETTINGS}`);
           // The first statement takes the snapshot: the columns are checked in it.
           const at = (await db.query<{ at: string }>("select now()::text as at")).rows[0]?.at ?? "";
@@ -719,7 +781,7 @@ export function openSourceReader(
           if (past) {
             // In the snapshot, so the high mark is the highest value the rows read can hold.
             const top = past.zone
-              ? `max(${ident(past.column)}) at time zone ${literal(past.zone)}`
+              ? `max(${ident(past.column)}) at time zone ${literal(known(past.zone))}`
               : `max(${ident(past.column)})`;
             highMark =
               (
@@ -728,21 +790,30 @@ export function openSourceReader(
                 )
               ).rows[0]?.high ?? null;
           }
-          // The bound is turned into the column's own time, not the column into a moment, so an
-          // index on the column still serves the read.
-          const bound = (n: number) =>
-            past?.zone ? `($${n}::timestamptz at time zone ${literal(past.zone)})` : `$${n}`;
-          const params = past?.after != null ? [past.after] : [];
+          const params: string[] = [];
           const where: string[] = [];
-          if (past?.after != null) {
-            where.push(`${ident(past.column)} ${past.included ? ">=" : ">"} ${bound(1)}`);
-          }
-          if (past?.before != null) {
-            params.push(past.before);
-            where.push(`${ident(past.column)} < ${bound(params.length)}`);
-          }
+          const keep = (column: string, zone: string | undefined, side: string, value: string) => {
+            const at = `$${params.push(value)}`;
+            if (!zone) {
+              where.push(`${column} ${side} ${at}`);
+              return;
+            }
+            // A row is kept by the moment its wall time is read as, by the expression that gives
+            // the platform that moment: on a day the clocks change, a later moment can have an
+            // earlier wall time (#1019). The bare column is compared too, a little wider, so an
+            // index on it still serves the read.
+            const moment = `at time zone ${literal(known(zone))}`;
+            const wall = `(${at}::timestamptz ${moment})`;
+            where.push(
+              side === "<" ? `${column} < ${wall} + ${NEAR}` : `${column} > ${wall} - ${NEAR}`,
+              `(${column} ${moment}) ${side} ${at}::timestamptz`,
+            );
+          };
+          if (past?.after != null)
+            keep(ident(past.column), past.zone, past.included ? ">=" : ">", past.after);
+          if (past?.before != null) keep(ident(past.column), past.zone, "<", past.before);
           await db.query(
-            `declare vx_read no scroll cursor for select ${columns.map(selected).join(", ")} from ${from(table)}${where.length > 0 ? ` where ${where.join(" and ")}` : ""}`,
+            `declare vx_read no scroll cursor for select ${listed(columns)} from ${from(table)}${where.length > 0 ? ` where ${where.join(" and ")}` : ""}`,
             params,
           );
           let rows = 0;

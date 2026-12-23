@@ -1099,9 +1099,14 @@ export function ScriptEditor({
                     deployedVersion={deployedVersion}
                     dirty={dirty}
                     busy={working}
+                    draft={draft}
                     onRenamed={(next) => {
                       if (next !== opened) navigate(`${link}/${about.edit}/${next}`);
-                      else setState("draft");
+                      // Only the title changed: what is on the screen stays, with what was typed since.
+                      else {
+                        setState("draft");
+                        setSavedAt(new Date().toISOString());
+                      }
                     }}
                     onRemoved={(did) =>
                       navigate(`${link}/${did === "discarded" ? about.list : "changes"}`)
@@ -1130,11 +1135,11 @@ export function ScriptEditor({
                     root={root}
                     link={link}
                     path={opened}
+                    draft={draft}
                     primary
                     disabled={working || dirty}
                     onDeployed={() => {
                       setState("deployed");
-                      draft.know(undefined);
                       setDeploys((n) => n + 1);
                     }}
                   />

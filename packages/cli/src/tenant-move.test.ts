@@ -98,6 +98,7 @@ beforeAll(async () => {
         objects: 2,
         members: { created: 3, linked: 0, withPassword: 0, withoutPassword: 3 },
         pausedWorkspaces: 1,
+        heldModels: [{ workspace: "main", model: "sales/log" }],
         cancelled: { runs: 0, flowRuns: 0 },
         notCarried: [],
       });
@@ -289,6 +290,8 @@ describe("tenant import", () => {
     expect(done.out).toContain("holds Big (big)");
     expect(done.out).toContain("1234 rows, 3 members, 1 workspaces (main, production)");
     expect(done.out).toContain("Imported big: 1234 rows, 2 stored objects");
+    expect(done.out).toContain("These models do not start by themselves");
+    expect(done.out).toContain("  main: sales/log");
     expect(calls).toContain("POST /api/v1/instance/tenant-imports/staged/s1/import");
     expect(lines.length).toBeGreaterThan(0);
     expect(done.out + done.err).not.toContain(SECRET.VOLVEL_EXPORT_PASSPHRASE);

@@ -16,7 +16,7 @@ A person cannot change or delete an entry on the screen: it has no control for i
 
 Retention is a number of days for each kind: runs, events, refused requests and the audit log. A tenant sets its own, or leaves a field empty to take the instance's default. Each has a range, and the audit log's smallest is 90 days, because an audit log that can be cut to a day would not be one.
 
-Runs, events and refused requests go within minutes of passing their period. There is no hold that keeps one run or one entry past its period.
+Runs, events and refused requests go within minutes of passing their period. There is no hold that a person can put on one run or one entry to keep it past its period. Volvel itself keeps the last runs of each model, because they say what the model has already read of the tables it uses.
 
 ## Why the audit log goes late
 

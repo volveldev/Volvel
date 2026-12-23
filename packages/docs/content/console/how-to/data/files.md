@@ -37,7 +37,7 @@ A file over 25 MB is refused with "… is over 25 MB, the most a file can be." a
 
 ## Find a file and see what names it
 
-The list shows newest first, 50 at a time. Press **Show more files** for the rest. Type part of a name in **Find a file by name**, such as `.pdf`; "No file has that in its name" says nothing matches. Each line has:
+The list shows newest first, 50 at a time. Press **Load more** for the rest. Type part of a name in **Find a file by name**, such as `.pdf`; "No file has that in its name" says nothing matches. Each line has:
 
 | Column | Says |
 | --- | --- |

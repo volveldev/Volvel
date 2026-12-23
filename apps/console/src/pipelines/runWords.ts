@@ -17,6 +17,8 @@ export interface PlanModel {
   whole: boolean;
   running: { pipelineRunId: string; since: string } | null;
   last?: { written: number; given: number } | null | undefined;
+  /** A full refresh of a model that adds rows: about how many rows its table has now. */
+  rowsReplaced?: number | null | undefined;
 }
 
 /** `POST …/models/run` with `check: true`: `plan`. */

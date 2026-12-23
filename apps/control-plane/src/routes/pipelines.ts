@@ -3,6 +3,9 @@ import { sql } from "@volvel/db";
 import { MODEL_KIND, type ModelBody, type ModelWriteMode, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import { dayOf, type Slice, type SliceGrain, sliceOf, slicesOf } from "../kernel/backfill.js";
+import { loadCatalog } from "../kernel/data/apply.js";
+import { cameWithCopy, modelAt } from "../kernel/data/derived-facts.js";
+import { rowEstimates } from "../kernel/data/enter.js";
 import { badRequest, notFound } from "../kernel/errors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import { findRun, runLogLines } from "../kernel/execution/run-view.js";
@@ -23,10 +26,13 @@ import {
   checkPipelineRun,
   coveredBy,
   heldBy,
+  type InputsFact,
+  lastGoodRun,
   modelInputsChanged,
   retryPipelineRun,
   runModels,
   type StartedFrom,
+  startsOnInputs,
 } from "../kernel/pipelines.js";
 import { pipelineTitleOf } from "../kernel/run-title.js";
 import { PipelineSchema } from "./models.js";
@@ -166,6 +172,10 @@ const PlanSchema = Type.Object({
             "Its last comparable run, as a guide: its last slice of the same grain, or else its last run that succeeded. Null when it has none.",
         },
       ),
+      rowsReplaced: Type.Union([Type.Integer(), Type.Null()], {
+        description:
+          "For a full refresh of a model that adds rows on each run (`append`): about how many rows its table has now. The run replaces them all with what the SELECT gives, so a row that the SELECT no longer gives is deleted for good. Null for every other run: its table can be made again from what it reads.",
+      }),
     }),
   ),
   running: Type.Boolean({
@@ -685,6 +695,29 @@ export const pipelineRoutes =
       return toPipelineRun(row);
     };
 
+    /** About how many rows the table of each append model among these holds, by the model's path. */
+    const rowsOfAppends = async (at: { t: string; w: string }, paths: string[]) => {
+      const appends = await kernel.db
+        .selectFrom("resource")
+        .select("path")
+        .where("workspace_id", "=", at.w)
+        .where("kind", "=", MODEL_KIND)
+        .where("path", "in", paths.length > 0 ? paths : [""])
+        .where(sql<string>`body->>'writeMode'`, "=", "append")
+        .execute();
+      if (appends.length === 0) return new Map<string, number>();
+      const store = await kernel.data.forTenant(at.t);
+      const tables = (await loadCatalog(store.owner, at.w)).filter(
+        (table) => table.status === "active" && appends.some((one) => one.path === table.name),
+      );
+      const rows = await rowEstimates(
+        kernel,
+        at,
+        tables.map((table) => table.physicalName),
+      );
+      return new Map(tables.map((table) => [table.name, rows.get(table.physicalName) ?? 0]));
+    };
+
     app.post(
       `${base}/models/run`,
       {
@@ -834,6 +867,12 @@ export const pipelineRoutes =
             from,
             ...(body.full ? { fullRefresh: true } : {}),
           });
+          const replaced = body.full
+            ? await rowsOfAppends(
+                { t: params.t, w: params.w },
+                plan.models.filter((one) => !one.paused).map((one) => one.path),
+              )
+            : new Map<string, number>();
           // A check is asked with a body, so it is a POST, and it leaves nothing behind.
           ctx.mutated = true;
           return reply.code(200).send({
@@ -845,6 +884,7 @@ export const pipelineRoutes =
                   ? { pipelineRunId: one.running.pipelineRunId, since: iso(one.running.since) }
                   : null,
                 last: one.last ? { ...one.last, finishedAt: isoOrNull(one.last.finishedAt) } : null,
+                rowsReplaced: replaced.get(one.path) ?? null,
               })),
               runningRun: plan.runningRun
                 ? { id: plan.runningRun.id, since: iso(plan.runningRun.since) }
@@ -933,7 +973,7 @@ export const pipelineRoutes =
         const of = (condition: ReturnType<typeof sql>) =>
           sql`and exists (select 1 from model_run m where m.pipeline_run_id = p.id and ${condition})`;
         const rows = await sql<PipelineRow>`${pipelineRows(params.w)}
-          ${query.model ? of(sql`m.model_path = ${query.model}`) : sql``}
+          ${query.model ? of(sql`m.resource_id = ${modelAt(params.w, query.model)}`) : sql``}
           ${query.table ? of(sql`m.table_path = ${query.table}`) : sql``}
           ${query.folder ? of(sql`starts_with(m.model_path, ${`${query.folder}/`})`) : sql``}
           ${query.status ? sql`and p.status = ${query.status}` : sql``}
@@ -1049,21 +1089,27 @@ export const pipelineRoutes =
       },
       async ({ ctx, params }) => {
         await onePipelineRun(params.w, params.id);
-        // The cancel commits in its own transaction. One that had ended is left as it was:
-        // nothing changed and nothing is recorded. Inside the one write path, that was a change
-        // with no entry, refused with a 500 (#786).
-        const cancelled = await cancelPipelineRun(kernel, params.id);
-        if (!cancelled) ctx.mutated = true;
-        else
-          await ctx.mutate((_trx, audit) =>
-            audit({
+        // The entry is written with the cancel, before anything is waited for. One that had ended is
+        // left as it was: nothing changed and nothing is recorded, which the one write path refuses
+        // as a change with no entry (#786), so that transaction is given up.
+        const hadEnded = new Error("The pipeline run had ended.");
+        await cancelPipelineRun(kernel, params.id, (change) =>
+          ctx.mutate(async (trx, audit) => {
+            const done = await change(trx);
+            if (done === undefined) throw hadEnded;
+            await audit({
               action: "pipeline_run.cancelled",
               targetType: "pipeline_run",
               targetId: params.id,
               tenantId: params.t,
               workspaceId: params.w,
-            }),
-          );
+            });
+            return done;
+          }),
+        ).catch((error) => {
+          if (error !== hadEnded) throw error;
+          ctx.mutated = true;
+        });
         return { pipelineRun: await onePipelineRun(params.w, params.id) };
       },
     );
@@ -1192,8 +1238,17 @@ export const pipelineRoutes =
         },
       ),
       lastSucceededAt: NullableTime,
+      copied: Type.Boolean({
+        description:
+          "It has not run in this workspace: its table's rows came with a copy of the workspace, an import or a clone.",
+      }),
       inputsChanged: Type.Boolean({
-        description: "An input changed after its last successful run read it.",
+        description:
+          "An input changed after its last successful run read it. In a copy of a workspace, also when it is not known if a run had read it.",
+      }),
+      heldSinceCopy: Type.Boolean({
+        description:
+          "An input changed before this workspace was copied, and it is not known if the model had read the change. That change does not start the model by itself. A new change, a schedule or a person does.",
       }),
       stale: Type.Boolean({ description: "Its last successful run is older than its freshness." }),
       freshnessSeconds: Type.Union([Type.Integer(), Type.Null()]),
@@ -1336,27 +1391,28 @@ export const pipelineRoutes =
         if (paths.length === 0) return empty;
         const resources = await db
           .selectFrom("resource")
-          .select(["path", "body"])
+          .select(["id", "path", "body"])
           .where("workspace_id", "=", params.w)
           .where("kind", "=", MODEL_KIND)
           .where("path", "in", paths)
           .execute();
+        const ids = resources.map((one) => one.id);
         const current = await sql<{
           id: string;
           pipeline_run_id: string | null;
-          model_path: string;
+          resource_id: string;
           status: string;
           started_at: Date | null;
         }>`
-          select distinct on (model_path) id, pipeline_run_id, model_path, status, started_at
-          from model_run where workspace_id = ${params.w} and model_path in (${sql.join(paths)})
+          select distinct on (resource_id) id, pipeline_run_id, resource_id, status, started_at
+          from model_run where workspace_id = ${params.w} and resource_id = any(${ids}::uuid[])
             and status in ('waiting', 'queued', 'running')
-          order by model_path, (status = 'running') desc, id
+          order by resource_id, (status = 'running') desc, id
         `.execute(db);
         const last = await sql<{
           id: string;
           pipeline_run_id: string | null;
-          model_path: string;
+          resource_id: string;
           status: string;
           started_at: Date | null;
           finished_at: Date | null;
@@ -1380,29 +1436,35 @@ export const pipelineRoutes =
             note?: string;
           } | null;
         }>`
-          select distinct on (model_path) id, pipeline_run_id, model_path, status, started_at,
+          select distinct on (resource_id) id, pipeline_run_id, resource_id, status, started_at,
             finished_at, error, rows_inserted, rows_updated, rows_deleted, write_mode, rows_closed,
             rows_gone, window_by, window_from, window_to, watermark, snapshot
-          from model_run where workspace_id = ${params.w} and model_path in (${sql.join(paths)})
+          from model_run where workspace_id = ${params.w} and resource_id = any(${ids}::uuid[])
             and status in ('succeeded', 'failed', 'tests_failed', 'blocked', 'cancelled')
-          order by model_path, id desc
+          order by resource_id, id desc
         `.execute(db);
-        const succeeded = await sql<{ model_path: string; at: Date }>`
-          select model_path, max(finished_at) as at from model_run
-          where workspace_id = ${params.w} and model_path in (${sql.join(paths)}) and status = 'succeeded'
-          group by model_path
+        const succeeded = await sql<{
+          id: string;
+          at: Date | null;
+          fresh: Date | null;
+          copied: boolean;
+        }>`
+          select r.id, ${lastGoodRun(sql`r.id`)} as fresh, ${cameWithCopy(sql`r.id`)} as copied,
+            (select max(m.finished_at) from model_run m
+              where m.resource_id = r.id and m.status = 'succeeded') as at
+          from resource r where r.id = any(${ids}::uuid[])
         `.execute(db);
         // The highest value each model's table held after its last good run that read by a column.
         const kept = await sql<{
-          model_path: string;
+          resource_id: string;
           window_by: string;
           watermark: string | null;
           finished_at: Date;
         }>`
-          select distinct on (model_path) model_path, window_by, watermark, finished_at
-          from model_run where workspace_id = ${params.w} and model_path in (${sql.join(paths)})
+          select distinct on (resource_id) resource_id, window_by, watermark, finished_at
+          from model_run where workspace_id = ${params.w} and resource_id = any(${ids}::uuid[])
             and status = 'succeeded' and window_by is not null and finished_at is not null
-          order by model_path, id desc
+          order by resource_id, id desc
         `.execute(db);
         const schedules = await db
           .selectFrom("trigger_state")
@@ -1422,19 +1484,27 @@ export const pipelineRoutes =
           kernel,
           params.w,
           workspace.tenantId,
-          nodes.map((one) => ({ path: one.path, inputs: one.inputs.map((read) => read.name) })),
-        ).catch(() => new Map<string, { changed: string[] }>());
+          resources.map((one) => ({
+            id: one.id,
+            inputs:
+              nodes.find((node) => node.path === one.path)?.inputs.map((read) => read.name) ?? [],
+          })),
+        ).catch(() => new Map<string, Pick<InputsFact, "changed" | "heldSinceCopy">>());
         const instance = await instanceTriggersPaused(kernel);
         const now = Date.now();
         return {
           ...empty,
           models: nodes.map((node) => {
-            const body = resources.find((one) => one.path === node.path)?.body as
-              | ModelBody
-              | undefined;
-            const going = current.rows.find((one) => one.model_path === node.path);
-            const ended = last.rows.find((one) => one.model_path === node.path);
-            const good = succeeded.rows.find((one) => one.model_path === node.path)?.at ?? null;
+            const resource = resources.find((one) => one.path === node.path);
+            const body = resource?.body as ModelBody | undefined;
+            const id = resource?.id ?? "";
+            const going = current.rows.find((one) => one.resource_id === id);
+            const ended = last.rows.find((one) => one.resource_id === id);
+            const {
+              at: good = null,
+              fresh = null,
+              copied = false,
+            } = succeeded.rows.find((one) => one.id === id) ?? {};
             const within = body?.freshness?.withinSeconds ?? null;
             const own = pauses.some((one) => one.node_id === "" && one.path === node.path);
             const holding = heldBy([node.path], folderPauses).get(node.path);
@@ -1515,14 +1585,16 @@ export const pipelineRoutes =
                   }
                 : null,
               kept: (() => {
-                const one = kept.rows.find((row) => row.model_path === node.path);
+                const one = kept.rows.find((row) => row.resource_id === id);
                 return one
                   ? { by: one.window_by, watermark: one.watermark, at: iso(one.finished_at) }
                   : null;
               })(),
               lastSucceededAt: good ? iso(new Date(good)) : null,
-              inputsChanged: (changed.get(node.path)?.changed.length ?? 0) > 0,
-              stale: !!good && within !== null && now - new Date(good).getTime() > within * 1000,
+              copied,
+              inputsChanged: (changed.get(id)?.changed.length ?? 0) > 0,
+              heldSinceCopy: (changed.get(id)?.heldSinceCopy ?? false) && startsOnInputs(body),
+              stale: !!fresh && within !== null && now - new Date(fresh).getTime() > within * 1000,
               freshnessSeconds: within,
               // A pause holds what starts a model by itself: one with no schedule and no inputs
               // trigger has nothing held, though `pausedBy` says what would hold it.
