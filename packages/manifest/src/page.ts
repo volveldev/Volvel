@@ -43,7 +43,7 @@ import { FIGURE_FACTS, FIGURE_NAMES } from "./figures.js";
 import * as parts from "./parts.js";
 import { placeholderName, placeholdersOf } from "./placeholders.js";
 import { type KindDefinition, type ManifestIssue, validateJson } from "./registry.js";
-import type { TableBody } from "./table.js";
+import { isCalendarDate, type TableBody } from "./table.js";
 
 /**
  * Pages of widgets: what an app made in the console is, and what a dashboard
@@ -884,12 +884,6 @@ export interface CheckContext {
   incomplete?: boolean;
 }
 
-const DAY_TEXT = /^\d{4}-\d{2}-\d{2}$/;
-const isDayText = (value: unknown) =>
-  typeof value === "string" &&
-  DAY_TEXT.test(value) &&
-  new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
-
 /** What is wrong with a `last` or `between` condition's value or column, or nothing. `type` is null or undefined when not known. */
 export function conditionProblem(
   condition: VisualCondition,
@@ -916,7 +910,7 @@ export function conditionProblem(
       return '"between" needs [from, to]';
     }
     const [from, to] = value as unknown[];
-    const days = isDayText(from) && isDayText(to);
+    const days = isCalendarDate(from) && isCalendarDate(to);
     const numbers =
       typeof from === "number" && typeof to === "number" && Number.isFinite(from + to);
     if (!days && !numbers) return '"between" needs two days (YYYY-MM-DD) or two numbers';

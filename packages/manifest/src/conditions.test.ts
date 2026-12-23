@@ -48,7 +48,14 @@ describe("the conditions `last` and `between`", () => {
     ]) {
       expect(said([{ column: "issued", op: "last", value }])[0]).toContain(`${path} "last" needs`);
     }
-    for (const value of [["2026-01-01"], ["2026-02-30", "2026-03-01"], ["a", "b"], [1, "2"], 5]) {
+    for (const value of [
+      ["2026-01-01"],
+      ["2026-02-30", "2026-03-01"],
+      ["2026-01-01", "2026-13-01"],
+      ["a", "b"],
+      [1, "2"],
+      5,
+    ]) {
       expect(said([{ column: "issued", op: "between", value }])[0]).toContain(
         `${path} "between" needs`,
       );
