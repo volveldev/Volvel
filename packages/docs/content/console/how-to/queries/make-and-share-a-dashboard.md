@@ -50,7 +50,7 @@ The line under the name now says "Yours. Seen by: everyone in this workspace." F
 
 ## Download what a widget shows
 
-On the dashboard, press the download button at the top right of a table, list or chart. Its name is "Download <widget>". Choose **Download as CSV** or **Download as a spreadsheet**. The file holds up to 10,000 rows. A table's file has what the table shows: its columns in order, with their headings. The menu says "(the first 10,000 rows)" when there are more. A stat has no download.
+On the dashboard, press the download button at the top right of a table, list or chart. Its name is "Download <widget>". Choose **Download as CSV** or **Download as a spreadsheet**. The file holds up to 10,000 rows. A table's file has what the table shows: its columns in order, with their headings. The menu says "(the first 10,000 rows)" when there are more. A stat has no download. When some of the rows cannot be read, no file comes. The widget then says "The file was not downloaded." and why, with **Try again**.
 
 ## Delete it
 

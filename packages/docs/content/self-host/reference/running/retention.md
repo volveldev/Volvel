@@ -17,7 +17,7 @@ History is removed once it is older than its period. A pass runs every ten minut
 | Figures: a tenant's runs, waits, requests and refusals counted per five minutes | 90 days | `RETENTION_FIGURES_DAYS` | 1 | 3650 |
 | Assistant conversations, after their last message | 90 days | `RETENTION_ASSISTANT_DAYS` | 1 | 3650 |
 
-A value outside its bounds is refused when the instance starts. A tenant's admins can set the tenant's own periods under Retention, within the same bounds. A flow run is removed whole, with everything it started, once all of it has ended and its top run is past the period. A run still going is not removed. A conversation with the assistant is removed whole, with all its messages, once its last message is past the period.
+A value outside its bounds is refused when the instance starts. A tenant's admins can set the tenant's own periods under Retention, within the same bounds. A flow run is removed whole, with everything it started, once all of it has ended and its top run is past the period. A run still going is not removed. For each model, the last run that ended and the last run that succeeded are also kept past the period, with the other models of the same pipeline run: they say what the model has already read. A conversation with the assistant is removed whole, with all its messages, once its last message is past the period.
 
 ## The audit log
 

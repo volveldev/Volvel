@@ -77,7 +77,7 @@ The browser tab keeps the panel for each tenant until it is closed: whether it i
 | **Jump to latest** | In the same place, when the conversation is not at its end and nothing new arrived. Scrolls to the end. |
 | **Message the assistant** | The message box, with the placeholder "Ask about this screen…". It grows with what you type, to a limit. :kbd[Enter] sends, :kbd[Shift+Enter] adds a line. What you typed and did not send is kept for the tab, for each chat. |
 | **Auto**, a switch under the message box | Turns [Auto](#auto) on or off for this chat. It says "Works through the task by itself. Still asks before saving code, running, pausing, canceling, approving, sharing, binding or removing anything." while on, and "Off: every change waits for you to press Do it." while off. Kept on the chat, also after a reload; a new chat starts off. Not shown when a tenant admin turned Auto off. |
-| **Send** | Sends the message. Disabled while the box is empty. |
+| **Send** | Sends the message. Disabled while the box is empty, and while your first message starts a new chat. What you type meanwhile stays in the box, and a line above it says why. |
 | **Stop** | Takes the place of **Send** while a reply is being written. Ends the reply and keeps what was written. |
 | **Continue** | Under a reply that was cut at the model's limit. Sends "Continue" for you. |
 | **Do it**, **Don't**, **Apply** | On a change card. See below. |

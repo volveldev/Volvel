@@ -189,6 +189,27 @@ export async function readersOf(
   return { online: Number(row?.online ?? 0), reading: Number(row?.reading ?? 0) };
 }
 
+/**
+ * In SQL, whether a worker that takes the work of a row's pool was heard from since a time, for a
+ * row of `run` or `task`. A worker that is busy, or that a limit keeps from the row, is heard from:
+ * the row waits for its turn. A task that reads a data source waits for one that reads its connector.
+ */
+export function workerHeardSince(table: "run" | "task", since: Date) {
+  const row = sql.ref(table);
+  return sql<boolean>`exists (
+    select 1 from worker w join worker_credential c on c.id = w.credential_id
+    where w.tenant_id = ${row}.tenant_id and w.last_seen_at > ${since} and c.revoked_at is null
+      and (c.workspace_id is null or c.workspace_id = ${row}.workspace_id)
+      and c.pool is not distinct from ${row}.pool
+      ${
+        table === "task"
+          ? sql`and (task.connector is null or coalesce(w.connectors,
+              ${sql.val([...READ_BY_EVERY_WORKER])}::text[]) @> array[task.connector])`
+          : sql``
+      }
+  )`;
+}
+
 /** The machine a worker says it shares with others, and how many scripts it takes at once. */
 export interface MachineClaim {
   name: string;

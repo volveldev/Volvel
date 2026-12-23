@@ -23,7 +23,7 @@ The page is reached from the [Runs](runs) list (a model run's row, its **Open** 
 | version *n* | The deployed version the run used. |
 | "This model alone" or "Asked for *model*, to *models*" | What the run was asked for. A run of a model with what reads it says "Asked for *model*, and every model that reads it"; one of several models lists them. |
 | **Retry of a run** | On a run that retries another: links to that run. |
-| **Cancel run** | While the run goes. Asks "Cancel this run?" ("Models still waiting do not run. One that is running has its statement canceled, and its table keeps the rows it had.") with **Cancel run** and **Keep running**, then says "Canceled. Models that were waiting will not run." |
+| **Cancel run** | While the run goes. Asks "Cancel this run?" ("Models still waiting do not run. One that is running is stopped, and its table keeps the rows it had, unless its new rows are already being saved.") with **Cancel run** and **Keep running**, then says "Canceled. Models that were waiting will not run." |
 | **Re-run** | A menu, once the run has ended: **Retry what failed (N models)…** and **Again, as asked…**. See below. A backfill's says **Retry the slices that did not succeed (N slices)…**, with the models that run once after them. |
 | **Copy as curl: run this again as asked** | Copies the `POST …/pipeline-runs/<id>/retry` call with an empty `{}` body, which asks for the same request again. |
 

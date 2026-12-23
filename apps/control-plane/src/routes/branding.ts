@@ -8,6 +8,7 @@ import { cleanTheme, themeCss } from "../kernel/apps/theme.js";
 import { badRequest, notFound } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import { logoVersion } from "../kernel/logo.js";
 import { NoContent } from "./shared.js";
 
 /** What the console calls itself when the operator has not named it. */
@@ -21,6 +22,10 @@ const Branding = Type.Object({
   productName: Type.String({ description: "The name the console shows for itself." }),
   named: Type.Boolean({ description: "Whether the operator set the name, or it is the default." }),
   logo: Type.Boolean({ description: "Whether a logo is set." }),
+  logoVersion: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "Changes when the logo does. Add it to the logo's address as `?v=`. Null without a logo.",
+  }),
   theme: Type.Object({
     tokens: ThemeTokens,
     dark: ThemeTokens,
@@ -46,6 +51,7 @@ export function brandingRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         productName: found?.product_name ?? DEFAULT_PRODUCT_NAME,
         named: Boolean(found?.product_name),
         logo: Boolean(found?.logo_key),
+        logoVersion: logoVersion(found?.logo_key),
         theme: { tokens: found?.theme.tokens ?? {}, dark: found?.theme.dark ?? {} },
         docsUrl: kernel.config.docsUrl ?? null,
       };

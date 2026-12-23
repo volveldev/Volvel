@@ -249,6 +249,8 @@ describe("what a backfill may be", () => {
           heldBy: null,
           window: null,
           whole: false,
+          // A backfill replaces no table whole.
+          rowsReplaced: null,
           running: null,
           last: null,
         },
