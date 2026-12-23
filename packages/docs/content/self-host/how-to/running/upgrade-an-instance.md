@@ -12,7 +12,7 @@ By the end the instance runs a newer image on the same data.
 
 - A [backup](back-up-an-instance). There is no downgrade: you go back by restoring it.
 - The new image, built or loaded on the machine ([Build the image from source](build-the-image)).
-- Standalone workers keep working with an instance up to three minor versions newer than themselves. Upgrade the instance first, then the workers.
+- Standalone workers keep working with an instance up to three minor versions newer than themselves. Upgrade the instance first, then the workers. Some fixes of a release are in the worker. Upgrade your workers soon after the instance.
 
 ## Upgrade
 
@@ -31,6 +31,29 @@ By the end the instance runs a newer image on the same data.
 :::
 
 To run migrations without starting the instance, run `node dist/main.js migrate`. It says "The database is up to date, at level N." or how many it applied.
+
+## Upgrade to 0.15.0
+
+For this upgrade, stop all old replicas of the control plane before the first new one starts. Stop the worker host with them. Do not replace the replicas one at a time. An old replica does not know what a new one writes down about its work, so both can do the same work.
+
+The instance does not answer until the new version is ready. Your standalone workers can go on. Upgrade them soon after the instance.
+
+- **Docker Compose.** Build the image first, then stop the old containers, then start the new ones. When a service stops, the scripts in progress have 30 seconds to finish.
+
+  ```bash
+  git pull
+  docker compose -f deploy/compose/compose.yaml build
+  docker compose -f deploy/compose/compose.yaml stop control-plane worker-host
+  docker compose -f deploy/compose/compose.yaml up -d --wait
+  ```
+
+- **Fly.io.** By default, `fly deploy` updates the machines one at a time. Add `--strategy immediate`, which brings all machines down for the update at once:
+
+  ```bash
+  fly deploy . --config deploy/fly/fly.toml --dockerfile Dockerfile --strategy immediate
+  ```
+
+- **Another platform.** Set the number of old replicas to 0 and wait until they are gone. Then start the new version.
 
 ## The result
 
