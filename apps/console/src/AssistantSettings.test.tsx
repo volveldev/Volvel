@@ -150,18 +150,20 @@ test("not set up: a tenant admin chooses Anthropic, tests a key, takes the sugge
   expect(screen.getByRole("button", { name: "Replace the key" })).toBeTruthy();
 });
 
-test("a refused key: Test says the provider's words under the key, and Save is refused with the same words", async () => {
+test("a refused key: Test says the provider's words under the key, and Save says them in its bar", async () => {
   show(<AssistantSettings base={base} tenantId="t1" />);
   fireEvent.change(await screen.findByLabelText("Provider"), { target: { value: "anthropic" } });
   fireEvent.change(screen.getByLabelText("Key"), { target: { value: "bad" } });
   fireEvent.click(screen.getByRole("button", { name: "Test key" }));
   expect(await screen.findByText(/Anthropic refused the key\. invalid x-api-key/)).toBeTruthy();
   save();
-  expect(await screen.findByText("invalid x-api-key")).toBeTruthy();
+  expect(
+    await screen.findByText("Anthropic refused the key, so nothing was saved. invalid x-api-key"),
+  ).toBeTruthy();
   expect(puts()).toEqual([]);
 });
 
-test("a key the server refuses on save is said under the key, and nothing is saved", async () => {
+test("a key the server refuses on save is said in the bar with Save, and nothing is saved", async () => {
   routes[`PUT ${settingsPath}`] = () =>
     new Response(
       JSON.stringify({ status: 400, code: "assistant_key_refused", detail: "invalid x-api-key" }),
@@ -171,7 +173,10 @@ test("a key the server refuses on save is said under the key, and nothing is sav
   fireEvent.change(await screen.findByLabelText("Provider"), { target: { value: "anthropic" } });
   fireEvent.change(screen.getByLabelText("Key"), { target: { value: "untested" } });
   save();
-  expect(await screen.findByText("invalid x-api-key")).toBeTruthy();
+  const said = await screen.findByText(
+    "Anthropic refused the key, so nothing was saved. invalid x-api-key",
+  );
+  expect(said.closest('[aria-label="Unsaved changes"]')).toBeTruthy();
 });
 
 test("the provider not answering is the provider down, not a bad key, and the saved model is kept", async () => {

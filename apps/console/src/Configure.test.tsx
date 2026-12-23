@@ -341,7 +341,15 @@ test("deploying one change that cannot be deployed lists what it names, with a w
       },
     },
   ];
-  show(<DeployMenu root={root} link={link} path="orders/sync" onDeployed={() => {}} />);
+  show(
+    <DeployMenu
+      root={root}
+      link={link}
+      path="orders/sync"
+      draft={undefined}
+      onDeployed={() => {}}
+    />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Deploy" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: "This change only" }));
   const dialog = await screen.findByRole("dialog");

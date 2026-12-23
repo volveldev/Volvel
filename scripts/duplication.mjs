@@ -22,9 +22,10 @@
  * jscpd writes its report under node_modules/.cache/jscpd, never into a tracked folder.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { writeBaseline } from "./baseline.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const BASELINE = join(ROOT, "scripts/duplication.json");
@@ -124,7 +125,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     console.log(`jscpd: ${clones.length} clones, ${lines} duplicated lines, as the baseline says.`);
   } else if (command === "record") {
     const { clones, lines } = scan();
-    writeFileSync(BASELINE, `${JSON.stringify(measure(clones), null, 2)}\n`);
+    writeBaseline(BASELINE, measure(clones));
     console.log(`scripts/duplication.json: ${clones.length} clones, ${lines} duplicated lines.`);
   } else {
     console.error("Usage: node scripts/duplication.mjs check | record");

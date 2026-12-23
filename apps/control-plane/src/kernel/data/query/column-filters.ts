@@ -11,13 +11,24 @@ import { dayValue } from "./reader-days.js";
  * they run under the reader's own row rules, so a count is of the rows they may see.
  */
 
-/** The filters as conditions of a visual query. A day's "at most" takes the whole day. */
+/**
+ * The filters as conditions of a visual query. A day's "at most" takes the whole day. A range is
+ * its two ends, so one that ends before it begins, as a range half typed does, finds no rows: the
+ * reader sees an empty table with the filter on it, and not a refusal.
+ */
 export function visualConditionsOf(filters: readonly ColumnFilter[]): VisualCondition[] {
-  return filters.map((one): VisualCondition => {
-    if (one.op === "lte" && typeof one.value === "string" && isDay(one.value)) {
-      return { column: one.column, op: "lt", value: dayAfter(one.value) };
+  return filters.flatMap(({ column, op, value }): VisualCondition[] => {
+    if (op === "between") {
+      const [from, to] = value as [string | number, string | number];
+      return visualConditionsOf([
+        { column, op: "gte", value: from },
+        { column, op: "lte", value: to },
+      ]);
     }
-    return { column: one.column, op: one.op, value: one.value };
+    if (op === "lte" && typeof value === "string" && isDay(value)) {
+      return [{ column, op: "lt", value: dayAfter(value) }];
+    }
+    return [{ column, op, value }];
   });
 }
 

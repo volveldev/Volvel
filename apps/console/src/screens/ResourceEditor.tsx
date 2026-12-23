@@ -541,9 +541,14 @@ export function ResourceEditor({
                   label="Name and path"
                   row={{ path: opened, kind, ownership: "ui" }}
                   unsaved={dirty}
+                  draft={draft}
                   onDone={(next) => {
                     if (next !== opened) navigate(`${link}/resources/edit/${kind}/${next}`);
-                    else setState("draft");
+                    // Only the title changed: what is on the screen stays, with what was typed since.
+                    else {
+                      setState("draft");
+                      drafts.reload();
+                    }
                   }}
                 />
               ) : null}
@@ -573,6 +578,7 @@ export function ResourceEditor({
                   root={root}
                   link={link}
                   path={path}
+                  draft={draft}
                   disabled={busy}
                   onDeployed={() => setState("deployed")}
                 />

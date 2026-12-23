@@ -20,6 +20,7 @@ Lines are current at commit `14f7d5b9` (branch phase-31-write-the-docs). Paths a
 | An end user in the group with these bindings started a flow and a script through the API. | run: POST flow-runs and runs as Jess Morgan, 201 both | writer, run on the instance 2026-11-23; second agent, 2026-11-23 | holds as run |
 | App address /apps/<tenant>/<workspace>/<app>/. | `kernel/apps/address.ts:25` | writer, run on the instance 2026-11-23; second agent, 2026-11-23 | holds as run |
 | Files no deployable bundle names are removed a week after. | `inventory/apps-as-code.md` APP-17; fixed/app.md | writer, read in code, not run; second agent, 2026-11-23 | not re-read in code; second agent to check |
+| `useQuery` gives `error` when a read fails, and `data` stays `undefined` when nothing was read before. | `packages/app/src/hooks.ts`; `packages/app/src/app.test.tsx` | writer, read in code, not run, 2026-12-23 | holds |
 
 ## Second check, 2026-11-23 (Checked by: second agent, 2026-11-23)
 

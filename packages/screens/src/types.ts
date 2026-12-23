@@ -35,6 +35,8 @@ export type WireData =
     }
   | {
       shape: "summary";
+      /** There are more groups than were read: `rows` holds the first of them, in their order. */
+      cut?: true;
       columns: ColumnInfo[];
       breakdowns: string[];
       values: string[];
