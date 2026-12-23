@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { NewModelHost, SaveAsModelDialog } from "./pipelines/NewModel.tsx";
 import { closeNewModel, openNewModel } from "./pipelines/newModel.ts";
+import { useNavigationGuard } from "./router.tsx";
 import { show } from "./testing.tsx";
 
 configure({ asyncUtilTimeout: 5_000 });
@@ -373,4 +374,38 @@ test("Save as a model of a query that reads no model's table must be given a pip
   fireEvent.click(within(dialog).getByRole("button", { name: "Create draft and open" }));
   expect(await within(dialog).findByText("Select a pipeline, or Not in a pipeline.")).toBeTruthy();
   expect(puts()).toHaveLength(0);
+});
+
+test("Save as a model opens the model of a query never saved at once, and asks about the changes of a saved one", async () => {
+  // The Queries screen with SQL typed that is not saved.
+  const Typed = ({ query }: { query: string | undefined }) => {
+    useNavigationGuard(true, "Not saved.");
+    return (
+      <SaveAsModelDialog
+        open
+        root={root}
+        link={link}
+        sql="select * from clinics"
+        query={query}
+        onClose={() => {}}
+      />
+    );
+  };
+  checkInputs = [{ name: "clinics", kind: "table", line: 1, column: 15 }];
+  for (const query of [undefined, "reports/clinics"]) {
+    history.replaceState(null, "", "/queries");
+    show(<Typed query={query} />);
+    const dialog = await screen.findByRole("dialog", { name: "Save as a model" });
+    const name = query ? "saved_one" : "new_one";
+    fireEvent.change(within(dialog).getByLabelText("Pipeline"), { target: { value: "~" } });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: name } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create draft and open" }));
+    if (query) {
+      const question = await screen.findByRole("dialog", { name: "Leave without saving?" });
+      expect(location.pathname).toBe("/queries");
+      fireEvent.click(within(question).getByRole("button", { name: "Leave" }));
+    }
+    await waitFor(() => expect(location.pathname).toBe(`${link}/pipelines/edit/${name}`));
+    cleanup();
+  }
 });

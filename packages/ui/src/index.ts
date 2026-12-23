@@ -62,6 +62,7 @@ export {
   NumberField,
   pastLimit,
   SelectField,
+  symbolOf,
   TextAreaField,
   TextField,
   utcInputValue,

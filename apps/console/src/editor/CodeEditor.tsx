@@ -239,6 +239,8 @@ export function CodeEditor({
   const goTo = useRef<(line: number, column: number) => void>(() => {});
   /** What the editor reported lately, oldest first. */
   const typed = useRef<string[]>([]);
+  /** Set while text given from outside is put in: it is not reported back as a change. */
+  const putting = useRef(false);
   /** Marks problems given from outside on the document. Set once the editor is there. */
   const mark = useRef<(problems: readonly Marker[]) => void>(() => {});
   const editor = useRef<{
@@ -534,6 +536,8 @@ export function CodeEditor({
         });
         report();
         const listening = created.onDidChangeModelContent((changed) => {
+          // Nobody typed it: an editor would show what it has just opened as not saved.
+          if (putting.current) return history();
           // A slash typed on a line that holds nothing else asks what to insert. It is taken out.
           const only = changed.changes.length === 1 ? changed.changes[0] : undefined;
           if (only?.text === "/" && latest.current.onSlash && !changed.isUndoing) {
@@ -643,7 +647,12 @@ export function CodeEditor({
     if (!current || current.getValue() === value) return;
     if (current.hasTextFocus() && typed.current.includes(value)) return;
     typed.current = [];
-    replace.current(value);
+    putting.current = true;
+    try {
+      replace.current(value);
+    } finally {
+      putting.current = false;
+    }
   }, [value]);
 
   const said = frontmatter?.hint;
