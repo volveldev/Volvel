@@ -751,6 +751,29 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
     );
 
+    /** Changes a row of a source. With `from`, only if it still holds what the change was made from. */
+    const changeSourceRow = async (
+      params: { t: string; w: string; table: string; key: string; "*": string },
+      values: Record<string, unknown>,
+      from?: Record<string, unknown>,
+    ) => {
+      const path = wildPath(params);
+      // Not updateRowKeepingFiles: a source table has no file column. `platformType`
+      // (kernel/data/sources.ts) maps a source's column types to text, number, json and the
+      // like, never "file", and the files Volvel stores are named only by a workspace table's
+      // file column. A source's own file reference is plain text to Volvel, not a file it keeps.
+      await refuseWriteThroughWorkers(db, { tenantId: params.t, workspaceId: params.w }, path);
+      return onSource(params, path, async (source) => {
+        const target = await sourceTable(source.db, source.schema, path, params.table);
+        if (!from) return updateRow(source.db, target, params.key, values);
+        // One transaction: the row that was compared is the row that is changed.
+        return source.db.transaction().execute(async (trx) => {
+          await refuseChangedSince(trx, target, params.key, values, from);
+          return updateRow(trx, target, params.key, values);
+        });
+      });
+    };
+
     app.patch(
       `${base}/source-row/:table/:key/*`,
       {
@@ -766,20 +789,7 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params, body }) => {
-        const path = wildPath(params);
-        // Not updateRowKeepingFiles: a source table has no file column. `platformType`
-        // (kernel/data/sources.ts) maps a source's column types to text, number, json and the
-        // like, never "file", and the files Volvel stores are named only by a workspace table's
-        // file column. A source's own file reference is plain text to Volvel, not a file it keeps.
-        await refuseWriteThroughWorkers(db, { tenantId: params.t, workspaceId: params.w }, path);
-        const row = await onSource(params, path, async (source) =>
-          updateRow(
-            source.db,
-            await sourceTable(source.db, source.schema, path, params.table),
-            params.key,
-            body,
-          ),
-        );
+        const row = await changeSourceRow(params, body);
         ctx.mutated = true;
         return row;
       },
@@ -802,16 +812,7 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params, body }) => {
-        const path = wildPath(params);
-        await refuseWriteThroughWorkers(db, { tenantId: params.t, workspaceId: params.w }, path);
-        const row = await onSource(params, path, async (source) => {
-          const target = await sourceTable(source.db, source.schema, path, params.table);
-          // One transaction: the row that was compared is the row that is changed.
-          return source.db.transaction().execute(async (trx) => {
-            await refuseChangedSince(trx, target, params.key, body.values, body.from);
-            return updateRow(trx, target, params.key, body.values);
-          });
-        });
+        const row = await changeSourceRow(params, body.values, body.from);
         ctx.mutated = true;
         return row;
       },

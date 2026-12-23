@@ -1029,6 +1029,38 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
     );
 
+    /** Changes a row. With `from`, only if it still holds what the change was made from. */
+    const changeRow = async (
+      ctx: Parameters<typeof enter>[0],
+      params: Parameters<typeof enter>[1] & { id: string; "*": string },
+      values: Record<string, unknown>,
+      from?: Record<string, unknown>,
+    ) => {
+      const { target, scope } = await enter(ctx, params, wildPath(params), "write");
+      const row = await withData(
+        kernel,
+        { tenantId: params.t, workspaceId: params.w },
+        scope,
+        async (data) => {
+          // In the change's own transaction: the row that was compared is the row that is changed.
+          if (from) await refuseChangedSince(data, target, params.id, values, from);
+          return updateRowKeepingFiles(
+            kernel,
+            data,
+            { tenantId: params.t, id: params.w },
+            ctx.principal,
+            target,
+            params.id,
+            values,
+            ctx,
+          );
+        },
+      );
+      ctx.mutated = true;
+      await announceRows(kernel, params.t, params.w, target.name, "updated", [params.id]);
+      return row;
+    };
+
     app.patch(
       `${base}/row/:id/*`,
       {
@@ -1048,28 +1080,7 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 200: AnyObject },
         },
       },
-      async ({ ctx, params, body }) => {
-        const { target, scope } = await enter(ctx, params, wildPath(params), "write");
-        const row = await withData(
-          kernel,
-          { tenantId: params.t, workspaceId: params.w },
-          scope,
-          (data) =>
-            updateRowKeepingFiles(
-              kernel,
-              data,
-              { tenantId: params.t, id: params.w },
-              ctx.principal,
-              target,
-              params.id,
-              body,
-              ctx,
-            ),
-        );
-        ctx.mutated = true;
-        await announceRows(kernel, params.t, params.w, target.name, "updated", [params.id]);
-        return row;
-      },
+      async ({ ctx, params, body }) => changeRow(ctx, params, body),
     );
 
     app.post(
@@ -1094,30 +1105,7 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 200: AnyObject },
         },
       },
-      async ({ ctx, params, body }) => {
-        const { target, scope } = await enter(ctx, params, wildPath(params), "write");
-        const row = await withData(
-          kernel,
-          { tenantId: params.t, workspaceId: params.w },
-          scope,
-          async (data) => {
-            await refuseChangedSince(data, target, params.id, body.values, body.from);
-            return updateRowKeepingFiles(
-              kernel,
-              data,
-              { tenantId: params.t, id: params.w },
-              ctx.principal,
-              target,
-              params.id,
-              body.values,
-              ctx,
-            );
-          },
-        );
-        ctx.mutated = true;
-        await announceRows(kernel, params.t, params.w, target.name, "updated", [params.id]);
-        return row;
-      },
+      async ({ ctx, params, body }) => changeRow(ctx, params, body.values, body.from),
     );
 
     app.get(

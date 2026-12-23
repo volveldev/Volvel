@@ -1,6 +1,6 @@
 {
-  "clones": 392,
-  "lines": 3897,
+  "clones": 389,
+  "lines": 3882,
   "pairs": {
     "apps/console/src/assistant/chat.ts apps/control-plane/src/kernel/conversations.ts": 6,
     "apps/console/src/flowCanvas.ts apps/console/src/flowCanvas.ts": 8,
@@ -62,7 +62,7 @@
     "apps/console/src/screens/CodeSettings.tsx apps/console/src/screens/CodeSettings.tsx": 34,
     "apps/console/src/screens/ColumnControls.tsx apps/console/src/screens/Data.tsx": 14,
     "apps/console/src/screens/ColumnControls.tsx packages/ui/src/Grid.tsx": 10,
-    "apps/console/src/screens/Data.tsx apps/console/src/screens/Data.tsx": 86,
+    "apps/console/src/screens/Data.tsx apps/console/src/screens/Data.tsx": 71,
     "apps/console/src/screens/Data.tsx apps/console/src/screens/docs/Docs.tsx": 8,
     "apps/console/src/screens/docs/Docs.tsx apps/console/src/screens/docs/Docs.tsx": 16,
     "apps/console/src/screens/docs/PageDetails.tsx apps/console/src/screens/docs/PageDetails.tsx": 11,

@@ -21,6 +21,9 @@ export function useRowClash() {
   const answer = useRef<(kept: Kept) => void>(undefined);
   const end = useCallback((kept: Kept) => {
     setOpen(false);
+    // Closed without an answer: told when the dialog has gone, so that the cell or the field can
+    // take the keyboard back.
+    if (kept === undefined) return;
     answer.current?.(kept);
     answer.current = undefined;
   }, []);
@@ -44,6 +47,10 @@ export function useRowClash() {
       <Dialog
         open={open}
         onClose={() => end(undefined)}
+        onClosed={() => {
+          answer.current?.(undefined);
+          answer.current = undefined;
+        }}
         title={
           one
             ? `Someone else changed ${one.name} too`

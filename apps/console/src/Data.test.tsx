@@ -4271,6 +4271,8 @@ describe("two people who change the same value of a row (#1189)", () => {
     await screen.findByText("Someone else changed it. Nothing was saved.");
     const still = screen.getByLabelText("number", { selector: "td textarea" });
     expect((still as HTMLTextAreaElement).value).toBe("mine");
+    // The keyboard goes on in the cell.
+    await waitFor(() => expect(document.activeElement).toBe(still));
     expect(row.number).toBe("theirs");
   });
 

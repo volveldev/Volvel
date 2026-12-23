@@ -450,6 +450,20 @@ function EditableCell<Row extends Record<string, unknown>>({
       setBusy(false);
     }
   };
+  // The control is disabled while its value is saved, which takes the keyboard from it. Refused, the
+  // person goes on where they were, unless they have gone somewhere else.
+  const cell = useRef<HTMLSpanElement>(null);
+  const saving = useRef(false);
+  useEffect(() => {
+    const ended = saving.current && !busy;
+    saving.current = busy;
+    if (!ended || !controlled || error === undefined) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      cell.current?.querySelector<HTMLElement>("input, textarea, select")?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [busy, controlled, error]);
   // A refusal is said in the cell.
   const save = (next: unknown) => send(next, from.current).catch(() => {});
 
@@ -503,7 +517,7 @@ function EditableCell<Row extends Record<string, unknown>>({
       : undefined;
   if (control !== undefined) {
     return (
-      <span className="flex min-w-0 flex-col gap-0.5" aria-busy={busy || undefined}>
+      <span ref={cell} className="flex min-w-0 flex-col gap-0.5" aria-busy={busy || undefined}>
         {control}
         {error ? (
           <span role="alert" className="text-meta text-danger">
@@ -589,7 +603,7 @@ function EditableCell<Row extends Record<string, unknown>>({
   const look =
     "-mx-1.5 w-[calc(100%+0.75rem)] min-w-24 rounded-inner border border-action bg-surface px-1.5 text-ink";
   return (
-    <span className="flex flex-col gap-0.5">
+    <span ref={cell} className="flex flex-col gap-0.5">
       {lines > 0 ? (
         <textarea
           {...field}
