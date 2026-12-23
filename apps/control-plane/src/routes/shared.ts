@@ -172,3 +172,17 @@ export async function countPreview(kernel: Kernel, ctx: RequestContext): Promise
     );
   }
 }
+
+/** What a deploy goes ahead with, and says. */
+export const DeployWarnings = Type.Array(
+  Type.Object({
+    path: Type.String(),
+    message: Type.String(),
+    notSetUp: Type.Optional(
+      Type.Literal(true, {
+        description:
+          "The warning is about something that is not set up in this workspace. A run that reaches it fails until it is.",
+      }),
+    ),
+  }),
+);

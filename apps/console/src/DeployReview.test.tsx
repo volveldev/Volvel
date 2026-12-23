@@ -224,6 +224,74 @@ test("the release screen's review shows it beside what the deploy does", async (
   expect(section.textContent).toContain("This deploy changes 2 tables");
 });
 
+test("only what is not set up is said to be, and any other warning says its own words alone", async () => {
+  preview = {
+    possible: true,
+    refusal: null,
+    summary: {
+      created: 1,
+      updated: 0,
+      deleted: 0,
+      data: [],
+      changes: [],
+      warnings: [
+        {
+          path: "/connections/mail",
+          message: 'the connection "mail" is not set up in this workspace',
+          notSetUp: true,
+        },
+        { path: "handbook/index", message: "handbook/index says its order. Move it." },
+        { path: "handbook/index", message: "handbook/index says its icon. Move it." },
+      ],
+    },
+  };
+  vi.stubGlobal("fetch", async (address: string) => {
+    const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200 });
+    if (address.endsWith("/changes/preview")) return json(preview);
+    if (address.endsWith("/drafts")) {
+      return json({
+        items: [
+          {
+            path: "sales/daily",
+            kind: "model",
+            change: "update",
+            deleted: false,
+            updatedAt: new Date().toISOString(),
+            about: ["Changes its SQL and merge key."],
+          },
+        ],
+      });
+    }
+    return json({ items: [] });
+  });
+  show(
+    <Release
+      base="/tenants/t1"
+      root="/tenants/t1/workspaces/w1"
+      link={link}
+      workspace={{ id: "w1", name: "Dev", type: "dev", linkedWorkspaceId: null }}
+      step="review"
+      reload={() => {}}
+    />,
+  );
+  const box = async (title: RegExp) =>
+    (await screen.findByText(title)).closest("div") as HTMLElement;
+  const missing = await box(/Not set up here/);
+  expect(
+    within(missing)
+      .getAllByRole("listitem")
+      .map((one) => one.textContent),
+  ).toEqual([
+    'the connection "mail" is not set up in this workspace. A run that reaches it fails until it is set up.',
+  ]);
+  const rest = await box(/Check these/);
+  expect(
+    within(rest)
+      .getAllByRole("listitem")
+      .map((one) => one.textContent),
+  ).toEqual(["handbook/index says its order. Move it.", "handbook/index says its icon. Move it."]);
+});
+
 test("a folder deleted with everything in it is one group, and one Delete N drafts takes it back (#766)", async () => {
   const sent: { address: string; body: unknown }[] = [];
   const deletion = (path: string, kind: string) => ({
