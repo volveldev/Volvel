@@ -4,6 +4,7 @@ import { CompiledQuery, Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import copyStreams from "pg-copy-streams";
 import { surviveLostConnections } from "./lost-connection.js";
+import { closeOpenTransactions } from "./open-transaction.js";
 import { type PoolStats, statsOf } from "./pool-stats.js";
 import type { PlatformSchema } from "./schema.js";
 
@@ -323,7 +324,7 @@ function pool(
   });
   // An idle connection the server closes must not take the control plane down.
   made.on("error", (error) => onError?.(error));
-  return surviveLostConnections(made, onError);
+  return closeOpenTransactions(surviveLostConnections(made, onError), onError);
 }
 
 /**
