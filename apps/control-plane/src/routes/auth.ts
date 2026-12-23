@@ -3,6 +3,7 @@ import { CLIENT_ADDRESS_HEADER } from "../kernel/auth.js";
 import { readOnly } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import { oddBody } from "../kernel/request-text.js";
 import { sendProblem } from "../problem.js";
 
 /**
@@ -48,6 +49,9 @@ export function authRoutes(kernel: Kernel): FastifyPluginAsync {
         if (response.status >= 500 && (await kernel.readOnly().catch(() => false))) {
           throw readOnly();
         }
+        // Nor does it say that the database refused a character of what was sent.
+        const odd = response.status >= 500 ? oddBody(request) : undefined;
+        if (odd) throw odd;
         if (response.status >= 400) {
           let parsed: { code?: string; message?: string } = {};
           try {

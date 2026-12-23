@@ -35,7 +35,6 @@ import { badRequest, forbiddenBecause, HttpError, notFound } from "../kernel/err
 import { readConnection, readGroupMember } from "../kernel/execution/bindings.js";
 import { loadBundle } from "../kernel/execution/bundles.js";
 import { accessToken, isOAuthSettings } from "../kernel/execution/oauth.js";
-import { redact, redactText } from "../kernel/execution/redact.js";
 import {
   activeRun,
   claimRun,
@@ -76,6 +75,7 @@ import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { pathNow } from "../kernel/resolve.js";
 import { revealSecret } from "../kernel/secrets.js";
+import { storedFields, storedText } from "../kernel/storable.js";
 import { runTraceparent } from "../kernel/trace.js";
 import { announceScriptRows } from "./data.js";
 import { landingRoutes } from "./landing.js";
@@ -614,8 +614,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           Buffer.byteLength(JSON.stringify(described)) <= MAX_RESULT_BYTES;
         await endTask(kernel, worker, params.id, {
           error: {
-            // Masked first and cut after, as a run's failure is.
-            message: redactText(body.error.message, known).slice(0, KEPT_FAILURE_MESSAGE),
+            message: storedText(body.error.message, known, KEPT_FAILURE_MESSAGE),
             ...(kept ? { described } : {}),
           },
         });
@@ -914,7 +913,8 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // Only the worker the run was given to may add to its log.
         await mustHold(db, worker, run.worker_id);
         if (body.entries.length > 0) {
-          // A line is stored masked: the values the run was given, and secret-named fields.
+          // A line is stored masked: the values the run was given, and secret-named fields. An odd
+          // character in one is replaced: refused, it would cost every line sent with it.
           const known = await servedValues(kernel, db, run);
           await db
             .insertInto("run_log")
@@ -924,8 +924,8 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 attempt: body.attempt,
                 logged_at: new Date(entry.time),
                 level: entry.level,
-                message: redactText(entry.message, known).slice(0, MAX_LOG_MESSAGE),
-                fields: JSON.stringify(cappedFields(redact(entry.fields ?? {}, undefined, known))),
+                message: storedText(entry.message, known, MAX_LOG_MESSAGE),
+                fields: JSON.stringify(cappedFields(storedFields(entry.fields ?? {}, known))),
               })),
             )
             .execute();

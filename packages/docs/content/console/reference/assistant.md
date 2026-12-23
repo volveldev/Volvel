@@ -110,9 +110,9 @@ In Ask first, when the assistant wants to run a script, start a flow, decide an 
 | --- | --- |
 | The sentence | What will happen, said first, such as "Start `inventory/reorder` with sku SKU-118, quantity 40." |
 | A production line | "This is a production workspace. What this changes, changes in production." and an amber edge, while the card waits and the workspace is production. |
-| The details | **Where**: the workspace, with a production tag when it is production. For a draft, its kind (flow, script, table, dashboard, app, interface, page, query, schedule or trigger) and its path, as a link, with the whole path on hover. For anything else, each input that it is given, by name, with its whole value as text. An input that names a row by its ID shows the row's label and the ID, such as "Hartley's (01J…)". A long value shows its first 12 lines. **Show all** shows the rest, and **Show less** cuts it to 12 lines again. |
+| The details | **Where**: the workspace, with a production tag when it is production. For a draft, its kind (flow, script, table, dashboard, app, interface, page, query, schedule or trigger) and its path, as a link, with the whole path on hover. For anything else, each input that it is given, by name, in the order the sentence names them, with its whole value as text. An input that names a row by its ID shows the row's label and the ID, such as "Hartley's (01J…)". A long value shows its first 12 lines. **Show all** shows the rest, and **Show less** cuts it to 12 lines again. |
 | **Once deployed** | For a draft that reaches outside once it is deployed, what it will do: a schedule or an event trigger that starts runs on its own, a webhook or a form at a public address, actions that run scripts or flows or change rows, an app or a documentation site anyone can open without signing in. |
-| The change | For a draft, what changes, as a before and after. It is cut to a height; **Show all** shows it whole and **Show less** cuts it again. |
+| The change | For a draft, what changes, as a before and after. A long change is cut to a height. Then **Show all** shows it whole, and **Show less** cuts it again. A change that fits has no button. |
 | The line under it | While it waits, the words in the next table. |
 | Buttons | **Do it** and **Don't**, or **Apply** and **Don't**. Neither has focus when the card arrives. |
 

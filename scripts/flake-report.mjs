@@ -7,6 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { CATEGORIES, loadQuarantine } from "./quarantine.mjs";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the colours of a log
 const COLOUR = /\u001b\[[0-9;]*m/g;
@@ -44,17 +45,36 @@ export function flakesOf(earlier, now) {
   return [...flakes.values()];
 }
 
+/**
+ * The entry of a test that `testsFailedIn` named, if it is on the list. Playwright's log joins names
+ * with "›" and may fill the line with a rule.
+ */
+const entryOf = (entries, test) => {
+  const name = test.replace(/[\s─]+$/, "").replaceAll(" › ", " > ");
+  return entries.find((entry) => `${entry.file} > ${entry.test}` === name);
+};
+
 /** The summary's words for the flakes found, or nothing when there were none. */
-export function flakeSummary(flakes) {
+export function flakeSummary(flakes, entries = []) {
   if (flakes.length === 0) return "";
+  const words = (test) => {
+    const entry = entryOf(entries, test);
+    return entry ? `${test} (quarantined, #${entry.issue}, ${entry.category})` : test;
+  };
+  const unlisted = flakes.some((flake) => flake.tests.some((test) => !entryOf(entries, test)));
+  const ask = unlisted
+    ? ` A new entry says what kind of flake it is, in its \`category\`: ${Object.keys(CATEGORIES)
+        .map((one) => `\`${one}\``)
+        .join(", ")}.`
+    : "";
   const lines = flakes.map((flake) => {
     const tests =
       flake.tests.length > 0
-        ? flake.tests.map((test) => `\n  - ${test}`).join("")
+        ? flake.tests.map((test) => `\n  - ${words(test)}`).join("")
         : "\n  - (no test named in its log: a step failed)";
     return `- **${flake.name}** failed on attempt ${flake.attempt} and passed on this one:${tests}`;
   });
-  return `### Passed on a rerun\n\nThe same commit failed and then passed: these are flakes. Fix them, or quarantine them with an issue (CONTRIBUTING.md, "How CI runs").\n\n${lines.join("\n")}\n`;
+  return `### Passed on a rerun\n\nThe same commit failed and then passed: these are flakes. Fix them, or quarantine them with an issue (CONTRIBUTING.md, "Flaky tests").${ask}\n\n${lines.join("\n")}\n`;
 }
 
 const gh = (...args) =>
@@ -85,7 +105,7 @@ async function main() {
     }
     return { ...flake, tests };
   });
-  const text = flakeSummary(flakes);
+  const text = flakeSummary(flakes, loadQuarantine());
   if (!text) return 0;
   console.log(text);
   for (const flake of flakes) {

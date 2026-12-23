@@ -1,7 +1,7 @@
 import { Field } from "@base-ui/react/field";
 import { moneyText, parseMoney } from "@volvel/widgets";
 import { ChevronDown } from "lucide-react";
-import type { ChangeEvent, KeyboardEvent, ReactNode } from "react";
+import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent, ReactNode } from "react";
 import {
   createContext,
   useCallback,
@@ -243,6 +243,9 @@ export interface TextFieldProps extends Common {
   onChange?: (value: string) => void;
   /** For a field whose Enter does something of its own, such as adding what is typed to a list. */
   onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+  /** For a field that takes a paste or a drop itself: the box drops the line breaks of either. */
+  onPaste?: (event: ClipboardEvent<HTMLInputElement>) => void;
+  onDrop?: (event: DragEvent<HTMLInputElement>) => void;
 }
 
 export function TextField({

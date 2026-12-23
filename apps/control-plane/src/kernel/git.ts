@@ -40,6 +40,7 @@ import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
 import { sameOrigin } from "./origin.js";
 import { keepsRepository } from "./repository-draft.js";
+import { storable, storableJson } from "./storable.js";
 import { currentAccess } from "./tenant/releases.js";
 
 /**
@@ -556,8 +557,8 @@ async function record(
         kind: operation.kind,
         status: operation.status,
         commit_id: operation.commit ?? null,
-        message: operation.message ?? null,
-        detail: JSON.stringify(operation.detail ?? {}),
+        message: operation.message ? storable(operation.message) : null,
+        detail: storableJson(operation.detail ?? {}),
         created_by_type: actor.principal.type,
         created_by_id: actor.principal.id,
       })

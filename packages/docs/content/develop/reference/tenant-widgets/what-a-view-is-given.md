@@ -19,7 +19,7 @@ A widget added in the builder starts with the definition's `defaults`. A setting
 | Shape | Fields |
 | --- | --- |
 | `rows` | `columns` and `rows`. |
-| `summary` | `columns`, `breakdowns` (the names of the columns that are breakdowns), `values` (the names of the value columns), `rows`, and where the input has them `previous`, `measures`, `buckets`, `span`, `trend`, `names` and `keys`. |
+| `summary` | `columns`, `breakdowns` (the names of the columns that are breakdowns), `values` (the names of the value columns), `rows`, and where the input has them `previous`, `compared`, `measures`, `buckets`, `span`, `trend`, `names` and `keys`. |
 | `record` | `columns`, and `record`: one row or `null`. |
 | `approvals` | `waiting` and `decided` (each step with its flow, fields and whether the viewer may decide it), `more`, and `decideIn`, which an instance that decides requests in the console would send. This instance does not send it: requests are decided in the app. |
 
@@ -29,7 +29,7 @@ In a `summary`, a row of the result has one key for each breakdown and each valu
 
 A `rows` input arrives as one page, with `total` (how many rows there are in all, when there is a next page) and, when there is one, `more()`: it asks the page for the next page, and the view is given the rows so far again. `sortBy(sort)` asks for the rows in the order of a column, read over all of them and not only the page; `sortBy(undefined)` asks for the order they come in, and `sorted` says which order the rows are in. Both are functions in the view, and in the frame they send a request to the page, which answers by giving the props again. The page only answers for an input the definition declares as `rows`, for a column the rows have, and at most four requests a second; it drops the rest.
 
-`filterBy(filters)` sets the reader's filters by column. Each filter is `{ column, op, value }`. `op` is `contains` (text), `in` (a list of values), `gte` or `lte` (a number or a day), or `between` (`[from, to]`, both ends included). The page keeps the filters in its address and gives them back as `filtered`. They narrow the rows that the page's filters leave. When the rows come a page at a time, the server filters every row, and `filteredOnServer` is true. Otherwise every row is here, and the view filters them. While a read with new filters is on its way, `filtering` is true, and the rows are from before. The page's rows are limited by its own rule, so a view that needs every row should read a summary.
+`filterBy(filters)` sets the reader's filters by column. Each filter is `{ column, op, value }`. `op` is `contains` (text), `in` (a list of values), `gte` or `lte` (a number or a day), or `between` (`[from, to]`, both ends included). The page keeps the filters in its address and gives them back as `filtered`. They narrow the rows that the page's filters leave. When the rows come a page at a time, the server filters every row, and `filteredOnServer` is true. Otherwise every row is here, and the view filters them. While a read with new filters is on its way, `filtering` is true, and the rows are from before. When the server refuses the filters, or they cannot be read, `filterProblem` says why. `rows` is then empty, and `columns` still has the columns. The page's rows are limited by its own rule, so a view that needs every row should read a summary.
 
 ## State
 

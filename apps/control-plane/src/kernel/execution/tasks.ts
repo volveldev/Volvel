@@ -10,6 +10,7 @@ import { isSourceConnectorName, noSourceReaderWords, READ_BY_EVERY_WORKER } from
 import type { Db, Trx } from "../audit.js";
 import { conflict, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
+import { storable } from "../storable.js";
 import type { WorkerScope } from "./runs.js";
 import { type MachineClaim, machineHasRoom, mustHold, onMachine, readersOf } from "./workers.js";
 
@@ -293,8 +294,10 @@ export async function endTask(
   kernel: Kernel,
   scope: WorkerScope | undefined,
   id: string,
-  outcome: TaskOutcome,
+  reported: TaskOutcome,
 ) {
+  // What a data source or another system said is kept, and handed on, as the database can hold it.
+  const outcome = storable(reported);
   const task = scope
     ? await heldTask(kernel.db, scope, id)
     : ((await kernel.db
