@@ -7,7 +7,7 @@ import { notFound } from "../errors.js";
 import { type Known, redactKnown, redactText } from "../execution/redact.js";
 import { knownIn } from "../execution/served.js";
 import type { Kernel } from "../kernel.js";
-import { tenantKey } from "../tenant-keys.js";
+import { sealingKey } from "../tenant-keys.js";
 import { OWNED_TABLES, type OwnedTable } from "./tables.js";
 import { TAR_END, tarEntry } from "./tar.js";
 
@@ -193,7 +193,7 @@ export async function* exportTenant(
   if (!exists) throw notFound("The tenant");
   // A tenant that never stored a secret is given its key now, so that every export has
   // one and an import can always tell a right passphrase from a wrong one.
-  await tenantKey(kernel.db, kernel.vault, tenantId);
+  await sealingKey(kernel.db, kernel.vault, tenantId);
   // The values every workspace of the tenant holds, masked in its conversations with the
   // assistant as they travel: those kept before they were masked too.
   const known = await knownIn(kernel, kernel.db, { tenantId });

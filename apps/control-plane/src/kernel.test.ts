@@ -6,7 +6,7 @@ import { authOptions } from "./kernel/auth.js";
 import { check, grants } from "./kernel/authorize.js";
 import { Vault } from "./kernel/crypto.js";
 import { FOLDER_STATE, PATH_EXEMPT, PATH_STATE } from "./kernel/rename.js";
-import { revealSecret } from "./kernel/secrets.js";
+import { revealSecret, setSecret } from "./kernel/secrets.js";
 import { ADMIN, type Client, startTestApp, type TestApp } from "./testing.js";
 
 let t: TestApp;
@@ -746,6 +746,47 @@ describe("secrets", () => {
     expect(() =>
       new Vault(Buffer.alloc(32, 1)).unwrapTenantKey(acme, wrapped.wrapped_key),
     ).toThrow();
+  });
+
+  test("a secret is read where nothing can be written", async () => {
+    const id = { tenantId: acme, workspaceId: dev, name: "STRIPE_KEY" };
+    const read = await t.db.transaction().execute(async (trx) => {
+      await sql`set transaction read only`.execute(trx);
+      return revealSecret(trx, t.kernel.vault, id);
+    });
+    expect(read).toBe("sk-live-9f8e7d6c5b4a");
+  });
+
+  test("the first two secrets of a tenant, stored at once, are sealed with one key", async () => {
+    const tenant = (await t.admin.post("/tenants", { slug: "first-use", name: "First use" })).body
+      .id as string;
+    const keys = () =>
+      t.db.selectFrom("tenant_key").selectAll().where("tenant_id", "=", tenant).execute();
+    expect(await keys()).toHaveLength(0);
+    const workspaceId = newId();
+    await t.db
+      .insertInto("workspace")
+      .values({ id: workspaceId, tenant_id: tenant, slug: "w", name: "W", type: "dev" })
+      .execute();
+    const id = (name: string) => ({ tenantId: tenant, workspaceId, name });
+    // Neither sees the other's key when it looks: both are open before either ends.
+    let waiting = 0;
+    let go = () => {};
+    const both = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    const store = (name: string) =>
+      t.db.transaction().execute(async (trx) => {
+        await sql`select 1`.execute(trx);
+        waiting += 1;
+        if (waiting === 2) go();
+        await both;
+        await setSecret(trx, t.kernel.vault, id(name), `value of ${name}`);
+      });
+    await Promise.all([store("ONE"), store("TWO")]);
+    expect(await keys()).toHaveLength(1);
+    for (const name of ["ONE", "TWO"])
+      expect(await revealSecret(t.db, t.kernel.vault, id(name))).toBe(`value of ${name}`);
   });
 
   test("a new secret refuses a name in use, so a mistyped name is never a quiet replacement", async () => {
