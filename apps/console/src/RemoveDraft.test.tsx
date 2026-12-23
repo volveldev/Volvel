@@ -533,7 +533,10 @@ describe("where it is used", () => {
       true,
     );
     expect(screen.getByRole("button", { name: "Keep this flow" })).toBeTruthy();
-    expect(screen.getByLabelText("The chosen step").querySelector("fieldset")?.disabled).toBe(true);
+    const panel = screen.getByLabelText("The chosen step");
+    expect(panel.querySelector("fieldset")?.disabled).toBe(true);
+    // Nothing in it takes the focus then, so the panel does, for a keyboard to scroll it.
+    expect(panel.tabIndex).toBe(0);
   });
 });
 

@@ -37,6 +37,15 @@ test("half open, it grows to the whole height from its grip, and shrinks back", 
   expect(sheet().dataset.sheet).toBe("half");
 });
 
+test("what it holds can be scrolled with the keyboard, also when nothing in it takes the focus", () => {
+  render(
+    <BottomSheet size="half" onSize={() => {}} label="The step's settings" title="This flow">
+      <p>Only words.</p>
+    </BottomSheet>,
+  );
+  expect(screen.getByText("Only words.").parentElement?.tabIndex).toBe(0);
+});
+
 test("Escape and its close button close it and say so, and closed it is out of reach", () => {
   const closed = vi.fn();
   render(<Sheet start="half" onClose={closed} />);

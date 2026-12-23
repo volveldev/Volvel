@@ -2530,6 +2530,9 @@ export function FlowEditor({
     <aside
       ref={inspector}
       aria-label="The chosen step"
+      // Beside the canvas it scrolls itself; in the sheet, the sheet does. Of a flow that is only
+      // read, nothing in it takes the focus.
+      tabIndex={docked ? 0 : undefined}
       onKeyDown={(event) => {
         // Escape in a step's settings goes back to the step on the canvas; the sheet closes by it too.
         if (!docked || event.key !== "Escape" || event.defaultPrevented) return;
@@ -2542,7 +2545,7 @@ export function FlowEditor({
         backToStep();
       }}
       className={`flex min-h-0 flex-1 flex-col gap-3 bg-surface p-4 ${
-        docked ? "overflow-y-auto border-line lg:border-l" : ""
+        docked ? "overflow-y-auto border-line focus-visible:-outline-offset-2! lg:border-l" : ""
       }`}
     >
       <ExpressionPreview.Provider value={previewSource}>

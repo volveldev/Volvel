@@ -362,6 +362,8 @@ test("#774: the Runs tab filters, counts and shows who started each run, and run
     expect(screen.getByRole("tab", { name: /^Test/ }).getAttribute("aria-selected")).toBe("true"),
   );
   const input = screen.getByRole("region", { name: "Input" });
+  // Straight under the page's own heading: no level is left out.
+  expect(within(input).getByRole("heading", { name: "Input", level: 2 })).toBeTruthy();
   await waitFor(() => expect(input.innerHTML).toContain("Grace"));
 });
 
