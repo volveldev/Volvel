@@ -203,7 +203,7 @@ test("a screen has help beside it on F1, with the team's own notes, and nothing 
 
   await page.goto(`/t/${made.tenant}/workspaces/${made.dev}/tables/orders`);
   const grid = page.getByRole("grid", { name: "Rows of orders" });
-  await expect(grid.getByText("A-2")).toBeVisible({ timeout: 30_000 });
+  await expect(grid.getByText("A-2", { exact: true })).toBeVisible({ timeout: 30_000 });
 
   // What a column holds is behind its heading.
   await grid.getByRole("button", { name: "About status" }).click();
