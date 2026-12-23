@@ -293,7 +293,7 @@ export const OWNED_TABLES: OwnedTable[] = [
     table: "model_run",
     ofTenant: own,
     ofWorkspace: inWorkspace,
-    // One that waits for another refers to it, and IDs grow with time.
+    // One can wait for a run that started after it. An import leaves that out (`waiting_for`).
     key: ["id"],
     export: "history",
   },
