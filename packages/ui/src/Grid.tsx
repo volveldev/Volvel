@@ -586,9 +586,9 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
   const focus = (r: number, c: number) => {
     const next = { r: Math.max(0, Math.min(r, last.r)), c: Math.max(0, Math.min(c, last.c)) };
     setActive(next);
-    requestAnimationFrame(() =>
-      table.current?.querySelector<HTMLElement>(`[data-cell="${next.r}:${next.c}"]`)?.focus(),
-    );
+    // At once, not a frame later: the next key may come before that frame, and a cell that takes
+    // the focus late makes itself the active one again.
+    table.current?.querySelector<HTMLElement>(`[data-cell="${next.r}:${next.c}"]`)?.focus();
   };
   const pad = props.density === "compact" ? "py-1" : "py-1.5";
   const lockFirst = props.lockFirst ?? true;
@@ -677,7 +677,8 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
         aria-label={props.label}
         aria-rowcount={rows.length + (filterable ? 2 : 1)}
         aria-multiselectable={checking || undefined}
-        className="w-full border-separate border-spacing-0 text-left"
+        // The ring of a cell is drawn inside it: outside, the cells that stay in place cover its edges.
+        className="w-full border-separate border-spacing-0 text-left [&_[data-cell]:focus-visible]:[outline-offset:calc(-1*var(--vx-focus-width))]!"
         onKeyDown={onKeyDown}
       >
         <thead className="sticky top-0 layer-sticky">

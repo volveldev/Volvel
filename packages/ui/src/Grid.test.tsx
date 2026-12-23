@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { keepsKey } from "./Grid.tsx";
 import { Grid, type GridColumn, parseValue, showValue } from "./index.ts";
@@ -292,6 +292,27 @@ describe("grid navigation (the WAI-ARIA grid pattern)", () => {
     expect(document.activeElement?.querySelector("input[type=checkbox]")).toBeTruthy();
     // Still one tab stop, wherever focus has gone.
     expect(grid.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+  });
+
+  test("keys pressed faster than the screen is drawn each count, and Enter edits the cell they lead to", () => {
+    const frames: FrameRequestCallback[] = [];
+    const slow = vi.spyOn(window, "requestAnimationFrame").mockImplementation((run) => {
+      frames.push(run);
+      return frames.length;
+    });
+    try {
+      const { grid } = mount();
+      (grid.querySelector('[tabindex="0"]') as HTMLElement).focus();
+      const press = (key: string) =>
+        fireEvent.keyDown(document.activeElement as HTMLElement, { key });
+      for (const key of ["Home", "ArrowRight", "ArrowRight"]) press(key);
+      // One frame is drawn between the arrows and Enter: what it does belongs to the first key.
+      act(() => frames.shift()?.(0));
+      press("Enter");
+      expect(screen.getByRole("textbox", { name: "total" })).toBeTruthy();
+    } finally {
+      slow.mockRestore();
+    }
   });
 
   test("Enter edits a cell, Escape puts back what was there and keeps focus on it", async () => {
