@@ -40,7 +40,7 @@ By the end you will have started a script run and a flow run with an idempotency
 
 ## What a key matches
 
-A key matches only within one workspace, one script or flow path, and one caller. So the same key can start a different script. The same key from another person or another API key starts its own run. If the script was renamed after the first run, the old path counts too, and the repeat still finds its first run.
+A key matches only within one workspace, one script or flow, and one caller. So the same key can start a different script. The same key from another person or another API key starts its own run.
 
 Volvel stores each key with its source in front. For the API, it stores `api:<caller id>:<key>`. Volvel uses these prefixes for the runs that it starts: `flow:`, `schedule:`, `poll:`, `event:`, `source:`, `form:`, `alert:`, `mcp:`, `assistant:`, `api:` and `hook:`. If your key starts with one of them, the request is refused with 400.
 
