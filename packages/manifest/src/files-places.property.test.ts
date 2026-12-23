@@ -105,7 +105,10 @@ test(
         // Two resources get one file only where a push refuses it.
         const shared = new Set(files.filter((file, index) => files.indexOf(file) !== index));
         for (const file of shared) expect(refused).toContain(file);
-        expect(read.problems).toEqual([]);
+        // What a refused file would say of itself does not matter: it is not written.
+        expect(
+          read.problems.filter((one) => !refused.some((file) => one.startsWith(`${file}:`))),
+        ).toEqual([]);
         const lost = manifests.filter((one) => refused.includes(fileOf(one)));
         kept += manifests.length - lost.length;
         refusals += lost.length;
@@ -175,3 +178,31 @@ test("a page that would be read as another page is refused by name (#1113)", () 
   expect(read.manifests.map((one) => one.path)).toEqual(["docs/guide/docs"]);
   expect(refused).toEqual(["platform/docs/guide/docs.md"]);
 });
+
+test("a file the build refuses to read is refused by name, not only said to be wrong", () => {
+  const { refused, read, files } = pushed([at("folder", "docs/docs/folder")], {
+    roots: [],
+    docs: [],
+    ignore: ["inventory/docs/docs"],
+    resources: "inventory",
+  });
+  expect(read.manifests).toEqual([]);
+  expect(refused).toEqual(files);
+});
+
+test("a thousand pages are placed in a moment, however long the lists of volvel.yaml are", () => {
+  const list = (name: string) => Array.from({ length: 1000 }, (_, one) => `${name}/folder-${one}`);
+  const manifests = Array.from({ length: 1000 }, (_, one) => at("doc", `guide/page-${one}`));
+  const docs = list("handbook");
+  const started = performance.now();
+  // Each folder of pages but the last is left unread, so that every one of them is tried.
+  const { refused, files } = pushed(manifests, {
+    roots: list("src"),
+    docs,
+    ignore: docs.slice(0, -1),
+  });
+  expect(refused).toEqual([]);
+  expect(files[0]).toBe("handbook/folder-999/guide/page-0.md");
+  // It takes about a second.
+  expect(performance.now() - started).toBeLessThan(20_000);
+}, 60_000);

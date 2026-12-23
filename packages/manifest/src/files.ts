@@ -126,6 +126,38 @@ function folderFileOf(file: string): { folder: string; legacy: boolean } | undef
   return undefined;
 }
 
+/** The folders of a list, to look up. By the list itself, which nobody changes once it is made. */
+const listed = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+/**
+ * The longest folder of a list that holds a path; the path `itself` counts too when that is asked.
+ * It looks up each folder the path is in, so a long list in `volvel.yaml` costs no more than a short one.
+ */
+function holding(path: string, list: readonly string[], itself = false): string | undefined {
+  let folders = listed.get(list);
+  if (folders === undefined) {
+    folders = new Set(list);
+    listed.set(list, folders);
+  }
+  if (itself && folders.has(path)) return path;
+  for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) {
+    const folder = path.slice(0, at);
+    if (folders.has(folder)) return folder;
+  }
+  return undefined;
+}
+
+/** The longest root that holds a path: the console's folder is always one. */
+function rootHolding(
+  path: string,
+  { folder, roots = [] }: Pick<RepositoryPlaces, "folder" | "roots">,
+  itself = false,
+): string | undefined {
+  const root = holding(path, roots, itself);
+  const inFolder = path.startsWith(`${folder}/`) || (itself && path === folder);
+  return inFolder && folder.length >= (root?.length ?? 0) ? folder : root;
+}
+
 /**
  * The folder a folder's file names, by where it is: under the longest docs root that holds it
  * (a folder of pages keeps its file beside them), else under the longest root. `""` when it is
@@ -134,15 +166,10 @@ function folderFileOf(file: string): { folder: string; legacy: boolean } | undef
 function placedFolder(
   dir: string,
   docs: readonly string[],
-  roots: readonly string[],
+  places: Pick<RepositoryPlaces, "folder" | "roots">,
 ): string | undefined {
-  for (const list of [docs, roots]) {
-    const root = [...list]
-      .sort((a, b) => b.length - a.length)
-      .find((one) => dir === one || dir.startsWith(`${one}/`));
-    if (root !== undefined) return dir === root ? "" : dir.slice(root.length + 1);
-  }
-  return undefined;
+  const root = holding(dir, docs, true) ?? rootHolding(dir, places, true);
+  return root === undefined ? undefined : dir.slice(root.length + 1);
 }
 
 /** What is said of a file named as other kinds are, `<path>.folder.yaml`: the name it is to have. */
@@ -177,14 +204,10 @@ export function docsRoots(config: Pick<RepositoryConfig, "docs"> | undefined, fo
   return config?.docs && config.docs.length > 0 ? config.docs : [`${folder}/docs`];
 }
 
-/** The folder of pages that holds a file: the longest one. None when none does. */
-const docsRootOf = (file: string, docs: readonly string[]): string | undefined =>
-  [...docs].sort((a, b) => b.length - a.length).find((one) => file.startsWith(`${one}/`));
-
 /** The page a Markdown file is, by where it is under a folder of pages. None when it is under none. */
 function docStem(file: string, docs: readonly string[]): string | undefined {
   if (!file.endsWith(".md")) return undefined;
-  const root = docsRootOf(file, docs);
+  const root = holding(file, docs);
   return root === undefined ? undefined : file.slice(root.length + 1, -".md".length);
 }
 
@@ -655,10 +678,11 @@ export function resourceOfFile(file: string): string {
  * the longest root that holds it. None when it is under no root, or when what
  * is left is not written as a path is.
  */
-function pathFromPlace(stem: string, roots: readonly string[]): string | undefined {
-  const root = [...roots]
-    .sort((a, b) => b.length - a.length)
-    .find((one) => stem.startsWith(`${one}/`));
+function pathFromPlace(
+  stem: string,
+  places: Pick<RepositoryPlaces, "folder" | "roots">,
+): string | undefined {
+  const root = rootHolding(stem, places);
   const inside = root === undefined ? undefined : stem.slice(root.length + 1);
   return inside !== undefined && new RegExp(PATH_PATTERN).test(inside) ? inside : undefined;
 }
@@ -696,8 +720,7 @@ const neverRead = (folder: string) =>
  * folder that is never read. A console folder named `build` inside it is not said here (#962).
  */
 const leftUnread = (file: string, { folder, ignore = [] }: RepositoryPlaces) =>
-  ignore.some((one) => file.startsWith(`${one}/`)) ||
-  (file.startsWith(`${folder}/`) && neverRead(folder));
+  holding(file, ignore) !== undefined || (file.startsWith(`${folder}/`) && neverRead(folder));
 
 /**
  * Where the console keeps a new file of a resource, from the repository's root. The rule (#1113):
@@ -739,7 +762,7 @@ export function newFileOf(
     if (one !== folder && one !== home && !isSourceFile(`${one}/${FOLDER_FILE}`)) return false;
     return holds === undefined
       ? docStem(file, docs) === path
-      : placedFolder(`${one}/${holds}`, docs, [folder, ...roots]) === holds;
+      : placedFolder(`${one}/${holds}`, docs, places) === holds;
   });
   return `${found ?? (ofPages ? home : folder)}/${name}`;
 }
@@ -960,7 +983,6 @@ export function renderRepositoryFiles(
   /** `pagesOnly` is worked out from all the resources (`pagesOnlyFolders`). Left out, from these. */
   options: RepositoryPlaces & { roots: readonly string[] },
 ): ResourceFile[] {
-  const roots = [...new Set([options.folder, ...options.roots])];
   const pagesOnly = options.pagesOnly ?? pagesOnlyFolders(manifests);
   return manifests
     .filter((manifest) => !manifest.path.startsWith("core/"))
@@ -971,7 +993,7 @@ export function renderRepositoryFiles(
         return renderOne(manifest, kinds, file, false);
       }
       const stem = file.slice(0, -`.${manifest.kind}.yaml`.length);
-      return renderOne(manifest, kinds, file, pathFromPlace(stem, roots) !== manifest.path);
+      return renderOne(manifest, kinds, file, pathFromPlace(stem, options) !== manifest.path);
     })
     .sort(byPath);
 }
@@ -1313,6 +1335,9 @@ export interface RepositoryConfig {
 /** The name of the file at a repository's root that says where its resource files are. */
 export const REPOSITORY_CONFIG = "volvel.yaml";
 
+/** The most folders one list of `volvel.yaml` has. */
+const MAX_LISTED = 1000;
+
 /** Reads `volvel.yaml`. A repository without one keeps its resource files in the one folder. */
 export function parseRepositoryConfig(text: string | undefined): {
   config: RepositoryConfig;
@@ -1354,9 +1379,15 @@ export function parseRepositoryConfig(text: string | undefined): {
       problems.push(`${REPOSITORY_CONFIG}: ${name} is a list of folders.`);
       continue;
     }
-    config[name] = (value as string[]).map((one) =>
-      trimTrailingSlashes(one.replace(/^\.?\/+/, "")),
-    );
+    if (value.length > MAX_LISTED) {
+      problems.push(
+        `${REPOSITORY_CONFIG}: ${name} lists ${value.length} folders, and can list at most ${MAX_LISTED}. Name a folder that holds several of them instead.`,
+      );
+      continue;
+    }
+    config[name] = [
+      ...new Set((value as string[]).map((one) => trimTrailingSlashes(one.replace(/^\.?\/+/, "")))),
+    ];
   }
   for (const [name, value] of [
     ["entry", entry],
@@ -1384,7 +1415,7 @@ export function parseRepositoryConfig(text: string | undefined): {
 export function ignoredFolder(path: string, config: RepositoryConfig): boolean {
   const name = path.split("/").at(-1) ?? "";
   if (name.startsWith(".") || NOT_THE_REPOSITORY.has(name)) return true;
-  return config.ignore.some((one) => path === one || path.startsWith(`${one}/`));
+  return holding(path, config.ignore, true) !== undefined;
 }
 
 /**
@@ -1452,7 +1483,7 @@ export function parseRepositoryFiles(
     if (!isResourceFile(file.path, options.kinds)) continue;
     const named = folderFileOf(file.path);
     if (named !== undefined) {
-      const folder = placedFolder(named.folder, docs, roots);
+      const folder = placedFolder(named.folder, docs, options);
       // A file of that name outside every root is somebody else's: a CI system's, say.
       if (folder !== undefined) folderFile(file, named, folder);
       continue;
@@ -1468,7 +1499,7 @@ export function parseRepositoryFiles(
       continue;
     }
     // A folder whose name is no part of a path: the file has to say its path itself.
-    const resource = pathFromPlace(stem, roots);
+    const resource = pathFromPlace(stem, options);
     yaml.set(name, { ...file, resource, kind, stem: name });
   }
   const found = new Map<string, string>();

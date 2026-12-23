@@ -1667,19 +1667,6 @@ describe("safety", () => {
         .filter((path) => path.includes("guide990"));
     expect(onBranch()).toEqual(["handbook/guide990.md"]);
 
-    // `volvel pull` is given it in the same place, and in the console's folder when docs: names none.
-    const given = async (query: string) => {
-      const { files, elsewhere } = (await alice.get(`${ws()}/resource-files?${query}`)).body as {
-        files: { path: string }[];
-        elsewhere: { path: string; resource: string }[];
-      };
-      return [files, elsewhere].map((list) =>
-        list.map((file) => file.path).filter((path) => path.includes("guide990")),
-      );
-    };
-    expect(await given("docs=handbook&folder=platform")).toEqual([[], ["handbook/guide990.md"]]);
-    expect(await given("")).toEqual([["docs/guide990.md"], []]);
-
     // It stays the console's page after a pull that brings in something else.
     commitOnBranch(
       { "handbook/other990.md": "---\ntitle: Other\n---\n\nA developer's.\n" },

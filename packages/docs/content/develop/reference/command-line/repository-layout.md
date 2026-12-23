@@ -81,8 +81,8 @@ ignore:
 
 With that file, `volvel build` of a repository that holds `src/lending/items.table.yaml` and `handbook/support/refunds.md` (a page with a title) lists the table `lending/items` and the doc `support/refunds`, and does not read `scratch/`.
 
-- `roots`, `ignore` and `docs` are lists of folders as text. A leading `./` or `/` and a trailing `/` are dropped.
-- A push from the console writes each file where these settings read it back as the same resource. If there is no such place, for example because `ignore` names the folder, the push writes nothing and names the file. `volvel pull` writes the file and warns.
+- `roots`, `ignore` and `docs` are lists of folders as text. A leading `./` or `/` and a trailing `/` are dropped. Each list holds at most 1,000 folders.
+- A push from the console writes each file where these settings read it back as the same resource. If there is no such place, for example because `ignore` names the folder, the push writes nothing and names the file. `volvel pull` does the same.
 - `entry` and `resources` are each one path as text, inside the repository, with `/` between its folders. The build refuses a path that has `..` or `\` in it, or that starts with a drive such as `C:`. It says that the path "cannot use `..` to leave the repository".
 - A flag of a command wins over the file: `--entry <file>` and `--resources <folder>`. `pull` takes only `--resources`.
 - If `resources` names a folder other than `platform`, that folder is the one that always gives paths; a `platform/` folder is then just a folder. A resource file in it is outside every folder that gives a path, and the build says so, naming the folder that does give paths (here `other`): `platform/cli-ideas.table.yaml: is outside every folder that gives a resource its path (other). Say its path in the file, as path: <path>, or keep it under one of them.`

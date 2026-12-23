@@ -1439,3 +1439,15 @@ describe("what the console writes is read back as the same resource", () => {
     }
   });
 });
+
+test("a list of volvel.yaml holds each folder once, and at most 1,000 of them", () => {
+  const said = (length: number) =>
+    parseRepositoryConfig(
+      `ignore:\n${Array.from({ length }, (_, one) => `  - a/${one}\n`).join("")}`,
+    );
+  expect(parseRepositoryConfig("ignore: [old, ./old/, new]").config.ignore).toEqual(["old", "new"]);
+  expect(said(1000).problems).toEqual([]);
+  expect(said(1001).problems).toEqual([
+    "volvel.yaml: ignore lists 1001 folders, and can list at most 1000. Name a folder that holds several of them instead.",
+  ]);
+});

@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { startTestApp, type TestApp } from "@volvel/control-plane/testing";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { consoleResourcesLeft, refusal, run, settingsPath } from "./cli.js";
@@ -160,11 +160,22 @@ const tenantRoutes =
     return extra(method, path);
   };
 
-test("a pull says where the repository keeps its pages, and warns when an older instance does not know it (#990, #1113)", async () => {
-  const page = { content: "---\ntitle: Guide\n---\n\nWhat a person wrote.\n" };
-  const rest = { drafts: [], bundleVersion: 1 };
-  /** Pulls into a new repository with this volvel.yaml, from an instance that knows `docs` or does not. */
-  const pull = async (config: string, knowsDocs: boolean) => {
+test("a pull puts each file where this repository reads it back, or writes nothing (#990, #1113)", async () => {
+  const page = { path: "docs/guide.md", content: "---\ntitle: Guide\n---\n\nText.\n" };
+  const limit = {
+    path: "inventory/limit.variable.yaml",
+    content: 'schemaVersion: 1\nbody:\n  default: "5"\n',
+  };
+  const folder = (path: string, title: string) => ({
+    path: `${path}/folder.yaml`,
+    content: `schemaVersion: 1\ntitle: ${title}\nbody: {}\n`,
+  });
+  /** Pulls into a new repository, and gives what it then holds. */
+  const pull = async (
+    config: string,
+    files: { path: string; content: string }[],
+    basis: string[] = [],
+  ) => {
     const dir = await mkdtemp(join(tmpdir(), "vx-cli-pull-"));
     await writeFile(join(dir, "volvel.yaml"), config);
     let asked = "";
@@ -172,54 +183,71 @@ test("a pull says where the repository keeps its pages, and warns when an older 
       if (path !== "/api/v1/tenants/t1/workspaces/w1/resource-files")
         return tenantRoutes(() => undefined)(method, path);
       asked = query.toString();
-      return knowsDocs && query.has("docs")
-        ? [
-            200,
-            {
-              ...rest,
-              files: [],
-              elsewhere: [{ ...page, path: "handbook/guide.md", resource: "guide" }],
-            },
-          ]
-        : [200, { ...rest, files: [{ ...page, path: "docs/guide.md" }], elsewhere: [] }];
+      const known = basis.map((one) => ({ path: one, hash: "h" }));
+      return [200, { files, elsewhere: [], drafts: [], bundleVersion: 1, basis: known }];
     });
     try {
       const args = ["pull", "--dir", dir, "--tenant", "acme", "--workspace", "main"];
       const result = await cli(args, { VOLVEL_URL: instance.address, VOLVEL_TOKEN: "k" });
-      const held = await Promise.all(
-        ["handbook/guide.md", "platform/docs/guide.md", "conf/docs/guide.md"].map(async (file) =>
-          (await readFile(join(dir, file), "utf8").catch(() => undefined)) ? [file] : [],
-        ),
+      const held = (await readdir(dir, { recursive: true, withFileTypes: true }))
+        .filter((one) => one.isFile())
+        .map((one) => relative(dir, join(one.parentPath, one.name)))
+        .filter((one) => one !== "volvel.yaml" && !one.startsWith(".platform"))
+        .sort();
+      const text = async (file: string) => await readFile(join(dir, file), "utf8");
+      const texts = Object.fromEntries(
+        await Promise.all(held.map(async (file) => [file, await text(file)] as const)),
       );
-      return { ...result, asked, held: held.flat() };
+      return { ...result, asked, held, texts };
     } finally {
       await instance.close();
       await rm(dir, { recursive: true, force: true });
     }
   };
-  const told = await pull("docs: [handbook]\nignore: [old]\n", true);
-  expect(told).toMatchObject({ code: 0, err: "", held: ["handbook/guide.md"] });
-  expect(told.asked).toBe("docs=handbook&ignore=old&folder=platform");
-
-  // The page is still written, where the older instance says, and the pull names it.
-  const older = await pull("docs: [handbook]\n", false);
-  expect(older).toMatchObject({ code: 0, held: ["platform/docs/guide.md"] });
-  expect(older.err).toContain("platform/docs/guide.md");
-  expect(older.err).toContain("If the instance is older than this CLI, upgrade it.");
-
-  // Nothing is asked for, or said, that the repository does not need.
-  expect(await pull("roots: [src]\n", false)).toMatchObject({
+  // The instance names a file as if there were no volvel.yaml. So does one from before the rule.
+  expect(await pull("docs: [handbook]\n", [page])).toMatchObject({
     code: 0,
     err: "",
-    asked: "roots=src",
-    held: ["platform/docs/guide.md"],
+    asked: "",
+    held: ["handbook/guide.md"],
   });
-  expect(await pull("resources: conf\n", false)).toMatchObject({
+  expect(await pull("resources: conf\n", [page])).toMatchObject({ held: ["conf/docs/guide.md"] });
+
+  // Under a root inside the console's folder, a file says its path, and a folder's file goes elsewhere.
+  const rooted = await pull("roots: [platform/inventory]\n", [
+    limit,
+    folder("inventory", "Inventory"),
+  ]);
+  expect(rooted).toMatchObject({
     code: 0,
-    err: "",
-    asked: "folder=conf",
-    held: ["conf/docs/guide.md"],
+    held: ["platform/docs/inventory/folder.yaml", "platform/inventory/limit.variable.yaml"],
   });
+  expect(rooted.texts["platform/inventory/limit.variable.yaml"]).toContain("path: inventory/limit");
+
+  // An instance from before 0.15.0 gives the folder `docs/x` the file of the folder of pages `x`.
+  const x = folder("docs/x", "X");
+  expect(await pull("", [x], ["docs/x/folder"])).toMatchObject({
+    code: 0,
+    held: ["platform/docs/docs/x/folder.yaml"],
+  });
+  expect(await pull("", [x], ["x/folder"])).toMatchObject({
+    held: ["platform/docs/x/folder.yaml"],
+  });
+  const both = await pull("", [x, x], ["docs/x/folder", "x/folder"]);
+  expect(both).toMatchObject({ code: 1, held: [] });
+  expect(both.err).toContain("one file for two resources: platform/docs/x/folder.yaml.");
+
+  // A file that has no place is named, and none is written.
+  const lost = await pull("ignore: [platform/inventory]\n", [page, limit]);
+  expect(lost).toMatchObject({ code: 1, held: [] });
+  expect(lost.err).toContain("Nothing was written.");
+  expect(lost.err).toContain("platform/inventory/limit.variable.yaml");
+
+  // A long list never goes in the address, where an instance takes 2,000 characters.
+  const many = (name: string) =>
+    `${name}:\n${Array.from({ length: 90 }, (_, at) => `  - packages/some-package-name-${at}\n`).join("")}`;
+  const long = await pull(`${many("ignore")}${many("roots")}`, [page]);
+  expect(long).toMatchObject({ code: 0, err: "", asked: "", held: ["platform/docs/guide.md"] });
 });
 
 test("an unexpected reply is one line, and the trace comes with VOLVEL_DEBUG (CLI-07)", async () => {

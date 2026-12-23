@@ -10,10 +10,11 @@
   in quotes, and a problem in the SQL is reported on the line of `sql:`.
 - **Text of only spaces and line breaks stays the same in a resource file.** Before, such text came
   back changed, or the build refused the whole file.
-- **The settings of a folder named `docs` stay with that folder.** The file of the folder `docs/guide`
-  is now `platform/docs/docs/guide/folder.yaml`, because `platform/docs/guide/folder.yaml` is the
-  file of the folder of pages `guide`. Before, a build refused the file, or gave its settings to the
-  folder `guide`.
+- **The settings of a folder in `docs` stay with that folder.** The file of the folder `docs/guide` is
+  now `platform/docs/docs/guide/folder.yaml`, because `platform/docs/guide/folder.yaml` is the file
+  of the folder of pages `guide`. Before, a build refused the file, or gave its settings to the
+  folder `guide`. If your repository has such a file in the wrong place, run `volvel pull` again. Or
+  move the file to `platform/docs/docs/guide/folder.yaml` yourself.
 - **The editor schemas refuse three more mistakes.** A `path` or a `key` over 255 characters and a
   `title` of only spaces are now marked in the editor. The build and the deploy already refused them.
   Run `volvel schemas` to get the new schemas.
@@ -30,6 +31,9 @@
 - **To get back a resource that such a pull deleted, let Volvel read its file again.** The file is
   still on the branch. Take its folder out of `ignore:` in `volvel.yaml`, or move the file out of the
   folder named `build`, `dist` or `node_modules`. Then pull again.
-- **`volvel pull` warns about a file that a later deploy would leave out.** It names the file, and
-  says what to change in `volvel.yaml`. An instance older than your CLI can also be the cause.
+- **`volvel pull` checks every file before it writes.** It puts each file where your `volvel.yaml` has
+  it read back, also with an older instance. If a file has no such place, the pull writes nothing and
+  names the file. Before, a later deploy could delete what the file held.
+- **A list in `volvel.yaml` holds at most 1,000 folders.** This applies to `roots`, `docs` and
+  `ignore`. If you have more, name a folder that holds several of them.
 - **A field named `__proto__` is no longer lost when a resource file is written.**
