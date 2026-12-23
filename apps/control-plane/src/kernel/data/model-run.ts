@@ -50,6 +50,7 @@ import { rebuiltSelect, rebuiltTest } from "./derived.js";
 import { clearLanding, type LandedRows, stagingName } from "./landing.js";
 import { changeMarks } from "./marks.js";
 import type { CatalogTable } from "./plan.js";
+import { actual, type PlanNode, rowsSaid, type Scanned, scannedRows } from "./plan-rows.js";
 
 /**
  * The run of one model (decision 0012, #400): its SELECT checked again, its result written into
@@ -1430,78 +1431,12 @@ async function columnTypes(
   return new Map(found.rows.map((row) => [row.name, row.type]));
 }
 
-/** A plan node as `explain (format json)` gives it: only what a run reads of it. */
-interface PlanNode {
-  "Node Type": string;
-  "Relation Name"?: string;
-  "Actual Rows"?: number;
-  "Actual Loops"?: number;
-  "Rows Removed by Filter"?: number;
-  "Parallel Aware"?: boolean;
-  "Parent Relationship"?: string;
-  /** For a CTE's own plan, `CTE <name>`. */
-  "Subplan Name"?: string;
-  "Tuples Inserted"?: number;
-  "Conflicting Tuples"?: number;
-  "Rows Removed by Conflict Filter"?: number;
-  Plans?: PlanNode[];
-}
-
-const actual = (node: PlanNode | undefined) =>
-  Math.round((node?.["Actual Rows"] ?? 0) * (node?.["Actual Loops"] ?? 1));
-
-/** What the scans of one table gave. */
-interface Scanned {
-  rows: number;
-  /** Whether the statement went over the table more than once. */
-  again: boolean;
-  /** How many rows the table holds, when a scan went over it from end to end. */
-  held?: number;
-}
-
-/**
- * What each table was read for, by its name in the database, from every scan of the plan.
- * `stops` once a node above may stop reading before the end: a limit, a subquery, or the side of
- * a nested loop that is asked for each row. The first limit is the run's own, over the whole
- * SELECT (`MODEL_ROWS_MOST`): a run that reaches it is refused before anything asks what it read.
- */
-function scanned(node: PlanNode, into: Map<string, Scanned>, stops = false, own = true) {
-  const relationship = node["Parent Relationship"];
-  const limit = node["Node Type"] === "Limit";
-  // A history's SELECT is its first CTE, which is read whole.
-  const subquery =
-    (relationship === "InitPlan" || relationship === "SubPlan") &&
-    node["Subplan Name"] !== "CTE vx_m";
-  const early = stops || subquery || (limit && !own);
-  const name = node["Relation Name"];
-  const loops = node["Actual Loops"] ?? 1;
-  if (name && node["Node Type"] !== "ModifyTable" && loops > 0) {
-    const before = into.get(name);
-    // One sequential scan meets each row of the table once, and gives it or leaves it out.
-    const whole =
-      node["Node Type"] === "Seq Scan" && loops === 1 && !early && !node["Parallel Aware"];
-    const held = whole ? actual(node) + (node["Rows Removed by Filter"] ?? 0) : before?.held;
-    into.set(name, {
-      rows: (before?.rows ?? 0) + actual(node),
-      again: before !== undefined || loops > 1,
-      ...(held === undefined ? {} : { held }),
-    });
-  }
-  for (const child of node.Plans ?? []) {
-    const asked = node["Node Type"] === "Nested Loop" && child["Parent Relationship"] === "Inner";
-    scanned(child, into, early || asked, own && !limit);
-  }
-}
-
-/** Up to this many rows are counted again without asking the plan: it takes a few milliseconds. */
-const COUNTED_AT_ONCE = 100_000;
-
 /**
  * How many rows of a table a run read. A join can go over a table once for each row of another,
  * and a SELECT can name it twice, so the scans can give more rows than there are: then it is
- * never more than the table holds. For many rows the plan mostly says how many that is, and
- * nothing is counted: on a table of 5 million rows the count took 5% of the run. Otherwise the
- * rows are counted, up to what the scans gave.
+ * never more than the table holds. For many rows the plan mostly says how many that is, since the
+ * count took 5% of a run on a table of 5 million rows. Otherwise the rows are counted, up to what
+ * the scans gave.
  */
 async function rowsRead(
   trx: Trx,
@@ -1510,12 +1445,12 @@ async function rowsRead(
   scan: Scanned | undefined,
   signed: () => Promise<unknown>,
 ): Promise<number> {
-  if (!scan?.again || scan.rows === 0) return scan?.rows ?? 0;
-  if (scan.rows > COUNTED_AT_ONCE && scan.held !== undefined) return Math.min(scan.rows, scan.held);
+  const said = rowsSaid(scan);
+  if (said !== undefined) return said;
   await signed();
   const held = await sql<{ n: string }>`
     select count(*) as n from (
-      select 1 from ${sql.id(workspaceSchema(plan.workspaceId), physicalName)} limit ${scan.rows}
+      select 1 from ${sql.id(workspaceSchema(plan.workspaceId), physicalName)} limit ${scan?.rows ?? 0}
     ) as held
   `.execute(trx);
   return Number(held.rows[0]?.n ?? 0);
@@ -1868,8 +1803,7 @@ async function write(
       const updated = history
         ? history.touched
         : Math.max(conflicting - (root["Rows Removed by Conflict Filter"] ?? 0), 0);
-      const byPhysical = new Map<string, Scanned>();
-      scanned(root, byPhysical);
+      const byPhysical = scannedRows(root);
       const read: Record<string, number> = {};
       for (const input of plan.catalog) {
         if (input.id === plan.table.id || !plan.inputs.includes(input.name)) continue;
