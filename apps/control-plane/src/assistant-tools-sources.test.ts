@@ -105,7 +105,8 @@ const refusal = async (promise: Promise<unknown>) => {
 const keepsBindingOut = (said: unknown) => {
   const text = JSON.stringify(said);
   expect(text).not.toContain(sourceConfig.host);
-  expect(text).not.toContain(String(sourceConfig.port));
+  // Not digits inside an ID, which can hold any port.
+  expect(text).not.toMatch(new RegExp(`(?<![\\w-])${sourceConfig.port}(?![\\w-])`));
   expect(text).not.toContain(sourcePassword);
   expect(text).not.toMatch(new RegExp(`\\b${sourceConfig.user}\\b`));
 };

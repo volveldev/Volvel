@@ -49,6 +49,7 @@ import { type Known, REDACTED, redactText } from "../execution/redact.js";
 import { heldKnown } from "../execution/served.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { keyForNew } from "../keys.js";
 import { checkWorkspaceModel, type ReaderOfTable, tableReaders } from "../models.js";
 import { requireStanding } from "../pages/standing.js";
 import { codeSpan, literal } from "../tools/words.js";
@@ -894,7 +895,7 @@ export function makeDraftTools(
     // Someone who may write only interfaces or documentation drafts only those (#376).
     await mayDraft(kernel, caller, workspace, { kind, path, body: given });
     await requireStanding(kernel, caller, workspace, [{ kind, path, body: given }]);
-    const key = draft?.key ?? resource?.key ?? path;
+    const key = draft?.key ?? resource?.key ?? (await keyForNew(kernel.db, workspace.id, path));
     const checked = checkedDraftBody(
       kernel,
       workspace,

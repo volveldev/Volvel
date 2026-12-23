@@ -13,6 +13,7 @@ import type {
   DecideOutcome,
   EventPayload,
   FilterHost,
+  ValueFormat,
 } from "@volvel/widgets";
 import { calloutEdge, valueFor } from "@volvel/widgets-core/views";
 import type React from "react";
@@ -44,7 +45,7 @@ import {
 } from "./actions.tsx";
 import type { ConfirmFacts } from "./confirmWords.ts";
 import { Frame, nameOf } from "./Frame.tsx";
-import { useFilterHost } from "./filterHost.ts";
+import { KeptReads, useFilterHost } from "./filterHost.ts";
 import {
   duplicated,
   fitContainers,
@@ -106,6 +107,8 @@ export interface PageViewProps {
   onActed?: () => void;
   /** For a choice filter that lists a table's column: what was read for it, by filter name. */
   filterOptions?: Readonly<Record<string, readonly (string | { value: string; label: string })[]>>;
+  /** How each number filter is typed, by name, for a host that knows: the builder, from its tables. */
+  filterFormats?: Readonly<Record<string, ValueFormat>>;
   /** A widget raised an event its definition declares. Told after the page has done what its widget says to do. */
   onEvent?: (widget: string, event: string, payload: EventPayload) => void;
   /**
@@ -593,6 +596,9 @@ function Cell({
   const reportUnsaved = useCallback((words: string | undefined) => {
     unsaved.current = words;
   }, []);
+  // The record on screen may no longer be read: nobody left the field that is open on it.
+  const taken = useRef(false);
+  taken.current = reading.state.status === "forbidden" && !before && !widget.type.startsWith("x/");
   const toast = useToastIfAny();
   const wasShown = useRef(shownRecord);
   const gone = before && reading.state.status !== "ready" && reading.state.status !== "loading";
@@ -858,23 +864,28 @@ function Cell({
                         inputs?: Readonly<Record<string, unknown>>;
                       },
                     ) =>
-                      run({
-                        widget,
-                        at,
-                        record: given?.record,
-                        // Several rows chosen: the first stands for them in the confirmation.
-                        ...(given?.records ? { records: given.records } : {}),
-                        row:
-                          (given?.record ?? given?.records?.[0])
-                            ? lookup((given.record ?? given.records?.[0]) as string)
-                            : record
-                              ? thisRow
-                              : undefined,
-                        facts: factsOf(rowsRead ?? recordRead) ?? thisFacts,
-                        input: groupInput,
-                        inputs: given?.inputs,
-                        ...amongOf(),
-                      }),
+                      taken.current
+                        ? Promise.resolve({
+                            ok: false as const,
+                            message: "You may not see this record any more.",
+                          })
+                        : run({
+                            widget,
+                            at,
+                            record: given?.record,
+                            // Several rows chosen: the first stands for them in the confirmation.
+                            ...(given?.records ? { records: given.records } : {}),
+                            row:
+                              (given?.record ?? given?.records?.[0])
+                                ? lookup((given.record ?? given.records?.[0]) as string)
+                                : record
+                                  ? thisRow
+                                  : undefined,
+                            facts: factsOf(rowsRead ?? recordRead) ?? thisFacts,
+                            input: groupInput,
+                            inputs: given?.inputs,
+                            ...amongOf(),
+                          }),
                   })}
               can={(at, row) =>
                 // Typed for the record on screen, a field and a form are saved to it still.
@@ -1327,6 +1338,7 @@ export function PageView({
   refreshKey = 0,
   onActed,
   filterOptions,
+  filterFormats,
   onEvent,
   record,
   user,
@@ -1477,6 +1489,13 @@ export function PageView({
   // What decides whether a widget is shown, as far as the browser knows it.
   const shownNow = (conditions: readonly Condition[] | undefined) =>
     holds(conditions, { this: record ? thisRow : null }, user);
+  // Another page's client is another page's rows.
+  const kept = useRef(new KeptReads());
+  const keptFor = useRef(client);
+  if (keptFor.current !== client) {
+    keptFor.current = client;
+    kept.current = new KeptReads();
+  }
   // What each Search and filter widget is given: the filters are drawn where the widget sits.
   const hostFor = useFilterHost({
     filters,
@@ -1484,6 +1503,9 @@ export function PageView({
     onValues: onFilterValues,
     client,
     given: filterOptions,
+    formats: filterFormats,
+    widgets,
+    kept: kept.current,
   });
   const roles = useMemo<Roles>(
     () => ({ get: (type: string) => registry.get(type)?.definition }),
@@ -1550,14 +1572,6 @@ export function PageView({
     setFolds((now) => ({ ...now, [container]: folded }));
     if (foldKey) foldKept(`volvel.fold.${foldKey}.${container}`, folded);
   };
-
-  // Another page's client is another page's rows.
-  const kept = useRef(new Map<string, { of: string; inputs: Record<string, WireData> }>());
-  const keptFor = useRef(client);
-  if (keptFor.current !== client) {
-    keptFor.current = client;
-    kept.current = new Map();
-  }
 
   // Every change the page makes to its widgets: containers kept as tall as what they hold.
   const change = (next: PageWidget[], label: string, pin?: string) => {

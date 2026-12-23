@@ -58,7 +58,7 @@ The route answers 201 with the access change's `number`, `status` and `summary`.
 ### Things to know
 
 - The set is the whole set. Anything the tenant has and the set lacks is refused with `delete_not_allowed` unless it is named in `allowDelete`, each as `<kind>/<key>` (500 names at most). A set holds 5,000 resources at most. A message is 500 characters at most.
-- `GET /access/releases` lists the changes. `GET` and `POST /access/releases/<id>/rollback` read and make a going back. `PUT /access/approval` with `{ "required": true }` turns approval on.
+- `GET /access/releases` lists the changes, newest first, 200 at a time or as many as `limit` says. While `nextCursor` is not null, send it as `cursor` to get the next ones. `status` gives only the changes that ended that way, such as `awaiting_approval`. `GET /access/releases/<id>` reads one. `GET` and `POST /access/releases/<id>/rollback` read and make a going back. `PUT /access/approval` with `{ "required": true }` turns approval on.
 - The routes are in the [API reference](../../reference/api/access).
 
 ### If it does not work

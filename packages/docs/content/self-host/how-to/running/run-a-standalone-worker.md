@@ -27,7 +27,7 @@ By the end a worker you run in another network, such as a clinic's, takes a tena
    VOLVEL_URL=https://volvel.example.com
    ```
 
-   The Compose file runs `volvel/worker` at the version of its own release. When the instance is at another version, set `VOLVEL_VERSION` to it, for example `VOLVEL_VERSION=0.12.0`. `VOLVEL_WORKER_CONCURRENCY` (4 when empty) is how many runs it handles at once. `VOLVEL_WORKER_IDLE_EXIT` (never when empty) is the seconds with nothing to do before it exits.
+   The Compose file runs `volvel/worker` at the version of its own release. When the instance is at another version, set `VOLVEL_VERSION` in `.env` to the instance's version, so that the two match. `VOLVEL_WORKER_CONCURRENCY` (4 when empty) is how many runs it handles at once. `VOLVEL_WORKER_IDLE_EXIT` (never when empty) is the seconds with nothing to do before it exits.
 4. Write the token into a file named `worker-token` beside the Compose file, and keep it to yourself:
 
    ```bash
@@ -69,8 +69,10 @@ The console shows this command when a credential is made. It runs while the term
 
 ```bash
 printf '%s\n' 'the credential' | docker run -i --rm --init --read-only --tmpfs /tmp \
-  volvel/worker:0.12.0 --url https://volvel.example.com --token-stdin
+  volvel/worker:0.14.0 --url https://volvel.example.com --token-stdin
 ```
+
+The number after `volvel/worker:` is the version of the worker. Use the version of your instance. The command in the console names it already.
 
 The image's program is the worker, and it takes these options:
 

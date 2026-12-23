@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { formatOfColumn, moneyFormatOf, moneyText, parseMoney } from "./index.js";
+import {
+  amountText,
+  formatOfColumn,
+  moneyFormatOf,
+  moneyText,
+  numberText,
+  parseMoney,
+  parseNumber,
+  readAmount,
+} from "./index.js";
+
+const us = { locale: "en-US" };
 
 describe("moneyFormatOf", () => {
   it("knows a number held in cents from its definition", () => {
@@ -31,7 +42,6 @@ describe("moneyFormatOf", () => {
 });
 
 describe("parseMoney", () => {
-  const us = { locale: "en-US" };
   it("reads 123.45 as 12345 cents, exactly", () => {
     expect(parseMoney("123.45", us)).toEqual({ ok: true, value: 12345 });
     // A float gives 114.99999999999999 for 1.15 * 100.
@@ -75,8 +85,24 @@ describe("parseMoney", () => {
     }
     expect(parseMoney("12 kr", { ...us, currency: "SEK" })).toEqual({ ok: true, value: 1200 });
     expect(parseMoney("12 zł", { locale: "pl-PL", currency: "PLN" }).ok).toBe(true);
-    for (const text of ["12abc", "abc12", "12 EUR", "12o", "12 cents"]) {
+    expect(parseMoney("$12", { ...us, currency: "CAD" }).ok).toBe(true);
+    expect(parseMoney("€12", { ...us, currency: "EUR" }).ok).toBe(true);
+    for (const text of ["12abc", "abc12", "12 EUR", "12o", "12 cents", "€12", "£12", "12%"]) {
       expect(parseMoney(text, us)).toEqual({ ok: false, message: "Enter an amount like 123.45." });
+    }
+  });
+  it("refuses the sign of another currency in every column", () => {
+    expect(parseMoney("$12", { ...us, currency: "EUR" }).ok).toBe(false);
+    expect(parseMoney("US$12", { ...us, currency: "CAD" }).ok).toBe(false);
+  });
+  it("does not read the dot of a short name as a decimal mark", () => {
+    for (const [text, currency] of [
+      ["Rs. 12", "INR"],
+      ["Rs 12", "INR"],
+      ["Fr. 12", "CHF"],
+      ["12 Fr.", "CHF"],
+    ] as const) {
+      expect(parseMoney(text, { ...us, currency })).toEqual({ ok: true, value: 1200 });
     }
   });
   it("does not judge the letters of a code that is no currency", () => {
@@ -102,5 +128,121 @@ describe("moneyText", () => {
         value: cents,
       });
     }
+  });
+});
+
+describe("a currency without two decimals", () => {
+  const yen = { locale: "en-US", currency: "JPY", minorUnits: false };
+  const dinars = { locale: "en-US", currency: "KWD", minorUnits: false };
+  it("is written and read with its own decimals", () => {
+    expect(moneyText(1500, yen)).toBe("1500");
+    expect(parseMoney("1,500", yen)).toEqual({ ok: true, value: 1500 });
+    expect(parseMoney("1500.00", yen)).toEqual({ ok: true, value: 1500 });
+    expect(moneyText(1.234, dinars)).toBe("1.234");
+    expect(parseMoney("1.234", dinars)).toEqual({ ok: true, value: 1.234 });
+    expect(parseMoney("-0.5", dinars)).toEqual({ ok: true, value: -0.5 });
+  });
+  it("writes a part of a unit, and takes one, where the currency has none", () => {
+    for (const currency of ["JPY", "HUF", "IDR", "PKR", "COP", "KRW"]) {
+      const whole = { ...yen, currency };
+      expect(moneyText(1500.55, whole)).toBe("1500.55");
+      expect(moneyText(-0.5, whole)).toBe("-0.50");
+      expect(parseMoney("1500.55", whole)).toEqual({ ok: true, value: 1500.55 });
+      expect(moneyText(1500, whole)).toBe("1500");
+    }
+    expect(moneyText(1500.5, { ...yen, locale: "de-DE" })).toBe("1500,50");
+  });
+  it("says how many it may have", () => {
+    expect(parseMoney("0.505", yen)).toEqual({
+      ok: false,
+      message: "Write at most two decimal places, like 123.45.",
+    });
+    expect(parseMoney("1.2345", dinars)).toEqual({
+      ok: false,
+      message: "Write at most 3 decimal places, like 123.456.",
+    });
+  });
+  it("has two when it is kept in hundredths, and yen are still written whole", () => {
+    const kept = { ...yen, minorUnits: true };
+    expect(moneyText(150000, kept)).toBe("1500");
+    expect(moneyText(150050, kept)).toBe("1500.50");
+    expect(parseMoney("1500", kept)).toEqual({ ok: true, value: 150000 });
+    expect(moneyText(123, { ...dinars, minorUnits: true })).toBe("1.23");
+  });
+});
+
+describe("an amount that can mean thousands or a part", () => {
+  const said = (text: string, options: Parameters<typeof parseMoney>[1]) => {
+    const read = parseMoney(text, options);
+    return read.ok ? `kept as ${read.value}` : read.message;
+  };
+  it("is refused in every currency with two decimals or none, with both meanings", () => {
+    for (const minorUnits of [true, false]) {
+      for (const currency of ["USD", "JPY", "HUF"]) {
+        expect(said("10.000", { ...us, currency, minorUnits })).toMatch(
+          /^This can mean 10,000 or 10\. Write 10000 for the first\. For the second, write at most two decimal places/,
+        );
+      }
+    }
+    expect(said("1,500", { locale: "de-DE", currency: "EUR" })).toBe(
+      "This can mean 1.500 or 1,5. Write 1500 for the first. For the second, write at most two decimal places (euros and cents), like 123,45.",
+    );
+    expect(said("-12.345", us)).toMatch(/^This can mean -12,345 or -12\.345\. Write -12345 /);
+  });
+  it("has one meaning where the thousands are marked, or nothing stands before the mark", () => {
+    for (const text of ["1,234.500", "0.500", "1234.500", "1.0000"]) {
+      expect(said(text, us)).toMatch(/^Write at most two decimal places/);
+    }
+  });
+});
+
+describe("an amount past what a number counts in cents", () => {
+  const whole = { ...us, minorUnits: false };
+  it("is written with its digits, and is never read as another", () => {
+    expect(moneyText(1e21, whole)).toBe("1000000000000000000000");
+    expect(moneyText(123456789012345.67, whole)).toBe("123456789012345.67");
+    for (const value of [1e13, 1e15, 1e21, 123456789012345.67, 9007199254740991]) {
+      for (const currency of ["USD", "JPY", "KWD"]) {
+        const options = { ...whole, currency };
+        const read = parseMoney(moneyText(value, options), options);
+        if (read.ok) expect(read.value).toBe(value);
+      }
+    }
+    expect(parseMoney("99999999999999", whole)).toEqual({ ok: true, value: 99999999999999 });
+  });
+});
+
+describe("a plain number", () => {
+  it("is read with the marks of the reader", () => {
+    expect(parseNumber("12.5", "en-US")).toBe(12.5);
+    expect(parseNumber("12,5", "de-DE")).toBe(12.5);
+    expect(parseNumber("1.234,5 %", "de-DE")).toBe(1234.5);
+    expect(numberText(12.5, "de-DE")).toBe("12,5");
+    expect(numberText(1e-7, "en-US")).toBe("0.0000001");
+  });
+  it("is nothing for an empty text or a sign alone, and refuses what is no number", () => {
+    expect(parseNumber("%")).toBeUndefined();
+    expect(parseNumber(" ")).toBeUndefined();
+    for (const text of ["0x10", "1e5", "abc", "-", "5%%"]) {
+      expect(parseNumber(text, "en-US")).toBeNull();
+    }
+  });
+});
+
+describe("an amount in a format", () => {
+  it("is in whole units unless the format says cents, both ways", () => {
+    for (const format of [
+      { style: "currency" },
+      { style: "currency", minorUnits: false },
+    ] as const) {
+      expect(amountText(250, format)).toBe("250.00");
+      expect(readAmount("250", format)).toEqual({ value: 250 });
+    }
+    expect(amountText(250, { style: "currency", minorUnits: true })).toBe("2.50");
+    expect(readAmount("2.50", { style: "currency", minorUnits: true })).toEqual({ value: 250 });
+  });
+  it("reads a percent sign alone as nothing", () => {
+    expect(readAmount("%", { style: "percent" })).toEqual({ value: null });
+    expect(readAmount("0x10", { style: "percent" })).toEqual({ wrong: "Enter a number." });
   });
 });

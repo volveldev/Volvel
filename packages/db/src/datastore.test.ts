@@ -350,3 +350,55 @@ describe("what is written into a statement by hand", () => {
     expect(claimSignature(key, "a")).not.toBe(claimSignature(key, "b"));
   });
 });
+
+describe("the right to limit temporary files (#401)", () => {
+  test("is there for each of many databases prepared at the same moment", async () => {
+    const databases = await Promise.all(Array.from({ length: 12 }, () => createTestDatabase()));
+    const stores = await Promise.all(
+      databases.map(({ connectionString }) => openDataStore({ connectionString, secret })),
+    );
+    try {
+      const without: string[] = [];
+      for (const store of stores) {
+        const { rows } = await sql<{ has: boolean }>`
+          select has_parameter_privilege(${store.role}, 'temp_file_limit', 'set') as has
+        `.execute(store.owner);
+        if (!rows[0]?.has) without.push(store.role);
+      }
+      expect(without).toEqual([]);
+    } finally {
+      await Promise.all(stores.map((store) => store.close()));
+      await Promise.all(databases.map((one) => one.drop()));
+    }
+  });
+
+  test("when it cannot be given, a model's connection says why, once", async () => {
+    const own = await createTestDatabase();
+    const address = new URL(own.connectionString);
+    const name = address.pathname.slice(1);
+    const owner = `${name}_owner`;
+    const platform = database.router.platform();
+    await sql.raw(`create role ${owner} login createrole password 'plain'`).execute(platform);
+    await sql.raw(`alter database ${name} owner to ${owner}`).execute(platform);
+    address.username = owner;
+    address.password = "plain";
+    const said: string[] = [];
+    const store = await openDataStore({
+      connectionString: address.toString(),
+      secret,
+      modelTempFileLimitMb: 5,
+      onConnectionError: (error) => said.push(error.message),
+    });
+    try {
+      await Promise.all([1, 2].map(() => sql`select pg_sleep(0.1)`.execute(store.models)));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toMatch(
+        /could not give the data role the right to it: permission denied for parameter temp_file_limit/,
+      );
+    } finally {
+      await store.close();
+      await own.drop();
+      await sql.raw(`drop role ${owner}`).execute(platform);
+    }
+  });
+});
