@@ -139,13 +139,24 @@ describe("the panel's words", () => {
         lastRows: { inserted: 4, updated: 40, deleted: 0 },
       },
     });
-    expect(built).toMatch(/^Built at \d\d:\d\d\. Rewrote 44 rows\.$/);
+    expect(built).toMatch(/^Built at \d\d:\d\d\. 4 new and 40 changed\.$/);
     expect(
       builtWords({
         ...daily,
         facts: { last: { status: "failed" }, lastFinishedAt: "2026-12-09T03:00:00Z" },
       }),
     ).toMatch(/^Its last run ended at/);
+    // A table of two rows whose one row was replaced: never "3 rows".
+    expect(
+      builtWords({
+        ...daily,
+        facts: {
+          last: { status: "succeeded" },
+          lastFinishedAt: "2026-12-09T03:00:00Z",
+          lastRows: { inserted: 1, updated: 1, deleted: 1 },
+        },
+      }),
+    ).toMatch(/^Built at \d\d:\d\d\. 1 new, 1 changed, and 1 removed\.$/);
   });
 });
 

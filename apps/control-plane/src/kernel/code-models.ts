@@ -344,6 +344,7 @@ export async function failUntakenModelRuns(kernel: Kernel, now = new Date()): Pr
   const due = await kernel.db
     .selectFrom("run")
     .select(["id", "workspace_id", "pool", "model_run_id", "trigger_type"])
+    .select(workerHeardSince("run", new Date(now.getTime() - PREVIEW_NO_WORKER_MS)).as("heard"))
     .where("status", "=", "queued")
     .where("started_at", "is", null)
     .where((eb) =>
@@ -366,7 +367,11 @@ export async function failUntakenModelRuns(kernel: Kernel, now = new Date()): Pr
   let ended = 0;
   for (const one of due) {
     const preview = one.trigger_type === PREVIEW_TRIGGER;
-    const said = preview ? previewNoWorkerWords(one.pool) : noWorkerWords(one.pool);
+    const said = !preview
+      ? noWorkerWords(one.pool)
+      : one.heard
+        ? previewBusyWords(one.pool)
+        : previewNoWorkerWords(one.pool);
     // `cancelRun` takes the job, then the run, as a claim does; one taken meanwhile is left be.
     const canceled = await kernel.db
       .transaction()
@@ -404,10 +409,14 @@ export const noWorkerWords = (pool: string | null) =>
 export const previewNoWorkerWords = (pool: string | null) =>
   `No worker of the ${pool ? `"${pool}"` : "default"} pool is running, so the preview cannot run.`;
 
+/** What a preview says when workers are there and none took it: they were busy, or it is over a limit. */
+const previewBusyWords = (pool: string | null) =>
+  `The workers of the ${pool ? `"${pool}"` : "default"} pool did not take the preview in ${PREVIEW_NO_WORKER_MS / 1000} seconds, because they are busy or a limit on runs is reached. Try again when other runs have ended.`;
+
 /** Why a preview ended without its rows, in the editor's words (decision 0017 §8; #526). */
 export interface PreviewEnding {
   /**
-   * `no_worker`, `replaced` (a newer preview of the model by the same person), `cancelled`,
+   * `no_worker`, `busy` (workers are there, and none took it), `replaced` (a newer preview of the model by the same person), `cancelled`,
    * `timed_out`, `out_of_memory`, `output` (a row that does not match), `code_failed` or `lost`.
    */
   code: string;
@@ -440,6 +449,8 @@ export async function previewEnding(
   if (run.status === "cancelled") {
     const noWorker = previewNoWorkerWords(run.pool);
     if (run.error?.message === noWorker) return { code: "no_worker", message: noWorker };
+    const busy = previewBusyWords(run.pool);
+    if (run.error?.message === busy) return { code: "busy", message: busy };
     const newer = await kernel.db
       .selectFrom("run")
       .select("id")
