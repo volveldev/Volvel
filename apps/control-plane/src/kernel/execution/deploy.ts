@@ -40,6 +40,7 @@ import { HttpError, notFound } from "../errors.js";
 import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { draftsToKeepApart, keepDraftsApart } from "../keys.js";
 import { modelRanks, refreshDerivedTables } from "../models.js";
 import { moveFolderState, renamePathState, swapPath } from "../rename.js";
 import { deleteResource, putResource } from "../resources.js";
@@ -754,6 +755,12 @@ export async function deployBundle(
   };
   // Each resource this deploy renames, for what is kept by its folder's path.
   const renamed: { from: string; to: string }[] = [];
+  // A new resource whose file says no key has its path for one, and a draft can have that key.
+  const apart = await draftsToKeepApart(
+    trx,
+    workspace.id,
+    inOrder.filter((one) => !matched.has(one) && keyOf(one) === one.path).map((one) => one.path),
+  );
   for (const manifest of inOrder) {
     const stored = matched.get(manifest);
     // An app, an interface and a form have a title in their body: that is their title.
@@ -897,6 +904,8 @@ export async function deployBundle(
       note("updated", manifest.kind, manifest.path);
     }
   }
+
+  await keepDraftsApart(trx, workspace.id, apart);
 
   // What is kept by a folder's path follows a folder that moved: its pause, and the assistant's
   // leave to run its models (decision 0031 §8).

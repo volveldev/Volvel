@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type Actor, mutate } from "./kernel/audit.js";
 import { saveDraft } from "./kernel/authoring.js";
 import type { WorkspaceRef } from "./kernel/http.js";
+import { keepDraftsApart } from "./kernel/keys.js";
 import { putResource } from "./kernel/resources.js";
 import { type Client, CORE_VERSION, startTestApp, type TestApp } from "./testing.js";
 
@@ -137,6 +138,18 @@ async function renamed(id: string, from: string, to: string, body: Record<string
   await deployed(id);
 }
 
+/** A new draft at `from`, renamed to `to` before it is ever deployed. */
+async function savedThenRenamed(
+  id: string,
+  from: string,
+  to: string,
+  body: Record<string, unknown>,
+  then = body,
+) {
+  const { revision } = await save(id, from, body);
+  await save(id, from, { ...then, revision, path: to });
+}
+
 /** Deploys a repository whose code defines one variable. */
 async function fromRepository(id: string, path: string) {
   const unsigned = {
@@ -151,7 +164,8 @@ async function fromRepository(id: string, path: string) {
     ...unsigned,
     digest: bundleDigest(unsigned),
   });
-  expect(bundle.status, JSON.stringify(bundle.body)).toBe(201);
+  // 200 for one that is here already.
+  expect(bundle.status, JSON.stringify(bundle.body)).toBeLessThan(300);
   const done = await alice.post(`${ws(id)}/deployments`, { bundleId: bundle.body.id });
   expect(done.status, JSON.stringify(done.body)).toBe(201);
 }
@@ -427,6 +441,184 @@ describe("where else a path was taken for a key", () => {
     const asked = await promote();
     expect([asked.status, asked.body.code]).toEqual([409, "rename_suspected"]);
     expect(await live(target)).toEqual([["uno", "one"]]);
+  });
+});
+
+describe("a draft whose key is the path of what a repository brings", () => {
+  const listed = async (id: string) =>
+    (await alice.get(`${ws(id)}/drafts`)).body.items.map((item: Any) => [
+      item.path,
+      item.key,
+      item.change,
+      item.renamedFrom,
+    ]);
+
+  test("is not taken for a rename of it", async () => {
+    const id = await space();
+    await renamed(id, "one", "uno", variable("first"));
+    const { revision } = await save(id, "one", variable("new"));
+    await save(id, "one", { ...variable("newer"), revision });
+    expect((await drafts(id)).map((row) => row.key)).toEqual(["one-2"]);
+    await fromRepository(id, "one-2");
+    expect(await listed(id)).toEqual([["one", "one-3", "create", undefined]]);
+    // Its history is still its own.
+    const history = await alice.get(`${ws(id)}/draft-history/one`);
+    expect(history.body.items.map((item: Any) => item.body.default)).toEqual(["new"]);
+    await deployed(id);
+    expect((await rows(id)).map((row) => [row.path, row.key, (row.body as Any).default])).toEqual([
+      ["one", "one-3", "newer"],
+      ["one-2", "one-2", "1"],
+      ["uno", "one", "first"],
+    ]);
+  });
+
+  test("nor when it was renamed before it was ever deployed", async () => {
+    const id = await space();
+    await savedThenRenamed(id, "a", "b", variable("mine"));
+    await fromRepository(id, "a");
+    expect(await listed(id)).toEqual([["b", "b", "create", undefined]]);
+    await deployed(id);
+    expect(await live(id)).toEqual([
+      ["a", "a"],
+      ["b", "b"],
+    ]);
+  });
+
+  test("a page says its new key, and a script's code is named by it", async () => {
+    const id = await space();
+    await renamed(id, "one", "uno", page("---\ntitle: One\n---\n\nOne.\n"));
+    await renamed(id, "two", "dos", script("export default async () => 1;"));
+    await save(id, "one", page("---\ntitle: New\n---\n\nNew.\n"));
+    await save(id, "two", script("export default async () => 2;"));
+    await fromRepository(id, "one-2");
+    await fromRepository(id, "two-2");
+    const [first, second] = await drafts(id);
+    expect([first?.key, second?.key]).toEqual(["one-3", "two-3"]);
+    expect((first as Any).body.source).toContain("key: one-3");
+    expect((second as Any).body.entry).toBe("ui_script_two_d3");
+    await deployed(id);
+    expect(await live(id)).toContainEqual(["one", "one-3"]);
+    expect(await live(id)).toContainEqual(["two", "two-3"]);
+  });
+
+  test("a draft that gets another key does not get that of a deleted draft", async () => {
+    const id = await space();
+    await savedThenRenamed(id, "b", "c", variable("deleted"));
+    expect((await alice.delete(`${ws(id)}/drafts/c`)).status).toBe(204);
+    const kept = await t.db
+      .selectFrom("resource_draft_history")
+      .select("id")
+      .where("workspace_id", "=", id)
+      .where("path", "=", "c")
+      .executeTakeFirstOrThrow();
+    await savedThenRenamed(id, "a", "b", variable("kept"));
+    await fromRepository(id, "a");
+    const answer = await alice.post(`${ws(id)}/draft-history/${kept.id}/restore`, {});
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect((await drafts(id)).map((row) => [row.path, (row.body as Any).default])).toEqual([
+      ["b", "kept"],
+      ["c", "deleted"],
+    ]);
+  });
+
+  /** What an editor sends (`putDraft`, `kit/draftApi.ts`): the path, the revision it saw, the body. */
+  const editorSaves = (id: string, path: string, revision: number, body: object) =>
+    alice.put(`${ws(id)}/drafts/${path}`, { ...body, revision });
+
+  test("an editor that was open saves the same draft, and renames it", async () => {
+    const id = await space();
+    const code = (text: string) => script(`export default async () => ${text};`);
+    const text = (words: string) => page(`---\ntitle: New\n---\n\n${words}\n`);
+    await renamed(id, "one", "uno", text("One."));
+    await renamed(id, "two", "dos", code("1"));
+    await renamed(id, "six", "seis", variable("first"));
+    const open: Record<string, Any> = {};
+    for (const [path, body] of [
+      ["one", text("New.")],
+      ["two", code("2")],
+      ["six", variable("new")],
+    ] as const) {
+      await save(id, path, body);
+      open[path] = (await alice.get(`${ws(id)}/drafts/${path}`)).body;
+    }
+    // Each deploy takes away what the one before it brought, so `one-2` is gone again.
+    for (const path of ["one-2", "two-2", "six-2"]) await fromRepository(id, path);
+
+    for (const [path, now] of Object.entries(open)) {
+      // The body as the editor read it: a page still says its old key, a script its old name.
+      const seen = { kind: now.kind, schemaVersion: now.schemaVersion, body: now.body };
+      const first = await editorSaves(id, path, now.revision, seen);
+      expect(first.status, JSON.stringify(first.body)).toBe(200);
+      expect([first.body.path, first.body.key]).toEqual([path, `${path}-3`]);
+      const second = await editorSaves(id, path, first.body.revision, {
+        ...seen,
+        path: `new/${path}`,
+      });
+      expect(second.status, JSON.stringify(second.body)).toBe(200);
+      // One that still has the first revision is told, and changes nothing.
+      const late = await editorSaves(id, path, now.revision, seen);
+      expect([late.status, late.body.code]).toEqual([409, "draft_changed"]);
+    }
+    expect(await listed(id)).toEqual([
+      ["new/one", "one-3", "create", undefined],
+      ["new/six", "six-3", "create", undefined],
+      ["new/two", "two-3", "create", undefined],
+    ]);
+    const [first, , third] = await drafts(id);
+    expect((first as Any).body.source).toContain("key: one-3");
+    expect((third as Any).body.entry).toBe("ui_script_two_d3");
+  });
+
+  test("a save that waits for the change of the key is of the same draft", async () => {
+    const id = await space();
+    await renamed(id, "one", "uno", variable("first"));
+    const { revision } = await save(id, "one", variable("new"));
+    let saving: Promise<Any> | undefined;
+    await t.db.transaction().execute(async (trx) => {
+      await keepDraftsApart(trx, id, ["one-2"]);
+      saving = editorSaves(id, "one", revision, variable("newer"));
+      await expect
+        .poll(
+          async () =>
+            (
+              await sql<{ n: number }>`select count(*)::int as n from pg_stat_activity
+                where datname = current_database() and wait_event_type = 'Lock'`.execute(t.db)
+            ).rows[0]?.n,
+          { timeout: 10_000 },
+        )
+        .toBe(1);
+    });
+    const answer = await saving;
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    const [draft, ...others] = await drafts(id);
+    expect([others, draft?.path, draft?.key, (draft as Any).body.default]).toEqual([
+      [],
+      "one",
+      answer.body.key,
+      "newer",
+    ]);
+    const history = await alice.get(`${ws(id)}/draft-history/one`);
+    expect(history.body.items.map((item: Any) => item.body.default)).toEqual(["new"]);
+  });
+
+  test("a rename of a resource that was gone and comes back is still that rename", async () => {
+    const id = await space();
+    await fromRepository(id, "x");
+    await save(id, "x", { ...variable("1"), path: "y" });
+    await fromRepository(id, "other");
+    expect(await live(id)).toEqual([["other", "other"]]);
+    await fromRepository(id, "x");
+    expect((await drafts(id)).map((row) => [row.path, row.key])).toEqual([["y", "x"]]);
+  });
+
+  test("a numbered key is not one that a deleted resource had", async () => {
+    const id = await space();
+    await renamed(id, "one", "uno", variable("first"));
+    await save(id, "one-2", variable("second"));
+    await deployed(id);
+    expect((await alice.delete(`${ws(id)}/resources/one-2`)).status).toBeLessThan(300);
+    await save(id, "one", variable("new"));
+    expect((await drafts(id)).map((row) => row.key)).toEqual(["one-3"]);
   });
 });
 
