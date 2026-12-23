@@ -18,6 +18,7 @@ export const SSO_REFUSAL_REASONS = [
   "not_in_tenant",
   "disabled",
   "runs_instance",
+  "too_many_tries",
 ] as const;
 export type SsoRefusalReason = (typeof SSO_REFUSAL_REASONS)[number];
 
@@ -37,10 +38,12 @@ export const SSO_REFUSAL_WORDS: Record<SsoRefusalReason, string> = {
   domain_not_proved:
     "Your email address is not in a domain this sign-in is set up for. Ask your administrator.",
   email_not_trusted:
-    "Your account is tied to a different identity at the provider. Ask your administrator to untie it.",
+    "An account with your email address is already here, and this sign-in cannot open it. Ask your administrator.",
   no_account: "There is no account here for you yet. Ask your administrator for one.",
   not_in_tenant: "Your account has not been added here yet. Ask your administrator to add you.",
   disabled: "Your account has been turned off.",
   runs_instance:
     "Your account runs this instance, and this sign-in does not open it. Use your password, or the instance sign-in.",
+  too_many_tries:
+    "Single sign-on was used too many times from your network in one minute. Wait one minute, then try again.",
 };

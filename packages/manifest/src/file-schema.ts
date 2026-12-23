@@ -54,6 +54,7 @@ function fileSchema(kind: string, version: number, body: object, located = true)
   const key = {
     type: "string",
     pattern: located ? PATH_PATTERN : TENANT_KEY_PATTERN,
+    ...(located ? { maxLength: 255 } : {}),
     description: located
       ? "The resource's identity, when that is not its path. Say it when you move the file: the path the resource had. It never changes."
       : "Its key, when that is not the file's name. It never changes.",
@@ -70,12 +71,20 @@ function fileSchema(kind: string, version: number, body: object, located = true)
             path: {
               type: "string",
               pattern: PATH_PATTERN,
+              maxLength: 255,
               description:
                 "The resource's path, when the file is kept somewhere that does not give it one.",
             },
           }
         : {}),
-      title: { type: "string", minLength: 1, maxLength: 200, description: "What people read." },
+      // Not only spaces: the reader refuses a title nobody can read.
+      title: {
+        type: "string",
+        minLength: 1,
+        maxLength: 200,
+        ...(located ? { pattern: "\\S" } : {}),
+        description: "What people read.",
+      },
       schemaVersion: { const: version },
       body,
     },

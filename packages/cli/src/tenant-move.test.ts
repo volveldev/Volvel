@@ -29,6 +29,9 @@ let uploaded: Buffer | undefined;
 let calls: string[];
 let inspection: Record<string, unknown>;
 let importQuery: string | undefined;
+let importAnswer: ((res: ServerResponse) => void) | undefined;
+/** What the look at a staged file answers before the inspection, in order. */
+let lookAnswers: ((res: ServerResponse) => void)[];
 /** The passphrase that each request to an import carried, as an instance reads it. */
 let passphrases: (string | undefined)[];
 
@@ -87,6 +90,8 @@ beforeAll(async () => {
       });
     }
     if (path === "GET /api/v1/instance/tenant-imports/staged/s1") {
+      const first = lookAnswers.shift();
+      if (first) return first(res);
       return json(res, 200, { id: "s1", fileName: "x.tar", sizeBytes: 1, inspection });
     }
     if (path === "DELETE /api/v1/instance/tenant-imports/staged/s1") {
@@ -95,12 +100,14 @@ beforeAll(async () => {
     }
     if (path === "POST /api/v1/instance/tenant-imports/staged/s1/import") {
       importQuery = req.url?.split("?")[1];
+      if (importAnswer) return importAnswer(res);
       return json(res, 201, {
         tenant: { slug: "big", dataLocation: null },
         counts: { a: 1234 },
         objects: 2,
         members: { created: 3, linked: 0, withPassword: 0, withoutPassword: 3 },
         pausedWorkspaces: 1,
+        heldModels: [{ workspace: "main", model: "sales/log" }],
         cancelled: { runs: 0, flowRuns: 0 },
         notCarried: [],
       });
@@ -115,6 +122,8 @@ beforeEach(() => {
   exportAnswers = [];
   uploaded = undefined;
   importQuery = undefined;
+  importAnswer = undefined;
+  lookAnswers = [];
   calls = [];
   passphrases = [];
   inspection = good;
@@ -141,7 +150,20 @@ const sendArchive = (res: ServerResponse, headers: Record<string, string> = {}) 
   res.end(ARCHIVE);
 };
 
+const badGateway = (res: ServerResponse) => {
+  res.writeHead(502, { "content-type": "text/html" });
+  res.end("<html>Bad gateway</html>");
+};
+
 describe("tenant export", () => {
+  test("asks again after a dropped connection and a proxy's 502, for it changes nothing (#1025)", async () => {
+    exportAnswers = [(res) => void res.destroy(), badGateway, sendArchive];
+    const file = join(home, "again.tar");
+    const result = await cli(["tenant", "export", "--tenant", "big", "--out", file]);
+    expect(result.code, result.err).toBe(0);
+    expect(result.err.match(/Trying again/g)).toHaveLength(1);
+  });
+
   test("is written to disk as it arrives, shows progress, and is moved to its name when whole", async () => {
     const file = join(home, "a.tar");
     exportAnswers.push((res) => sendArchive(res));
@@ -250,6 +272,20 @@ describe("tenant export", () => {
 });
 
 describe("tenant import", () => {
+  test("that gets no answer is asked for once, exits 6 and says where to look (#1025)", async () => {
+    const file = join(home, "lost.tar");
+    await writeFile(file, ARCHIVE);
+    for (const answer of [(res: ServerResponse) => void res.destroy(), badGateway]) {
+      calls = [];
+      importAnswer = answer;
+      const result = await cli(["tenant", "import", file, "--yes"]);
+      expect(result.code, result.err).toBe(6);
+      expect(result.err).toContain("The import can still go on");
+      expect(result.err).toContain("All tenants");
+      expect(calls.filter((call) => call.endsWith("/import"))).toHaveLength(1);
+    }
+  });
+
   const file = () => join(home, "in.tar");
   beforeEach(async () => {
     await writeFile(file(), ARCHIVE);
@@ -265,6 +301,8 @@ describe("tenant import", () => {
     expect(done.out).toContain("holds Big (big)");
     expect(done.out).toContain("1234 rows, 3 members, 1 workspaces (main, production)");
     expect(done.out).toContain("Imported big: 1234 rows, 2 stored objects");
+    expect(done.out).toContain("These models do not start by themselves");
+    expect(done.out).toContain("  main: sales/log");
     expect(calls).toContain("POST /api/v1/instance/tenant-imports/staged/s1/import");
     expect(lines.length).toBeGreaterThan(0);
     expect(done.out + done.err).not.toContain(SECRET.VOLVEL_EXPORT_PASSPHRASE);
@@ -308,6 +346,18 @@ describe("tenant import", () => {
       expect(passphrases).toEqual([passphrase, passphrase, passphrase]);
     },
   );
+
+  test("a look that is repeated carries the same passphrase each time", async () => {
+    lookAnswers = [badGateway, (res) => void res.destroy()];
+    const done = await cli(
+      ["tenant", "import", file(), "--yes", "--slug", "other"],
+      {},
+      { VOLVEL_EXPORT_PASSPHRASE: "лошадь правильная " },
+    );
+    expect(done.code, done.err).toBe(0);
+    // The upload, the look three times, and the import, which is sent once.
+    expect(passphrases).toEqual(Array(5).fill("лошадь правильная "));
+  });
 
   test("an older instance, which cannot read such a passphrase, is named as the reason", async () => {
     inspection = { ...good, passphraseOk: null, authenticated: null };

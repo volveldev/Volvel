@@ -11,7 +11,7 @@ import {
   TENANT_FOLDER,
   type TenantResource,
 } from "@volvel/manifest";
-import type { ApiReply, Io, Settings } from "./cli.js";
+import type { ApiReply, Io, RequestOptions, Settings } from "./cli.js";
 import { CliError } from "./errors.js";
 import { insideFolder } from "./inside.js";
 
@@ -82,7 +82,7 @@ const lines = (summary: Summary) => [
   ...summary.warnings.map((warning) => `  Note: ${warning}`),
 ];
 
-type Call = (path: string, send?: { method: string; body?: unknown }) => Promise<ApiReply>;
+type Call = (path: string, send?: RequestOptions) => Promise<ApiReply>;
 
 /**
  * `volvel tenant plan | release | pull | releases | approve | decline |
@@ -99,7 +99,7 @@ export async function tenantAccess(
       url: string,
       path: string,
       token?: string,
-      send?: { method: string; body?: unknown },
+      send?: RequestOptions,
     ) => Promise<ApiReply>;
     refusal: (reply: ApiReply, doing: string) => CliError;
     findTenant: (settings: Settings, slug: string) => Promise<{ id: string; slug: string }>;
@@ -133,7 +133,7 @@ export async function tenantAccess(
     }
     const body = { resources, ...(allowDelete.length > 0 ? { allowDelete } : {}) };
     if (action === "plan") {
-      const plan = await call(`${base}/plan`, { method: "POST", body });
+      const plan = await call(`${base}/plan`, { method: "POST", body, changes: false });
       if (plan.status !== 200) throw api.refusal(plan, `plan the access of ${values.tenant}`);
       if (!plan.body.possible) {
         throw new CliError(

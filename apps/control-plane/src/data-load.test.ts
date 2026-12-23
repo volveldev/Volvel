@@ -131,6 +131,14 @@ test("a database too busy to hand out a connection is a 503 with when to try aga
       code: "25006",
     });
   });
+  // As a library gives it that asked for the connection: an error of its own, with this as its cause.
+  app.get("/wrapped", async () => {
+    const cause = new Error("Connection terminated due to connection timeout");
+    throw Object.assign(new Error("Could not load it", { cause }), { statusCode: 500 });
+  });
+  const wrapped = await app.inject({ method: "GET", url: "/wrapped" });
+  expect([wrapped.statusCode, wrapped.headers["retry-after"]]).toEqual([503, "2"]);
+  expect(wrapped.json()).toMatchObject({ code: "busy" });
   const busy = await app.inject({ method: "GET", url: "/busy" });
   expect(busy.statusCode).toBe(503);
   expect(busy.headers["retry-after"]).toBe("2");
@@ -140,5 +148,6 @@ test("a database too busy to hand out a connection is a 503 with when to try aga
   expect(full.headers["retry-after"]).toBe("30");
   expect(full.json()).toMatchObject({ code: "read_only" });
   expect(isPoolTimeout(new Error("something else"))).toBe(false);
+  expect(isPoolTimeout(new Error("one", { cause: new Error("something else") }))).toBe(false);
   await app.close();
 });

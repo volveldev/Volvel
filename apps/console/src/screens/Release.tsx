@@ -7,6 +7,7 @@ import { type BatchAnswer, inSlices, useBatch } from "../kit/BatchResult.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { ChangeList } from "../kit/ChangeList.tsx";
 import { CheckResult, useCheck } from "../kit/Check.tsx";
+import { CodeWords } from "../kit/CodeWords.tsx";
 import { Current } from "../kit/current.ts";
 import { DraftHistory } from "../kit/DraftHistory.tsx";
 import { type FolderDeleteGroup, groupFolderDeletes } from "../kit/folderDelete.ts";
@@ -59,6 +60,13 @@ interface DraftRow {
   about?: string[];
 }
 
+interface DeployWarning {
+  path: string;
+  message: string;
+  /** It is not set up in this workspace: a run that reaches it fails until it is. */
+  notSetUp?: true;
+}
+
 interface Summary {
   created: number;
   updated: number;
@@ -67,7 +75,7 @@ interface Summary {
   /** Resources whose path changed and that are still the same resource. */
   renamed?: number;
   changes: { change: string; kind: string; path: string; from?: string }[];
-  warnings?: { path: string; message: string }[];
+  warnings?: DeployWarning[];
   /** Changes to a name something outside calls: an agent's tool. */
   breaking?: { path: string; message: string }[];
   /** Data the deploy takes out of use and keeps: a retired table's rows, a retired column's values. */
@@ -752,21 +760,7 @@ function ReviewStep({
                     </p>
                     <RetiredData cautions={verdict.summary.cautions} />
                     <ModelReviewList models={verdict.summary.models} link={link} />
-                    {(verdict.summary.warnings ?? []).length > 0 ? (
-                      <Notice tone="attention">
-                        <span className="flex items-center gap-1.5 font-medium">
-                          <TriangleAlert aria-hidden="true" size={14} /> Not set up here, and the
-                          deploy still works
-                        </span>
-                        <ul className="mt-1 mb-0 pl-5">
-                          {(verdict.summary.warnings ?? []).map((one) => (
-                            <li key={one.path}>
-                              {one.message}. A run that reaches it fails until it is set up.
-                            </li>
-                          ))}
-                        </ul>
-                      </Notice>
-                    ) : null}
+                    <DeployWarnings warnings={verdict.summary.warnings ?? []} />
                   </>
                 ) : null}
               </CheckResult>
@@ -807,6 +801,38 @@ function ReviewStep({
       />
     </div>
   );
+}
+
+/** What the deploy goes ahead with: what is not set up here yet, and apart from it the rest. */
+function DeployWarnings({ warnings }: { warnings: readonly DeployWarning[] }) {
+  const groups = [
+    {
+      title: "Not set up here, and the deploy still works",
+      items: warnings.filter((one) => one.notSetUp),
+      after: " A run that reaches it fails until it is set up.",
+    },
+    {
+      title: "Check these. The deploy still works",
+      items: warnings.filter((one) => !one.notSetUp),
+      after: "",
+    },
+  ];
+  return groups
+    .filter(({ items }) => items.length > 0)
+    .map(({ title, items, after }) => (
+      <Notice key={title} tone="attention">
+        <span className="flex items-center gap-1.5 font-medium">
+          <TriangleAlert aria-hidden="true" size={14} className="shrink-0" /> {title}
+        </span>
+        <ul className="mt-1 mb-0 break-words pl-5">
+          {items.map((one) => (
+            <li key={`${one.path} ${one.message}`}>
+              <CodeWords>{`${one.message.replace(/\.$/, "")}.${after}`}</CodeWords>
+            </li>
+          ))}
+        </ul>
+      </Notice>
+    ));
 }
 
 interface BundleItem {

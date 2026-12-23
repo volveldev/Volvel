@@ -230,41 +230,91 @@ export function NamedRows({
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** A row, with the name it is stored under and the one to go back to while the typed one is refused. */
+interface KeptRow extends NamedRow {
+  /** Its name in the stored map. A new row has none yet. */
+  stored?: string | undefined;
+  /** The name it was stored under before the typing that is going on. */
+  kept?: string | undefined;
+}
+
+const exactly = (a: string, b: string) => a === b;
+
+/**
+ * Gives each row the name it is stored under. A map cannot hold a row with no name, or two rows
+ * with one name. The row that is stored under a name keeps it, wherever it is in the list; a row
+ * that asks for that name, or for none, is stored under the name it had before it was typed over,
+ * or that name with a number when it is taken since. So no value is lost, and no other row's
+ * changes. A name that comes free goes to the row that asks for it.
+ */
+function settled(rows: readonly KeptRow[], same: typeof exactly): KeptRow[] {
+  const next = rows.map((row) => ({ ...row }));
+  const taken = (name: string, but: KeptRow) =>
+    next.some((one) => one !== but && one.stored !== undefined && same(one.stored, name));
+  const give = () => {
+    for (let again = true; again; ) {
+      again = false;
+      for (const row of next)
+        if (row.name.trim() !== "" && row.stored !== row.name && !taken(row.name, row)) {
+          row.stored = row.name;
+          again = true;
+        }
+    }
+  };
+  give();
+  for (const row of next) {
+    if (row.stored !== undefined) continue;
+    const base = row.kept || "value";
+    row.stored = base;
+    for (let n = 2; taken(row.stored, row); n++) row.stored = `${base}_${n}`;
+  }
+  return next;
+}
+
 /**
  * A name's row list from a stored map, and back: held as rows while edited, so that a name typed
- * on the way to another is not a value lost. Every row the map can hold is stored, a refused name
- * too: its reason is drawn at the row, and a reload shows both again (#934). A map cannot hold a
- * row with no name, or a second row with the same one.
+ * on the way to another is not a value lost. Every row is stored, one with a refused name too: its
+ * reason is drawn at the row, and a reload shows the row again (#934). The last of what it gives is
+ * the name each row is stored under, which differs from the one typed only where that is refused.
  */
 export function useMapRows(
   values: Record<string, string>,
   onChange: (values: Record<string, string>) => void,
-): [NamedRow[], (rows: NamedRow[]) => void] {
-  const toRows = (map: Record<string, string>) =>
-    Object.entries(map).map(([name, value]) => ({ name, value }));
-  const toMap = (list: readonly NamedRow[]) =>
-    Object.fromEntries(
-      list
-        .filter(
-          (row, at) =>
-            row.name.trim() !== "" &&
-            !list.some((one, other) => other < at && one.name === row.name),
-        )
-        .map((row) => [row.name, row.value] as const),
-    );
-  const [rows, setRows] = useState<NamedRow[]>(() => toRows(values));
+  /** Whether two names are one name: a header's are, whatever their case. */
+  same = exactly,
+): [NamedRow[], (rows: NamedRow[]) => void, string[]] {
+  const toRows = (map: Record<string, string>): KeptRow[] =>
+    Object.entries(map).map(([name, value]) => ({ name, value, stored: name, kept: name }));
+  const toMap = (list: readonly KeptRow[]) =>
+    Object.fromEntries(list.map((row) => [row.stored as string, row.value] as const));
+  const [rows, setRows] = useState<KeptRow[]>(() => toRows(values));
+  // The map these rows were read from, or last gave. Another one, even with the same in it, is
+  // from outside: an undo of a refused name, which changed no stored value.
+  const ours = useRef(values);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of the stored values is news
   useEffect(() => {
-    // Values changed from outside, by undo, are the rows shown.
-    if (JSON.stringify(Object.entries(values)) !== JSON.stringify(Object.entries(toMap(rows))))
-      setRows(toRows(values));
+    if (values === ours.current) return;
+    ours.current = values;
+    // A step with none gives a new empty map each time it is drawn.
+    if (rows.length > 0 || Object.keys(values).length > 0) setRows(toRows(values));
   }, [values]);
   return [
     rows,
-    (next) => {
-      setRows(next);
-      onChange(toMap(next));
+    (next: KeptRow[]) => {
+      const typed = next.filter((row, at) => row.name !== rows[at]?.name);
+      const renaming = next.length === rows.length && typed.length === 1 ? typed[0] : undefined;
+      // The row being renamed goes back to the name it had before the typing, not to a part of a word.
+      const now = settled(
+        next.map((row) =>
+          row === renaming ? { ...row, stored: undefined } : { ...row, kept: row.stored },
+        ),
+        same,
+      );
+      setRows(now);
+      ours.current = toMap(now);
+      onChange(ours.current);
     },
+    rows.map((row) => row.stored ?? row.name),
   ];
 }
 

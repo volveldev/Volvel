@@ -10,7 +10,7 @@ import type { Caller } from "./kernel/assistant/tools.js";
 import { check, checkMany } from "./kernel/authorize.js";
 import { eraseReadRows } from "./kernel/data/source-worker-rows.js";
 import { forbidden } from "./kernel/errors.js";
-import { type Client, startTestApp, type TestApp } from "./testing.js";
+import { type Client, poolGone, startTestApp, type TestApp } from "./testing.js";
 
 /**
  * The rows of a data source only workers reach (#594, decision 0024 §3, §5, §6): the source page's
@@ -446,11 +446,7 @@ describe("rows of a source only workers reach", () => {
 
   test("with no worker of the pool online, every read says so at once and names the pool", async () => {
     await stopWorker();
-    await t.db
-      .updateTable("worker")
-      .set({ last_seen_at: new Date(Date.now() - 5 * 60_000) })
-      .where("tenant_id", "=", tenant)
-      .execute();
+    const gone = await poolGone(t, { tenantId: tenant, pool: null }, 5 * 60_000);
     // What was answered earlier is past its 30 seconds.
     await t.db
       .updateTable("task")
@@ -510,6 +506,7 @@ describe("rows of a source only workers reach", () => {
       }
       expect(Date.now() - started).toBeLessThan(5_000);
     } finally {
+      await gone.back();
       startWorker();
     }
   });

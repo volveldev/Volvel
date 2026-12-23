@@ -294,6 +294,10 @@ test("an import is uploaded and checked first, then imported with its passphrase
       objects: 5,
       cancelled: { runs: 2, flowRuns: 0, pipelineRuns: 1 },
       pausedWorkspaces: 2,
+      heldModels: [
+        { workspace: "main", model: "sales/log" },
+        { workspace: "dev", model: "sales/log" },
+      ],
       notCarried: ["API keys: create new ones on the instance the tenant moves to."],
     },
   ];
@@ -342,6 +346,8 @@ test("an import is uploaded and checked first, then imported with its passphrase
   );
   expect(page).toContain('Its custom tables are in the database location "acme-db".');
   expect(page).toContain("All 2 workspaces arrived with their triggers paused.");
+  expect(page).toContain("These models do not start by themselves for the rows that came");
+  expect(page).toContain("main: sales/log, dev: sales/log. Look at the rows of their tables.");
   expect(page).toContain(
     "Not finished in the export, and recorded here as canceled: 2 runs and 1 pipeline run.",
   );
@@ -531,6 +537,20 @@ test("a workspace's run limit is set from its settings, from 1 to 1000, saved wi
   // A click that saves nothing says why, where it is seen on a phone too.
   expect(await screen.findByText(/run limit must be a whole number from 1 to 1000/)).toBeTruthy();
   fireEvent.input(field, { target: { value: "5" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sent("PATCH")[0]?.body).toEqual({ concurrencyLimit: 5 }));
+});
+
+test("#1052: a workspace's zone is shown by the name it is stored under, and saving the rest leaves it", async () => {
+  routes[`GET /api/v1${base}/workspaces/w-dev`] = () => [
+    200,
+    { timeZone: "Asia/Kolkata", concurrencyLimit: 20 },
+  ];
+  routes[`PATCH /api/v1${base}/workspaces/w-dev`] = () => [200, {}];
+  show(<WorkspaceSettings base={base} tenantId="t1" workspace={dev} reload={() => {}} />);
+  const zone = (await screen.findByRole("combobox", { name: "Zone" })) as HTMLInputElement;
+  await waitFor(() => expect(zone.value).toContain("Asia/Kolkata"));
+  fireEvent.input(screen.getByLabelText("Runs at once"), { target: { value: "5" } });
   fireEvent.click(await screen.findByRole("button", { name: "Save" }));
   await waitFor(() => expect(sent("PATCH")[0]?.body).toEqual({ concurrencyLimit: 5 }));
 });

@@ -81,6 +81,7 @@ A notice reads "NAME was imported: N rows and N stored objects. Members created:
 
 - Where the custom tables are: "the database location "NAME"" or "the instance's own database".
 - "The workspace arrived with its triggers paused. Resume it when the instance it came from has stopped." or "All N workspaces arrived with their triggers paused. Resume each one when the instance it came from has stopped." or, when the tenant had none, "The tenant had no workspaces, so there are no triggers to resume."
+- "These models do not start by themselves for the rows that came with the copy, because Volvel does not know if they had read them: …" when there are some. They are models that add rows on each run. An export made by an earlier version does not say what its models had read, so each such model whose table has rows is in this list. Look at the rows of their tables. If rows are missing, run a full refresh of the model.
 - "Not finished in the export, and recorded here as canceled: N runs, N flow runs and N pipeline runs." when there were some. It names only the kinds that had any.
 - "Not carried: …" for each item above.
 

@@ -262,3 +262,15 @@ test("a branch with no cases says every run leaves by otherwise, and a case can 
   expect(screen.queryByRole("list", { name: "Cases, tried in order" })).toBeNull();
   expect(screen.getByText(/every run goes this way/)).toBeTruthy();
 });
+
+test("a case removed as the list goes is still removed, one time", async () => {
+  const spy = vi.fn();
+  render(<Editor start={[{ name: "a", when: "quote.needs_approval" }]} onChange={spy} />);
+  openCase("a");
+  fireEvent.click(screen.getByRole("button", { name: "Remove case" }));
+  cleanup();
+  expect(last(spy)).toEqual([]);
+  const times = spy.mock.calls.length;
+  await new Promise((done) => setTimeout(done, 300));
+  expect(spy).toHaveBeenCalledTimes(times);
+});

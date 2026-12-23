@@ -67,6 +67,9 @@ describe("a model's status", () => {
   test("what happens now comes first, then what went wrong, then a pause, then the inputs", () => {
     expect(modelStatusOf({})).toBe("never_built");
     expect(modelStatusOf({ paused: true })).toBe("paused");
+    // Its rows came with a copy of the workspace: it was built, though not here (#1182).
+    expect(modelStatusOf({ last: null, copied: true })).toBe("fresh");
+    expect(modelStatusOf({ last: null, copied: true, inputsChanged: true })).toBe("stale");
     expect(modelStatusOf({ last: { status: "succeeded" } })).toBe("fresh");
     expect(modelStatusOf({ last: { status: "succeeded" }, inputsChanged: true })).toBe("stale");
     expect(
