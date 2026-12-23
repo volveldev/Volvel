@@ -320,6 +320,27 @@ describe("an extract's run on the worker", () => {
         expect(full.rows).toMatchObject({ given: 3 });
         expect(await held(path)).toEqual([1, 3, 4]);
       }
+      // The reader's own highest value is that row a year ahead, after a window and after a
+      // backfill too. The next read starts from the table's rows, so it skips nothing between.
+      const today = new Date().toISOString().slice(0, 10);
+      const soon = async (path: string) => {
+        const next = runOf(await ran({ model: path }), path);
+        expect(next.status, JSON.stringify(next.error)).toBe("succeeded");
+        expect(Date.parse(next.window.from)).toBeLessThan(Date.now());
+        expect(Date.parse(next.window.to)).toBeLessThanOrEqual(Date.now());
+      };
+      await sql`insert into booking values (5, now())`.execute(there());
+      for (const path of paths) {
+        await soon(path);
+        expect(await held(path)).toEqual([1, 3, 4, 5]);
+        const filled = await ran({ model: path, range: { from: today, to: today } });
+        expect(filled.pipelineRun.status, JSON.stringify(filled.modelRuns)).toBe("succeeded");
+      }
+      await sql`insert into booking values (6, now())`.execute(there());
+      for (const path of paths) {
+        await soon(path);
+        expect(await held(path)).toEqual([1, 3, 4, 5, 6]);
+      }
     } finally {
       await deploy([SOURCE, extract(), READER]);
     }

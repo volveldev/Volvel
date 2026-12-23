@@ -11,7 +11,7 @@ import { type Client, startTestApp, type TestApp } from "./testing.js";
  * Every way a model writes, against a plain recomputation of what its table holds. An input
  * changes at random, days to come and rows with no day among them, and after each round every
  * model runs: a replace, an append, merges, histories, windows by a day and by a number, and
- * partitions with and without `keep`. A seed that fails, fails again.
+ * partitions with and without `keep`. Its database is set to a time zone behind UTC. A seed that fails, fails again.
  */
 
 const PASSWORD = "a-good-long-password";
@@ -107,8 +107,23 @@ async function drain() {
   throw new Error("the model runs did not end");
 }
 
+async function insert(rows: Record<string, unknown>[]) {
+  const made = await alice.post(`${ws()}/rows/events`, { rows });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+}
+
 beforeAll(async () => {
-  t = await startTestApp();
+  t = await startTestApp({
+    // A day is a day in UTC, whatever zone the server is set to (#1066).
+    prepare: async (database) => {
+      const db = database.router.platform();
+      await sql`do $$ begin
+        execute format('alter database %I set timezone to %L', current_database(), 'America/Los_Angeles');
+      end $$`.execute(db);
+      // This connection was made before that, and keeps the zone it had: the next is a new one.
+      await sql`select pg_terminate_backend(pg_backend_pid())`.execute(db).catch(() => undefined);
+    },
+  });
   const roles = Object.fromEntries(
     (
       await t.db.selectFrom("role").select(["id", "name"]).where("builtin", "=", true).execute()
@@ -186,7 +201,7 @@ interface Row {
   seq: number;
   /** When it was last changed. */
   happened?: string;
-  /** The same as a day, a later one for each change. */
+  /** The same as a day, which changes that follow one another can share. */
   changed?: string;
 }
 const line = (row: Row) => JSON.stringify([row.ref, row.amount, row.day, row.seq]);
@@ -234,7 +249,8 @@ const HISTORIES: Record<string, Record<string, unknown>> = {
   "history-keep": { history: { gone: "keep" } },
   // Dated by the row, so a key that comes back is dated before its last version was closed.
   "history-dated": { history: { at: "happened", track: ["amount", "day"] } },
-  // By a day, years before any run: each change after a key came back is dated before its start.
+  // By a day, years before any run: each change after a key came back is dated before its start,
+  // and twelve changes in a row share a day.
   "history-day": { history: { at: "changed", track: ["amount", "day"] } },
 };
 
@@ -286,7 +302,9 @@ describe("each write mode against a plain recomputation", () => {
           const what = random();
           seq += 1;
           const happened = new Date().toISOString();
-          const changed = new Date(Date.UTC(2020, 0, 1 + seq)).toISOString().slice(0, 10);
+          const changed = new Date(Date.UTC(2020, 0, 1 + Math.floor(seq / 12)))
+            .toISOString()
+            .slice(0, 10);
           if (gone.size > 0 && random() < 0.3) {
             // A key that went comes back as it was, with its old date.
             await put({ ...(gone.get(pick([...gone.keys()])) as Row), seq });
@@ -386,4 +404,43 @@ describe("each write mode against a plain recomputation", () => {
     },
     120_000,
   );
+});
+
+test("a time in the first hours of a UTC day is of that day, on a server set to another zone (#1066)", async () => {
+  await insert([{ ref: "early", happened: `${day(-3)}T03:00:00.000Z`, note: "zone" }]);
+  await deploy([
+    manifest("model", "zone/days", {
+      sql: "select ref, happened from events where note = 'zone'",
+      incremental: { by: "happened", lookback: "1 day" },
+      partition: "day",
+    }),
+  ]);
+  const days = async () => {
+    const found = await modelPartitions(t.kernel, { id: dev, tenantId: tenant }, "zone/days", {
+      from: day(-5),
+      to: day(-1),
+    });
+    return found.partitions.filter((one) => (one.rows ?? 0) > 0).map((one) => one.starts);
+  };
+  expect((await run("zone/days")).status).toBe("succeeded");
+  expect(await days()).toEqual([day(-3)]);
+  // With no record of the run, the grid counts the table's rows itself.
+  await t.db.deleteFrom("model_partition").where("workspace_id", "=", dev).execute();
+  expect(await days()).toEqual([day(-3)]);
+});
+
+test("a merge whose every column is its key says it updated nothing (#1072)", async () => {
+  await insert([
+    { ref: "one", note: "keys" },
+    { ref: "two", note: "keys" },
+  ]);
+  await deploy([
+    manifest("model", "keys/only", {
+      sql: "select ref from events where note = 'keys'",
+      writeMode: "merge",
+      mergeKey: ["ref"],
+    }),
+  ]);
+  expect(await run("keys/only")).toMatchObject({ rows_inserted: "2", rows_updated: "0" });
+  expect(await run("keys/only")).toMatchObject({ rows_inserted: "0", rows_updated: "0" });
 });

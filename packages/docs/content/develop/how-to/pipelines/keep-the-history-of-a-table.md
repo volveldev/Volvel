@@ -112,7 +112,9 @@ A history can also read only new rows, with `incremental`: then a run never clos
 ## If it does not work
 
 - **A key given twice.** The run fails and names the key, as a merge does. Make the key unique in the SELECT.
-- **A change dated before its key's current version.** With `history.at`, the run fails and names the key: a version cannot start before the one it would close.
+- **A change dated before its key's current version, or at exactly the same time.** With `history.at`, the run fails and names the key: a version cannot start before the one it would close.
+- **Two changes on one day give one version.** This is how a date column works in `history.at`: the version of a day holds the last state of that day. To keep each change, use a timestamp column.
+- **A log gives more than one change of a key.** Give only the newest row of each key, as `select distinct on (clinic) … order by clinic, changed_at desc`. Order by the exact time, not by the day.
 - **A merge model that should keep history.** Change `writeMode` from `merge` to `history`: its rows become current versions, valid from the deploy, and no row is written again. A history with closed versions cannot become a merge: give the model a new path instead.
 - **`history` beside `partition`.** A history is never partitioned.
 
