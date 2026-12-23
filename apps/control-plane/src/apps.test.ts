@@ -1201,6 +1201,55 @@ describe("end users", () => {
     }
   });
 
+  test("where the instance no longer sends mail, a link from staff ends the wait for the mailed one", async () => {
+    const base = `/api/v1/tenants/${tenant}`;
+    const email = "nora@customer.example";
+    const signIn = async () =>
+      (await browser(t, MAIN).form("/portal/acme/sign-in", { email, password: PASSWORD })).status;
+    const person = async () =>
+      (await alice.get(`/tenants/${tenant}/end-users?search=nora@customer`)).body.items[0];
+    const useLink = async () => {
+      const { id } = await person();
+      const made = await alice.post(`/tenants/${tenant}/end-users/${id}/links`, {
+        purpose: "reset",
+      });
+      const token = new URL(made.body.url).searchParams.get("token") as string;
+      const used = await browser(t, MAIN).form("/portal/acme/set-password", {
+        token,
+        password: PASSWORD,
+      });
+      expect(used.status).toBe(303);
+    };
+    await t.db.deleteFrom("rate_limit").execute();
+    await alice.put(`/tenants/${tenant}/portal`, { signUp: true });
+    const up = await browser(t, MAIN).post(`${base}/end-user-auth/sign-up`, {
+      email,
+      password: PASSWORD,
+    });
+    expect(up.status, JSON.stringify(up.body)).toBe(202);
+    expect(await signIn()).toBe(403);
+    const deliver = t.kernel.mail.deliver;
+    try {
+      t.kernel.mail.deliver = undefined;
+      // Nothing but the link ends it.
+      expect(await signIn()).toBe(403);
+      await useLink();
+      expect(await signIn()).toBe(303);
+      expect(await person()).toMatchObject({ awaitingProof: false, emailProvedAt: null });
+    } finally {
+      t.kernel.mail.deliver = deliver;
+      await alice.put(`/tenants/${tenant}/portal`, { signUp: false });
+    }
+    // Mail is sent again: they still sign in, and no rule on their address matches them.
+    const nora = browser(t, MAIN);
+    expect((await nora.form("/portal/acme/sign-in", { email, password: PASSWORD })).status).toBe(
+      303,
+    );
+    const { principal } = (await nora.get(`${base}/session`)).body;
+    expect(principal.emailProved).toBe(false);
+    expect(principal.attributes.email).toBeUndefined();
+  });
+
   test("a tenant cannot set an attribute called email: it is the proved address", async () => {
     const someone = (await alice.get(`/tenants/${tenant}/end-users?search=nomail`)).body.items[0];
     const set = await alice.patch(`/tenants/${tenant}/end-users/${someone.id}`, {

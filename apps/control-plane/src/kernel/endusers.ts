@@ -429,6 +429,15 @@ export async function setPasswordWithToken(
   if (!user) throw notFound("The account");
   // A link that went to the address by mail proves it: whoever used it reads that mailbox.
   if (taken.mailed) await markEndUserProved(trx, user.id);
+  else if (user.awaiting_proof && !kernel.mail.configured) {
+    // Staff made this one and passed it on, which proves no address. But no mail can bring the
+    // proof that the account waits for, so it waits no more. The address stays not proved.
+    await trx
+      .updateTable("end_user")
+      .set({ awaiting_proof: false })
+      .where("id", "=", user.id)
+      .execute();
+  }
   await endUnusedTokens(trx, user.id);
   await trx
     .deleteFrom("app_session")
