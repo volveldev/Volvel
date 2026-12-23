@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { ComposeError, composeBundle, SOURCE_KINDS, type UnsignedBundle } from "@volvel/compose";
 import { newId, sql } from "@volvel/db";
 import {
@@ -49,6 +50,7 @@ import { deployBundle, dropDrafts } from "./execution/deploy.js";
 import type { ScriptBody } from "./execution/runs.js";
 import { onTaskEnded, queueTask } from "./execution/tasks.js";
 import { folderMoveOf } from "./folder-move.js";
+import { isAccessKind } from "./grant-limits.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
 import { keyForNew, sourceWithKey } from "./keys.js";
@@ -1193,7 +1195,8 @@ export async function composeDrafts(
   paths?: readonly string[],
 ): Promise<{ bundle: Bundle; applied: string[]; removes: string[]; drafts: ComposedDraft[] }> {
   const active = await activeBundle(kernel, db, workspace.id);
-  const { digest: _digest, ...base } = active?.content ?? { ...emptyBase(), digest: "" };
+  const { digest: _digest, ...ran } = active?.content ?? { ...emptyBase(), digest: "" };
+  const base = await accessAsItStands(db, workspace.id, ran);
   // By key: a draft that renames a resource is still a draft of that resource.
   const managed = new Map<string, BundleManifest>(
     base.manifests
@@ -1201,7 +1204,9 @@ export async function composeDrafts(
       .map((manifest) => [keyOf(manifest), manifest]),
   );
   // What the bundle carries: a resource it does not carry is not removed by leaving it out.
-  const bundled = new Set(managed.keys());
+  const bundled = new Set(
+    ran.manifests.filter((manifest) => manifest.ownership === "ui").map(keyOf),
+  );
   // The console's tables are taken as the workspace has them, not as the bundle does. A table
   // written by `PUT resources` (as every console table was before tables had drafts, #272) changes
   // the table and not the bundle: so a table no bundle carried is carried from now on, which a
@@ -1313,6 +1318,46 @@ export async function activeConsoleManaged(
 ): Promise<BundleManifest[]> {
   const rows = await resourceRows(db, workspaceId);
   return rows.map((row) => resourceManifest(row, "ui"));
+}
+
+/**
+ * What a workspace runs, with its roles and bindings as they stand there now. `PUT` and `DELETE
+ * resources` change a role or a binding and not the bundle, so a version made from the bundle
+ * alone would give back what was taken away since. Whatever makes a version from what a workspace
+ * runs reads its access here: a deploy of drafts, a deploy of code alone and a clone. The same
+ * object when nothing differs, so that the version stays the same one.
+ */
+export async function accessAsItStands<T extends { manifests: BundleManifest[] }>(
+  db: Db | Trx,
+  workspaceId: string,
+  content: T,
+): Promise<T> {
+  const rows = await db
+    .selectFrom("resource")
+    .select(["kind", "schema_version", "path", "key", "title", "meta", "body", "ownership"])
+    .where("workspace_id", "=", workspaceId)
+    .where("kind", "in", ["role", "binding"])
+    .orderBy("path")
+    .execute();
+  const standing = new Map(rows.map((row) => [row.key, resourceManifest(row, row.ownership)]));
+  let changed = false;
+  const manifests = content.manifests.flatMap((manifest) => {
+    if (!isAccessKind(manifest.kind)) return [manifest];
+    const now = standing.get(keyOf(manifest));
+    standing.delete(keyOf(manifest));
+    const same =
+      now !== undefined &&
+      now.path === manifest.path &&
+      now.ownership === manifest.ownership &&
+      now.title === manifest.title &&
+      isDeepStrictEqual(now.body, manifest.body);
+    if (same) return [manifest];
+    changed = true;
+    return now ? [now] : [];
+  });
+  // One that no version carried, made by `PUT resources`, is carried from now on.
+  if (!changed && standing.size === 0) return content;
+  return { ...content, manifests: [...manifests, ...standing.values()] };
 }
 
 const resourceRows = (db: Db | Trx, workspaceId: string) =>
@@ -1522,10 +1567,11 @@ async function withConsoleManaged(
   origin: "compose" | "preview",
 ): Promise<PreparedBundle | undefined> {
   const active = await activeBundle(kernel, trx, workspace.id);
-  const managed =
-    active?.content.manifests.filter(
-      (manifest) => manifest.ownership === "ui" && !manifest.path.startsWith(CORE_PREFIX),
-    ) ?? [];
+  const managed = active
+    ? (await accessAsItStands(trx, workspace.id, active.content)).manifests.filter(
+        (manifest) => manifest.ownership === "ui" && !manifest.path.startsWith(CORE_PREFIX),
+      )
+    : [];
   if (managed.length === 0) return undefined;
   // What the repository now defines itself is the repository's again.
   const defined = new Set(uploaded.manifests.map((manifest) => manifest.path));

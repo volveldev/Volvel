@@ -1,4 +1,5 @@
 import { newId, sql } from "@volvel/db";
+import { type Bundle, bundleDigest } from "@volvel/manifest";
 import { type Actor, type Audit, type Db, mutate, type Principal, type Trx } from "../audit.js";
 import { keepConsoleManaged } from "../authoring.js";
 import { check } from "../authorize.js";
@@ -12,6 +13,9 @@ import { deployBundle } from "./deploy.js";
  * Makes a bundle of one workspace available in another, as that workspace's
  * next version. The content is the same, byte for byte: nothing is rebuilt.
  * A workspace that already has the bundle keeps the one it has.
+ *
+ * `made` is given by a clone: the version's content with the access that the source has now. It is
+ * then the content of the copy, which is a version of its own.
  */
 export async function adoptBundle(
   kernel: Kernel,
@@ -24,6 +28,7 @@ export async function adoptBundle(
     dryRun?: boolean;
     /** Told where in the store the copy goes, before it is written. */
     storing?: (key: string) => Promise<void>;
+    made?: Omit<Bundle, "digest">;
   } = {},
 ) {
   const source = await trx
@@ -32,11 +37,14 @@ export async function adoptBundle(
     .where("id", "=", sourceBundleId)
     .where("tenant_id", "=", target.tenantId)
     .executeTakeFirstOrThrow();
+  const made = options.made && { ...options.made, digest: bundleDigest(options.made) };
+  const text = made && Buffer.from(JSON.stringify(made));
+  const digest = made?.digest ?? source.digest;
   const existing = await trx
     .selectFrom("bundle")
     .selectAll()
     .where("workspace_id", "=", target.id)
-    .where("digest", "=", source.digest)
+    .where("digest", "=", digest)
     .executeTakeFirst();
   if (existing) return existing;
 
@@ -55,7 +63,7 @@ export async function adoptBundle(
     await options.storing?.(storageKey);
     await kernel.storage.put(
       storageKey,
-      await kernel.storage.get(source.storage_key),
+      text ?? (await kernel.storage.get(source.storage_key)),
       "application/json",
     );
   }
@@ -66,13 +74,13 @@ export async function adoptBundle(
       tenant_id: target.tenantId,
       workspace_id: target.id,
       version: (latest?.version ?? 0) + 1,
-      digest: source.digest,
+      digest,
       sdk_version: source.sdk_version,
       core_min: source.core_min,
       core_below: source.core_below,
       storage_key: storageKey,
-      size_bytes: source.size_bytes,
-      manifest_count: source.manifest_count,
+      size_bytes: text?.length ?? source.size_bytes,
+      manifest_count: made?.manifests.length ?? source.manifest_count,
       created_by_type: principal.type,
       created_by_id: principal.id,
     })
