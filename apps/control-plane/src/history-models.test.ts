@@ -612,7 +612,7 @@ describe("an incremental history", () => {
     const [one] = detail.modelRuns;
     expect(one).toMatchObject({ status: "succeeded", writeMode: "history" });
     expect(one.rows).toMatchObject({ inserted: 0, deleted: 0, closed: 0, gone: 1 });
-    expect(one.statement).not.toContain("$1");
+    expect(one.statement).not.toContain("$2");
     const versions = await versionsOf("dim/recent");
     expect(versions.filter((v) => v.code === 11)).toHaveLength(2);
     expect(versions.find((v) => v.code === 12)?.is_current).toBe(false);

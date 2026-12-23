@@ -4,7 +4,7 @@ import { api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { daysChosen, expiryField } from "../kit/expiry.ts";
-import { ErrorState, Loading } from "../kit/LoadState.tsx";
+import { ErrorState, Loading, Pending } from "../kit/LoadState.tsx";
 import { FilterChips, SectionLabel } from "../kit/layout.tsx";
 import { OneTimeSecret } from "../kit/OneTimeSecret.tsx";
 import { LoadMore, useMore } from "../kit/paged.tsx";
@@ -332,9 +332,10 @@ function Pushed({ root }: { root: string }) {
     );
   };
   const [filter, setFilter] = useUrlParam<"all" | "active" | "off">("people", "all");
-  if (pushed.error) return <ErrorState error={pushed.error} onRetry={pushed.reload} />;
-  const people = [...(pushed.data?.people ?? []), ...(more?.people ?? [])];
-  const refusals = pushed.data?.refusals ?? [];
+  // Until it is read, nothing is said about whom the provider pushed.
+  if (pushed.error || !pushed.data) return <Pending of={pushed} what="the people pushed" />;
+  const people = [...pushed.data.people, ...(more?.people ?? [])];
+  const refusals = pushed.data.refusals;
   const shown = people.filter((person) =>
     filter === "all" ? true : filter === "active" ? person.active : !person.active,
   );

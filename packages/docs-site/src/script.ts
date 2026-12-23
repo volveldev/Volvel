@@ -202,6 +202,8 @@ export const DOCS_SCRIPT = `${ENHANCE_SCRIPT}
     try {
       if (choice === "system") localStorage.removeItem(themeKey);
       else localStorage.setItem(themeKey, themeKey === "vd-theme" ? choice : JSON.stringify(choice));
+      // The console's mark for an earlier choice it has not sent yet (its prefs.ts): this one is newer.
+      if (themeKey === "vx-pref:theme") localStorage.removeItem("vx-pref-unsent:theme");
     } catch (_) {
       // Storage is refused: the choice holds for this page only.
     }

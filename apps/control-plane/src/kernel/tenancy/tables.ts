@@ -556,6 +556,71 @@ export const OWNED_TABLES: OwnedTable[] = [
 ];
 
 /**
+ * What an import does with a row that was still going on when the tenant was exported. The work
+ * belongs to the instance the tenant came from: left as it was, the row would wait for ever here,
+ * or this instance would go on with it.
+ */
+interface Unfinished {
+  /** The statuses of a row that is not over. */
+  open: string[];
+  /** The status it is given. */
+  closed: string;
+  /** The column of the moment it ended. */
+  ended: "finished_at" | "decided_at";
+  /** The column that says why, and what goes in it, given the sentence. */
+  why?: { column: "error" | "result"; value: (sentence: string) => unknown };
+}
+
+const asError = { column: "error" as const, value: (message: string) => ({ message }) };
+
+/** How each exported table that holds work closes what was unfinished. A test holds the list whole. */
+export const CLOSED_ON_IMPORT: Partial<Record<OwnedTable["table"], Unfinished[]>> = {
+  run: [{ open: ["queued", "running"], closed: "cancelled", ended: "finished_at", why: asError }],
+  step_run: [{ open: ["running", "waiting"], closed: "cancelled", ended: "finished_at" }],
+  flow_run: [{ open: ["running"], closed: "cancelled", ended: "finished_at" }],
+  pipeline_run: [{ open: ["running"], closed: "cancelled", ended: "finished_at" }],
+  model_run: [
+    {
+      open: ["waiting", "queued", "running"],
+      closed: "cancelled",
+      ended: "finished_at",
+      why: { column: "error", value: (message) => ({ code: "cancelled", message }) },
+    },
+  ],
+  model_partition: [{ open: ["running"], closed: "cancelled", ended: "finished_at" }],
+  assistant_action: [
+    // A change the assistant proposed that waits is not done here: the reply it would go on with
+    // was made with reasoning the export leaves out, which a provider needs to go on.
+    { open: ["pending"], closed: "expired", ended: "decided_at" },
+    {
+      open: ["running"],
+      closed: "failed",
+      ended: "decided_at",
+      why: { column: "result", value: (sentence) => sentence },
+    },
+  ],
+};
+
+/** The exported tables whose status is not of work that goes on by itself, each with why. */
+export const NOTHING_TO_CLOSE: Partial<Record<OwnedTable["table"], string>> = {
+  git_operation: "It is written once the operation is over.",
+  tenant_release: "One that waits is for a person to approve or decline, here as there.",
+};
+
+/**
+ * The exported tables with a column that names a member's account, and what an import says of a
+ * row of someone the export does not list: such a file was not made by an export, because these go
+ * with the membership. Null: the row can be in a true export, and `import.ts` finds it a place.
+ */
+export const OF_A_MEMBER: Partial<Record<OwnedTable["table"], string | null>> = {
+  tenant_member: "a member the export does not list",
+  group_member: "a member the export does not list",
+  assistant_conversation: "a conversation of someone the export does not list",
+  // A dashboard stays when its owner is removed from the tenant.
+  member_dashboard: null,
+};
+
+/**
  * Tables that belong to the instance. `tenant` and the member tables are here
  * because they are handled by name: a tenant is one row, and members are
  * shared by every tenant of the instance.

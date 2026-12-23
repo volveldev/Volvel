@@ -47,7 +47,7 @@ Choosing a row opens the inspector with **Email**, **Email address** (**Proved**
 | **Rename** | "The name is what people see beside their email. Their email, what they were given and their sign-in are not touched." Empty clears the name. |
 | **Attributes** | Opens "Attributes of <email>". See below. |
 | **New invitation link** | For someone who has never signed in and is not signed in by a provider. |
-| **Password reset link** | For someone who has a password or has signed in. |
+| **Create a password reset link** | For someone who has a password. It asks "Create a password reset link for <email>?" and says what the link does. Where the tenant has a hostname of its own, the same dialog asks **On which address** the link opens. |
 | **Enable** / **Disable** | **Disable** asks "Disable <email>?" ("They are signed out of every app now and cannot sign in until you enable them again. What they were given is kept."). **Enable** acts at once: "<email> can sign in again." |
 | **Delete** | Asks "Delete <email>?" ("They can no longer sign in, and access given to them is removed. Their rows in tables are kept."). |
 
@@ -56,7 +56,7 @@ Someone a provider signs in gets neither link: a link would add a password besid
 **Links.** Either link opens the dialog **Invitation link** or **Password reset link**. A link works once. An invitation runs out after 7 days, and a reset link after 2 hours. A new link replaces the older one.
 
 - If the instance sends mail, Volvel emails the link to the person, and the dialog does not show it. The dialog says "It was emailed to <email>. It works once, until <time>. The link is not shown here."
-- If the instance sends no mail, the dialog shows the link one time, with **Copy link**. It says "This instance sends no mail, so pass the link on yourself." and "It is not shown again here: make a new one if it is lost."
+- If the instance sends no mail, the dialog shows the link one time, with **Copy the link**. It says "Copy this link now. It is shown only once, and cannot be read again." and "This instance sends no mail, so pass the link on yourself."
 
 ### Attributes
 

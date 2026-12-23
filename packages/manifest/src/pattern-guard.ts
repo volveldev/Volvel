@@ -52,12 +52,28 @@ re2RegExp.code = "re2RegExp";
 
 export { re2RegExp };
 
-/** Every `pattern` in a value that RE2 does not run (a schema, or a manifest body holding schemas), as "<pointer> <why>". */
-export function patternProblems(value: unknown, at = ""): string[] {
-  if (Array.isArray(value)) return value.flatMap((item, i) => patternProblems(item, `${at}/${i}`));
+/** How deep a value is read for what a schema may not hold. No schema a person writes comes near. */
+const MAX_GUARD_DEPTH = 500;
+
+/** What a walk of a value finds in anything but an object's own fields; nothing for an object to read. */
+function outsideFields(
+  value: unknown,
+  at: string,
+  depth: number,
+  walk: (value: unknown, at: string, depth: number) => string[],
+): string[] | undefined {
   if (typeof value !== "object" || value === null) return [];
+  if (depth > MAX_GUARD_DEPTH) return [`${at.slice(0, 80)} is nested too deeply to be checked`];
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((item, i) => walk(item, `${at}/${i}`, depth + 1));
+}
+
+/** Every `pattern` in a value that RE2 does not run (a schema, or a manifest body holding schemas), as "<pointer> <why>". */
+export function patternProblems(value: unknown, at = "", depth = 0): string[] {
+  const outside = outsideFields(value, at, depth, patternProblems);
+  if (outside) return outside;
   const problems: string[] = [];
-  for (const [key, inner] of Object.entries(value)) {
+  for (const [key, inner] of Object.entries(value as object)) {
     if (key === "pattern" && typeof inner === "string") {
       const why = patternProblem(inner);
       if (why) problems.push(`${at}/pattern ${why}`);
@@ -66,10 +82,10 @@ export function patternProblems(value: unknown, at = ""): string[] {
         const why = patternProblem(source);
         if (why)
           problems.push(`${at}/patternProperties: the pattern "${source.slice(0, 40)}" ${why}`);
-        problems.push(...patternProblems(sub, `${at}/patternProperties`));
+        problems.push(...patternProblems(sub, `${at}/patternProperties`, depth + 1));
       }
     } else {
-      problems.push(...patternProblems(inner, `${at}/${key}`));
+      problems.push(...patternProblems(inner, `${at}/${key}`, depth + 1));
     }
   }
   return problems;
@@ -344,13 +360,14 @@ const SCHEMA_KEYS = ["properties", "items", "anyOf", "oneOf", "allOf", "type", "
  * The schemas in a manifest body (any object that reads as one), as "<pointer> <why>" for each
  * that `schemaProblem` refuses. A schema inside a schema is judged with the one around it.
  */
-export function schemaCostProblems(value: unknown, at = ""): string[] {
-  if (Array.isArray(value))
-    return value.flatMap((item, i) => schemaCostProblems(item, `${at}/${i}`));
-  if (typeof value !== "object" || value === null) return [];
-  if (SCHEMA_KEYS.some((key) => key in value)) {
+export function schemaCostProblems(value: unknown, at = "", depth = 0): string[] {
+  const outside = outsideFields(value, at, depth, schemaCostProblems);
+  if (outside) return outside;
+  if (SCHEMA_KEYS.some((key) => key in (value as object))) {
     const why = schemaProblem(value);
     return why ? [`${at} is a schema that is ${why}`] : [];
   }
-  return Object.entries(value).flatMap(([key, inner]) => schemaCostProblems(inner, `${at}/${key}`));
+  return Object.entries(value as object).flatMap(([key, inner]) =>
+    schemaCostProblems(inner, `${at}/${key}`, depth + 1),
+  );
 }

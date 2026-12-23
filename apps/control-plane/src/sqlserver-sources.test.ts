@@ -298,14 +298,15 @@ describe.skipIf(missing)("a SQL Server data source with a SQL login", () => {
     }
 
     await ledger.query(
-      "update visit set fee_amt = 99, changed_at = '2026-01-02T00:00:00+00:00' where visit_no = 7",
+      "update visit set fee_amt = 99, changed_at = '2026-01-02T00:00:00+00:00' where visit_no = 7; update visit set changed_at = '2099-01-01T00:00:00+00:00' where visit_no = 8",
     );
     const second = await ran({ model: "ledger_visits" });
     const next = second.modelRuns.find((one) => one.path === "ledger_visits");
     expect(next.window).toEqual({
       by: "changed_at",
       from: "2026-01-01 04:00:00+00",
-      to: "2026-01-02 00:00:00+00",
+      // The moment the read was asked for (decision 0034).
+      to: expect.stringMatching(/^\d{4}-\d{2}-\d{2} .*\+00$/),
       watermark: "2026-01-02 00:00:00+00",
     });
     expect(next.rows).toMatchObject({ given: 62, inserted: 0, updated: 1 });

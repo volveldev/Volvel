@@ -3,6 +3,7 @@ import { type Kysely, newId, type PlatformSchema, sql, type Transaction } from "
 import type { AuditAction } from "@volvel/manifest";
 import { AccessLockNeeded, lockAccess, mayRunAgain, placeOrder } from "./access-lock.js";
 import { commitDataTransactions, rollbackDataTransactions } from "./data/stores.js";
+import { storableJson } from "./storable.js";
 
 export type Db = Kysely<PlatformSchema>;
 export type Trx = Transaction<PlatformSchema>;
@@ -86,7 +87,8 @@ export async function writeAudit(db: Db | Trx, actor: Actor, input: AuditInput):
       action: input.action,
       target_type: input.targetType,
       target_id: input.targetId ?? null,
-      details: JSON.stringify(namedActor(actor, input.details)),
+      // It can quote what another system said, such as an identity provider's refusal.
+      details: storableJson(namedActor(actor, input.details)),
       ip_address: actor.ipAddress ?? null,
       user_agent: actor.userAgent ?? null,
       request_id: actor.requestId ?? null,

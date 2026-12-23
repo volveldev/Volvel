@@ -23,6 +23,8 @@ export function DraftHistory({
   const history = useLoad<{
     items: {
       id: string;
+      /** The path it had then: restoring it gives the resource that path again. */
+      path: string;
       revision: number;
       reason: string;
       savedAt: string;
@@ -56,6 +58,11 @@ export function DraftHistory({
                   {one.reason === "set_aside" ? <Tag tone="neutral">Deleted</Tag> : null}
                 </span>
                 <span className="text-meta text-ink-subtle">saved {ago(one.savedAt)}</span>
+                {one.path !== path ? (
+                  <span className="text-meta text-ink-subtle [overflow-wrap:anywhere]">
+                    Its path was <Mono>{one.path}</Mono>
+                  </span>
+                ) : null}
               </span>
               <Button
                 size="small"

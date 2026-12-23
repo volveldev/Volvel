@@ -294,6 +294,7 @@ function ScriptRunPage({ root, link, id }: { root: string; link: string; id: str
         root,
         id,
         script: run.script,
+        scriptNow: run.scriptNow,
         bundleVersion: run.bundleVersion,
         started: (next) => navigate(`${link}/runs/${next}`),
       },
@@ -714,10 +715,15 @@ function FlowRunHeader({
     (onFix.data.changed ?? []).length === 0
       ? onFix.data.bundleVersion
       : undefined;
-  const again = { root, id: run.id, started: (next: string) => navigate(`${link}/runs/${next}`) };
+  const again = {
+    root,
+    id: run.id,
+    flow: run.flow,
+    started: (next: string) => navigate(`${link}/runs/${next}`),
+  };
   const fromFailed = (bundle: Version = "original") => flowFromFailed(again, bundle);
   const fromStart = (bundle: Version) =>
-    flowFromStart({ ...again, flow: run.flow, bundleVersion: run.bundleVersion }, bundle);
+    flowFromStart({ ...again, bundleVersion: run.bundleVersion }, bundle);
 
   const cancel = async () => {
     const sure = await ask.confirm({

@@ -51,8 +51,10 @@ export const ALWAYS = [
   "apps/control-plane/src/platform-events.test.ts",
   "apps/control-plane/src/product-words.test.ts",
   "apps/control-plane/src/rows-dialect.test.ts",
+  "apps/control-plane/src/whole-rows.test.ts",
   "packages/docs/src/locks.test.ts",
   "packages/docs/src/screenshots.test.ts",
+  "packages/docs/src/versions.test.ts",
   "packages/manifest/src/name.test.ts",
   "packages/manifest/src/schema-safety.test.ts",
   "packages/sdk/src/pattern-examples.test.ts",
@@ -158,6 +160,11 @@ export const WHEN = {
   "packages/docs-site/src/export.test.ts": ["packages/docs/"],
   "packages/docs/src/generators.test.ts": ["packages/docs/", "schemas/", "CHANGELOG.md"],
   "scripts/docs-check.test.mjs": ["packages/docs/"],
+  // The bug report's form and the pull request template; it runs Vitest in repositories it makes.
+  "scripts/fix-test.test.mjs": [
+    ".github/ISSUE_TEMPLATE/bug_report.yml",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+  ],
   // They build, check or run the examples.
   "packages/cli/src/build.test.ts": ["examples/acme/", "packages/sdk/", "packages/widget-frame/"],
   "packages/cli/src/convert.test.ts": ["examples/", "packages/sdk/"],
@@ -168,9 +175,16 @@ export const WHEN = {
     "examples/fernhill/",
     "packages/assistant/src/fixtures/gemini/",
   ],
+  "packages/cli/src/example-setup.test.ts": [
+    "examples/captured-mail.mjs",
+    "examples/fernhill/setup/",
+    "examples/higher-ed-devices/setup/",
+  ],
   "packages/cli/src/examples.test.ts": ["examples/"],
   "packages/cli/src/local.test.ts": ["examples/acme/"],
   "packages/cli/src/operations-example.test.ts": ["examples/fernhill/"],
+  // It links the SDK that examples/acme has, and builds with it.
+  "packages/cli/src/convert.property.test.ts": ["packages/sdk/"],
   "packages/cli/src/release.test.ts": ["examples/acme/"],
   "packages/cli/src/remote.test.ts": ["examples/acme/"],
   "packages/cli/src/types.test.ts": ["examples/acme/", "packages/sdk/"],
@@ -218,6 +232,7 @@ export const WHEN = {
  *   - `name.test.ts` reads every tracked file, for the company's name.
  *   - `console-session.test.ts` and `security-policy.test.mjs` read SECURITY.md.
  *   - `generators.test.ts` reads CHANGELOG.md.
+ *   - `fix-test.test.mjs` reads the bug report's form and the pull request template.
  * A new reader of those paths is added here, or it is the one that missed it (#337).
  */
 export const DOCS_ONLY = {
@@ -225,6 +240,10 @@ export const DOCS_ONLY = {
   "apps/control-plane/src/console-session.test.ts": ["SECURITY.md"],
   "scripts/security-policy.test.mjs": ["SECURITY.md"],
   "packages/docs/src/generators.test.ts": ["CHANGELOG.md"],
+  "scripts/fix-test.test.mjs": [
+    ".github/ISSUE_TEMPLATE/bug_report.yml",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+  ],
 };
 export const DOCS_ONLY_BUILT = new Set([
   "apps/control-plane/src/console-session.test.ts",

@@ -102,6 +102,8 @@ beforeEach(() => {
       return send(200, { revision: puts.length });
     }
     if (method !== "GET") return send(204, null);
+    if (path === `${api}/drafts`)
+      return send(200, { items: removed ? [{ path: "orders/sync", deleted: true }] : [] });
     if (path === `${api}/drafts/orders/sync` && removed)
       return send(200, { deleted: true, revision: 1, body: { nodes: {}, edges: [] } });
     if (path === `${api}/drafts/orders/sync`) return send(404, { code: "not_found", detail: "" });

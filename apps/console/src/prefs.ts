@@ -11,18 +11,28 @@ import { useCallback, useSyncExternalStore } from "react";
  * `folders.order:<list>`.
  *
  * Nothing waits on the server: a setting is read from this browser, changed
- * here first and sent after a moment. A setting that cannot be sent is kept
- * here, and sent with the next change.
+ * here first and sent after a moment, or as the page is left. Until the server
+ * says it has the change, a mark beside the setting keeps it (`Unsent`). The
+ * next page that loads the settings of the same member then sends it again,
+ * unless the server has a later one from another browser (#1103). A change the
+ * server refuses is not sent again.
  */
 
 const LOCAL = "vx-pref:";
+const UNSENT = "vx-pref-unsent:";
 let sendAfterMs = 400;
 
 const listeners = new Set<() => void>();
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 let loaded: Promise<void> | undefined;
+/** Counts the loads begun and given up, so an answer to one given up is not used. */
+let turn = 0;
 /** Keys moved from the old ones on this page, which are newer than the server's copy. */
 const moved = new Set<string>();
+/** Keys changed since the settings were asked for: an answer on its way does not know of them. */
+const changed = new Set<string>();
+/** Whose settings these are, from the load on. A change is only ever sent again for its own member. */
+let member: string | undefined;
 
 function readLocal(key: string): unknown {
   try {
@@ -42,14 +52,52 @@ function writeLocal(key: string, value: unknown) {
   }
 }
 
-/** The settings this browser holds, by key. */
-function localKeys(): string[] {
+/** The settings this browser holds, by key; or, with `UNSENT`, those with a mark. */
+function localKeys(prefix = LOCAL): string[] {
   try {
     return Object.keys(localStorage)
-      .filter((name) => name.startsWith(LOCAL))
-      .map((name) => name.slice(LOCAL.length));
+      .filter((name) => name.startsWith(prefix))
+      .map((name) => name.slice(prefix.length));
   } catch {
     return [];
+  }
+}
+
+/** A change the server has not said it has. */
+interface Unsent {
+  /** Which change it is: an answer to an older one says nothing about a newer. */
+  id: string;
+  /** When it was made, by this browser's clock. */
+  at: number;
+  member?: string | undefined;
+  /** Left out for a setting that was forgotten. */
+  value?: unknown;
+}
+
+function readUnsent(key: string): Unsent | undefined {
+  try {
+    const kept = JSON.parse(localStorage.getItem(UNSENT + key) ?? "null");
+    return typeof kept?.id === "string" && typeof kept.at === "number" ? kept : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether the mark could be kept: storage may be full, or refused. */
+function writeUnsent(key: string, change: Unsent): boolean {
+  try {
+    localStorage.setItem(UNSENT + key, JSON.stringify(change));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function dropUnsent(key: string) {
+  try {
+    localStorage.removeItem(UNSENT + key);
+  } catch {
+    // Storage that cannot be reached holds no mark.
   }
 }
 
@@ -80,25 +128,34 @@ const subscribe = (listener: () => void) => {
 };
 
 /** What is waiting to be sent, so leaving the page sends it rather than dropping it. */
-const waitingValues = new Map<string, unknown>();
+const waitingChanges = new Map<string, { change: Unsent; marked: boolean }>();
 
-function deliver(key: string, value: unknown) {
+/** An answer that sending the same again would not change: not a session that ended, nor a wait. */
+const isRefusal = (status: number) =>
+  status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
+
+async function deliver(key: string, change: Unsent, marked: boolean) {
   pending.delete(key);
-  waitingValues.delete(key);
+  waitingChanges.delete(key);
+  // Its mark is gone or is another's: a second tab changed the setting after it, sent it already,
+  // or signed the member out.
+  if (marked && readUnsent(key)?.id !== change.id) return;
   const path = `/api/v1/me/preferences/${encodeURIComponent(key)}`;
-  // keepalive: a setting changed just before leaving the page still arrives.
-  const request =
-    value === undefined
+  try {
+    // keepalive: a setting changed just before leaving the page can still arrive.
+    const response = await (change.value === undefined
       ? fetch(path, { method: "DELETE", keepalive: true })
       : fetch(path, {
           method: "PUT",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ value }),
+          body: JSON.stringify({ value: change.value }),
           keepalive: true,
-        });
-  request.catch(() => {
-    // Kept in this browser; the next change sends it.
-  });
+        }));
+    if (!response.ok && !isRefusal(response.status)) return;
+    if (readUnsent(key)?.id === change.id) dropUnsent(key);
+  } catch {
+    // Its mark stays, and the next page sends it.
+  }
 }
 
 /**
@@ -108,7 +165,7 @@ function deliver(key: string, value: unknown) {
 export function dropWaitingPreferences() {
   for (const timer of pending.values()) clearTimeout(timer);
   pending.clear();
-  waitingValues.clear();
+  waitingChanges.clear();
 }
 
 /**
@@ -123,14 +180,17 @@ export function sendPreferencesAfter(ms: number) {
 function send(key: string, value: unknown, { now = false } = {}) {
   const waiting = pending.get(key);
   if (waiting) clearTimeout(waiting);
+  const at = Date.now();
+  const change: Unsent = { id: `${at}-${Math.random()}`, at, member, value };
+  const marked = writeUnsent(key, change);
   if (now) {
-    deliver(key, value);
+    void deliver(key, change, marked);
     return;
   }
-  waitingValues.set(key, value);
+  waitingChanges.set(key, { change, marked });
   pending.set(
     key,
-    setTimeout(() => deliver(key, value), sendAfterMs),
+    setTimeout(() => void deliver(key, change, marked), sendAfterMs),
   );
   listenForLeaving();
 }
@@ -140,10 +200,10 @@ function listenForLeaving() {
   if (leaving || typeof addEventListener === "undefined") return;
   leaving = true;
   addEventListener("pagehide", () => {
-    for (const [key, value] of [...waitingValues]) {
+    for (const [key, { change, marked }] of [...waitingChanges]) {
       const timer = pending.get(key);
       if (timer) clearTimeout(timer);
-      deliver(key, value);
+      void deliver(key, change, marked);
     }
   });
 }
@@ -157,6 +217,7 @@ export function readPreference<T>(key: string, fallback: T): T {
 /** Changes one setting here at once, and on the server after a moment. `undefined` forgets it. */
 export function setPreference(key: string, value: unknown) {
   writeLocal(key, value);
+  changed.add(key);
   notify();
   send(key, value);
 }
@@ -215,28 +276,77 @@ export function adoptLegacy(): string[] {
   return found;
 }
 
+interface Kept {
+  key: string;
+  value: unknown;
+  updatedAt?: string;
+}
+
 /**
- * Loads the member's settings from the server, once per page. What the server
- * keeps replaces what this browser has; what only this browser has, such as
- * a setting moved from the old keys, is sent to the server.
+ * What to do about the changes this browser made on an earlier page that the server did not confirm.
+ * Those the server has nothing later than stand, and are sent again. The rest give way to it.
+ * `clock` is what to add to a time here to get the server's. Returns the keys that stand.
  */
-export function loadPreferences(): Promise<void> {
+function sendAgain(items: Kept[], clock: number): Set<string> {
+  const stand = new Set<string>();
+  for (const key of localKeys(UNSENT)) {
+    if (changed.has(key)) continue;
+    const change = readUnsent(key);
+    const kept = items.find((item) => item.key === key);
+    const later = kept?.updatedAt && Date.parse(kept.updatedAt) > (change?.at ?? 0) + clock;
+    if (!change || member === undefined || change.member !== member || later) {
+      dropUnsent(key);
+      continue;
+    }
+    stand.add(key);
+    writeLocal(key, change.value);
+    void deliver(key, change, true);
+  }
+  return stand;
+}
+
+/**
+ * How far the server's clock is ahead of this one, from the `Date` of its answer. That is in whole
+ * seconds, and a little later than the asking: rounded so that this browser's change wins a tie.
+ */
+function clockAhead(response: Response, asked: number): number {
+  const date = Date.parse(response.headers.get("date") ?? "");
+  return Number.isNaN(date) ? 0 : date + 1000 - asked;
+}
+
+/**
+ * Loads the settings of the member signed in (`of`, their ID) from the server, once per page. What
+ * the server keeps replaces what this browser has, but for a change it has not confirmed and has
+ * nothing later than. That, and a setting moved from the old keys, is sent to the server.
+ */
+export function loadPreferences(of?: string): Promise<void> {
+  if (loaded) return loaded;
   // Not announced: it starts before the screens that read it draw (the console starts it while
   // it renders), and they read it as they draw. Its end is announced.
-  if (!loaded) waiting = true;
-  loaded ??= (async () => {
+  waiting = true;
+  member = of;
+  changed.clear();
+  for (const key of pending.keys()) changed.add(key);
+  turn += 1;
+  const mine = turn;
+  loaded = (async () => {
     adoptLegacy();
     try {
+      const asked = Date.now();
       const response = await fetch("/api/v1/me/preferences");
       if (!response.ok) return;
-      const { items } = (await response.json()) as { items: { key: string; value: unknown }[] };
+      const { items } = (await response.json()) as { items: Kept[] };
+      // The member signed out while this was read: it is not the next one's.
+      if (turn !== mine) return;
+      const stand = sendAgain(items, clockAhead(response, asked));
+      const newerHere = (key: string) => changed.has(key) || moved.has(key) || stand.has(key);
       const onServer = new Set(items.map((item) => item.key));
       for (const item of items) {
-        if (!pending.has(item.key) && !moved.has(item.key)) writeLocal(item.key, item.value);
+        if (!newerHere(item.key)) writeLocal(item.key, item.value);
       }
       // What the server no longer keeps was forgotten elsewhere: forgotten here too.
       for (const key of localKeys()) {
-        if (!onServer.has(key) && !pending.has(key) && !moved.has(key)) writeLocal(key, undefined);
+        if (!onServer.has(key) && !newerHere(key)) writeLocal(key, undefined);
       }
       // Sent at once: the next page may load before a delayed send would go.
       for (const key of moved) send(key, readLocal(key), { now: true });
@@ -245,8 +355,10 @@ export function loadPreferences(): Promise<void> {
     } catch {
       // The server can't be reached: this browser's settings stand.
     } finally {
-      waiting = false;
-      notify();
+      if (turn === mine) {
+        waiting = false;
+        notify();
+      }
     }
   })();
   return loaded;
@@ -270,21 +382,25 @@ export function usePreferencesWaiting(): boolean {
 /** For tests: forgets what was loaded, so the next test loads again. */
 export function resetPreferences() {
   loaded = undefined;
+  turn += 1;
   waiting = false;
+  member = undefined;
   moved.clear();
+  changed.clear();
   for (const timer of pending.values()) clearTimeout(timer);
   pending.clear();
-  waitingValues.clear();
+  waitingChanges.clear();
   snapshots.clear();
 }
 
 /**
  * Forgets everything of one member's settings that this browser holds, for the next person to
- * sign in here: the copies kept in storage, what waits to be sent, and the once-per-page load, so
- * the next member's own settings are read from the server.
+ * sign in here: the copies kept in storage, what waits to be sent or was not confirmed, and the
+ * once-per-page load, so the next member's own settings are read from the server.
  */
 export function forgetPreferences() {
   for (const key of localKeys()) writeLocal(key, undefined);
+  for (const key of localKeys(UNSENT)) dropUnsent(key);
   resetPreferences();
   notify();
 }

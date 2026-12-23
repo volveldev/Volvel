@@ -551,25 +551,43 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           }
         }
         const row = await ctx.mutate(async (trx, audit) => {
-          const updated = await trx
-            .updateTable("workspace")
-            .set({
-              name: body.name ?? current.name,
-              linked_workspace_id: linked,
-              triggers_paused: body.triggersPaused ?? current.triggers_paused,
-              concurrency_limit: body.concurrencyLimit ?? current.concurrency_limit,
-              ...(body.modelRunsAtOnce !== undefined
-                ? { model_runs_at_once: body.modelRunsAtOnce }
-                : {}),
-              time_zone: body.timeZone ?? current.time_zone,
-              ...(body.failureAlert ? { failure_alert: JSON.stringify(body.failureAlert) } : {}),
-            })
+          // Held while it is changed, and only what the request names is written: two requests at
+          // the same moment each keep what the other changed.
+          const before = await trx
+            .selectFrom("workspace")
+            .selectAll()
             .where("id", "=", params.w)
-            .returningAll()
+            .forNoKeyUpdate()
             .executeTakeFirstOrThrow();
+          const named = {
+            ...(body.name !== undefined ? { name: body.name } : {}),
+            ...(body.linkedWorkspaceId !== undefined
+              ? { linked_workspace_id: body.linkedWorkspaceId }
+              : {}),
+            ...(body.triggersPaused !== undefined ? { triggers_paused: body.triggersPaused } : {}),
+            ...(body.concurrencyLimit !== undefined
+              ? { concurrency_limit: body.concurrencyLimit }
+              : {}),
+            ...(body.modelRunsAtOnce !== undefined
+              ? { model_runs_at_once: body.modelRunsAtOnce }
+              : {}),
+            ...(body.timeZone !== undefined ? { time_zone: body.timeZone } : {}),
+            ...(body.failureAlert !== undefined
+              ? { failure_alert: JSON.stringify(body.failureAlert) }
+              : {}),
+          };
+          const updated =
+            Object.keys(named).length === 0
+              ? before
+              : await trx
+                  .updateTable("workspace")
+                  .set(named)
+                  .where("id", "=", params.w)
+                  .returningAll()
+                  .executeTakeFirstOrThrow();
           // A request waiting to be promoted is for the workspace linked when it was made.
           const setAside =
-            linked === current.linked_workspace_id
+            updated.linked_workspace_id === before.linked_workspace_id
               ? []
               : await trx
                   .updateTable("promotion_request")
@@ -578,7 +596,7 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   .where("status", "=", "pending")
                   .returning("id")
                   .execute();
-          if (updated.triggers_paused !== current.triggers_paused) {
+          if (updated.triggers_paused !== before.triggers_paused) {
             await audit({
               action: updated.triggers_paused
                 ? "workspace.triggers_paused"
@@ -597,7 +615,7 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             workspaceId: params.w,
             details: {
               name: updated.name,
-              linkedWorkspaceId: linked,
+              linkedWorkspaceId: updated.linked_workspace_id,
               concurrencyLimit: updated.concurrency_limit,
               modelRunsAtOnce: updated.model_runs_at_once,
               timeZone: updated.time_zone,

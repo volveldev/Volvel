@@ -1622,7 +1622,7 @@ async function reconcileKey(
   // Grouped, nulls are one value, as the index will take them. The first few are named, so
   // whoever deploys knows which rows (owner, 2026-12-04): the key's index makes this cheap.
   const repeated = await sql<{ value: string; keys: string }>`
-    select row_to_json(r)::text as value, count(*) over () as keys from (
+    select row_to_json(r.*)::text as value, count(*) over () as keys from (
       select ${sql.join(physical.map((column, at) => sql`${sql.id(column)} as ${sql.id(names[at] ?? column)}`))}, count(*) as vx_n
       from ${target} ${among} group by ${ids} having count(*) > 1
     ) as r

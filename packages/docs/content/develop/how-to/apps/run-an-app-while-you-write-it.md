@@ -33,7 +33,7 @@ By the end you will have each kind of app of a repository open in your browser o
 
    The default port is 5174. If it is taken, the next free one is used, and the first line says which. `--port` chooses another (1 to 65535).
 
-2. Open the address in a browser on this computer. The server answers only at `localhost`, `127.0.0.1` and `[::1]`, and only to its own pages. It does not answer another computer, or a page of another site. Change a file and save. An app of files reloads through Vite. An interface and a docs site reload the whole page when any file in the repository changes, except under `node_modules`, `.git`, `.platform` and `dist`.
+2. Open the address in a browser on this computer. Use `localhost`, as the command prints it: on some computers an app of files does not answer at `127.0.0.1`. The server answers only its own pages. It does not answer another computer, or a page of another site. Change a file and save. An app of files reloads through Vite. An interface and a docs site reload the whole page when any file in the repository changes, except under `node_modules`, `.git`, `.platform` and `dist`.
 
 3. Try the app as the person you are. The page's calls to `/api` go to the instance with your key, and `/portal` goes to the instance, so signing in at the tenant's pages brings you back to localhost. End-user sign-in changes who the page thinks you are: it does not change the calls, which still carry your key.
 
@@ -56,6 +56,7 @@ The page is built from `source` as Vite serves it. Its context says what a deplo
 An interface app is drawn from the interface's file in your repository, with the screens the CLI carries. Edit the interface (its `<path>.interface.yaml` file, or `defineInterface`) and the page reloads with the change. Data comes from the workspace, as you.
 
 - The columns, and the names of the groups, come from the deployed interface when there is one. A table you have not deployed has none.
+- The widgets of your own that the page shows also come from the deployed interface, as they are deployed. If you add one to the page for the first time, deploy the interface before you look at it here. To see a change to the widget itself, use `volvel dev --widgets`. See [Write a widget](../writing-a-widget).
 - Field help is not drawn: the runtime is told there is none.
 - The page calls the API with the `token` that `volvel dev` made, as a page of an app of files does. A call with the token goes to the instance with your key. A call without it, such as a request for a stylesheet, goes as no one.
 - To draw with a different build of the screens, set `SCREENS_DIR` to its folder. If the CLI has no screens, the command stops: "The files that draw an interface are not in this install, and an interface app is drawn with them."
