@@ -1016,6 +1016,21 @@ async function takeAnswer(db: Db | Trx, runId: string): Promise<boolean> {
   return taken.numUpdatedRows > 0n;
 }
 
+/** Keeps what a source gave and nothing took in its run's own output, under `refused`. */
+async function keepRefused(
+  kernel: Kernel,
+  runId: string,
+  refused: { index: number; reason: string }[],
+): Promise<void> {
+  await kernel.db
+    .updateTable("run")
+    .set({ output: sql`output || ${JSON.stringify(storable({ refused }))}::jsonb` })
+    .where("id", "=", runId)
+    .where("output_ref", "is", null)
+    .where(sql<boolean>`jsonb_typeof(output) = 'object'`)
+    .execute();
+}
+
 /**
  * Passes on what a trigger source gave back: starts the trigger's script or
  * flow once for each input, and keeps a polling source's place.
@@ -1045,17 +1060,34 @@ export async function relaySource(
   output: unknown,
 ): Promise<boolean> {
   const relay = run.trigger_detail.relay as Relay;
-  const state = await kernel.db
+  const states = await kernel.db
     .selectFrom("trigger_state")
     .innerJoin("resource", "resource.id", "trigger_state.resource_id")
     .innerJoin("workspace", "workspace.id", "trigger_state.workspace_id")
     .selectAll("trigger_state")
     .select(["resource.path", "workspace.triggers_paused"])
     .where("trigger_state.resource_id", "=", relay.resourceId)
-    .where("trigger_state.node_id", "=", relay.node)
-    .executeTakeFirst();
-  // The trigger was removed or turned off while its source was running: there is nothing left to show it on.
-  if (!state?.enabled) return takeAnswer(kernel.db, run.id);
+    .execute();
+  // Its step may have another name by now. Its old name finds it only when the run knows it by no
+  // more than that name, as before the step had a key: another start may have taken the name.
+  const start = run.trigger_detail.start;
+  const byName = start === undefined || start === scheduleSeed(relay.resourceId, relay.node);
+  const state =
+    states.find((one) => startOf(one) === start) ??
+    (byName ? states.find((one) => one.node_id === relay.node) : undefined);
+  // The trigger was removed or turned off while its source was running: there is nothing left to
+  // show it on but the source's run.
+  if (!state?.enabled) {
+    if (!(await takeAnswer(kernel.db, run.id))) return false;
+    await keepRefused(kernel, run.id, [
+      {
+        index: 0,
+        reason:
+          "The start that this run looked for was removed or turned off while it ran, so nothing was started.",
+      },
+    ]);
+    return true;
+  }
   // It was paused: what the source gave is not started, and the pause says so where refusals are shown.
   if (
     state.triggers_paused ||
@@ -1110,7 +1142,7 @@ export async function relaySource(
         .updateTable("trigger_state")
         .set({ cursor: JSON.stringify(answer.cursor ?? null) })
         .where("resource_id", "=", relay.resourceId)
-        .where("node_id", "=", relay.node)
+        .where("node_id", "=", state.node_id)
         .execute();
     }
     const made: { kind: string; id: string }[] = [];
@@ -1137,7 +1169,7 @@ export async function relaySource(
         .updateTable("trigger_state")
         .set({ last_fired_at: new Date() })
         .where("resource_id", "=", relay.resourceId)
-        .where("node_id", "=", relay.node)
+        .where("node_id", "=", state.node_id)
         .execute();
     }
     return made;
@@ -1153,13 +1185,7 @@ export async function relaySource(
       `${said} Each is kept in the output of the source's run ${run.id}, under "refused", by its place in "items".`,
     );
     // The run's own output names each one, by its place in the list the source gave.
-    await kernel.db
-      .updateTable("run")
-      .set({ output: sql`output || ${JSON.stringify(storable({ refused }))}::jsonb` })
-      .where("id", "=", run.id)
-      .where("output_ref", "is", null)
-      .where(sql<boolean>`jsonb_typeof(output) = 'object'`)
-      .execute();
+    await keepRefused(kernel, run.id, refused);
     // Told once for the whole pass, through the alert people have set for failed runs.
     const row = await kernel.db
       .selectFrom("run")
@@ -1808,10 +1834,10 @@ export async function fireWebhook(
           body,
           rawBody: request.raw.toString("utf8"),
         },
-        trigger: {
+        trigger: markedStart(state, {
           type: "webhook",
           detail: { trigger: label, ...roundedInValue(body, "/body") },
-        },
+        }),
         startedBy: { type: "trigger", id: null },
         idempotencyKey: key,
         relay: { resourceId: state.resource_id, node: state.node_id, mode: "webhook" },
