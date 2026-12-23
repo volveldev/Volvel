@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { type Bundle, type BundleManifest, bundleDigest, formatFor } from "@volvel/manifest";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { renamePathState } from "./kernel/rename.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
@@ -496,6 +498,147 @@ describe("an app moved to another path", () => {
       404,
     );
     expect((await deploy(dev, before, { allowDelete: ["staff/desk"] })).status).toBe(201);
+  });
+});
+
+describe("an app that takes the place of another", () => {
+  const app = (path: string, key?: string) =>
+    manifest("app", path, { title: path, interface: "screens/front" }, key);
+  const withApps = (...apps: BundleManifest[]) => {
+    const front = manifest("interface", "screens/front", {
+      title: "Front",
+      pages: [{ id: "home", title: "Home", widgets: [] }],
+    });
+    const { digest: _, ...content } = before;
+    const unsigned = {
+      ...content,
+      formatVersion: formatFor(2, apps),
+      manifests: [...before.manifests, front, ...apps],
+      assets: [],
+    };
+    return { ...unsigned, digest: bundleDigest(unsigned) } as Bundle;
+  };
+  /** `portal` is removed and leaves what is kept by its path; `portal-next` then takes its place. */
+  async function takeOver(keep: (path: string) => Promise<unknown>) {
+    const both = await deploy(dev, withApps(app("portal"), app("portal-next")));
+    expect(both.status, JSON.stringify(both.body)).toBe(201);
+    await keep("portal");
+    await keep("portal-next");
+    const alone = await deploy(dev, withApps(app("portal-next")), { allowDelete: ["portal"] });
+    expect(alone.status, JSON.stringify(alone.body)).toBe(201);
+    const renamed = await deploy(dev, withApps(app("portal", "portal-next")));
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(201);
+    expect(renamed.body.summary).toMatchObject({ renamed: 1, created: 0, deleted: 0 });
+  }
+  afterEach(async () => {
+    const cleared = await deploy(dev, before, { allowDelete: ["portal"] });
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(201);
+  });
+
+  test("an app keeps its hostname when the app it takes the place of had one", async () => {
+    await takeOver(async (path) => {
+      const made = await alice.post(`/tenants/${tenant}/domains`, {
+        workspaceId: dev,
+        app: path,
+        hostname: `${path}.acme.test`,
+      });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+    });
+    const listed = (await alice.get(`/tenants/${tenant}/domains`)).body.items as Any[];
+    expect(listed.map((one) => `${one.hostname} -> ${one.app}`).sort()).toEqual([
+      "portal-next.acme.test -> portal",
+      "portal.acme.test -> portal",
+    ]);
+  });
+});
+
+describe("what a rename finds at the path it goes to", () => {
+  test("what was kept of both and cannot clash stays, and of two open findings the first", async () => {
+    const version = randomUUID();
+    await t.db
+      .insertInto("data_source_version")
+      .values({
+        id: version,
+        tenant_id: tenant,
+        workspace_id: dev,
+        source: "clinic",
+        table_name: "visits",
+        description: null,
+        changes: "[]",
+        task_id: null,
+        asked_by: null,
+        first_seen_at: new Date(),
+        last_seen_at: new Date(),
+        asked: "schedule",
+      })
+      .execute();
+    const finding = async (path: string, closed: boolean) => {
+      const id = randomUUID();
+      await t.db
+        .insertInto("data_source_finding")
+        .values({
+          id,
+          tenant_id: tenant,
+          workspace_id: dev,
+          model_path: path,
+          source: "clinic",
+          table_name: "visits",
+          version_id: version,
+          changes: "[]",
+          ...(closed ? { closed_at: new Date(), closed_why: "removed" as const } : {}),
+        })
+        .execute();
+      return id;
+    };
+    const refuse = (path: string) =>
+      t.db
+        .insertInto("webhook_refusal")
+        .values({
+          id: randomUUID(),
+          tenant_id: tenant,
+          workspace_id: dev,
+          path,
+          reason: "body",
+        })
+        .execute();
+    const rename = (from: string, to: string) =>
+      t.db
+        .transaction()
+        .execute((trx) =>
+          renamePathState(trx, trx, dev, { id: randomUUID(), key: from, kind: "model" }, from, to),
+        );
+    const at = async (path: string) =>
+      (
+        await t.db
+          .selectFrom("data_source_finding")
+          .select("id")
+          .where("workspace_id", "=", dev)
+          .where("model_path", "=", path)
+          .execute()
+      )
+        .map((one) => one.id)
+        .sort();
+
+    // The one that is gone left a finding that is over. The one that takes its place has an open one.
+    await refuse("visits");
+    await refuse("visits-next");
+    const over = await finding("visits", true);
+    const open = await finding("visits-next", false);
+    await rename("visits-next", "visits");
+    expect(await at("visits")).toEqual([over, open].sort());
+    const refused = await t.db
+      .selectFrom("webhook_refusal")
+      .select("path")
+      .where("workspace_id", "=", dev)
+      .execute();
+    expect(refused).toEqual([{ path: "visits" }, { path: "visits" }]);
+
+    // One may be open at a path: the one that is there stays, and what is over comes along.
+    await finding("visits-last", false);
+    const past = await finding("visits-last", true);
+    await rename("visits-last", "visits");
+    expect(await at("visits")).toEqual([over, open, past].sort());
+    expect(await at("visits-last")).toEqual([]);
   });
 });
 

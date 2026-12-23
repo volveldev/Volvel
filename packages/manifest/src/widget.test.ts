@@ -47,6 +47,20 @@ describe("the widget kind", () => {
     expect(checkBundleManifests([widget()])).toEqual([]);
   });
 
+  test("a property of its config that is not a schema is refused by its name, not with a crash", () => {
+    // `null` is what an API's caller sends for "nothing": it stopped the check of the whole bundle.
+    for (const property of [null, 5, "number", []]) {
+      const problems = checkBundleManifests([
+        widget((b) => {
+          b.config = { type: "object", properties: { target: property } };
+        }),
+      ]);
+      expect(problems[0], JSON.stringify(property)).toMatch(
+        /x\/goal.*config "target" is not a JSON Schema: write it as an object/,
+      );
+    }
+  });
+
   test("a type outside the tenant's namespace is refused, for core and labs and any other", () => {
     for (const type of ["core/goal", "labs/goal", "acme/goal"]) {
       expect(checkBundleManifests([widget((b) => (b.type = type))])).toEqual(

@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { S3ObjectStore } from "./storage.js";
 
-/** The object store's client against a store that is slow, stops, or never answers (#1358). */
+/** The object store's client against a store that is slow, stops, or never answers. */
 
 const SILENCE_MS = 1_000;
 const CHUNK = Buffer.alloc(100_000, "x");

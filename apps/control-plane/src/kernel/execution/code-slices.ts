@@ -45,6 +45,18 @@ export function exportSlices(code: string): Map<string, string> {
   return slices;
 }
 
+/** The slices of the modules read last: a comparison asks them of the same two for every script. */
+const recent = new Map<string, Map<string, string>>();
+const RECENT_MOST = 4;
+
+function slicesOf(code: string): Map<string, string> {
+  const slices = recent.get(code) ?? exportSlices(code);
+  recent.delete(code);
+  recent.set(code, slices);
+  if (recent.size > RECENT_MOST) recent.delete(recent.keys().next().value as string);
+  return slices;
+}
+
 /**
  * Whether the code behind one export is not what it was. An export that cannot be found in
  * either module counts as changed when the modules differ at all: better to say a script was
@@ -52,8 +64,8 @@ export function exportSlices(code: string): Map<string, string> {
  */
 export function exportChanged(before: string, after: string, name: string): boolean {
   if (before === after) return false;
-  const was = exportSlices(before).get(name);
-  const now = exportSlices(after).get(name);
+  const was = slicesOf(before).get(name);
+  const now = slicesOf(after).get(name);
   if (was === undefined || now === undefined) return true;
   return was !== now;
 }

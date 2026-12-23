@@ -614,6 +614,43 @@ test("a run of a whole pipeline is titled by the pipeline, with its path, and na
   expect(await answer("Run again")).toContain("Run Sales (sales) again?");
 });
 
+test("Run again of a full refresh says which rows are deleted, and starts on Cancel (#1182)", async () => {
+  serveModelRun("succeeded", null, { fullRefresh: true });
+  show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);
+  await screen.findByRole("link", { name: "sales/daily" });
+  fireEvent.click(screen.getByRole("button", { name: /^Actions for/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Run again…" }));
+  const dialog = await screen.findByRole("dialog");
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("Cancel"));
+  expect(dialog.textContent).toContain(
+    "It was a full refresh, so this run replaces each table whole.",
+  );
+  expect(await answer("Cancel")).toContain("are deleted, and you cannot get them back.");
+  expect(sent).toEqual([]);
+});
+
+test("Run again of a run that cannot be read warns of the same, and starts on Cancel (#1182)", async () => {
+  serveModelRun();
+  const served = fetch;
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) =>
+    (address.split("?")[0] as string).endsWith("/pipeline-runs/pr1")
+      ? new Response(JSON.stringify({ title: "Unavailable", status: 503 }), { status: 503 })
+      : served(address, init),
+  );
+  show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);
+  await screen.findByRole("link", { name: "sales/daily" });
+  fireEvent.click(screen.getByRole("button", { name: /^Actions for/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Run again…" }));
+  const dialog = await screen.findByRole("dialog");
+  // A dangerous question has the focus on Cancel.
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("Cancel"));
+  expect(dialog.textContent).toContain(
+    "If it was a full refresh, this run replaces each table whole.",
+  );
+  expect(await answer("Cancel")).toContain("are deleted, and you cannot get them back.");
+  expect(sent).toEqual([]);
+});
+
 test("a backfill is one row, with its range (#524)", async () => {
   serveModelRun("succeeded", { from: "2026-03-01", to: "2026-03-31", slice: "day" });
   show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);

@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { newId } from "@volvel/db";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { type Actor, type Db, type Principal, type Trx, writeAudit } from "../audit.js";
+import { callerAddress } from "../caller-address.js";
 import type { Kernel } from "../kernel.js";
 
 /** How long an end user stays signed in. */
@@ -68,7 +69,7 @@ export async function startAppSession(
       token_hash: hash(token),
       host: request.host.toLowerCase(),
       expires_at: new Date(Date.now() + seconds * 1000),
-      ip_address: request.ip,
+      ip_address: callerAddress(request.ip) ?? null,
       user_agent: request.headers["user-agent"] ?? null,
     })
     .execute();
@@ -244,7 +245,7 @@ export async function takeHandoff(
 export function actorOf(request: FastifyRequest, principal: Principal): Actor {
   return {
     principal,
-    ipAddress: request.ip,
+    ipAddress: callerAddress(request.ip),
     userAgent: request.headers["user-agent"],
     requestId: request.id,
   };

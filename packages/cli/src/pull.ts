@@ -10,9 +10,13 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  docsRoots,
+  firstOf,
+  howToRead,
   isFolderResourceFile,
   ontoWritten,
   RESOURCE_FOLDER,
+  type RepositoryConfig,
   resourceOfFile,
   sameResourceFile,
 } from "@volvel/manifest";
@@ -20,6 +24,7 @@ import { readRepositoryConfig } from "./build.js";
 import { CliError, type Io, loadSettings, locate, refusal, request } from "./cli.js";
 import { insideFolder, onDiskInside } from "./inside.js";
 import { type ConsoleMovedResource, type MovedResource, movedReport } from "./moved.js";
+import { placeFiles } from "./placed.js";
 
 /** What the last pull wrote, by path under `platform/`. */
 export interface Pulled {
@@ -293,6 +298,33 @@ export async function pullInto(
   return report;
 }
 
+/** The most text of roots an instance takes in the address. */
+const MOST_ROOTS = 2000;
+
+/** Why a pull writes nothing, when a file would not be read back as its resource (#1113). */
+function refusePlaces(
+  { lost, twice }: { lost: string[]; twice: string[] },
+  config: RepositoryConfig,
+  folder: string,
+): void {
+  if (twice.length > 0) {
+    // Only an instance before 0.15.0 does this: `docs/x` had the file of the folder of pages `x`.
+    const pairs = twice.map((file) => {
+      const pages = resourceOfFile(file).replace(/\/folder$/, "");
+      return `docs/${pages} and ${pages} (${folder}/${file})`;
+    });
+    throw new CliError(
+      `Nothing was written. This instance is older than 0.15.0, and gave two folders the same file: ${firstOf(pairs)}. Rename one of the two folders in the console, or upgrade the instance. Then run pull again.`,
+    );
+  }
+  if (lost.length > 0) {
+    const places = { ...config, folder, docs: docsRoots(config, folder) };
+    throw new CliError(
+      `Nothing was written. Volvel would not read these files back, and a later deploy would delete what they hold: ${firstOf(lost)}. ${howToRead(lost, places)} Then run pull again.`,
+    );
+  }
+}
+
 export async function pull(args: string[], io: Io): Promise<number> {
   const { values } = parseArgs({
     args,
@@ -311,11 +343,11 @@ export async function pull(args: string[], io: Io): Promise<number> {
   const resources = values.resources ?? config.resources ?? RESOURCE_FOLDER;
   const settings = await loadSettings(io.env);
   const { base, workspace } = await locate(settings, values.tenant, values.workspace);
+  const roots = config.roots.join(",");
   const query = new URLSearchParams({
     ...(values.deployed ? { drafts: "false" } : {}),
-    ...(config.roots.length > 0 ? { roots: config.roots.join(",") } : {}),
-    // Where a page made in the console goes, when the repository keeps its pages elsewhere (#990).
-    ...(config.docs.length > 0 ? { docs: config.docs.join(","), folder: resources } : {}),
+    // Left out when it is too long: a file kept under a root then says its path, which is as true.
+    ...(config.roots.length > 0 && roots.length <= MOST_ROOTS ? { roots } : {}),
   }).toString();
   const reply = await request(
     settings.url,
@@ -323,22 +355,30 @@ export async function pull(args: string[], io: Io): Promise<number> {
     settings.token,
   );
   if (reply.status !== 200) throw refusal(reply, "read the workspace's console resources");
-  const { files, elsewhere, drafts, bundleVersion, basis, inCode, moved, consoleMoved } =
-    reply.body as {
-      files: { path: string; content: string }[];
-      /** Not sent by a server from before files were kept anywhere. */
-      elsewhere?: { path: string; content: string; resource?: string }[];
-      drafts: { path: string; revision: number; deleted: boolean }[];
-      bundleVersion: number | null;
-      /** What each deployed resource is. Not sent by a server from before a deploy checked it. */
-      basis?: { path: string; hash: string }[];
-      /** Taken over from code in the console and possibly still defined there. Not sent by an older server. */
-      inCode?: { path: string; kind: string; file?: string }[];
-      /** The repository's resources the console moved with their folder. Not sent by an older server. */
-      moved?: MovedResource[];
-      /** The console's own resources with a new path. Not sent by an older server. */
-      consoleMoved?: ConsoleMovedResource[];
-    };
+  const given = reply.body as {
+    files: { path: string; content: string }[];
+    /** Not sent by a server from before files were kept anywhere. */
+    elsewhere?: { path: string; content: string; resource?: string }[];
+    drafts: { path: string; revision: number; deleted: boolean }[];
+    bundleVersion: number | null;
+    /** What each deployed resource is. Not sent by a server from before a deploy checked it. */
+    basis?: { path: string; hash: string }[];
+    /** Taken over from code in the console and possibly still defined there. Not sent by an older server. */
+    inCode?: { path: string; kind: string; file?: string }[];
+    /** The repository's resources the console moved with their folder. Not sent by an older server. */
+    moved?: MovedResource[];
+    /** The console's own resources with a new path. Not sent by an older server. */
+    consoleMoved?: ConsoleMovedResource[];
+  };
+  const { drafts, bundleVersion, basis, inCode, moved, consoleMoved } = given;
+  const placed = placeFiles(
+    { files: given.files, elsewhere: given.elsewhere ?? [] },
+    new Set([...(basis ?? []), ...drafts.filter((one) => !one.deleted)].map((one) => one.path)),
+    config,
+    resources,
+  );
+  refusePlaces(placed, config, resources);
+  const { files, elsewhere } = placed;
   const folder = join(directory, resources);
   // From the repository's root: a file in the folder, or one kept anywhere, written `/so`.
   const shown = (path: string) => (path.startsWith("/") ? path.slice(1) : `${resources}/${path}`);
@@ -349,7 +389,7 @@ export async function pull(args: string[], io: Io): Promise<number> {
     files,
     values.force === true,
     drafts,
-    { directory, files: elsewhere ?? [] },
+    { directory, files: elsewhere },
     new Map([...(consoleMoved ?? []), ...(moved ?? [])].map((one) => [one.from, one.to])),
   );
   // What this pull took is what the repository has now: a deploy of it is not refused for the
@@ -357,14 +397,14 @@ export async function pull(args: string[], io: Io): Promise<number> {
   const left = new Set(
     report.kept.map((one) =>
       one.path.startsWith("/")
-        ? ((elsewhere ?? []).find((file) => `/${file.path}` === one.path)?.resource ?? one.path)
+        ? (elsewhere.find((file) => `/${file.path}` === one.path)?.resource ?? one.path)
         : resourceOfFile(one.path),
     ),
   );
   // Only a resource whose file this pull wrote, or holds already, is in step: never one it did not bring.
   const brought = new Set([
     ...files.map((file) => resourceOfFile(file.path)),
-    ...(elsewhere ?? []).flatMap((file) => (file.resource ? [file.resource] : [])),
+    ...elsewhere.map((file) => file.resource),
   ]);
   const taken = (basis ?? []).filter((one) => brought.has(one.path) && !left.has(one.path));
   if (taken.length > 0) {
@@ -388,7 +428,7 @@ export async function pull(args: string[], io: Io): Promise<number> {
     .filter(Boolean)
     .join(" and ");
   io.out(
-    `Pulled ${files.length + (elsewhere?.length ?? 0)} ${files.length + (elsewhere?.length ?? 0) === 1 ? "file" : "files"} from ${values.workspace} (${from}): ` +
+    `Pulled ${files.length + elsewhere.length} ${files.length + elsewhere.length === 1 ? "file" : "files"} from ${values.workspace} (${from}): ` +
       `${report.written.filter((one) => one.how === "new").length} new, ` +
       `${report.written.filter((one) => one.how === "updated").length} updated, ` +
       `${report.removed.length} removed, ${report.unchanged} unchanged.`,

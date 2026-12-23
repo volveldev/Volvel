@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { type Chip, chipsOf } from "../../kit/celChips.ts";
+import { useLater } from "../../kit/later.ts";
 import { StatePill } from "../../kit/status.tsx";
 import { InputHeading } from "./inputMode.tsx";
 import { chipFamily, KIND_ICONS, KIND_MOTION, kindFamily, kindScope, LIT } from "./kindFamily.ts";
@@ -311,6 +312,7 @@ function DrawerHeader({
   const [text, setText] = useState(name);
   const [error, setError] = useState<string>();
   const pencil = useRef<HTMLButtonElement>(null);
+  const { onFrame } = useLater();
   const errorId = useId();
   // Another step chosen, or this one renamed: the name shown is the step's, not a half-typed one.
   useEffect(() => {
@@ -321,7 +323,7 @@ function DrawerHeader({
   const stop = (focus = true) => {
     setEditing(false);
     setError(undefined);
-    if (focus) requestAnimationFrame(() => pencil.current?.focus());
+    if (focus) onFrame(() => pencil.current?.focus());
   };
   const commit = () => {
     if (!onRename) return;

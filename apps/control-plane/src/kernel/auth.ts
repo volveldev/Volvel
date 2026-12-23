@@ -13,6 +13,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { CONSOLE_SESSION_DAYS, type Config, MIN_PASSWORD_LENGTH } from "../config.js";
 import { endSessions } from "./administer.js";
 import { ANONYMOUS, type Db, writeAudit } from "./audit.js";
+import { callerAddress } from "./caller-address.js";
 import { countHit } from "./ratelimit.js";
 import { ownPath } from "./return-path.js";
 import { finish, stateCookie } from "./sso/flow.js";
@@ -342,6 +343,10 @@ export function createAuth(
     databaseHooks: {
       session: {
         create: {
+          // The library shortens an IPv6 address. A session names the address as other records do.
+          before: async (_session, ctx) => ({
+            data: { ipAddress: callerAddress(ctx?.headers?.get(CLIENT_ADDRESS_HEADER)) ?? null },
+          }),
           after: async (session) => {
             await writeAudit(db, actorFor(session.userId, session), {
               action: "member.signed_in",
