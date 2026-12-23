@@ -4009,3 +4009,36 @@ test("a later page whose rows are gone says so, not that the table has no rows",
   await screen.findByText("This page has no rows.");
   expect(screen.queryByText("This table has no rows yet.")).toBeNull();
 });
+
+test.each([
+  [404, 0],
+  [500, 2],
+])("the rows of a table whose refresh answers %i: %i stay on the screen", async (status, count) => {
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  await screen.findByText("A-1");
+  routes[`POST /api/v1${root}/row-deletions/orders`] = () => [
+    200,
+    { deleted: ["r2"], missing: [] },
+  ];
+  routes[`GET /api/v1${root}/rows/orders`] = () => [
+    status,
+    { status, detail: "Said by the server." },
+  ];
+  fireEvent.click(await screen.findByLabelText("Select row r2"));
+  fireEvent.click(await screen.findByRole("button", { name: "Delete the row" }));
+  await answer("Delete the row");
+  expect(await screen.findByText(/Said by the server\./)).toBeTruthy();
+  expect(["A-1", "A-2"].filter((number) => screen.queryByText(number))).toHaveLength(count);
+});
+
+test("a table that is no longer there on a refresh says that what was typed in the open row was not saved", async () => {
+  history.replaceState(history.state, "", "?row=r1");
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  const total = await screen.findByLabelText("total", { selector: "input[name=total]" });
+  fireEvent.input(total, { target: { value: "99" } });
+  routes[`GET /api/v1${root}/rows/orders`] = () => [404, { status: 404, detail: "Gone." }];
+  fireEvent.click(screen.getByRole("columnheader", { name: /^total/, hidden: true }));
+  expect(await screen.findByText("Your changes to the open row were not saved.")).toBeTruthy();
+  expect(screen.queryByLabelText("total", { selector: "input[name=total]" })).toBeNull();
+  expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+});

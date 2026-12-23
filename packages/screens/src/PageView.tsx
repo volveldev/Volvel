@@ -87,7 +87,7 @@ import {
   type ViewRegistry,
   type WireData,
 } from "./types.ts";
-import { useWidgetData } from "./useWidgetData.ts";
+import { type Gone, useWidgetData } from "./useWidgetData.ts";
 
 export interface PageViewProps {
   widgets: readonly PageWidget[];
@@ -368,6 +368,13 @@ function Measured({
 const isOwn = (event: { target: EventTarget | null; currentTarget: EventTarget }) =>
   (event.target as HTMLElement | null)?.closest?.("[data-widget-cell]") === event.currentTarget;
 
+/** Why what was typed for a record is not saved in it, when the record went from the screen. */
+const TAKEN: Readonly<Record<Gone, string>> = {
+  refused: "You may not see this record any more.",
+  signedOut: "You are not signed in any more.",
+  missing: "The record is no longer here, or you may not see it.",
+};
+
 function Cell({
   ctx,
   widget,
@@ -491,6 +498,7 @@ function Cell({
           : "There is nothing here yet.",
     chosen: Object.keys(chosenAsked).length > 0 ? chosenAsked : undefined,
     kept: ctx.kept,
+    guest: user === undefined,
     // A reader's filters by column: for a page that is read, not one being built, and unless the
     // table's author turned them off.
     ...(editing === undefined && widget.config?.filterByColumn !== false
@@ -589,8 +597,11 @@ function Cell({
     unsaved.current = words;
   }, []);
   // The record on screen may no longer be read: nobody left the field that is open on it.
-  const taken = useRef(false);
-  taken.current = reading.state.status === "forbidden" && !before && !widget.type.startsWith("x/");
+  const taken = useRef<string>(undefined);
+  taken.current =
+    reading.gone && !before && !makes && !widget.type.startsWith("x/")
+      ? TAKEN[reading.gone]
+      : undefined;
   const toast = useToastIfAny();
   const wasShown = useRef(shownRecord);
   const gone = before && reading.state.status !== "ready" && reading.state.status !== "loading";
@@ -838,7 +849,7 @@ function Cell({
                       taken.current
                         ? Promise.resolve({
                             ok: false as const,
-                            message: "You may not see this record any more.",
+                            message: taken.current,
                           })
                         : run({
                             widget,

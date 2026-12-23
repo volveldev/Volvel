@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isRefused } from "../api.ts";
 import { usePreference } from "../prefs.ts";
 import { useRestoredScroll } from "../router.tsx";
 import {
@@ -391,7 +392,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
     label,
     columns: allColumns,
     columnsShown,
-    rows,
+    rows: read,
     rowKey,
     variant = "interactive",
     id,
@@ -420,6 +421,8 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
     rowLook,
     actionsOnHover = false,
   } = props;
+  // Rows whose list may no longer be read are not kept under the refusal.
+  const rows = isRefused(error) ? undefined : read;
   const tier = beside ? SHOWN_BESIDE : SHOWN;
   const columns = useMemo(
     () => chooseColumns(allColumns, columnsShown),

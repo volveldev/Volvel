@@ -338,7 +338,17 @@ export function Frame({
           </>
         );
       case "forbidden":
-        return <Notice tone="attention">You may not see this. {state.message}</Notice>;
+        return (
+          <>
+            <Notice tone="attention">
+              {reading.gone === "signedOut"
+                ? state.message
+                : `You may not see this. ${state.message}`}
+            </Notice>
+            {/* A form that makes a record holds nothing that was read: what is typed in it stays. */}
+            {reading.keepsView ? children : null}
+          </>
+        );
       case "empty":
         // What the widget keeps even with nothing to read (a table's buttons) is still drawn.
         return (

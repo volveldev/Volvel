@@ -166,6 +166,7 @@ export function AppView({
   appKey,
   empty,
   columns,
+  refreshKey = 0,
 }: {
   nav: ReturnType<typeof useAddress>;
   pages: readonly Page[];
@@ -181,6 +182,8 @@ export function AppView({
    * keys (its interface's path). Left out, nothing is kept.
    */
   columns?: { store: ColumnsStore; at: string };
+  /** Changed, every page on screen reads again: after a person signed in again, say. */
+  refreshKey?: number;
 }) {
   const { address, go, stepping, step, choose } = nav;
   // An action that ran on any page on screen makes every page on screen read again.
@@ -198,7 +201,7 @@ export function AppView({
       clientFor={clientFor}
       foldKey={`${appKey}.${page.id}`}
       onNavigate={go}
-      changed={changed}
+      changed={changed + refreshKey}
       onActed={() => setChanged((count) => count + 1)}
       {...(!over ? { tabs: { open: tabsOfAddress(address), choose } } : {})}
       {...(!over ? { ask: { open: address.own?.ask, set: nav.ask } } : {})}

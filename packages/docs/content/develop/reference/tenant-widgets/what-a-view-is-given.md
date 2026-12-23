@@ -33,7 +33,7 @@ A `rows` input arrives as one page, with `total` (how many rows there are in all
 
 ## State
 
-`state.status` is `ready`, `loading`, `empty`, `failed` or `forbidden`; the last three carry a `message`. On a page, the view is given the state of the page's read of its data: `loading` before the first rows arrive, `empty` (with the page's words) when the inputs read nothing, `failed` or `forbidden` (each with a message the viewer may see) when the read did not work or the viewer may not see it, and `ready` otherwise. The view stays in its cell through each, and draws them; for a failed or forbidden read the page also draws a **Try again** button under it. `volvel dev --widgets` posts the state you choose, so a view can be tried with each.
+`state.status` is `ready`, `loading`, `empty`, `failed` or `forbidden`; the last three carry a `message`. On a page, the view is given the state of the page's read of its data: `loading` before the first rows arrive, `empty` (with the page's words) when the inputs read nothing, `failed` or `forbidden` (each with a message the viewer may see) when the read did not work or the viewer may not see it, and `ready` otherwise. When the viewer is not signed in any more, the state is `forbidden`. For such a read, and for one of something that is not there, `data` has no rows. After any other failure, `data` keeps the last rows. The view stays in its cell through each, and draws them; for a failed or forbidden read the page also draws a **Try again** button under it. `volvel dev --widgets` posts the state you choose, so a view can be tried with each.
 
 ## Size
 

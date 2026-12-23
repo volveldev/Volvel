@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ApiError } from "./api.ts";
 import { type DataColumn, DataTable, nextSort, type SortState } from "./kit/DataTable.tsx";
 
 interface Row {
@@ -340,4 +341,24 @@ test("POLISH-002: a list that is empty says so as the screens made by ListScreen
   expect(box.className).not.toContain("text-center");
   expect(box.querySelector("svg")).toBeNull();
   expect(box.className).toContain("border-dashed");
+});
+
+test.each([
+  [403, 0],
+  [404, 0],
+  [500, 3],
+  [429, 3],
+])("a list whose refresh answers %i shows %i of its rows with the failure", (status, count) => {
+  render(
+    <DataTable
+      label="Runs"
+      columns={COLUMNS}
+      rows={ROWS}
+      rowKey={(row) => row.id}
+      error={new ApiError(status, { detail: "Said by the server." })}
+      empty={{ title: "None" }}
+    />,
+  );
+  expect(["alpha", "beta", "gamma"].filter((name) => screen.queryByText(name))).toHaveLength(count);
+  expect(screen.getByText(/Said by the server\./)).toBeTruthy();
 });

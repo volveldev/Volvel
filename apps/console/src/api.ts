@@ -324,6 +324,16 @@ export const api = {
   },
 };
 
+/**
+ * Whether the server refused a read (403), or knows no such thing (404): what was read before is
+ * then not shown any more. After a busy server or a lost network it stays, for those pass. An ended
+ * session (401) never gets here: its request waits for the person to sign in again.
+ */
+export const isRefused = (error: unknown): boolean => {
+  const status = (error as Partial<ApiError> | null | undefined)?.status;
+  return status === 403 || status === 404;
+};
+
 export interface Loaded<T> {
   data: T | undefined;
   error: ApiError | undefined;

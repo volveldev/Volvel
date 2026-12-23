@@ -1,8 +1,19 @@
 import "./styles.css";
-import { ApiError, api, appContext, signInUrl, signOut, type Term, terms } from "@volvel/app";
+import {
+  ApiError,
+  api,
+  appContext,
+  session,
+  signInUrl,
+  signOut,
+  staffSignInUrl,
+  type Term,
+  terms,
+} from "@volvel/app";
 import type { ActingUser, InterfaceBody } from "@volvel/manifest";
 import {
   Button,
+  Dialog,
   GlossaryProvider,
   knowledgeFrom,
   MarkdownKnows,
@@ -25,6 +36,7 @@ import {
   helpingPage,
   type PageDataClient,
   setFrameSource,
+  signInWatch,
   useAddress,
   viewRegistry,
   WidgetReadError,
@@ -53,9 +65,51 @@ function workspaceApi() {
   return `/tenants/${context.tenant.id}/workspaces/${context.workspace.id}`;
 }
 
-/** What the server refused, as an error the renderer draws: its words, and what was wrong with what was typed. */
-function refusal(error: unknown): unknown {
+/** Someone signed in to this app when it was opened. */
+const wasSignedIn = () => appContext().principal.type !== "anonymous";
+
+/** Told when the person is not signed in any more. */
+let onEnded: (() => void) | undefined;
+/** The status to go on with after a refusal: 401 when the sign-in is over. */
+let statusNow: ((status: number) => Promise<number>) | undefined;
+const statusOf = (error: ApiError) => {
+  statusNow ??= signInWatch({
+    signedIn: wasSignedIn(),
+    isSignedIn: async () => (await session()).principal.type !== "anonymous",
+    onEnded: () => onEnded?.(),
+  });
+  return statusNow(error.status);
+};
+
+/** A read that the server refused, with its status: the renderer says it in the widget's place. */
+async function unread(error: unknown): Promise<unknown> {
   if (!(error instanceof ApiError)) return error;
+  return new WidgetReadError(error.message, await statusOf(error));
+}
+
+/** A read of a page: what it gives, or why not, as the renderer says it. */
+const readOf = <Answer,>(path: string): Promise<Answer> =>
+  api.get<Answer>(path).catch(async (error: unknown) => {
+    throw await unread(error);
+  });
+
+/** What the server refused, as an error the renderer draws: its words, and what was wrong with what was typed. */
+async function refusal(error: unknown): Promise<unknown> {
+  if (!(error instanceof ApiError)) return error;
+  const status = await statusOf(error);
+  // Nothing was done, and what was typed is still in its form.
+  if (status === 401) {
+    return new ActionError(
+      wasSignedIn()
+        ? "You are not signed in any more. Sign in again, then do this again."
+        : "Sign in to do this.",
+      401,
+    );
+  }
+  // The server names what it looked for, such as the interface: a word that a visitor never met.
+  if (status === 404) {
+    return new ActionError("This is no longer here, or you may not use it.", 404);
+  }
   const fields: Record<string, string> = {};
   for (const one of error.errors) {
     const name = one.path.replace(/^\/inputs\//, "");
@@ -84,24 +138,20 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
       if (options.chosen && Object.keys(options.chosen).length > 0) {
         query.set("chosen", JSON.stringify(options.chosen));
       }
-      try {
-        return await api.get<{ inputs: Record<string, WireData> }>(
-          `${workspaceApi()}/widget-data?${query}`,
-        );
-      } catch (error) {
-        throw error instanceof ApiError ? new WidgetReadError(error.message, error.status) : error;
-      }
+      return await readOf<{ inputs: Record<string, WireData> }>(
+        `${workspaceApi()}/widget-data?${query}`,
+      );
     },
     async options(filter, filters) {
       const query = new URLSearchParams({ of: "interface", path, page, filter });
       if (filters && Object.keys(filters).length > 0) query.set("filters", JSON.stringify(filters));
       query.set("zone", Intl.DateTimeFormat().resolvedOptions().timeZone);
-      return choicesOf(await api.get<FilterOptions>(`${workspaceApi()}/filter-options?${query}`));
+      return choicesOf(await readOf<FilterOptions>(`${workspaceApi()}/filter-options?${query}`));
     },
     async formats() {
       const query = new URLSearchParams({ of: "interface", path, page });
       return (
-        await api.get<{ formats: Record<string, ValueFormat> }>(
+        await readOf<{ formats: Record<string, ValueFormat> }>(
           `${workspaceApi()}/filter-formats?${query}`,
         )
       ).formats;
@@ -122,7 +172,7 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
           zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         });
       } catch (error) {
-        throw refusal(error);
+        throw await refusal(error);
       }
     },
     async decide(widget, id, decision, comment) {
@@ -136,7 +186,7 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
           ...(comment ? { comment } : {}),
         });
       } catch (error) {
-        throw refusal(error);
+        throw await refusal(error);
       }
     },
     async choices(widget, input, column, search, chosen) {
@@ -145,7 +195,7 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
       query.set("column", column);
       query.set("search", search);
       if (chosen && chosen.length > 0) query.set("chosen", chosen.join(","));
-      const found = await api.get<{
+      const found = await readOf<{
         choices: { value: string; label: string }[];
         more?: true;
         named?: { value: string; label: string }[];
@@ -161,16 +211,12 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
       query.set("input", input);
       query.set("behind", JSON.stringify(group));
       query.set("filters", JSON.stringify(filters ?? {}));
-      try {
-        const read = await api.get<{ inputs: Record<string, WireData> }>(
-          `${workspaceApi()}/widget-data?${query}`,
-        );
-        const found = read.inputs[input];
-        if (!found) throw new WidgetReadError("The rows could not be read.", 404);
-        return found;
-      } catch (error) {
-        throw error instanceof ApiError ? new WidgetReadError(error.message, error.status) : error;
-      }
+      const read = await readOf<{ inputs: Record<string, WireData> }>(
+        `${workspaceApi()}/widget-data?${query}`,
+      );
+      const found = read.inputs[input];
+      if (!found) throw new WidgetReadError("The rows could not be read.", 404);
+      return found;
     },
   };
 }
@@ -231,7 +277,49 @@ function App() {
     if (view) document.title = `${view.body.title} · ${context.tenant.name}`;
   }, [view, context]);
 
+  // The sign-in ended while the page was open. The person signs in again in another tab, so that
+  // what is typed here stays; back in this one, the page goes on for the same person.
+  const [ended, setEnded] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [renewals, setRenewals] = useState(0);
+  useEffect(() => {
+    onEnded = () => {
+      setEnded(true);
+      setAsking(true);
+    };
+    return () => {
+      onEnded = undefined;
+    };
+  }, []);
   const who = context.principal;
+  useEffect(() => {
+    if (!ended) return;
+    const back = () => {
+      session().then(
+        ({ principal }) => {
+          if (principal.type === "anonymous") return;
+          // Another person gets a page of their own.
+          if (principal.id !== who.id) return window.location.reload();
+          statusNow = undefined;
+          setEnded(false);
+          setRenewals((count) => count + 1);
+        },
+        () => {},
+      );
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [ended, who.id]);
+  const again = (
+    <a
+      href={who.type === "member" ? staffSignInUrl() : signInUrl()}
+      target="_blank"
+      rel="noreferrer"
+      className="text-action"
+    >
+      Sign in again
+    </a>
+  );
   const pages = view?.body.pages ?? [];
   // The page that is open, and its help: a page of documentation, when it names one this person may
   // read. A side sheet or modal that is open and names a topic of its own is asked for it first.
@@ -316,6 +404,21 @@ function App() {
         </span>
       </header>
       {problem ? <Notice tone="danger">{problem}</Notice> : null}
+      {ended ? (
+        <Notice tone="attention" action={again}>
+          You are not signed in any more. Sign in again, then come back to this page.
+        </Notice>
+      ) : null}
+      {/* Over a sheet or a modal too, which would cover the notice. Closed, the notice stays. */}
+      <Dialog
+        open={ended && asking}
+        onClose={() => setAsking(false)}
+        title="You are not signed in any more"
+        description="Sign in again in a new tab, then come back to this page. What is typed in a form that is still open stays there."
+        footer={again}
+      >
+        {null}
+      </Dialog>
       <SideSheet
         open={helping && help !== undefined}
         onClose={() => setHelping(false)}
@@ -349,6 +452,7 @@ function App() {
               clientFor={clientForPage}
               appKey={path ?? ""}
               columns={columns}
+              refreshKey={renewals}
             />
           </MarkdownKnows>
         </GlossaryProvider>

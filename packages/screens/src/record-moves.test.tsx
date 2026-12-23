@@ -481,3 +481,43 @@ test("a record that may no longer be read goes from the screen, and what was typ
   expect(await screen.findByText("Offline.")).toBeTruthy();
   expect(screen.queryByText("about a")).toBeNull();
 });
+
+test.each([
+  [
+    401,
+    /You are not signed in any more\. Sign in again to see this\./,
+    "You are not signed in any more.",
+  ],
+  [
+    404,
+    /This is no longer here, or you may not see it\./,
+    "The record is no longer here, or you may not see it.",
+  ],
+])(
+  "a record whose refresh answers %i goes from the screen, and what was typed is said and not sent",
+  async (status, said, why) => {
+    const all = held();
+    const widgets = [TABLE, detail(FOLLOWS, { edit: true })];
+    const user = { id: "u", name: "Ann" } as unknown as NonNullable<PageViewProps["user"]>;
+    const { rerender } = render(<Page client={all.client} widgets={widgets} user={user} />);
+    await screen.findByText("INV-A");
+    choose("INV-A");
+    await waitFor(() => expect(all.waiting.length).toBe(2));
+    all.waiting[1]?.answer(recordWire("a"));
+    await open();
+    rerender(<Page client={all.client} widgets={widgets} user={user} refreshKey={1} />);
+    await waitFor(() => expect(all.waiting.length).toBe(3));
+    all.waiting[2]?.fail("The interface was not found.", status);
+    expect(await screen.findByText(said)).toBeTruthy();
+    expect(
+      await screen.findByText(`Notes of INV-A was not saved. ${why} You typed "typed for a".`),
+    ).toBeTruthy();
+    expect(all.act).not.toHaveBeenCalled();
+    // The next read fails for another reason: the record does not come back.
+    rerender(<Page client={all.client} widgets={widgets} user={user} refreshKey={2} />);
+    await waitFor(() => expect(all.waiting.length).toBe(4));
+    all.waiting[3]?.fail("Offline.");
+    expect(await screen.findByText("Offline.")).toBeTruthy();
+    expect(screen.queryByText("about a")).toBeNull();
+  },
+);

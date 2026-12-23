@@ -52,11 +52,12 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { ApiError, api, useLoad, useLoadOf, withCode } from "../api.ts";
+import { ApiError, api, isRefused, useLoad, useLoadOf, withCode } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { AttachedPages, workspaceOf } from "../help/glossary.tsx";
 import { useAddressBox } from "../kit/addressBox.ts";
@@ -468,7 +469,9 @@ function RowsBrowser(
     nextCursor: string | null;
     expanded?: Record<string, Record<string, unknown>>;
   }>(filterBroken ? null : `${props.rowsPath}?${query}`, { cancel: props.worker !== undefined });
-  const pageData = filterBroken ? undefined : page.data;
+  // Rows that may no longer be read are not kept under the refusal, nor is the open one.
+  const refused = isRefused(page.error);
+  const pageData = filterBroken || refused ? undefined : page.data;
   // A worker reads these rows: past a second, the wait is said, and who is asked (decision 0024 §6).
   const asking = useAsking(props.worker !== undefined && page.loading);
   const waiting = props.worker ? askingWords(props.worker.pool) : undefined;
@@ -495,7 +498,8 @@ function RowsBrowser(
     ? `${props.rowsPath.replace("/rows/", "/aggregate/")}${filter ? `?filter=${encodeURIComponent(JSON.stringify(filter))}` : ""}`
     : null;
   const total = useLoad<{ items: { values: { count?: number } }[] }>(totalPath);
-  const counted = (filterBroken ? undefined : total.data)?.items[0]?.values.count;
+  const counted = (filterBroken || refused || isRefused(total.error) ? undefined : total.data)
+    ?.items[0]?.values.count;
   const shown = rows.find((row) => keyOf(row) === url.row);
   // A link to a row that is not on the page shown reads the row by its ID, where a table can.
   // Closed, it asks for nothing and gives nothing: a read kept from before would keep it open (#856).
@@ -506,6 +510,12 @@ function RowsBrowser(
   const goneRow = url.row && !shown && lookup.error ? lookup.error : undefined;
   // Edits typed in the inspector and not saved: another row, or closing it, asks first.
   const unsaved = useRef(false);
+  // As the row goes, and before its editor's own clean-up says that nothing is unsaved.
+  useLayoutEffect(() => {
+    if (!refused || !unsaved.current) return;
+    unsaved.current = false;
+    notify.error(new Error("Your changes to the open row were not saved."));
+  }, [refused]);
   const choose = async (next: string | undefined) => {
     if (next !== url.row && unsaved.current) {
       const leave = await ask.confirm({
