@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { type Client, putSeen, startTestApp, type TestApp } from "./testing.js";
+import { type Client, putSeen, startTestApp, type TestApp, tenantWith } from "./testing.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: test responses are inspected freely
 type Any = any;
@@ -844,6 +844,129 @@ describe("someone who maintains apps made in the console, and is not a developer
     expect((await mona.get(`${devWs()}/interfaces`)).body.items).toEqual([]);
     // A viewer of the tenant holds no way to write an interface.
     expect((await mona.get(`${devWs()}/resources`)).status).toBe(403);
+  });
+});
+
+describe("a shared dashboard whose owner was removed from the tenant (#1187)", () => {
+  let who: Awaited<ReturnType<typeof tenantWith>>;
+  let base: string;
+  const as = (name: string) => who.clients[name] as Client;
+  const made = async (name: string, title: string, sharing: object) => {
+    const board = await as(name).post(base, { title });
+    expect(board.status, JSON.stringify(board.body)).toBe(201);
+    expect((await as(name).put(`${base}/${board.body.id}`, sharing)).status).toBe(200);
+    return board.body.id as string;
+  };
+  const remove = async (name: string) =>
+    expect((await as("ann").delete(`/tenants/${who.id}/members/${who.members[name]}`)).status).toBe(
+      204,
+    );
+  const seen = async (name: string, id: string) => (await as(name).get(`${base}/${id}`)).body;
+
+  beforeAll(async () => {
+    who = await tenantWith(t, "boards", ["ann", "sam", "cleo", "eve"]);
+    const workspace = await as("ann").post(`/tenants/${who.id}/workspaces`, {
+      slug: "dev",
+      name: "Dev",
+      type: "dev",
+    });
+    base = `/tenants/${who.id}/workspaces/${workspace.body.id}/dashboards`;
+    // Cleo keeps dashboards, and may not change a workspace.
+    const at = `/tenants/${who.id}/bindings`;
+    for (const one of (await as("ann").get(at)).body.items as Any[]) {
+      if (one.principalId === who.members.cleo) await as("ann").delete(`${at}/${one.id}`);
+    }
+    await as("ann").post(at, {
+      principalType: "member",
+      principalId: who.members.cleo,
+      roleId: roles.app_maintainer,
+    });
+  });
+
+  test("is taken over by a member who may change the workspace, keeps its ID and who sees it, and is theirs", async () => {
+    const id = await made("sam", "Bed count", { shared: true });
+    const group = await as("ann").post(`/tenants/${who.id}/groups`, { name: "Floor" });
+    await as("ann").put(`/tenants/${who.id}/groups/${group.body.id}/members/${who.members.ann}`);
+    const forGroup = await made("sam", "For the floor", { sharedWith: [group.body.id] });
+    const hidden = await made("sam", "Sam's own", { shared: false });
+
+    // While Sam is a member, suspended or not, it stays Sam's.
+    expect(await seen("ann", id)).toMatchObject({ ownerLeft: false, mayTakeOver: false });
+    expect((await as("ann").post(`${base}/${id}/take-over`, {})).status).toBe(409);
+    await as("ann").patch(`/tenants/${who.id}/members/${who.members.sam}`, { suspended: true });
+    expect((await as("ann").post(`${base}/${id}/take-over`, {})).status).toBe(409);
+
+    await remove("sam");
+    expect((await as("ann").delete(`${base}/${id}`)).status).toBe(403);
+    expect(await seen("ann", id)).toMatchObject({ ownerLeft: true, mayTakeOver: true });
+    expect(await seen("cleo", id)).toMatchObject({ ownerLeft: true, mayTakeOver: false });
+    expect((await as("cleo").post(`${base}/${id}/take-over`, {})).status).toBe(403);
+    // Shared with a group that Cleo is not in, and kept by Sam alone: neither is there.
+    expect((await as("eve").post(`${base}/${forGroup}/take-over`, {})).status).toBe(404);
+    expect((await as("ann").post(`${base}/${hidden}/take-over`, {})).status).toBe(404);
+
+    const taken = await as("ann").post(`${base}/${id}/take-over`, {});
+    expect(taken.status, JSON.stringify(taken.body)).toBe(200);
+    expect(taken.body).toMatchObject({
+      id,
+      mine: true,
+      owner: "ann",
+      ownerLeft: false,
+      mayTakeOver: false,
+      shared: true,
+    });
+    expect((await as("ann").post(`${base}/${id}/take-over`, {})).status).toBe(409);
+    const kept = await as("ann").post(`${base}/${forGroup}/take-over`, {});
+    expect(kept.body.sharedWith).toEqual([{ id: group.body.id, name: "Floor" }]);
+    const entry = await t.db
+      .selectFrom("audit_entry")
+      .select(["details", "actor_id"])
+      .where("action", "=", "dashboard.taken_over")
+      .where("target_id", "=", id)
+      .executeTakeFirstOrThrow();
+    expect(entry.actor_id).toBe(who.members.ann);
+    expect(entry.details).toMatchObject({ earlierOwnerId: who.members.sam, title: "Bed count" });
+
+    // Sam is added again: what was taken over stays Ann's, and what nobody took is Sam's again.
+    const again = await as("ann").post(`/tenants/${who.id}/members`, {
+      email: "sam@boards.example",
+    });
+    expect(again.status, JSON.stringify(again.body)).toBeLessThan(300);
+    expect(await seen("ann", id)).toMatchObject({ mine: true });
+    const sams = await t.db
+      .selectFrom("member_dashboard")
+      .select("id")
+      .where("member_id", "=", who.members.sam as string)
+      .execute();
+    expect(sams.map((one) => one.id)).toEqual([hidden]);
+    expect((await as("ann").delete(`${base}/${id}`)).status).toBe(204);
+  });
+
+  test("goes to one of two who take it over at once, and an operator, who is no member, takes none", async () => {
+    const id = await made("eve", "Rota", { shared: true });
+    const bo = await as("ann").post(`/tenants/${who.id}/members`, {
+      email: "bo@boards.example",
+      name: "bo",
+      password: PASSWORD,
+    });
+    await as("ann").post(`/tenants/${who.id}/bindings`, {
+      principalType: "member",
+      principalId: bo.body.id,
+      roleId: roles.tenant_admin,
+    });
+    const other = await t.signIn("bo@boards.example", PASSWORD);
+    await remove("eve");
+    const grant = await t.admin.post(`/tenants/${who.id}/access-grants`, {
+      reason: "Support",
+      roleId: roles.tenant_admin,
+    });
+    expect((await t.admin.get(`${base}/${id}`)).body.mayTakeOver).toBe(false);
+    expect((await t.admin.post(`${base}/${id}/take-over`, {})).status).toBe(403);
+    await t.admin.delete(`/tenants/${who.id}/access-grants/${grant.body.id}`);
+    const both = await Promise.all(
+      [as("ann"), other].map((one) => one.post(`${base}/${id}/take-over`, {})),
+    );
+    expect(both.map((one) => one.status).sort()).toEqual([200, 409]);
   });
 });
 

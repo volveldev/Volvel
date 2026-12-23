@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
 import { dataRoleName } from "./datastore.js";
 
@@ -19,6 +20,29 @@ function testDatabasePrefix(): string {
 export interface TestDatabase {
   connectionString: string;
   drop(): Promise<void>;
+}
+
+/**
+ * Drops the sign-in the platform made for row requests in a database that is dropped, if it made
+ * one. The role holds a right on the server's setting `temp_file_limit`, which outlives the
+ * database, and Postgres drops no role that holds a right: `drop owned by` takes it away first.
+ */
+async function dropDataRole(client: pg.Client, database: string): Promise<void> {
+  const role = dataRoleName(database);
+  const { rowCount } = await client.query("select 1 from pg_roles where rolname = $1", [role]);
+  if (rowCount === 0) return;
+  // Every data role's right is in one row of the server's catalog. Postgres refuses the second of
+  // two changes to it at one time, and test files run side by side: that refusal is tried again.
+  for (let tries = 1; ; tries += 1) {
+    try {
+      await client.query(`drop owned by "${role}"`);
+      break;
+    } catch (error) {
+      if (tries === 50 || !/tuple concurrently/.test((error as Error).message)) throw error;
+      await sleep(Math.random() * 100);
+    }
+  }
+  await client.query(`drop role "${role}"`);
 }
 
 /**
@@ -46,18 +70,25 @@ export async function createTestDatabase(): Promise<TestDatabase> {
   url.pathname = `/${name}`;
   return {
     connectionString: url.toString(),
-    async drop() {
-      const client = new pg.Client({ connectionString: adminUrl });
-      await client.connect();
-      try {
-        await client.query(`drop database if exists ${name} with (force)`);
-        // The sign-in the platform made for row requests in that database.
-        await client.query(`drop role if exists "${dataRoleName(name)}"`).catch(() => {});
-      } finally {
-        await client.end();
-      }
-    },
+    drop: () => dropDatabases([name]),
   };
+}
+
+/**
+ * Drops databases of the test server by name, and the sign-in the platform made for each. All the
+ * databases go first: a role may hold rights in another one of them (a renamed database).
+ */
+export async function dropDatabases(names: string[]): Promise<void> {
+  const client = new pg.Client({
+    connectionString: process.env.TEST_DATABASE_URL ?? DEV_STACK_URL,
+  });
+  await client.connect();
+  try {
+    for (const name of names) await client.query(`drop database if exists "${name}" with (force)`);
+    for (const name of names) await dropDataRole(client, name);
+  } finally {
+    await client.end();
+  }
 }
 
 /**
@@ -78,10 +109,7 @@ export async function dropTestDatabases(prefix: string): Promise<number> {
       "select datname from pg_database where starts_with(datname, $1)",
       [`${prefix}_`],
     );
-    for (const { datname } of rows) {
-      await client.query(`drop database if exists "${datname}" with (force)`);
-      await client.query(`drop role if exists "${dataRoleName(datname)}"`).catch(() => {});
-    }
+    await dropDatabases(rows.map((row) => row.datname));
     return rows.length;
   } finally {
     await client.end();
