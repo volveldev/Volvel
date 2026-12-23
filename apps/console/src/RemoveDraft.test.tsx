@@ -72,6 +72,40 @@ describe("RemoveDraftButton", () => {
     ]);
   });
 
+  test("is greyed, with the permission it needs, for a member who may not save drafts", async () => {
+    let held: string[] = [];
+    routes[`GET ${api}/allowed`] = () => [200, { allowed: held }];
+    const button = (kind: string) => {
+      show(
+        <RemoveDraftButton
+          root={root}
+          kind={kind}
+          path="a/b"
+          noun={kind}
+          state="deployed"
+          onDone={() => {}}
+        />,
+      );
+      return () => screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+    };
+    const flow = button("flow");
+    await waitFor(() =>
+      expect(flow().disabled || flow().getAttribute("aria-disabled") === "true").toBe(true),
+    );
+    fireEvent.click(flow());
+    expect(screen.queryByRole("alertdialog") ?? screen.queryByRole("dialog")).toBeNull();
+    cleanup();
+    // Documentation is changed with its own permission alone.
+    held = ["doc:write"];
+    const doc = button("doc");
+    await waitFor(() =>
+      expect(calls.filter((one) => one.url.endsWith("/allowed"))).toHaveLength(2),
+    );
+    fireEvent.click(doc());
+    await answer("Delete");
+    await waitFor(() => expect(sent("PUT")).toHaveLength(1));
+  });
+
   test("one from the repository is not offered for removal here: the server would refuse it", () => {
     show(
       <RemoveDraftButton

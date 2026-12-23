@@ -38,6 +38,7 @@ import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import "@xyflow/react/dist/style.css";
 import { Ellipsis, Play, Plus, Redo2, TriangleAlert, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { type ApiError, api, useLoad } from "../api.ts";
 import { ask, failureText, notify, takenText } from "../ask.tsx";
 import {
@@ -1528,10 +1529,13 @@ export function FlowEditor({
   const fitFlowRef = useRef(fitFlow);
   fitFlowRef.current = fitFlow;
   // A flow opens in view, unless its canvas was left somewhere this session.
-  const fittedFor = useRef<{ path: string | undefined } | null>(null);
+  // The canvas is drawn anew when the settings go into a sheet or out of it: it is fitted again.
+  const fittedFor = useRef<{ path: string | undefined; canvas: typeof canvas } | null>(null);
   useEffect(() => {
-    if (!canvas || kept || (fittedFor.current && fittedFor.current.path === path)) return;
-    fittedFor.current = { path };
+    const last = fittedFor.current;
+    if (!canvas || (last?.path === path && last.canvas === canvas)) return;
+    fittedFor.current = { path, canvas };
+    if (kept && last?.path !== path) return;
     fitFlowRef.current();
   }, [canvas, kept, path]);
   // A way in with a step chosen (a reload, a link, a problem, a run) shows that step, not only the
@@ -1808,7 +1812,16 @@ export function FlowEditor({
       return;
     }
     const id = card?.dataset.id;
-    if (event.shiftKey) return;
+    if (event.shiftKey) {
+      // The canvas moves the steps that are selected: the one with the focus is made that first,
+      // before the canvas hears the key.
+      if (id && !readOnly && event.key.startsWith("Arrow") && !chosenIds().includes(id))
+        flushSync(() => {
+          setSelected(id);
+          setNodes((before) => before.map((one) => ({ ...one, selected: one.id === id })));
+        });
+      return;
+    }
     const way = wayOf(event.key, direction);
     if (way) {
       event.preventDefault();

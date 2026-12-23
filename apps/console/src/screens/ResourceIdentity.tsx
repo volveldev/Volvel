@@ -3,6 +3,7 @@ import { Pencil } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
+import { useMayDraft } from "../kit/Can.tsx";
 import { putDraft, readDeployed, readDraft } from "../kit/draftApi.ts";
 import type { RenamesDraft } from "../kit/draftSave.ts";
 import { keepPlace } from "../kit/focus.ts";
@@ -136,7 +137,8 @@ export function ResourceIdentity({
 }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
-  const why = renameRefusal(row, { removing, unsaved });
+  const may = useMayDraft(root, row.kind);
+  const why = may.reason ?? renameRefusal(row, { removing, unsaved });
   return (
     <>
       <Button
