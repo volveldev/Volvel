@@ -49,6 +49,7 @@ Volvel does not put each script in a container. A managed worker has a user of i
 | Output | At most 10 MB. A larger output fails the run with "The output is larger than 10 MB (it is N MB). The script's work was done and is not repeated." and it is not tried again. |
 | Logs | A line's message is cut at 8,000 characters, and its fields over 32 KB are replaced by a note. A worker sends the lines while the script runs. It keeps at most 5,000 lines, or 16 MB, that wait to be sent. When more lines wait, the oldest are lost, and the run's log says "N log lines could not be saved." See [When log lines are lost](#when-log-lines-are-lost). |
 | Silence | A worker that says nothing for 30 seconds is taken to be lost. The run goes back to the queue with "The worker stopped responding. The run is being retried." |
+| File storage | The input of a run can be in the file storage, and the script's code is read from there. If the storage does not give them within 10 seconds, the run goes back to the queue with "The file storage did not answer. The run waits and is tried again." It uses no attempt. Volvel tries it again after 30 seconds or more, until the storage answers. |
 | Cancel | A running script hears of a cancel at its next heartbeat, and then the same stop as a timeout. |
 
 An input or output over 256 KB is kept in file storage, not in the run's record.

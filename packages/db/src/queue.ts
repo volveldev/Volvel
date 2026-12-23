@@ -218,6 +218,33 @@ export class JobQueue {
   }
 
   /**
+   * Puts a claimed job back as it was before the claim, due again after `delaySeconds`. The claim
+   * does not count as an attempt: the queue counts one when it takes a job that was started, so
+   * the job's start is taken back too. Returns false when the job is not in progress on that
+   * attempt any more: another worker's claim is left alone.
+   */
+  async putBack(
+    queue: string,
+    job: { id: string; attempt: number },
+    delaySeconds: number,
+    trx: AnyTransaction,
+  ): Promise<boolean> {
+    const { rows } = await trx.executeQuery(
+      CompiledQuery.raw(
+        `update pgboss.job
+         set state = (case when retry_count > 0 then 'retry' else 'created' end)::pgboss.job_state,
+           started_on = null, heartbeat_on = null,
+           start_after = pgboss.job_now() + $3 * interval '1s',
+           keep_until = keep_until + (pgboss.job_now() + $3 * interval '1s' - start_after)
+         where name = $1 and id = $2 and state = 'active' and retry_count = $4
+         returning id`,
+        [queue, job.id, delaySeconds, job.attempt - 1],
+      ),
+    );
+    return rows.length > 0;
+  }
+
+  /**
    * With `trx`, the job is cancelled in that transaction, and waits there for whoever holds
    * it: on a connection of its own, a cancel that waited for a claim that waited for the
    * cancel's own transaction was a deadlock Postgres could not see.

@@ -162,6 +162,7 @@ A code model's rows come from TypeScript, run on the tenant's worker. In a repos
   - **No worker is connected.** After 10 minutes the run fails, and the models that read it are Blocked. The failure alert is made, but a worker must post it to a notification connection. If no worker comes in the next hour, the message is not sent.
   - **Workers are connected, but none of them takes this kind of work.** An example is a worker of an old version. After 10 minutes the run fails, and its error says to upgrade the workers or to start another one.
   - **The workers are busy.** The run waits for its turn, however long that takes. After 30 minutes the workspace's failure alert is sent once: "Still waiting for a worker".
+  - **The file storage does not answer.** Volvel cannot read the model's code for the worker. The run waits until the storage answers. After 30 minutes the same alert is sent once, and its text says that the file storage does not answer.
 - **A production deploy** is refused while a connection, secret, variable or data source the code uses is not set there, as for a script.
 - **A preview** runs the saved draft on a worker and gives at most 100 rows, in at most 60 seconds, with nothing written: the model editor's **Preview**, or `POST …/model-previews`.
 - A code model is not partitioned.

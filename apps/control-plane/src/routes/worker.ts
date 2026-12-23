@@ -39,8 +39,10 @@ import { loadBundle } from "../kernel/execution/bundles.js";
 import { accessToken, isOAuthSettings } from "../kernel/execution/oauth.js";
 import {
   activeRun,
+  type ClaimedRun,
   claimRun,
   completeRun,
+  countStarted,
   failRun,
   isModelWork,
   KEPT_FAILURE_MESSAGE,
@@ -48,6 +50,7 @@ import {
   MAX_TAGS,
   PREVIEW_CAPS,
   PREVIEW_TRIGGER,
+  putBackRun,
   queueName,
   runnable,
   shownKey,
@@ -192,42 +195,130 @@ const MAX_LOG_FIELDS_BYTES = 32_000;
  * sends logs in parts of about 512 KB; the room here is for one that sends more.
  */
 const LOGS_BODY_LIMIT = 4 * 1024 * 1024;
-/** The most runs without their input that one claim ends before it answers. */
-const MAX_ENDED_BY_CLAIM = 10;
+/** The most runs that one claim ends or puts back, for want of their files, before it answers. */
+const MAX_PASSED_BY_CLAIM = 10;
 
 /** How long a claim waits before it asks a storage that did not answer again. */
 const ASK_AGAIN_MS = [250, 1000];
 
 /**
- * What a run that was just claimed is given. When the file of its input is gone, no attempt can
- * run it: the run ends here, with the reason, and the claim looks for another. A storage that does
- * not answer says nothing of the file: it is asked again, and the run is not ended for it.
+ * How long a claim waits for the file storage in all. The queue takes back a run whose worker is
+ * silent for 30 seconds, and until the claim answers nobody speaks for the run.
  */
-async function inputToRun(
-  kernel: Kernel,
-  worker: WorkerScope,
-  run: { id: string; attempt: number; input: unknown; input_ref: string | null },
-): Promise<{ input: unknown } | undefined> {
-  if (run.input_ref === null) return { input: run.input ?? null };
-  let content: Buffer | undefined;
-  for (let tries = 0; ; tries += 1) {
+const STORAGE_WAIT_MS = 10_000;
+
+/** How long claims do not ask a storage that did not answer: each would wait for it again. */
+const STORAGE_REST_MS = 15_000;
+
+/** How long a file is kept that came after its claim had stopped waiting. */
+const LATE_FILE_MS = 2 * 60_000;
+
+/** What claims know of a storage that did not answer in time. */
+interface Unanswered {
+  /** Until when claims start no new read. A file that comes ends it. */
+  restsUntil: number;
+  /** The reads that go on after their claim, by key: a slow file is there for a later claim. */
+  late: Map<string, Promise<Buffer | undefined>>;
+}
+const unanswered = new WeakMap<Kernel["storage"], Unanswered>();
+
+class StorageSilent extends Error {}
+
+/** Lets a read go on after its claim, and keeps the file for the claim that takes the run next. */
+function keepReading(known: Unanswered, key: string, read: Promise<Buffer | undefined>): void {
+  if (known.late.has(key)) return;
+  known.late.set(key, read);
+  read.then(
+    () => {
+      known.restsUntil = 0;
+      setTimeout(() => known.late.delete(key), LATE_FILE_MS).unref();
+    },
+    () => known.late.delete(key),
+  );
+}
+
+/**
+ * A file for a claim: undefined when it is gone, `StorageSilent` when the storage has not given it
+ * in time. A file that is only slow to come is read on, so its run starts with a later claim.
+ */
+async function claimedFile(kernel: Kernel, key: string): Promise<Buffer | undefined> {
+  const { storage } = kernel;
+  const known = unanswered.get(storage) ?? { restsUntil: 0, late: new Map() };
+  unanswered.set(storage, known);
+  if (!known.late.has(key) && Date.now() < known.restsUntil) throw new StorageSilent();
+  const ends = Date.now() + STORAGE_WAIT_MS;
+  let problem: unknown;
+  for (const wait of [0, ...ASK_AGAIN_MS]) {
+    await sleep(wait);
+    const read = known.late.get(key) ?? storage.find(key);
+    const over = new AbortController();
+    const late = sleep(Math.max(0, ends - Date.now()), "late" as const, { signal: over.signal });
     try {
-      content = await kernel.storage.find(run.input_ref);
+      const content = await Promise.race([read, late]);
+      if (content !== "late") {
+        known.restsUntil = 0;
+        return content;
+      }
+      keepReading(known, key, read);
+      problem = new Error(`It gave no file in ${STORAGE_WAIT_MS / 1000} seconds.`);
       break;
     } catch (error) {
-      const wait = ASK_AGAIN_MS[tries];
-      if (wait === undefined) throw error;
-      await sleep(wait);
+      problem = error;
+    } finally {
+      over.abort();
     }
   }
-  if (content) return { input: JSON.parse(content.toString("utf8")) };
+  known.restsUntil = Date.now() + STORAGE_REST_MS;
+  kernel.log.warn({ err: problem }, "the file storage did not answer a worker's claim");
+  throw new StorageSilent();
+}
+
+/**
+ * What a run that was just claimed is given: its input and its script. When the file of its input
+ * is gone, no attempt can run it: the run ends here, with the reason, and the claim looks for
+ * another. A storage that does not answer says nothing of the file: the run goes back in line.
+ */
+async function givenToRun(kernel: Kernel, worker: WorkerScope, claimed: ClaimedRun) {
+  const { run } = claimed;
+  try {
+    let input: unknown = run.input ?? null;
+    if (run.input_ref !== null) {
+      const content = await claimedFile(kernel, run.input_ref);
+      if (!content) {
+        await endWithoutInput(kernel, worker, run);
+        return undefined;
+      }
+      input = JSON.parse(content.toString("utf8"));
+    }
+    const bundle = await kernel.db
+      .selectFrom("bundle")
+      .select(["id", "digest", "storage_key"])
+      .where("id", "=", run.bundle_id)
+      .executeTakeFirstOrThrow();
+    await loadBundle(kernel, bundle, async (key) => {
+      const content = await claimedFile(kernel, key);
+      if (!content) throw new Error(`The stored object ${key} is gone.`);
+      return content;
+    });
+    return { input, bundle };
+  } catch (error) {
+    if (!(error instanceof StorageSilent)) throw error;
+    await putBackRun(kernel, claimed);
+    return undefined;
+  }
+}
+
+async function endWithoutInput(
+  kernel: Kernel,
+  worker: WorkerScope,
+  run: { id: string; attempt: number },
+): Promise<void> {
   const message =
     "The script did not run: the input of this run is not in the file storage any more. Run it again with a new input.";
   await failRun(kernel, worker, run.id, run.attempt, { message }, false).catch((error) => {
     // Canceled at the same moment: it has ended.
     if (!(error instanceof HttpError && error.statusCode === 409)) throw error;
   });
-  return undefined;
 }
 
 /** The largest output a run may report, and the most rows or arguments one data call may carry. */
@@ -481,7 +572,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // A worker that hung up must not be handed a job.
         const gone = () => raw.socket.destroyed;
         const takesRuns = body.kinds === undefined || body.kinds.includes("run");
-        let ended = 0;
+        let passed = 0;
         for (;;) {
           // A worker that hung up while this waited is handed nothing: woken by the work
           // that arrived, the claim would otherwise take it for no one.
@@ -521,20 +612,17 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           if (claimed) {
             armed.cancel();
             const { run } = claimed;
-            const given = await inputToRun(kernel, worker, run);
+            const given = await givenToRun(kernel, worker, claimed);
             if (!given) {
               // The worker asks again at once: after a restore without the files there can be many.
-              ended += 1;
-              if (ended === MAX_ENDED_BY_CLAIM) return { job: null };
+              passed += 1;
+              if (passed === MAX_PASSED_BY_CLAIM) return { job: null };
               continue;
             }
-            const bundle = await db
-              .selectFrom("bundle")
-              .select(["id", "digest", "storage_key"])
-              .where("id", "=", run.bundle_id)
-              .executeTakeFirstOrThrow();
+            const { bundle } = given;
             const model = isModelWork(run);
             const manifest = await runnable(kernel, bundle, run.script_path, model);
+            countStarted(kernel, claimed);
             return {
               job: {
                 kind: "run" as const,
