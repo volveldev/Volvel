@@ -192,7 +192,7 @@ export function ToastProvider({
         {toast.title ? <span className="font-medium">{toast.title}</span> : null}
         {/* A message can carry what a person typed: long, over lines, or one long word. */}
         <span
-          className={`max-h-[40vh] overflow-y-auto break-words whitespace-pre-line ${
+          className={`max-h-[40vh] overflow-y-auto wrap-anywhere whitespace-pre-line ${
             toast.title ? "text-body-sm text-ink-muted" : ""
           }`}
         >
