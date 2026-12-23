@@ -442,6 +442,8 @@ export async function tenantImport(
     objects: number;
     members: { created: number; linked: number; withPassword?: number; withoutPassword?: number };
     pausedWorkspaces: number;
+    /** An older instance does not say which models wait. */
+    heldModels?: { workspace: string; model: string }[];
     /** An older instance does not count pipeline runs. */
     cancelled: { runs: number; flowRuns: number; pipelineRuns?: number };
     notCarried: string[];
@@ -466,6 +468,12 @@ export async function tenantImport(
   io.out(
     `All ${report.pausedWorkspaces} workspaces arrived with their triggers paused. Resume each one when the instance it came from has stopped.`,
   );
+  if (report.heldModels?.length) {
+    io.out(
+      "These models do not start by themselves for the rows that came with the copy, because Volvel does not know if they had read them. Look at the rows of their tables. If rows are missing, run a full refresh of the model:",
+    );
+    for (const one of report.heldModels) io.out(`  ${one.workspace}: ${one.model}`);
+  }
   const { runs, flowRuns, pipelineRuns = 0 } = report.cancelled;
   if (runs + flowRuns + pipelineRuns > 0) {
     io.out(

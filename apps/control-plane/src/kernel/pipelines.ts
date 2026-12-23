@@ -25,7 +25,7 @@ import {
   wholePartitions,
 } from "./backfill.js";
 import { queueCodeModelRun } from "./code-models.js";
-import { loadCatalog } from "./data/apply.js";
+import { loadCatalog, workspaceSchema } from "./data/apply.js";
 import { startExtract } from "./data/extract-run.js";
 import { changeMarks } from "./data/marks.js";
 import {
@@ -1952,6 +1952,10 @@ export interface InputsFact {
   changed: string[];
   /** Of those, the ones with a write that no run of this version of the model has tried either. */
   untried: string[];
+  /** Of `changed`, the ones of which it is not known if a run read them. None of them is `untried`. */
+  unknown: string[];
+  /** It would start, if what it had read before its workspace was copied was known (#1182). */
+  heldSinceCopy: boolean;
   /** When the last of `changed` was written. */
   lastChange: Date | null;
   /** Each input's mark now. */
@@ -2000,6 +2004,12 @@ async function tryAgainAt(db: Db, resourceIds: string[]): Promise<Map<string, Da
   );
 }
 
+/** Where a workspace's models and its tables are read: one transaction of each, or none. */
+interface ModelStores {
+  db: Db;
+  data: Db;
+}
+
 /**
  * What changed in each model's inputs, by the model's resource. A change is a write that a run's
  * marks do not count, so one that was open while the run read is a change once it commits
@@ -2011,48 +2021,319 @@ export async function modelInputsChanged(
   tenantId: string,
   models: ModelInputs[],
 ): Promise<Map<string, InputsFact>> {
+  if (models.length === 0) return new Map();
+  const store = await kernel.data.forTenant(tenantId);
+  return inputFacts({ db: kernel.db, data: store.owner }, workspaceId, models);
+}
+
+async function inputFacts(
+  { db, data }: ModelStores,
+  workspaceId: string,
+  models: ModelInputs[],
+): Promise<Map<string, InputsFact>> {
   const result = new Map<string, InputsFact>();
-  if (models.length === 0) return result;
+  const of = models.map((one) => one.id);
   const lastOf = async (which: ReturnType<typeof sql>) => {
-    const found = await sql<{ id: string; marks: Record<string, number> | null }>`
-      select distinct on (m.resource_id) m.resource_id as id, m.input_marks as marks
+    const found = await sql<{
+      id: string;
+      marks: Record<string, number> | null;
+      code: string | null;
+    }>`
+      select distinct on (m.resource_id) m.resource_id as id, m.input_marks as marks,
+        m.error->>'code' as code
       from model_run m join resource r on r.id = m.resource_id
-      where m.resource_id = any(${models.map((one) => one.id)}::uuid[]) and m.slice is null
+      where m.resource_id = any(${of}::uuid[]) and m.slice is null
         and ${which}
       order by m.resource_id, m.finished_at desc
-    `.execute(kernel.db);
-    return new Map(found.rows.map((one) => [one.id, one.marks]));
+    `.execute(db);
+    return new Map(found.rows.map((one) => [one.id, one]));
   };
   const good = await lastOf(sql`m.status = 'succeeded'`);
   const tried = await lastOf(sql`m.status in ('failed', 'tests_failed', 'blocked', 'cancelled')
     and m.model_version = r.version and m.input_marks is not null
     and coalesce(m.error->>'code', '') <> all(${NOT_TRIED}::text[])`);
-  const store = await kernel.data.forTenant(tenantId);
-  const catalog = (await loadCatalog(store.owner, workspaceId)).filter(
-    (one) => one.status === "active",
-  );
+  // What the runs of the workspace this one is a copy of had read (#1182). Counts only go up, so
+  // one of the copy that is still the same means that nothing was written since.
+  const arrived = await sql<{
+    id: string;
+    read: Record<string, number>;
+    unknown: Record<string, number> | null;
+  }>`
+    select resource_id as id, read, unknown from model_copied
+    where resource_id = any(${of}::uuid[])
+  `.execute(db);
+  const copied = new Map(arrived.rows.map((one) => [one.id, one]));
+  const catalog = (await loadCatalog(data, workspaceId)).filter((one) => one.status === "active");
   const idOf = new Map(catalog.map((one) => [one.name, one.id]));
   const ids = [...new Set(models.flatMap((one) => one.inputs))]
     .map((name) => idOf.get(name))
     .filter((one): one is string => !!one);
-  const marks = await changeMarks(store.owner, ids);
+  const marks = await changeMarks(data, ids);
   for (const model of models) {
-    const fact: InputsFact = { changed: [], untried: [], lastChange: null, marks: {} };
+    const fact: InputsFact = {
+      changed: [],
+      untried: [],
+      unknown: [],
+      heldSinceCopy: false,
+      lastChange: null,
+      marks: {},
+    };
+    const copy = copied.get(model.id);
     for (const input of model.inputs) {
-      const mark = marks.get(idOf.get(input) ?? "");
+      const table = idOf.get(input) ?? "";
+      const mark = marks.get(table);
       if (!mark?.changedAt) continue;
       fact.marks[input] = mark.sequence;
-      // Another sequence, not a greater one: marks start again on another instance (#423).
-      const unread = (read: Record<string, number> | null | undefined) =>
-        Number(read?.[input] ?? 0) !== mark.sequence;
-      if (!unread(good.get(model.id))) continue;
+      const last = tried.get(model.id);
+      const isNow = (count: number | undefined) => Number(count ?? 0) === mark.sequence;
+      if (isNow(good.get(model.id)?.marks?.[input]) || isNow(copy?.read[table])) continue;
       fact.changed.push(input);
-      if (unread(tried.get(model.id))) fact.untried.push(input);
+      // Null: a copy older than these records, whose counts are not taken yet (`settleCopied`).
+      if (copy && (copy.unknown === null || isNow(copy.unknown[table]))) {
+        // Before the run that failed: it says nothing of these rows. Only a good run ends this.
+        fact.unknown.push(input);
+        fact.heldSinceCopy = true;
+      } else if (isNow(last?.marks?.[input])) {
+        if (last?.code === NOT_KNOWN.code) fact.unknown.push(input);
+      } else {
+        fact.untried.push(input);
+      }
       if (!fact.lastChange || mark.changedAt > fact.lastChange) fact.lastChange = mark.changedAt;
     }
+    fact.heldSinceCopy &&= fact.untried.length === 0;
     result.set(model.id, fact);
   }
   return result;
+}
+
+/** What a model had read of its inputs, for a copy of its workspace, which counts writes anew. */
+export interface InputsRead {
+  /** Whether a good run ever wrote its table. */
+  built: boolean;
+  /** The inputs of which its last good run had read every write. */
+  read: string[];
+  /**
+   * Of the others, the ones that start no run by themselves in the copy, because it is not known if
+   * a run read them. Only for an append model: a run too many adds its rows twice.
+   */
+  unknown: string[];
+}
+
+/** Whether a change of its inputs starts a model by itself. */
+export const startsOnInputs = (body: Partial<ModelBody> | undefined): boolean =>
+  (body?.triggers ?? []).some((one) => one.type === "inputs");
+
+/** The models of a workspace, with what each reads and the version it has. */
+async function modelsOf(db: Db, workspaceId: string) {
+  const graph = await workspaceModelGraph(db, workspaceId);
+  const found = await db
+    .selectFrom("resource")
+    .select(["id", "path", "tenant_id", "body"])
+    .where("workspace_id", "=", workspaceId)
+    .where("kind", "=", MODEL_KIND)
+    .execute();
+  return found.map((one) => ({
+    ...one,
+    inputs:
+      graph.models.find((node) => node.path === one.path)?.inputs.map((read) => read.name) ?? [],
+    // Only these rows are there twice after a run too many: the other modes find what they wrote.
+    appends: (one.body as { writeMode?: string }).writeMode === "append",
+    startsOnInputs: startsOnInputs(one.body as Partial<ModelBody>),
+  }));
+}
+
+/** The writes that each table of a workspace holds, by its name: the table's ID, and their count. */
+export type TableWrites = Map<string, { id: string; count: number }>;
+export async function tableWritesIn(data: Db, workspaceId: string): Promise<TableWrites> {
+  const catalog = (await loadCatalog(data, workspaceId)).filter((one) => one.status === "active");
+  const marks = await changeMarks(
+    data,
+    catalog.map((one) => one.id),
+  );
+  return new Map(
+    catalog.map((one) => [one.name, { id: one.id, count: marks.get(one.id)?.sequence ?? 0 }]),
+  );
+}
+/** Whether a table was written, made or deleted between two readings of `tableWritesIn`. */
+export const writtenBetween = (before: TableWrites, after: TableWrites) => (table: string) =>
+  before.get(table)?.id !== after.get(table)?.id ||
+  before.get(table)?.count !== after.get(table)?.count;
+
+/**
+ * What each model of a workspace had read of its inputs, by the model's path: taken as a copy is
+ * made of it (#1182). A run that is going may have saved its rows, or not: what it reads is not
+ * known, and an append model is not started for it a second time.
+ *
+ * `torn` says that the copy can hold a model's table and its inputs as they were at two moments:
+ * then what its runs say is not true of the copy, and nothing it read is known.
+ */
+export async function inputsReadIn(
+  stores: ModelStores,
+  workspaceId: string,
+  torn: (model: { path: string; inputs: string[] }) => boolean = () => false,
+): Promise<Record<string, InputsRead>> {
+  const models = await modelsOf(stores.db, workspaceId);
+  if (models.length === 0) return {};
+  const ids = models.map((one) => one.id);
+  const running = await wholeRunsOf(stores.db, ids, ["running"]);
+  const facts = await inputFacts(stores, workspaceId, models);
+  const built = await sql<{ id: string }>`
+    select r.id from resource r where r.id = any(${ids}::uuid[]) and (
+      exists (select 1 from model_run m where m.resource_id = r.id and m.status = 'succeeded')
+      or exists (select 1 from model_copied c where c.resource_id = r.id and c.built))
+  `.execute(stores.db);
+  const wrote = new Set(built.rows.map((one) => one.id));
+  return Object.fromEntries(
+    models.map((model) => {
+      const { changed = [], unknown = [] } = facts.get(model.id) ?? {};
+      const isTorn = torn(model);
+      const notKnown = isTorn ? model.inputs : running.has(model.id) ? changed : unknown;
+      return [
+        model.path,
+        {
+          built: wrote.has(model.id),
+          read: isTorn ? [] : model.inputs.filter((one) => !changed.includes(one)),
+          unknown: model.appends ? notKnown : [],
+        },
+      ];
+    }),
+  );
+}
+
+/**
+ * The same for a workspace whose rows `copy` copies table after table, while it is in use. Where
+ * an input of a model or the model's own table was written in between, the copy can have the one
+ * without the other. The counts are compared, and not only what the model says before and after:
+ * a write and the run that read it leave that as it was.
+ */
+export async function inputsReadWhile(
+  stores: ModelStores,
+  workspaceId: string,
+  copy: () => Promise<void>,
+): Promise<Record<string, InputsRead>> {
+  const asked = async () =>
+    new Map(
+      (await modelsOf(stores.db, workspaceId)).map((one) => [
+        one.path,
+        JSON.stringify([one.appends, one.inputs]),
+      ]),
+    );
+  const models = await asked();
+  const before = await tableWritesIn(stores.data, workspaceId);
+  await copy();
+  // The runs first and the counts after them: a run that saves its rows about now is still going
+  // when it is asked, or it shows in the count of its table.
+  const read = await inputsReadIn(stores, workspaceId);
+  const written = writtenBetween(before, await tableWritesIn(stores.data, workspaceId));
+  const after = await asked();
+  return Object.fromEntries(
+    Object.entries(read).filter(([path]) => {
+      const reads = models.get(path);
+      if (reads === undefined || reads !== after.get(path)) return false;
+      return ![path, ...(JSON.parse(reads)[1] as string[])].some(written);
+    }),
+  );
+}
+
+/**
+ * Records in a copy of a workspace, once its rows are there, what its models had read where they
+ * came from. A model that `read` does not name is not known: an append model waits for a new change
+ * or for a person, and any other one runs. An append model whose table came with no rows waits for
+ * nothing: no row of it can be there twice.
+ *
+ * Returns the models that a change of their inputs starts, and that wait now: a copy's report says
+ * which, because nothing else tells a person of them.
+ */
+export async function markCopied(
+  stores: ModelStores,
+  workspaceId: string,
+  read: Record<string, InputsRead>,
+): Promise<string[]> {
+  const models = await modelsOf(stores.db, workspaceId);
+  if (models.length === 0) return [];
+  const here = await tableWritesIn(stores.data, workspaceId);
+  for (const model of models) {
+    const hasRows = await tableHasRows(stores.data, workspaceId, model.path);
+    const was = Object.hasOwn(read, model.path)
+      ? (read[model.path] as InputsRead)
+      : { built: hasRows, read: [], unknown: model.appends ? model.inputs : [] };
+    await stores.db
+      .insertInto("model_copied")
+      .values({
+        resource_id: model.id,
+        tenant_id: model.tenant_id,
+        workspace_id: workspaceId,
+        built: was.built,
+        read: countsOf(here, was.read),
+        unknown: countsOf(here, hasRows ? was.unknown : []),
+      })
+      .execute();
+  }
+  const facts = await inputFacts(stores, workspaceId, models);
+  return models
+    .filter((one) => one.startsOnInputs && facts.get(one.id)?.heldSinceCopy)
+    .map((one) => one.path)
+    .sort();
+}
+async function tableHasRows(data: Db, workspaceId: string, name: string): Promise<boolean> {
+  const table = (await loadCatalog(data, workspaceId)).find(
+    (one) => one.name === name && one.status === "active",
+  );
+  if (!table) return false;
+  const found =
+    await sql`select 1 from ${sql.id(workspaceSchema(workspaceId), table.physicalName)} limit 1`.execute(
+      data,
+    );
+  return found.rows.length > 0;
+}
+/** The counts of some tables as `model_copied` keeps them: by the table's ID. */
+const countsOf = (tables: TableWrites, names: string[]) =>
+  JSON.stringify(
+    Object.fromEntries(
+      names.flatMap((name) => {
+        const table = tables.get(name);
+        return table ? [[table.id, table.count]] : [];
+      }),
+    ),
+  );
+
+/** The copies whose database did not answer: each is logged once, until it answers again. */
+const unsettled = new WeakMap<Kernel, Set<string>>();
+
+/**
+ * Takes the counts of the copies that are older than `model_copied`: its migration names their
+ * append models, and could not read the counts, which are in the database of the tenant's tables.
+ */
+async function settleCopied(kernel: Kernel): Promise<void> {
+  const open = await kernel.db
+    .selectFrom("model_copied")
+    .select(["workspace_id", "tenant_id"])
+    .distinct()
+    .where("unknown", "is", null)
+    .execute();
+  const logged = unsettled.get(kernel) ?? new Set();
+  unsettled.set(kernel, logged);
+  for (const { workspace_id: workspaceId, tenant_id: tenantId } of open) {
+    try {
+      const store = await kernel.data.forTenant(tenantId);
+      const here = await tableWritesIn(store.owner, workspaceId);
+      for (const model of await modelsOf(kernel.db, workspaceId)) {
+        const hasRows = await tableHasRows(store.owner, workspaceId, model.path);
+        await kernel.db
+          .updateTable("model_copied")
+          .set({ built: hasRows, unknown: countsOf(here, hasRows ? model.inputs : []) })
+          .where("resource_id", "=", model.id)
+          .where("unknown", "is", null)
+          .execute();
+      }
+      logged.delete(workspaceId);
+    } catch (error) {
+      // Its models wait until its database can be read. The step runs every few seconds.
+      if (logged.has(workspaceId)) continue;
+      logged.add(workspaceId);
+      kernel.log.error({ err: error, workspace: workspaceId }, "a copy's counts were not taken");
+    }
+  }
 }
 
 /**
@@ -2065,6 +2346,8 @@ export async function modelInputsChanged(
  * down or full for hours is not asked every few seconds. Pauses hold it, as they hold every trigger.
  */
 export async function startChangedModels(kernel: Kernel, now = new Date()): Promise<number> {
+  // Also while all is paused: what is written after this is a change that no run has read.
+  await settleCopied(kernel);
   if (await instanceTriggersPaused(kernel)) return 0;
   const due = await sql<InputsTrigger>`
     select t.resource_id, t.node_id, t.tenant_id, t.workspace_id, r.path, t.config, t.cursor,
