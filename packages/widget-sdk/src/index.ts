@@ -16,6 +16,7 @@
  */
 
 import type { ColumnFilter } from "./columns.js";
+import type { RoundedValue } from "./json.js";
 import { readerLocale, usableLocale } from "./locale.js";
 
 /** Where a widget is offered. A dashboard only reads. */
@@ -599,6 +600,12 @@ export interface RowsData {
    * a column of that row the page's words read (`{clinic.code}`), as text.
    */
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /**
+   * The numbers in `json` values that were rounded, because they have more digits than a double
+   * holds. To save such a value changes them. `exactJson` of `@volvel/widgets/json` writes a value
+   * with the numbers the database has. Left out when there are none.
+   */
+  rounded?: readonly RoundedValue[];
 }
 
 /** What a widget that reads a summary is given: rows gathered into groups with the values worked out for each. */
@@ -663,6 +670,12 @@ export interface RecordData {
    * a column of that row the page's words read (`{clinic.code}`), as text.
    */
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /**
+   * The numbers in `json` values that were rounded, because they have more digits than a double
+   * holds. To save such a value changes them. `exactJson` of `@volvel/widgets/json` writes a value
+   * with the numbers the database has. Left out when there are none.
+   */
+  rounded?: readonly RoundedValue[];
 }
 
 /**

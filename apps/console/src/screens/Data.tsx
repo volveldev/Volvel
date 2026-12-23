@@ -45,6 +45,7 @@ import {
   utcOf,
   ValueChip,
 } from "@volvel/ui";
+import { exactJson } from "@volvel/widgets/json";
 import { Download, Ellipsis, Keyboard, Lock } from "lucide-react";
 import {
   createContext,
@@ -1455,7 +1456,7 @@ function RowEditor({
       : column.type === "json" || typeof row[column.name] === "object"
         ? row[column.name] === null || row[column.name] === undefined
           ? ""
-          : JSON.stringify(row[column.name], null, 2)
+          : exactJson(row[column.name], 2)
         : row[column.name] === null || row[column.name] === undefined
           ? ""
           : column.type === "timestamp"
@@ -1482,7 +1483,8 @@ function RowEditor({
         const wrong: Record<string, string> = {};
         for (const [name, typed] of Object.entries(text)) {
           const column = columns.find((one) => one.name === name);
-          if (!column) continue;
+          // Text put back as it was is no change: it may hold a number that cannot be saved.
+          if (!column || (column.type === "json" && typed === shown(column))) continue;
           try {
             values[name] = parseValue(column.type, typed);
           } catch (error) {

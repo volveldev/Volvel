@@ -1,3 +1,4 @@
+import { exactJson, longNumberProblem } from "@volvel/widgets/json";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -289,7 +290,7 @@ export function showValue(type: string, value: unknown): string {
   if (value === null || value === undefined) return "";
   // Several of a column's values, as they are typed: with commas between.
   if (type === "enum_list" && Array.isArray(value)) return value.join(", ");
-  if (type === "json" || typeof value === "object") return JSON.stringify(value);
+  if (type === "json" || typeof value === "object") return exactJson(value);
   if (type === "boolean") return value ? "Yes" : "No";
   if (type === "timestamp" && typeof value === "string") {
     const at = new Date(value);
@@ -305,7 +306,7 @@ function editText(type: string, value: unknown): string {
   if (value === null || value === undefined) return "";
   // Several of a column's values, as they are typed: with commas between.
   if (type === "enum_list" && Array.isArray(value)) return value.join(", ");
-  if (type === "json" || typeof value === "object") return JSON.stringify(value);
+  if (type === "json" || typeof value === "object") return exactJson(value);
   if (type === "timestamp" && typeof value === "string") return localWall(value);
   return String(value);
 }
@@ -335,11 +336,15 @@ export function parseValue(type: string, text: string): unknown {
       .filter(Boolean);
   }
   if (type === "json") {
+    let value: unknown;
     try {
-      return JSON.parse(trimmed);
+      value = JSON.parse(trimmed);
     } catch {
       throw new Error("Enter valid JSON.");
     }
+    const problem = longNumberProblem(trimmed);
+    if (problem) throw new Error(problem);
+    return value;
   }
   if (type === "timestamp") return instantFromText(trimmed);
   if (type === "date") {

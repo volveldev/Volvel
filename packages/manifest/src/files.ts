@@ -1,4 +1,5 @@
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
+import { isRounded } from "@volvel/widgets/json";
 import { withoutFieldOrder } from "@volvel/widgets/schema-order";
 import {
   Document,
@@ -11,6 +12,7 @@ import {
   parseDocument,
   Scalar,
   stringify,
+  visit,
 } from "yaml";
 import type { BundleManifest } from "./bundle.js";
 import {
@@ -984,6 +986,35 @@ type Located = ResourceFile & {
   stem: string;
 };
 
+/** A number as JSON writes one: YAML has others, such as `0x1F`. */
+const DECIMAL = /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/;
+
+/**
+ * The numbers in the defaults of a table's `json` columns that reading the file changed, because
+ * they have more digits than a double holds (#1160). Every new row would get another number.
+ */
+function longDefaults(content: string, body: object): string[] {
+  const { columns } = body as { columns?: Record<string, { type?: unknown; default?: unknown }> };
+  const json = Object.entries(columns ?? {}).filter(
+    ([, column]) => column?.type === "json" && column.default !== undefined,
+  );
+  if (json.length === 0) return [];
+  const document = parseDocument(content, { version: "1.2" });
+  return json.flatMap(([name]) => {
+    const found: string[] = [];
+    visit(document.getIn(["body", "columns", name, "default"], true) as Node, {
+      Scalar(_key, { value, source }) {
+        if (typeof value === "number" && source && DECIMAL.test(source) && isRounded(source)) {
+          found.push(
+            `body/columns/${name}/default has the number ${source}, which has too many digits for a JSON number. Put it in quotes to keep it as text.`,
+          );
+        }
+      },
+    });
+    return found;
+  });
+}
+
 /**
  * Reads located files into manifests. A file may say beside its body: `key`,
  * the resource's identity when that is not its path; `path`, when the file is
@@ -1035,6 +1066,11 @@ function read(
     }
     if (body === null || typeof body !== "object" || Array.isArray(body)) {
       problems.push(`${file.path}: needs a body.`);
+      continue;
+    }
+    const long = file.kind === "table" ? longDefaults(file.content, body) : [];
+    if (long.length > 0) {
+      problems.push(...long.map((problem) => `${file.path}: ${problem}`));
       continue;
     }
     if (Object.keys(unknown).length > 0) {

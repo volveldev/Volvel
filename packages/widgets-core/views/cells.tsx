@@ -2,6 +2,7 @@ import { showValue } from "@volvel/ui";
 import { ArrowDownRight, ArrowUpRight, Minus } from "@volvel/ui/icons";
 import type { ColumnInfo, RowsData } from "@volvel/widgets";
 import { choiceWords, formatDay, formatMoment, formatOfColumn } from "@volvel/widgets";
+import { exactJson } from "@volvel/widgets/json";
 import type { ReactNode } from "react";
 import { formatNumber, labelOf, numberOf, type ValueFormat } from "./format.ts";
 
@@ -197,7 +198,7 @@ export function defaultColumns<T extends { name: string; type: string }>(
  * compactly and cut. `full` is the whole of it, for a tooltip.
  */
 export function jsonWords(value: unknown, cut = 40): { text: string; full: string } {
-  const full = JSON.stringify(value) ?? "";
+  const full = exactJson(value);
   if (Array.isArray(value)) {
     return { text: `${value.length} ${value.length === 1 ? "item" : "items"}`, full };
   }

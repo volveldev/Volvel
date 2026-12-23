@@ -1,6 +1,7 @@
 import type { Socket } from "node:net";
 import { Kysely, PostgresDialect } from "kysely";
 import pg from "pg";
+import { type JsonReader, typesWith } from "./json-types.js";
 import { surviveLostConnections } from "./lost-connection.js";
 
 export interface ExternalPostgres {
@@ -17,6 +18,8 @@ export interface ExternalPostgres {
    * TCP, never a Unix socket.
    */
   stream?: (() => Socket) | undefined;
+  /** Reads the JSON in rows. Default: `JSON.parse`. */
+  readJson?: JsonReader | undefined;
 }
 
 /**
@@ -38,6 +41,7 @@ export function openExternalPostgres(config: ExternalPostgres): Kysely<any> {
     connectionTimeoutMillis: 5_000,
     options: "-c statement_timeout=15000 -c TimeZone=UTC",
     application_name: "volvel",
+    types: typesWith(config.readJson),
     ...(config.stream ? { stream: config.stream } : {}),
   });
   // An idle connection the source closes must not take the control plane down.

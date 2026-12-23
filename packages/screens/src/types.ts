@@ -7,6 +7,7 @@ import type {
   WidgetDefinition,
   WidgetViewProps,
 } from "@volvel/widgets";
+import type { RoundedValue } from "@volvel/widgets/json";
 import type { ComponentType } from "react";
 
 /** What whoever reads a page set its filters to, by filter name. Absent: the filter's default. `null`: not narrowed. */
@@ -30,6 +31,8 @@ export type WireData =
        * a column of that row the page's words read (`{clinic.code}`), as text.
        */
       names?: Record<string, Record<string, string>>;
+      /** The numbers in `json` values that were rounded, as `RowsData` says. */
+      rounded?: RoundedValue[];
       followed?: Followed;
     }
   | {
@@ -55,6 +58,8 @@ export type WireData =
       record: Record<string, unknown> | null;
       /** For a reference column: the name of the row each id points to, as rows have. */
       names?: Record<string, Record<string, string>>;
+      /** The numbers in `json` values that were rounded, as `RowsData` says. */
+      rounded?: RoundedValue[];
       followed?: Followed;
     };
 

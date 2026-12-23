@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { keepAnswer } from "@volvel/widgets/json";
 import { describe, expect, test } from "vitest";
 import { type Result, toCsv, toXlsx } from "./export.ts";
 
@@ -99,4 +100,16 @@ describe("a result as a file", () => {
       ],
     ]);
   });
+});
+
+test("a long number in JSON is in the file as the table has it", () => {
+  const answer = keepAnswer({
+    items: [{ extra: { id: Number("1234567890123456789") } }],
+    rounded: [
+      { row: 0, column: "extra", numbers: [{ path: "/id", number: "1234567890123456789" }] },
+    ],
+  });
+  const rows = result([["extra", "json"]], [[answer.items[0]?.extra]]);
+  expect(toCsv(rows)).toBe('extra\r\n"{""id"":1234567890123456789}"');
+  expect(new TextDecoder().decode(toXlsx(rows, "Rows"))).toContain("1234567890123456789");
 });

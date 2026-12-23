@@ -1,5 +1,6 @@
 import { keepPreviousData, QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
 import { grants, isErrorCode } from "@volvel/manifest";
+import { fromRoundedHeader, keepAnswer, keepRounded } from "@volvel/widgets/json";
 import { useCallback, useContext } from "react";
 import { sessionIsOpen, whenRenewed } from "./session.ts";
 
@@ -145,6 +146,11 @@ export async function read<T>(response: Response): Promise<T> {
       requestId,
     );
   }
+  // Numbers that the server had to round in JSON are kept as the database has them, so that a
+  // field shows them and does not save the rounded ones (`exactJson`).
+  keepAnswer(parsed);
+  const inRow = response.headers.get("volvel-rounded");
+  if (inRow) keepRounded([parsed as Record<string, unknown>], fromRoundedHeader(inRow));
   // A change to a tenant's access that waits for a second person changed nothing. Whoever
   // asked for it is told so where a failure would be told, in the server's words.
   if (response.status === 202 && (parsed as { waiting?: unknown } | null)?.waiting === true) {

@@ -1,5 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { Type } from "typebox";
+import { keepBodies, refuseRoundedInputs } from "../kernel/data/exact-json.js";
 import { badRequest } from "../kernel/errors.js";
 import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
@@ -13,6 +14,7 @@ import { AnyObject, Id } from "./shared.js";
  */
 export function pageActionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
   return async (app) => {
+    keepBodies(app);
     app.post(
       "/tenants/:t/workspaces/:w/page-actions",
       {
@@ -91,7 +93,8 @@ export function pageActionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           },
         },
       },
-      async ({ ctx, params, body }) => {
+      async ({ ctx, params, body, raw }) => {
+        refuseRoundedInputs(raw);
         if (body.zone !== undefined && !isTimeZone(body.zone)) {
           throw badRequest(`${body.zone} is not a time zone.`);
         }

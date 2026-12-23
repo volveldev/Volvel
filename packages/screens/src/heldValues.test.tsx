@@ -5,6 +5,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { WidgetViewProps } from "@volvel/widgets";
+import { keepAnswer } from "@volvel/widgets/json";
 import { corePack } from "@volvel/widgets-core/views";
 import { type ReactNode, useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -167,6 +168,55 @@ describe("a JSON field", () => {
     type(/Name/, "Bea");
     act.mockClear();
     expect(await sent(act)).toEqual({ name: "Bea" });
+  });
+
+  describe("with a number that has more digits than a double holds", () => {
+    /** The record as the server sends it: the number rounded, and beside it which one it was. */
+    const read = (id = "1234567890123456789") => {
+      const answer = JSON.parse(
+        `{"inputs":{"record":{"record":{"name":"Ann","extra":{"a":1,"id":${id}}},"rounded":[{"row":0,"column":"extra","numbers":[{"path":"/id","number":"${id}"}]}]}}}`,
+      );
+      return keepAnswer(answer).inputs.record.record;
+    };
+    const box = () => screen.getByLabelText(/More/) as HTMLTextAreaElement;
+
+    test("shows that number, and saves another field without it", async () => {
+      const act = saves();
+      render(edit([name, extra], read(), act));
+      expect(box().value).toBe('{\n  "a": 1,\n  "id": 1234567890123456789\n}');
+      type(/Name/, "Bea");
+      expect(await sent(act)).toEqual({ name: "Bea" });
+    });
+
+    test("does not save the value while the number is in it, and says which number", async () => {
+      const act = saves();
+      render(edit([name, extra], read(), act));
+      type(/More/, '{"a":2,"id":1234567890123456789}');
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(
+        await screen.findByText(/The number 1234567890123456789 at id has too many/),
+      ).toBeTruthy();
+      expect(act).not.toHaveBeenCalled();
+      type(/More/, '{"a":2,"id":"1234567890123456789"}');
+      expect(await sent(act)).toEqual({ extra: { a: 2, id: "1234567890123456789" } });
+    });
+
+    test("typed and put back as it was is no change", async () => {
+      const act = saves();
+      render(edit([name, extra], read(), act));
+      const before = box().value;
+      type(/More/, "{}");
+      type(/More/, before);
+      type(/Name/, "Bea");
+      expect(await sent(act)).toEqual({ name: "Bea" });
+    });
+
+    test("shows the new number when another person changes only that", () => {
+      const act = saves();
+      const view = render(edit([name, extra], read(), act));
+      view.rerender(edit([name, extra], read("1234567890123456780"), act));
+      expect(box().value).toContain("1234567890123456780");
+    });
   });
 
   test("written in another layout is no change", async () => {

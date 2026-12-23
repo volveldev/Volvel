@@ -20,6 +20,7 @@ import {
   writerOf,
 } from "./dialect.js";
 import { postgresDialect } from "./dialects/postgres.js";
+import { keepBare } from "./exact-json.js";
 import { PLATFORM_TYPES } from "./platform-types.js";
 export type Row = Record<string, unknown>;
 
@@ -544,10 +545,13 @@ function fromDatabase(column: ColumnMeta, value: unknown): unknown {
 
 const selectList = (target: RowTarget, dialect: RowDialect) =>
   sql.join(target.columns.map((column) => dialect.selected(column)));
-const shape = (target: RowTarget, row: Row): Row =>
-  Object.fromEntries(
+function shape(target: RowTarget, row: Row): Row {
+  const shaped: Row = Object.fromEntries(
     target.columns.map((column) => [column.name, fromDatabase(column, row[column.name])]),
   );
+  for (const column of target.columns) if (column.type === "json") keepBare(shaped, column.name);
+  return shaped;
+}
 
 function column(target: RowTarget, name: unknown, path: string): ColumnMeta {
   const found =

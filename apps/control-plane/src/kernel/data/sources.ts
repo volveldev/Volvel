@@ -21,6 +21,7 @@ import {
   validateJson,
 } from "@volvel/manifest";
 import { checkedConnect, checkedConnector, checkedSocket } from "@volvel/manifest/addresses";
+import { readJsonValue } from "@volvel/widgets/json";
 import type { Db, Trx } from "../audit.js";
 import { checkHost, egressCheck } from "../egress.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
@@ -606,6 +607,7 @@ export async function openSource(
       password,
       tls: (config as MysqlSourceConfig).tls ?? "verify",
       stream: () => checkedConnect({ host: config.host, port }, egressCheck),
+      readJson: readJsonValue,
     });
   } else {
     connection = openExternalPostgres({
@@ -616,6 +618,7 @@ export async function openSource(
       password,
       ssl: (config as PostgresSourceConfig).ssl,
       stream: checkedSocket(egressCheck),
+      readJson: readJsonValue,
     });
   }
   engines.set(connection, connector);

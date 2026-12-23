@@ -1,5 +1,6 @@
 import type { PageWidget } from "@volvel/manifest";
 import type { ColumnFilter, WidgetData, WidgetState } from "@volvel/widgets";
+import type { RoundedValue } from "@volvel/widgets/json";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FilterValues, PageDataClient, WireData } from "./types.ts";
 import { isEmpty, toWidgetData } from "./wire.ts";
@@ -34,6 +35,15 @@ export interface Reading {
 }
 
 const NO_FILTERS: readonly ColumnFilter[] = [];
+
+type RowsRead = { rows: readonly unknown[]; rounded?: readonly RoundedValue[] };
+
+/** What two pages of rows say of the numbers that were rounded, for the rows of both, one after the other. */
+function roundedInBoth(held: RowsRead, next: RowsRead): { rounded?: RoundedValue[] } {
+  const after = (next.rounded ?? []).map((one) => ({ ...one, row: one.row + held.rows.length }));
+  const rounded = [...(held.rounded ?? []), ...after];
+  return rounded.length > 0 ? { rounded } : {};
+}
 
 /** The most rows a download reads. */
 export const DOWNLOAD_ROWS = 10_000;
@@ -215,6 +225,7 @@ export function useWidgetData({
                   ...kept,
                   ...fresh,
                   rows: [...held.rows, ...next.rows],
+                  ...roundedInBoth(held, next),
                   names,
                   ...(after !== undefined ? { next: after } : {}),
                 },
@@ -269,6 +280,7 @@ export function useWidgetData({
     for (const [name, wire] of Object.entries(inputs)) {
       if (wire.shape !== "rows" || wire.next === undefined) continue;
       let rows = [...wire.rows];
+      let rounded = roundedInBoth({ rows: [] }, wire);
       const names = { ...wire.names };
       let cursor: string | undefined = wire.next;
       while (cursor !== undefined && rows.length < DOWNLOAD_ROWS) {
@@ -283,6 +295,7 @@ export function useWidgetData({
         });
         const next = read.inputs[name];
         if (next?.shape !== "rows") break;
+        rounded = roundedInBoth({ rows, ...rounded }, next);
         rows = [...rows, ...next.rows];
         for (const [column, found] of Object.entries(next.names ?? {})) {
           names[column] = { ...names[column], ...found };
@@ -290,7 +303,7 @@ export function useWidgetData({
         cursor = next.next;
       }
       const { next: _after, ...rest } = wire;
-      whole[name] = { ...rest, rows, names };
+      whole[name] = { ...rest, rows, names, ...rounded };
     }
     return whole;
   }, [client, inputs, asked]);

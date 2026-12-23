@@ -1,6 +1,6 @@
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
-import { type DataStore, openDataStore } from "./datastore.js";
+import { type DataStore, type DataStoreOptions, openDataStore } from "./datastore.js";
 import { type Listener, type ListenOptions, listen } from "./listener.js";
 import { surviveLostConnections } from "./lost-connection.js";
 import { type MigrationResult, runMigrations } from "./migrate.js";
@@ -105,12 +105,16 @@ export class Database {
    * This database as a place for custom tables. Call after `migrate()`.
    * `secret` is the instance's own: the restricted sign-in is derived from it.
    */
-  openDataStore(secret: Buffer, options: { setUp?: boolean } = {}): Promise<DataStore> {
+  openDataStore(
+    secret: Buffer,
+    options: Pick<DataStoreOptions, "setUp" | "readJson"> = {},
+  ): Promise<DataStore> {
     return openDataStore({
       connectionString: this.#options.connectionString,
       secret,
       ...(options.setUp === false ? { setUp: false } : {}),
       platform: this.#kysely,
+      readJson: options.readJson,
       ...((this.#options.dataConnections ?? this.#options.maxConnections)
         ? { maxConnections: this.#options.dataConnections ?? this.#options.maxConnections }
         : {}),
