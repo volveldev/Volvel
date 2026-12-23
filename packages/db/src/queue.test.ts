@@ -119,6 +119,31 @@ describe("job queue", () => {
     expect(await database.queue.complete(q, running)).toBe(false);
   });
 
+  test("a job put back waits, and the claim that was taken back is no attempt", async () => {
+    const q = queue();
+    const id = await database.queue.enqueue(q, {}, { retryLimit: 1 });
+    const putBack = (attempt: number) =>
+      database.router
+        .platform()
+        .transaction()
+        .execute((trx) => database.queue.putBack(q, { id, attempt }, 60, trx));
+    const due = () => sql`update pgboss.job set start_after = now() where id = ${id}`;
+    for (const attempt of [1, 2]) {
+      expect((await database.queue.claim(q))?.attempt).toBe(attempt);
+      // Another attempt's claim cannot be put back.
+      expect(await putBack(attempt + 1)).toBe(false);
+      expect(await putBack(attempt)).toBe(true);
+      // Nobody has it now, and it is not due.
+      expect(await putBack(attempt)).toBe(false);
+      expect(await database.queue.heartbeat(q, id)).toBe(false);
+      expect(await database.queue.claim(q)).toBeNull();
+      await due().execute(database.router.platform());
+      expect((await database.queue.claim(q))?.attempt).toBe(attempt);
+      await database.queue.fail(q, id, { message: "x" });
+    }
+    expect(await database.queue.state(q, id)).toBe("failed");
+  });
+
   test("a group never runs more than its limit, while other groups carry on", async () => {
     const q = queue();
     for (let i = 0; i < 3; i++)

@@ -13,6 +13,7 @@ import {
   PREVIEW_TRIGGER,
   queueName,
   type RunFailure,
+  STORAGE_SILENT,
   takeCanceled,
 } from "./execution/runs.js";
 import { failureLocation } from "./execution/sourcemap.js";
@@ -415,15 +416,21 @@ const WAIT_TOLD_MS = 30 * 60_000;
  */
 export async function tellOfWaits(kernel: Kernel, now = new Date()): Promise<number> {
   const since = new Date(now.getTime() - WAIT_TOLD_MS);
-  const told = await sql<{ id: string; model_path: string; pool: string | null }>`
+  const told = await sql<{
+    id: string;
+    model_path: string;
+    pool: string | null;
+    unread: boolean;
+  }>`
     with waits as (
-      select distinct on (m.pipeline_run_id) m.pipeline_run_id, m.model_path, w.pool
+      select distinct on (m.pipeline_run_id) m.pipeline_run_id, m.model_path, w.pool, w.unread
       from (
-        select model_run_id, pool from run
+        select model_run_id, pool, coalesce(error->>'message' = ${STORAGE_SILENT}, false) as unread
+        from run
         where status = 'queued' and started_at is null and model_run_id is not null
           and created_at <= ${since}
         union all
-        select subject::uuid, pool from task
+        select subject::uuid, pool, false from task
         where status = 'queued' and kind = 'extract' and subject is not null
           and created_at <= ${since}
       ) w join model_run m on m.id = w.model_run_id
@@ -431,11 +438,14 @@ export async function tellOfWaits(kernel: Kernel, now = new Date()): Promise<num
     )
     update pipeline_run p set wait_told = true from waits
     where p.id = waits.pipeline_run_id and p.status = 'running' and not p.wait_told
-    returning p.id, waits.model_path, waits.pool
+    returning p.id, waits.model_path, waits.pool, waits.unread
   `.execute(kernel.db);
   const { alertPipelineRunGoing } = await import("./execution/alerts.js");
   for (const one of told.rows) {
-    const message = `"${one.model_path}" has waited ${WAIT_TOLD_MS / 60_000} minutes for a worker. ${busyWords(one.pool)} It starts when one of them can take it. If this happens often, start another worker.`;
+    const waited = `"${one.model_path}" has waited ${WAIT_TOLD_MS / 60_000} minutes`;
+    const message = one.unread
+      ? `${waited} because the file storage does not answer. It starts when the storage answers. Check the file storage of this instance.`
+      : `${waited} for a worker. ${busyWords(one.pool)} It starts when one of them can take it. If this happens often, start another worker.`;
     await alertPipelineRunGoing(kernel, one.id, message, "waiting");
   }
   return told.rows.length;

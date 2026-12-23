@@ -70,12 +70,11 @@ const CACHE_SIZE = 32;
 export async function loadBundle(
   kernel: Kernel,
   bundle: { id: string; storage_key: string },
+  read = (key: string) => kernel.storage.get(key),
 ): Promise<Bundle> {
   const cached = loaded.get(bundle.id);
   if (cached) return cached;
-  const parsed = JSON.parse(
-    (await kernel.storage.get(bundle.storage_key)).toString("utf8"),
-  ) as Bundle;
+  const parsed = JSON.parse((await read(bundle.storage_key)).toString("utf8")) as Bundle;
   loaded.set(bundle.id, parsed);
   if (loaded.size > CACHE_SIZE) loaded.delete(loaded.keys().next().value as string);
   return parsed;

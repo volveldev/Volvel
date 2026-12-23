@@ -3,10 +3,11 @@
  * nothing starts again with an empty value in its place.
  */
 import { randomUUID } from "node:crypto";
+import { sql } from "@volvel/db";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { completeRun } from "./kernel/execution/runs.js";
+import { completeRun, failRun, queueName } from "./kernel/execution/runs.js";
 import { createWorkerCredential } from "./kernel/execution/workers.js";
-import type { MemoryObjectStore } from "./storage.js";
+import type { MemoryObjectStore, ObjectStore } from "./storage.js";
 import { startTestApp, type TestApp } from "./testing.js";
 import { manifest, manual, place, script, until } from "./testing-flows.js";
 
@@ -141,8 +142,8 @@ describe("a worker's claim", () => {
   const gone =
     "The script did not run: the input of this run is not in the file storage any more. Run it again with a new input.";
   /** A workspace of its own, and what a worker does there over HTTP. */
-  const working = async (told = false) => {
-    const retries = { limit: 2, delaySeconds: 0, backoff: false };
+  const working = async (told = false, limit = 2) => {
+    const retries = { limit, delaySeconds: 0, backoff: false };
     const at = await place(t, [
       script("work", { retries, ...(told ? { onFailure: { script: "alarm" } } : {}) }),
       ...(told
@@ -157,7 +158,10 @@ describe("a worker's claim", () => {
           ]
         : []),
     ]);
-    const { token } = await createWorkerCredential(t.db, { tenantId: at.tenant, name: "claims" });
+    const { token, row } = await createWorkerCredential(t.db, {
+      tenantId: at.tenant,
+      name: "claims",
+    });
     const workerId = randomUUID();
     const claim = async (): Promise<Any> => {
       const answer = await t.app.inject({
@@ -178,7 +182,7 @@ describe("a worker's claim", () => {
       await t.kernel.storage.remove((await at.run(id)).input_ref as string);
       return id;
     };
-    return { ...at, claim, started, lost };
+    return { ...at, scope: { ...at.scope, credentialId: row.id }, claim, started, lost };
   };
 
   test("ends a run whose input is gone as any failed run, and hands out the next one", async () => {
@@ -225,23 +229,202 @@ describe("a worker's claim", () => {
     expect(await failed()).toBe(12);
   });
 
-  test("asks a storage that does not answer again, and does not end the run", async () => {
+  /** The run's files are asked of `find` while `work` runs, and of the real storage after it. */
+  const withStorage = async (find: ObjectStore["find"], work: () => Promise<void>) => {
+    const { storage } = t.kernel;
+    const other: ObjectStore = Object.create(storage, { find: { value: find } });
+    Object.assign(t.kernel, { storage: other });
+    try {
+      await work();
+    } finally {
+      Object.assign(t.kernel, { storage });
+    }
+  };
+  const silent = async () => {
+    throw new Error("no answer");
+  };
+  const waits = {
+    status: "queued",
+    worker_id: null,
+    error: { message: "The file storage did not answer. The run waits and is tried again." },
+  };
+  /** What was put back is due now, and not in 30 seconds. */
+  const dueNow = (at: { workspace: string }) =>
+    sql`update pgboss.job set start_after = now()
+      where name = ${queueName(at.workspace, null)} and state < 'active'`.execute(t.db);
+
+  test("asks a storage that does not answer again", async () => {
     const at = await working();
     const id = await at.started(large);
-    const { find } = t.kernel.storage;
+    const { storage } = t.kernel;
     let failures = 2;
-    t.kernel.storage.find = async (key) => {
-      if (failures-- > 0) throw new Error("no answer");
-      return find.call(t.kernel.storage, key);
-    };
-    try {
-      expect(await at.claim()).toMatchObject({ status: 200, job: { runId: id, input: large } });
-      const other = await at.started(large);
-      failures = 3;
-      expect((await at.claim()).status).toBe(500);
-      expect((await at.run(other)).status).toBe("running");
-    } finally {
-      t.kernel.storage.find = find;
+    await withStorage(
+      async (key) => (failures-- > 0 ? silent() : storage.find(key)),
+      async () => {
+        expect(await at.claim()).toMatchObject({ status: 200, job: { runId: id, input: large } });
+      },
+    );
+  });
+
+  test("puts a run back in line while the storage does not answer, and hands out the next one", async () => {
+    const at = await working(false, 0);
+    const id = await at.started(large);
+    const second = await at.started(large);
+    const small = await at.started({ n: 1 });
+    const asked: string[] = [];
+    await withStorage(
+      async (key) => {
+        asked.push(key);
+        return silent();
+      },
+      async () => {
+        // The small one needs nothing from the storage.
+        expect(await at.claim()).toMatchObject({ status: 200, job: { runId: small } });
+        // What was put back is not due at once.
+        expect(await at.claim()).toMatchObject({ status: 200, job: null });
+        // While the storage is left alone, a run that does not need it still starts.
+        const next = await at.started({ n: 2 });
+        expect(await at.claim()).toMatchObject({ status: 200, job: { runId: next } });
+      },
+    );
+    for (const one of [id, second]) {
+      expect(await at.run(one)).toMatchObject({ ...waits, attempt: 0, started_at: null });
     }
+    // The second did not wait for the storage again.
+    expect(new Set(asked)).toEqual(new Set([(await at.run(id)).input_ref]));
+    // Only the runs that a worker was given count as started.
+    await t.kernel.figures.flush();
+    const { value } = await t.db
+      .selectFrom("figure")
+      .select((eb) => eb.fn.sum<string>("value").as("value"))
+      .where("workspace_id", "=", at.workspace)
+      .where("name", "=", "runs.started")
+      .executeTakeFirstOrThrow();
+    expect(Number(value)).toBe(2);
+
+    // It has no retries, and the claim that gave it to nobody did not use its attempt.
+    await dueNow(at);
+    expect(await at.claim()).toMatchObject({ job: { runId: id, attempt: 1, input: large } });
+    await completeRun(t.kernel, at.scope, id, 1, {});
+    expect(await at.run(id)).toMatchObject({ status: "succeeded", error: null });
+  });
+
+  test("puts a run back as the attempt it was", async () => {
+    const at = await working();
+    const id = await at.started(large);
+    expect((await at.claim()).job.attempt).toBe(1);
+    await failRun(t.kernel, at.scope, id, 1, { message: "Broke" });
+    await withStorage(silent, async () => {
+      expect(await at.claim()).toMatchObject({ status: 200, job: null });
+      expect(await at.run(id)).toMatchObject({ ...waits, attempt: 1 });
+    });
+    await dueNow(at);
+    expect((await at.claim()).job).toMatchObject({ runId: id, attempt: 2 });
+  });
+
+  test("answers before the queue misses the worker, and starts the run once a slow file has come", async () => {
+    const at = await working(false, 0);
+    const id = await at.started(large);
+    const second = await at.started(large);
+    const { storage } = t.kernel;
+    const asked: string[] = [];
+    const file = Promise.withResolvers<void>();
+    await withStorage(
+      async (key) => {
+        asked.push(key);
+        if (asked.length === 1) await file.promise;
+        return storage.find(key);
+      },
+      async () => {
+        const began = Date.now();
+        expect(await at.claim()).toMatchObject({ status: 200, job: null });
+        expect(Date.now() - began).toBeLessThan(15_000);
+        expect(await at.run(id)).toMatchObject({ ...waits, attempt: 0 });
+        expect(asked).toHaveLength(1);
+        // The file comes after the claim has ended. The next claim has it, and does not ask again.
+        file.resolve();
+        await dueNow(at);
+        expect(await at.claim()).toMatchObject({ job: { runId: id, attempt: 1, input: large } });
+        expect(asked).toHaveLength(1);
+        // The storage answered, so it is asked at once for the next run too.
+        expect(await at.claim()).toMatchObject({ job: { runId: second, input: large } });
+      },
+    );
+  });
+
+  test("puts a run back when the storage does not answer for its script", async () => {
+    const at = await working(false, 0);
+    const id = await at.started({ n: 1 });
+    // A bundle that this replica has not read yet, as after a restart.
+    const unread = randomUUID();
+    await sql`insert into bundle select (jsonb_populate_record(b, jsonb_build_object(
+        'id', ${unread}::text, 'version', b.version + 1, 'digest', 'sha256:' || ${unread}::text))).*
+      from bundle b where b.workspace_id = ${at.workspace}`.execute(t.db);
+    await t.db.updateTable("run").set({ bundle_id: unread }).where("id", "=", id).execute();
+    await withStorage(silent, async () => {
+      expect(await at.claim()).toMatchObject({ status: 200, job: null });
+    });
+    expect(await at.run(id)).toMatchObject({ ...waits, attempt: 0 });
+    await dueNow(at);
+    expect((await at.claim()).job).toMatchObject({ runId: id, attempt: 1 });
+  });
+
+  /** Claims a run while `meanwhile` happens to it, and then the storage does not answer. */
+  const claimWhile = async (meanwhile: (id: string) => Promise<unknown>) => {
+    const at = await working();
+    const id = await at.started(large);
+    let first = true;
+    await withStorage(
+      async () => {
+        if (first) {
+          first = false;
+          await meanwhile(id);
+        }
+        return silent();
+      },
+      async () => {
+        expect(await at.claim()).toMatchObject({ status: 200, job: null });
+      },
+    );
+    return { at, id };
+  };
+  const cancel = async (id: string) => {
+    const { workspace_id: w, tenant_id: tenant } = await p.run(id);
+    const answer = await t.admin.post(`/tenants/${tenant}/workspaces/${w}/runs/${id}/cancel`, {});
+    expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
+  };
+
+  test("leaves a run that was canceled while the storage was asked", async () => {
+    const { at, id } = await claimWhile(cancel);
+    expect(await at.run(id)).toMatchObject({ status: "cancelled", error: null });
+    await dueNow(at);
+    expect(await at.claim()).toMatchObject({ status: 200, job: null });
+  });
+
+  test("leaves a run that another worker took while the storage was asked", async () => {
+    // The queue took it back, and it was claimed again as its second attempt.
+    const other = randomUUID();
+    const { at, id } = await claimWhile(async (run) => {
+      await sql`update pgboss.job set retry_count = 1
+        where id = (select queue_job_id from run where id = ${run})`.execute(t.db);
+      await t.db
+        .updateTable("run")
+        .set({ attempt: 2, worker_id: other })
+        .where("id", "=", run)
+        .execute();
+    });
+    const run = await at.run(id);
+    expect(run).toMatchObject({ status: "running", attempt: 2, worker_id: other, error: null });
+    const queue = queueName(at.workspace, null);
+    expect(await t.kernel.queue.state(queue, run.queue_job_id as string)).toBe("active");
+  });
+
+  test("a run that waits for the storage is canceled at once", async () => {
+    const { at, id } = await claimWhile(async () => {});
+    expect(await at.run(id)).toMatchObject(waits);
+    await cancel(id);
+    expect((await at.run(id)).status).toBe("cancelled");
+    await dueNow(at);
+    expect(await at.claim()).toMatchObject({ status: 200, job: null });
   });
 });

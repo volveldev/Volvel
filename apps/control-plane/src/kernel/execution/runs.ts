@@ -866,18 +866,12 @@ async function claimNext(
           }
           // Checked last, inside the transaction: rolling back leaves the job unclaimed.
           if (abandoned()) throw new ClaimAbandoned();
-          kernel.figures.add(run.tenant_id, run.workspace_id, "runs.started");
-          // A first attempt waited from when it was due; a retry's wait is its backoff.
-          if (!run.started_at) {
-            const due = run.scheduled_for ?? run.created_at;
-            observe.runClaimed(kernel.metrics, { workspace_id: run.workspace_id, due });
-            const waited = Math.max(0, Date.now() - due.getTime());
-            kernel.figures.add(run.tenant_id, run.workspace_id, "queue_wait.ms", waited);
-            kernel.figures.add(run.tenant_id, run.workspace_id, "queue_wait.count");
-            kernel.figures.add(run.tenant_id, run.workspace_id, "queue_wait.ms.max", waited);
-          }
-          // A job queued before its limit was carried in its data has its limit as its expiry.
-          return { run: updated, timeoutSeconds: job.data.limitSeconds ?? job.timeoutSeconds };
+          return {
+            run: updated,
+            // A job queued before its limit was carried in its data has its limit as its expiry.
+            timeoutSeconds: job.data.limitSeconds ?? job.timeoutSeconds,
+            before: { attempt: run.attempt, started_at: run.started_at },
+          };
         })
         .catch((error) => {
           if (error instanceof ClaimAbandoned) return "abandoned" as const;
@@ -901,6 +895,69 @@ async function claimNext(
     }
   }
   return null;
+}
+
+/** A run that was claimed, and what the claim changed of it. */
+export type ClaimedRun = NonNullable<Awaited<ReturnType<typeof claimRun>>>;
+
+/** Counts a claimed run as started. Called once the worker is given all it needs to run it. */
+export function countStarted(kernel: Kernel, { run, before }: ClaimedRun): void {
+  kernel.figures.add(run.tenant_id, run.workspace_id, "runs.started");
+  // A first attempt waited from when it was due; a retry's wait is its backoff.
+  if (before.started_at) return;
+  const due = run.scheduled_for ?? run.created_at;
+  observe.runClaimed(kernel.metrics, { workspace_id: run.workspace_id, due });
+  const waited = Math.max(0, Date.now() - due.getTime());
+  kernel.figures.add(run.tenant_id, run.workspace_id, "queue_wait.ms", waited);
+  kernel.figures.add(run.tenant_id, run.workspace_id, "queue_wait.count");
+  kernel.figures.add(run.tenant_id, run.workspace_id, "queue_wait.ms.max", waited);
+}
+
+/** How long a run waits that was put back, so that runs behind it are handed out before it. */
+const PUT_BACK_SECONDS = 30;
+
+/** What a run says that was put back in line. */
+export const STORAGE_SILENT = "The file storage did not answer. The run waits and is tried again.";
+
+/**
+ * Puts a claimed run back in line because the file storage does not answer. No worker was given
+ * it, so the attempt does not count. Nothing changes when the run is not this claim's any more: it
+ * was canceled in the meantime, or the queue took it back.
+ */
+export async function putBackRun(kernel: Kernel, { run, before }: ClaimedRun): Promise<void> {
+  runEnded(run.id);
+  const back = kernel.db.transaction().execute(async (trx) => {
+    // The job first and then the run, as a claim, a report and a cancel take them.
+    const queue = queueName(run.workspace_id, run.pool);
+    const job = { id: run.queue_job_id as string, attempt: run.attempt };
+    if (!(await kernel.queue.putBack(queue, job, PUT_BACK_SECONDS, trx))) throw attemptOver();
+    const { numUpdatedRows } = await trx
+      .updateTable("run")
+      .set({
+        status: "queued",
+        worker_id: null,
+        ...before,
+        error: JSON.stringify({ message: STORAGE_SILENT }),
+      })
+      .where("id", "=", run.id)
+      .where("status", "=", "running")
+      .where("attempt", "=", run.attempt)
+      .where("worker_id", "=", run.worker_id)
+      .executeTakeFirst();
+    if (numUpdatedRows === 0n) throw attemptOver();
+    // A model whose first claim was taken back waits for a worker again, and its page says so.
+    if (run.model_run_id && !before.started_at) {
+      await trx
+        .updateTable("model_run")
+        .set({ status: "queued", started_at: null })
+        .where("id", "=", run.model_run_id)
+        .where("status", "=", "running")
+        .execute();
+    }
+  });
+  await back.catch((error) => {
+    if (!(error instanceof HttpError)) throw error;
+  });
 }
 
 /** The run a worker is reporting on, if it is still that worker's to report on. */

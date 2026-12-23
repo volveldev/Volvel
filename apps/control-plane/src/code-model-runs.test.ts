@@ -2,9 +2,15 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { failUntakenModelRuns, startModelPreview } from "./kernel/code-models.js";
+import { failUntakenModelRuns, startModelPreview, tellOfWaits } from "./kernel/code-models.js";
 import { sweepLanding } from "./kernel/data/landing.js";
-import { queueName, reapDeadRuns } from "./kernel/execution/runs.js";
+import {
+  type ClaimedRun,
+  claimRun,
+  putBackRun,
+  queueName,
+  reapDeadRuns,
+} from "./kernel/execution/runs.js";
 import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -416,6 +422,62 @@ describe("before any worker runs", () => {
     } finally {
       await alice.post(`${ws()}/pipeline-runs/${first.id}/cancel`, {});
       expect((await limit(before)).status).toBe(200);
+    }
+  });
+
+  test("a person is told once that one waits for the file storage, and not for a worker", async () => {
+    const teller = manifest("script", "tell", {
+      entry: "feed",
+      uses: { connections: [], secrets: [], variables: [] },
+      input: { type: "object" },
+      output: { type: "object" },
+      timeoutSeconds: 30,
+      retries: { limit: 0, delaySeconds: 0, backoff: false },
+    });
+    await deploy([...MODELS, teller]);
+    const alertBy = (failureAlert: object) =>
+      t.db
+        .updateTable("workspace")
+        .set({ failure_alert: JSON.stringify(failureAlert) })
+        .where("id", "=", dev)
+        .execute();
+    await alertBy({ script: "tell" });
+    const asked = await start({ model: "shop/feed" });
+    try {
+      const { id: credentialId } = await t.db
+        .selectFrom("worker_credential")
+        .select("id")
+        .where("tenant_id", "=", tenant)
+        .executeTakeFirstOrThrow();
+      const scope = { credentialId, tenantId: tenant, workspaceId: null, pool: null };
+      const claimed = await claimRun(t.kernel, scope, "0190a0b0-0000-7000-8000-000000000001");
+      expect(claimed?.run.script_path).toBe("shop/feed");
+      const model = async () => (await pipelineRun(asked.id)).modelRuns[0];
+      expect((await model()).status).toBe("running");
+      await putBackRun(t.kernel, claimed as ClaimedRun);
+      expect(await model()).toMatchObject({ status: "queued", startedAt: null });
+      const later = new Date(Date.now() + 31 * 60_000);
+      expect(await tellOfWaits(t.kernel, later)).toBe(1);
+      expect(await tellOfWaits(t.kernel, later)).toBe(0);
+      const told = await t.db
+        .selectFrom("run")
+        .select("input")
+        .where("workspace_id", "=", dev)
+        .where("script_path", "=", "tell")
+        .execute();
+      expect(told.map((one) => (one.input as Any).run.error)).toEqual([
+        '"shop/feed" has waited 30 minutes because the file storage does not answer. It starts when the storage answers. Check the file storage of this instance.',
+      ]);
+    } finally {
+      await alertBy({});
+      await alice.post(`${ws()}/pipeline-runs/${asked.id}/cancel`, {});
+      await t.db
+        .updateTable("run")
+        .set({ status: "cancelled" })
+        .where("workspace_id", "=", dev)
+        .where("script_path", "=", "tell")
+        .execute();
+      await deploy(MODELS);
     }
   });
 
