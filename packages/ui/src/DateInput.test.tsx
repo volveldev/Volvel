@@ -2,9 +2,14 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { addMonths, formatWall, parseDay, parseEntry, parseTime } from "./dates.ts";
-import { DateField } from "./Fields.tsx";
+import { DateField, type DateFieldProps } from "./Fields.tsx";
 
-afterEach(cleanup);
+const zone = process.env.TZ;
+afterEach(() => {
+  cleanup();
+  if (zone === undefined) delete process.env.TZ;
+  else process.env.TZ = zone;
+});
 
 const NOW = new Date(2026, 10, 21, 10, 0);
 const day = (text: string, locale = "en-US") => {
@@ -41,13 +46,84 @@ describe("reading typed dates", () => {
     expect(parseTime("9am")).toEqual({ h: 9, mi: 0 });
     expect(parseTime("12am")).toEqual({ h: 0, mi: 0 });
     expect(parseTime("25:00")).toBeUndefined();
-    expect(parseEntry("2026-11-17T14:20", true, "en-US", NOW)?.time).toEqual({ h: 14, mi: 20 });
-    expect(parseEntry("nov 21 2026, 2:30 PM", true, "en-US", NOW)?.time).toEqual({ h: 14, mi: 30 });
-    expect(parseEntry("tomorrow 9am", true, "en-US", NOW)?.day.d).toBe(22);
+    const entry = (text: string) => parseEntry(text, true, "en-US", NOW);
+    expect(entry("2026-11-17T14:20")).toMatchObject({ time: { h: 14, mi: 20 } });
+    expect(entry("nov 21 2026, 2:30 PM")).toMatchObject({ time: { h: 14, mi: 30 } });
+    expect(entry("tomorrow 9am")).toMatchObject({ day: { d: 22 } });
   });
   test("a month on lands in a shorter month", () => {
     expect(addMonths({ y: 2026, m: 1, d: 31 }, 1)).toEqual({ y: 2026, m: 2, d: 28 });
     expect(formatWall("2026-11-21", "en-US", false)).toBe("Nov 21, 2026");
+  });
+});
+
+describe("a zone in what was typed", () => {
+  const show = (props: Partial<DateFieldProps>) => {
+    const onChange = vi.fn();
+    render(<DateField label="Seen" name="seen" value="" onChange={onChange} {...props} />);
+    const box = screen.getByLabelText("Seen") as HTMLInputElement;
+    const type = (text: string) => {
+      fireEvent.change(box, { target: { value: text } });
+      fireEvent.blur(box);
+    };
+    return { onChange, box, type };
+  };
+
+  test("the moment typed is the one handed on, and is shown on the reader's clock", () => {
+    process.env.TZ = "America/Los_Angeles";
+    const { onChange, box, type } = show({ withTime: true });
+    type("2026-02-28T09:00Z");
+    expect(onChange).toHaveBeenLastCalledWith("2026-02-28T01:00");
+    expect(box.value).toBe("Feb 28, 2026, 1:00 AM");
+    // The zone puts it on the day before here.
+    type("2026-03-01 09:00+02:00");
+    expect(onChange).toHaveBeenLastCalledWith("2026-02-28T23:00");
+    expect(box.value).toBe("Feb 28, 2026, 11:00 PM");
+    type("2026-02-28T09:00-0330");
+    expect(onChange).toHaveBeenLastCalledWith("2026-02-28T04:30");
+    // With no zone it is the reader's own, as before.
+    type("2026-02-28T09:00");
+    expect(onChange).toHaveBeenLastCalledWith("2026-02-28T09:00");
+  });
+
+  test("a field in UTC shows and hands on the moment in UTC", () => {
+    process.env.TZ = "America/Los_Angeles";
+    const { onChange, box, type } = show({ withTime: true, timeZone: "UTC" });
+    type("2026-02-28T09:00+02:00");
+    expect(onChange).toHaveBeenLastCalledWith("2026-02-28T07:00:00.000Z");
+    expect(box.value).toBe("Feb 28, 2026, 7:00 AM");
+    type("2026-02-28T09:00Z");
+    expect(onChange).toHaveBeenLastCalledWith("2026-02-28T09:00:00.000Z");
+  });
+
+  test("a date alone refuses a zone, with words", () => {
+    const { onChange, box, type } = show({});
+    type("2026-02-28T23:30-05:00");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(box.value).toBe("2026-02-28T23:30-05:00");
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /^A date here has no time zone\. Try .* or \d{4}-\d\d-\d\d\.$/,
+    );
+  });
+
+  test("a moment that the reader's clock shows twice is refused, not moved by an hour", () => {
+    process.env.TZ = "America/Los_Angeles";
+    const { onChange, type } = show({ withTime: true });
+    // 1:30 AM comes twice on 1 November, and the field reads it as the first.
+    type("2026-11-01T09:30Z");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toMatch(/^Your clock shows this time twice/);
+    type("2026-11-01T08:30Z");
+    expect(onChange).toHaveBeenLastCalledWith("2026-11-01T01:30");
+  });
+
+  test("a day, an hour or a zone that does not exist is not read", () => {
+    const { onChange, type } = show({ withTime: true });
+    for (const text of ["2026-02-31T09:00Z", "2026-02-28T24:00Z", "2026-02-28T09:00+25:00"]) {
+      type(text);
+      expect(screen.getByRole("alert").textContent, text).toMatch(/^This is not a date\./);
+    }
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
 

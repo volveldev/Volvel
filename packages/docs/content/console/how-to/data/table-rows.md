@@ -48,7 +48,7 @@ A row with no value in the column is not found by `!dog` or by a comparison; use
 
 A choice can have the same name as one of these forms, such as "Not started" or "Empty". The box then finds that choice. For the rows with any other choice, type `!Not started`.
 
-A date and time is shown, typed and filtered in your own time zone. Hover over one for the UTC time.
+A date and time is shown, typed and filtered in your own time zone. Hover over one for the UTC time. To type a time of another zone, put the zone after it: `2026-06-03T09:00Z` for UTC, or `2026-06-03T09:00+02:00`. The cell then shows that moment in your own time zone.
 
 In a date and time column, a day without a time is the whole day in your time zone:
 

@@ -740,6 +740,7 @@ export function DateField({
             value={wall}
             formValue={utc ? utcInstant(wall) : wall}
             {...(withTime ? { withTime } : {})}
+            clock={utc ? "UTC" : "local"}
             min={range(input.min)}
             max={range(input.max)}
             required={input.required}
