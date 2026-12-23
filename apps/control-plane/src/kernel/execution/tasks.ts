@@ -16,6 +16,7 @@ import {
   type MachineClaim,
   machineHasRoom,
   mustHold,
+  noTaker,
   onMachine,
   readersOf,
   seeWorker,
@@ -357,14 +358,20 @@ export async function endTask(
 
 /**
  * Why a queued task that reads a data source has nobody to take it, when that is its connector:
- * workers of its pool are online, and none reads it (decision 0023 §9). Undefined when one does,
+ * workers of its pool are online, and none reads it (decision 0023 §9), or none copies a source's
+ * tables at all (#1206). Undefined when one does,
  * when none is online (the task waits as any does), and for a task that reads no source.
  */
 export async function noReaderFor(
   db: Db | Trx,
-  task: Pick<TaskRow, "tenant_id" | "workspace_id" | "pool" | "connector">,
+  task: Pick<TaskRow, "tenant_id" | "workspace_id" | "pool" | "connector" | "kind">,
 ): Promise<string | undefined> {
   if (!task.connector) return undefined;
+  if (task.kind === "extract") {
+    const at = { tenantId: task.tenant_id, workspaceId: task.workspace_id, pool: task.pool };
+    const none = await noTaker(db, at, "extract");
+    if (none) return none;
+  }
   const { online, reading } = await readersOf(
     db,
     { tenantId: task.tenant_id, workspaceId: task.workspace_id, pool: task.pool },
@@ -390,9 +397,9 @@ export async function sweepTasks(kernel: Kernel): Promise<number> {
     where status = 'queued' and expires_at <= now() and ${waitsOn}
   `.execute(kernel.db);
   const stuck = await sql<
-    Pick<TaskRow, "id" | "status" | "tenant_id" | "workspace_id" | "pool" | "connector">
+    Pick<TaskRow, "id" | "status" | "tenant_id" | "workspace_id" | "pool" | "connector" | "kind">
   >`
-    select id, status, tenant_id, workspace_id, pool, connector from task
+    select id, status, tenant_id, workspace_id, pool, connector, kind from task
     where (status = 'running' and last_heartbeat_at < now() - make_interval(secs => ${SILENT_MS / 1000}))
        -- A wait can end after the statement above: the next sweep lets that one wait on.
        or (status = 'queued' and expires_at <= now() and not (${waitsOn}))
