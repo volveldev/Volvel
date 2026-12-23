@@ -18,7 +18,8 @@ export interface TaskState {
 
 /**
  * Follows a task until it ends: on the stream, or every two seconds while the
- * stream is down. `ended` is called once, with how it ended.
+ * stream is down or the last read of the task failed (its end is said once on the
+ * stream). `ended` is called once, with how it ended.
  */
 export function useTaskEnd(
   root: string,
@@ -29,22 +30,31 @@ export function useTaskEnd(
   const streaming = useStreamConnected();
   const latest = useRef(ended);
   latest.current = ended;
+  /** The task whose end was told: two reads at once can both see it. */
+  const told = useRef<string>(undefined);
+  const [missed, setMissed] = useState(false);
   const check = useCallback(async () => {
     if (!taskId) return;
     const task = await api.get<TaskState>(`${root}/tasks/${taskId}`).catch(() => undefined);
-    if (task && (task.status === "succeeded" || task.status === "failed")) latest.current(task);
+    setMissed(task === undefined);
+    if (task?.status !== "succeeded" && task?.status !== "failed") return;
+    if (told.current === taskId) return;
+    told.current = taskId;
+    latest.current(task);
   }, [root, taskId]);
   useEffect(() => {
     setSlow(false);
     if (!taskId) return;
-    void check();
     const patience = setTimeout(() => setSlow(true), PATIENCE_MS);
-    const poll = streaming ? undefined : setInterval(() => void check(), 2000);
-    return () => {
-      clearTimeout(patience);
-      if (poll) clearInterval(poll);
-    };
-  }, [taskId, check, streaming]);
+    return () => clearTimeout(patience);
+  }, [taskId]);
+  useEffect(() => {
+    if (!taskId) return;
+    void check();
+    if (streaming && !missed) return;
+    const poll = setInterval(() => void check(), 2000);
+    return () => clearInterval(poll);
+  }, [taskId, check, streaming, missed]);
   useStreamEvents(
     (event) => event.k === "task" && event.id === taskId,
     () => void check(),
