@@ -1,7 +1,14 @@
-import { Button, CheckboxField, DateField, NumberField, TextField } from "@volvel/ui";
+import { Button, CheckboxField, DateField, MoneyField, NumberField, TextField } from "@volvel/ui";
 import { X } from "@volvel/ui/icons";
 import type { ColumnFilter, ColumnInfo, RowsData } from "@volvel/widgets";
-import { choiceWords, countText, formatDay } from "@volvel/widgets";
+import {
+  choiceWords,
+  countText,
+  formatDay,
+  formatNumber,
+  formatOfColumn,
+  type ValueFormat,
+} from "@volvel/widgets";
 import { useEffect, useRef, useState } from "react";
 import type { ColumnSpec } from "./cells.tsx";
 
@@ -103,15 +110,34 @@ export function filteredRows(
   );
 }
 
-const numberText = (value: unknown) =>
-  typeof value === "number" ? value.toLocaleString() : String(value);
+const wholeOf = ({ notation: _short, decimals: _decimals, ...format }: ValueFormat): ValueFormat =>
+  format;
+
+/**
+ * How a column's money is written, when it is money or is kept in cents: its filter is typed and
+ * said as its cells are ("$120.00"), and asked in what the column keeps (12000).
+ */
+export function moneyFormat(
+  spec: ColumnSpec | undefined,
+  info: ColumnInfo | undefined,
+): ValueFormat | undefined {
+  const format = formatOfColumn(spec?.format, info);
+  return format?.style === "currency" || format?.minorUnits ? format : undefined;
+}
 
 /** A filter in words, after its column's heading: "contains “eva”", "is Paid or Due", "from May 1 to May 3". */
-export function filterWords(filter: ColumnFilter, info: ColumnInfo | undefined): string {
-  const end = (value: unknown) =>
-    typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
-      ? (formatDay(value) ?? value)
-      : numberText(value);
+export function filterWords(
+  filter: ColumnFilter,
+  info: ColumnInfo | undefined,
+  money?: ValueFormat,
+): string {
+  const end = (value: unknown) => {
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value))
+      return formatDay(value) ?? value;
+    if (typeof value !== "number") return String(value);
+    // Whole, never "$1.2K": it is the number typed.
+    return money ? formatNumber(value, wholeOf(money)) : value.toLocaleString();
+  };
   switch (filter.op) {
     case "contains":
       return `contains “${String(filter.value)}”`;
@@ -157,6 +183,40 @@ function endsOf(filter: ColumnFilter | undefined): [unknown, unknown] {
   return [undefined, undefined];
 }
 
+/** Whether two ends are the wrong way round: no row is between them. */
+const reversed = (from: unknown, to: unknown) =>
+  (typeof from === "number" && typeof to === "number" && from > to) ||
+  (typeof from === "string" && typeof to === "string" && to !== "" && from > to);
+
+/**
+ * The two ends of a range, as typed. While they are the wrong way round ("1" on the way to "100",
+ * after a From of 50) the table keeps the filter it has, and the field says so.
+ */
+function useEnds(
+  column: string,
+  filter: ColumnFilter | undefined,
+  onChange: (filter: ColumnFilter | undefined) => void,
+) {
+  const [draft, setDraft] = useState<{ of: string; ends: [unknown, unknown] }>();
+  // A filter set or cleared from outside replaces what was being typed.
+  const of = JSON.stringify(filter ?? null);
+  const [from, to] = draft?.of === of ? draft.ends : endsOf(filter);
+  const set = (a: unknown, b: unknown) => {
+    if (reversed(a, b)) {
+      setDraft({ of, ends: [a, b] });
+      return;
+    }
+    setDraft(undefined);
+    onChange(rangeFilter(column, a as string | number, b as string | number));
+  };
+  return {
+    from,
+    to,
+    set,
+    problem: reversed(from, to) ? "The start is after the end." : undefined,
+  };
+}
+
 /** How long typing waits before the table is asked again. */
 export const TYPING_MS = 300;
 
@@ -183,6 +243,7 @@ export function ColumnFilterField({
   const [text, setText] = useState(filter?.op === "contains" ? String(filter.value) : "");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  const { from, to, set, problem } = useEnds(column, filter, onChange);
   if (kind === "text") {
     return (
       <TextField
@@ -232,55 +293,65 @@ export function ColumnFilterField({
       </fieldset>
     );
   }
-  const [from, to] = endsOf(filter);
   if (kind === "number") {
-    const set = (a: unknown, b: unknown) =>
-      onChange(
-        rangeFilter(
-          column,
-          typeof a === "number" ? a : undefined,
-          typeof b === "number" ? b : undefined,
-        ),
+    const money = moneyFormat(spec, info);
+    const end = (
+      side: "from" | "to",
+      value: unknown,
+      change: (next: number | undefined) => void,
+    ) => {
+      const shared = {
+        name: `${column}-${side}`,
+        label: `${heading} ${side}`,
+        value: typeof value === "number" ? value : undefined,
+        error: side === "to" ? problem : undefined,
+      };
+      if (money && money.style !== "currency") {
+        // Kept in hundredths and shown whole, with no currency.
+        return (
+          <NumberField
+            {...shared}
+            value={typeof value === "number" ? value / 100 : undefined}
+            onChange={(next) =>
+              change(next === undefined ? undefined : Number((next * 100).toFixed(6)))
+            }
+          />
+        );
+      }
+      return money ? (
+        <MoneyField
+          {...shared}
+          {...(money.currency ? { currency: money.currency } : {})}
+          minorUnits={money.minorUnits === true}
+          // Text that is not an amount yet is said at the field, and the table is left as it is.
+          onChange={(next, wrong) => wrong === undefined && change(next)}
+        />
+      ) : (
+        <NumberField {...shared} onChange={change} />
       );
+    };
     return (
       <div className="flex flex-col gap-2">
-        <NumberField
-          name={`${column}-from`}
-          label={`${heading} from`}
-          value={typeof from === "number" ? from : undefined}
-          onChange={(next) => set(next, to)}
-        />
-        <NumberField
-          name={`${column}-to`}
-          label={`${heading} to`}
-          value={typeof to === "number" ? to : undefined}
-          onChange={(next) => set(from, next)}
-        />
+        {end("from", from, (next) => set(next, to))}
+        {end("to", to, (next) => set(from, next))}
       </div>
     );
   }
-  const set = (a: unknown, b: unknown) =>
-    onChange(
-      rangeFilter(
-        column,
-        typeof a === "string" && a ? a : undefined,
-        typeof b === "string" && b ? b : undefined,
-      ),
-    );
   return (
     <div className="flex flex-col gap-2">
       <DateField
         name={`${column}-from`}
         label={`${heading} from`}
         value={typeof from === "string" ? from : ""}
-        {...(typeof to === "string" ? { max: to } : {})}
+        {...(typeof to === "string" && to ? { max: to } : {})}
         onChange={(next) => set(next, to)}
       />
       <DateField
         name={`${column}-to`}
         label={`${heading} to`}
         value={typeof to === "string" ? to : ""}
-        {...(typeof from === "string" ? { min: from } : {})}
+        {...(typeof from === "string" && from ? { min: from } : {})}
+        error={problem}
         onChange={(next) => set(from, next)}
       />
     </div>
@@ -295,6 +366,7 @@ export function FilterChips({
   filters,
   headingOf,
   infoOf,
+  formatOf,
   onRemove,
   onClear,
   filtering,
@@ -303,6 +375,8 @@ export function FilterChips({
   filters: readonly ColumnFilter[];
   headingOf: (column: string) => string;
   infoOf: (column: string) => ColumnInfo | undefined;
+  /** How a column of money is written. */
+  formatOf: (column: string) => ValueFormat | undefined;
   onRemove: (column: string) => void;
   onClear: () => void;
   filtering: boolean;
@@ -317,7 +391,7 @@ export function FilterChips({
       className="mb-2 flex flex-wrap items-center gap-1.5 text-body-sm"
     >
       {filters.map((one) => {
-        const words = `${headingOf(one.column)} ${filterWords(one, infoOf(one.column))}`;
+        const words = `${headingOf(one.column)} ${filterWords(one, infoOf(one.column), formatOf(one.column))}`;
         return (
           <span
             key={one.column}

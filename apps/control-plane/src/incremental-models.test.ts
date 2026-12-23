@@ -242,10 +242,14 @@ describe("a merge by a timestamp", () => {
       rows_inserted: "3",
       window_by: "happened",
       window_from: null,
-      window_to: null,
+      // Every row up to its start (decision 0034).
+      window_to: expect.any(String),
     });
     expect(first.watermark).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
-    expect(first.statement).not.toContain("$1");
+    expect(first.statement).toContain(
+      `(vx_q."happened" < $1::timestamp with time zone) is not false`,
+    );
+    expect(first.statement).not.toContain("$2");
 
     // A late row inside the lookback, one outside it, and a change in the window.
     await insert([
@@ -361,14 +365,14 @@ describe("a full refresh", () => {
     expect(one).toMatchObject({
       status: "succeeded",
       writeMode: "replace",
-      window: { by: "happened", from: null, to: null },
+      window: { by: "happened", from: null, to: expect.any(String) },
       // As the model said when it ran (#625): a full refresh replaces, on no key.
       reads: { key: [], by: "happened", lookback: "1 hour", partition: null },
     });
     expect(one.window.watermark).not.toBeNull();
     // Every row with a time, the one below the old window too, with new IDs.
     expect(one.rows).toMatchObject({ inserted: 5, deleted: 4 });
-    expect(one.statement).not.toContain("$1");
+    expect(one.statement).not.toContain("$2");
 
     // What the console says before the next run, and on the table's page (#528).
     const status = (await alice.get(`${ws()}/models/status?model=inc/merged`)).body;
@@ -380,7 +384,7 @@ describe("a full refresh", () => {
     expect(table.model.incremental).toMatchObject({ by: "happened" });
     expect(table.model.runs[0]).toMatchObject({
       fullRefresh: true,
-      window: { by: "happened", from: null, to: null, watermark: one.window.watermark },
+      window: one.window,
     });
 
     const retried = await alice.post(

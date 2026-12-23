@@ -29,10 +29,18 @@ The list's description is "Values are encrypted with this tenant's own key. A va
 
 | Control | What it does |
 | --- | --- |
-| **New secret** | Opens a dialog, "A name already in use is refused. To change a secret's value, open it and replace it.", with **Name** (hint "Letters, digits and underscores."; for example `STRIPE_API_KEY`) and **Value** (hidden as it is typed), **Cancel** and **New secret**. A message follows: "The secret X is made. Name it in a script's uses to read it." with **Open X**. |
+| **New secret** | Opens a dialog, "A name already in use is refused. To change a secret's value, open it and replace it.", with **Name** (hint "Letters, digits and underscores."; for example `STRIPE_API_KEY`) and **Value** (hidden as it is typed; see [A value of several lines](#a-value-of-several-lines)), **Cancel** and **New secret**. A message follows: "The secret X is made. Name it in a script's uses to read it." with **Open X**. |
 | **Delete** (in the row's **⋯**) | Asks "Delete the secret X? Anything that uses it will fail." and lists what uses it ("Used by 1: stock/reorder."). It deletes the secret and its value. Nothing deployed is changed: a run that reads it fails until a secret of that name is made again. |
 
 A name starts with a letter or an underscore, has letters, digits and underscores, and is at most 127 characters. A value is 1 to 65,536 characters. A name in use is refused: "A secret named X is already here. Replace its value from its page." The address `?setup=<name>` opens **New secret** with the name filled in; a refused deploy links here that way.
+
+### A value of several lines
+
+Paste a value of several lines, such as a private key, into **Value** or **New value**. The line breaks are kept, and also the one after the last line. Windows line ends become plain line breaks. The field then shows the number of lines, such as "4 lines, not shown", and not the value. To change the lines, paste again. To empty the field, press **Remove the pasted value** or Backspace.
+
+If you paste one line and the line break after it, the field keeps the line without the line break. Enter saves the form. You cannot type a line break.
+
+The credential of a connection and the other stored keys, tokens and passwords in the console use the same field.
 
 ### States of the list
 

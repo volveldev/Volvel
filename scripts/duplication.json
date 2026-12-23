@@ -1,6 +1,6 @@
 {
-  "clones": 394,
-  "lines": 3910,
+  "clones": 393,
+  "lines": 3904,
   "pairs": {
     "apps/console/src/assistant/chat.ts apps/control-plane/src/kernel/conversations.ts": 6,
     "apps/console/src/flowCanvas.ts apps/console/src/flowCanvas.ts": 8,
@@ -113,7 +113,6 @@
     "apps/control-plane/src/kernel/endusers.ts apps/control-plane/src/kernel/endusers.ts": 6,
     "apps/control-plane/src/kernel/execution/basis.ts apps/control-plane/src/kernel/execution/deploy.ts": 6,
     "apps/control-plane/src/kernel/execution/basis.ts apps/control-plane/src/kernel/tenant/releases.ts": 12,
-    "apps/control-plane/src/kernel/execution/bulk-cancel.ts apps/control-plane/src/kernel/execution/bulk-cancel.ts": 6,
     "apps/control-plane/src/kernel/execution/bundles.ts apps/control-plane/src/kernel/execution/promote.ts": 7,
     "apps/control-plane/src/kernel/execution/deploy.ts apps/control-plane/src/kernel/execution/deploy.ts": 21,
     "apps/control-plane/src/kernel/execution/runs.ts apps/control-plane/src/kernel/flows/engine.ts": 7,
