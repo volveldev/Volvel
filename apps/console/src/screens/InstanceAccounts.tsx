@@ -72,7 +72,7 @@ const needs = { base: "/instance", permission: "binding:write", what: "the servi
 
 export function InstanceAccounts({ path }: { path: string }) {
   const selected = match("/instance/service-accounts/:id", path)?.id;
-  return selected ? <InstanceAccountPage id={selected} /> : <InstanceAccountList />;
+  return selected ? <InstanceAccountPage key={selected} id={selected} /> : <InstanceAccountList />;
 }
 
 function InstanceAccountList() {
@@ -246,7 +246,7 @@ function InstanceAccountPage({ id }: { id: string }) {
                   keyExpiryField,
                 ],
                 submit: (values) => api.post(keys, newKeyBody(values)),
-                afterCreate: showNewKey,
+                afterCreate: (made, dismiss) => showNewKey(made, dismiss, one.name),
               }}
               rowActions={(row, reload) =>
                 row.revokedAt ? null : (

@@ -1142,6 +1142,7 @@ function PromoteStep({
                   breaking.map((one) => sentence(one.message)),
                 ),
                 danger: true,
+                elsewhere: true,
               });
               if (!sure) return;
               setBusy(true);

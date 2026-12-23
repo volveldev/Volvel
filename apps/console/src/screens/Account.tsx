@@ -81,8 +81,8 @@ export function newKeyBody(values: Record<string, string>, now = Date.now()) {
   };
 }
 
-export const showNewKey = (result: unknown, dismiss?: () => void) => (
-  <OneTimeSecret value={(result as { token: string }).token} noun="key" onDone={dismiss} />
+export const showNewKey = (result: unknown, dismiss?: () => void, of?: string) => (
+  <OneTimeSecret value={(result as { token: string }).token} noun="key" of={of} onDone={dismiss} />
 );
 
 interface RecoveryState {
@@ -539,7 +539,7 @@ export function Account() {
               keyExpiryField,
             ],
             submit: (values) => api.post("/api-keys", newKeyBody(values)),
-            afterCreate: showNewKey,
+            afterCreate: (made, dismiss) => showNewKey(made, dismiss),
           }}
           rowActions={(row, reload) =>
             row.revokedAt ? null : (

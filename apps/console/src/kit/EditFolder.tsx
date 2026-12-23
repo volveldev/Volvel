@@ -178,6 +178,7 @@ export function EditFolder({
         action: "Discard changes",
         cancel: "Stay",
         danger: true,
+        elsewhere: true,
       });
       if (!leave) return;
     }

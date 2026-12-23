@@ -479,6 +479,7 @@ export function Tenant({ tenantId, me, path }: { tenantId: string; me: Me; path:
         <TenantOverview base={base} tenantId={tenantId} />
       ) : section === "members" && match("/t/:t/members/:id", path) ? (
         <MemberPage
+          key={match("/t/:t/members/:id", path)?.id}
           base={base}
           tenantId={tenantId}
           id={match("/t/:t/members/:id", path)?.id as string}
@@ -735,6 +736,7 @@ function WorkspaceScreens({
           </Suspense>
         ) : (
           <ProductionNotice
+            key={rest}
             root={root}
             noun="Flows"
             edit={rest.startsWith("edit/") ? `flows/${rest}` : undefined}
@@ -789,6 +791,7 @@ function WorkspaceScreens({
         )
       ) : tab === "docs" ? (
         <Suspense fallback={<Loading />}>
+          {/* key-allowed: one screen for every page, whose list and filter stay while a page opens. */}
           <Docs
             root={root}
             link={`/t/${tenantId}/workspaces/${workspaceId}`}
@@ -869,6 +872,7 @@ function WorkspaceScreens({
         />
       ) : tab === "events" && rest ? (
         <EventPage
+          key={rest}
           root={root}
           link={`/t/${tenantId}/workspaces/${workspaceId}`}
           path={rest}
@@ -947,6 +951,7 @@ function WorkspaceScreens({
         />
       ) : tab === "scripts" && rest ? (
         <ScriptPage
+          key={rest}
           root={root}
           link={`/t/${tenantId}/workspaces/${workspaceId}`}
           path={rest}
@@ -999,12 +1004,22 @@ function WorkspaceScreens({
           production={workspace.data.type === "production"}
         />
       ) : tab === "connections" && rest ? (
-        <ConnectionPage root={root} link={`/t/${tenantId}/workspaces/${workspaceId}`} path={rest} />
+        <ConnectionPage
+          key={rest}
+          root={root}
+          link={`/t/${tenantId}/workspaces/${workspaceId}`}
+          path={rest}
+        />
       ) : tab === "connections" ? (
         // Its connection groups are under the list, in its scrolling pane.
         <Connections root={root} production={workspace.data.type === "production"} />
       ) : tab === "variables" && rest ? (
-        <VariablePage root={root} link={`/t/${tenantId}/workspaces/${workspaceId}`} path={rest} />
+        <VariablePage
+          key={rest}
+          root={root}
+          link={`/t/${tenantId}/workspaces/${workspaceId}`}
+          path={rest}
+        />
       ) : tab === "variables" ? (
         <Variables root={root} editable={workspace.data.type === "dev"} />
       ) : tab === "alerts" ? (
@@ -1052,7 +1067,12 @@ function WorkspaceScreens({
           homeLabel="Open All resources"
         />
       ) : tab === "secrets" && rest ? (
-        <SecretPage root={root} link={`/t/${tenantId}/workspaces/${workspaceId}`} name={rest} />
+        <SecretPage
+          key={rest}
+          root={root}
+          link={`/t/${tenantId}/workspaces/${workspaceId}`}
+          name={rest}
+        />
       ) : tab === "secrets" ? (
         <ListScreen<{ name: string; updatedAt: string; updatedBy?: string | null }>
           title="Secrets"
@@ -1204,7 +1224,7 @@ function NewModelSlot(props: { root: string; link: string; editable: boolean }) 
 
 function ServiceAccounts({ base, path }: { base: string; path: string }) {
   const selected = match("/t/:t/service-accounts/:id", path)?.id;
-  if (selected) return <ServiceAccountPage base={base} id={selected} />;
+  if (selected) return <ServiceAccountPage key={selected} base={base} id={selected} />;
   return <ServiceAccountList base={base} />;
 }
 
@@ -1289,7 +1309,7 @@ function ServiceAccountPage({ base, id }: { base: string; id: string }) {
                     keyExpiryField,
                   ],
                   submit: (values) => api.post(keys, newKeyBody(values)),
-                  afterCreate: showNewKey,
+                  afterCreate: (made, dismiss) => showNewKey(made, dismiss, account.name),
                 }}
                 rowActions={(row, reload) =>
                   row.revokedAt ? null : (

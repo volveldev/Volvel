@@ -1358,6 +1358,15 @@ export function ApprovalsQueue({
   );
   const [chosen, setChosen] = useUrlParam("item", undefined, { push: true });
   const nameOf = (id: string) => workspaces.data?.items.find((one) => one.id === id)?.name ?? "";
+  // The tenant's own list has decisions of several workspaces: the question names theirs.
+  const askedIn = (rows: { workspaceId: string }[]) =>
+    workspaceId
+      ? {}
+      : {
+          workspaces: (workspaces.data?.items ?? []).filter((one) =>
+            rows.some((row) => row.workspaceId === one.id),
+          ),
+        };
   const key = (row: { flowRunId: string; node: string }) => `${row.flowRunId}-${row.node}`;
   // Approvals checked for one decision, with one comment.
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -1369,6 +1378,7 @@ export function ApprovalsQueue({
       .map((row) => row.title)
       .join(", ");
     const comment = await ask.prompt({
+      ...askedIn(rows),
       title: `${decision === "approve" ? "Approve" : "Reject"} ${rows.length} decision${rows.length === 1 ? "" : "s"}?`,
       text: rows.length > 3 ? `${names} and ${rows.length - 3} more.` : `${names}.`,
       // As for one: a reject says why, and the reason is kept with each decision.
@@ -1410,6 +1420,7 @@ export function ApprovalsQueue({
 
   const decide = async (row: Waiting, decision: "approve" | "reject") => {
     const comment = await ask.prompt({
+      ...askedIn([row]),
       title: decision === "approve" ? `Approve “${row.title}”?` : `Reject “${row.title}”?`,
       label: decision === "approve" ? "Note (optional)" : "Why is it rejected?",
       required: decision === "reject",

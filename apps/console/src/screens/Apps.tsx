@@ -3,7 +3,7 @@ import * as fuzzy from "@volvel/markup/fuzzy";
 import { Button, Notice, SelectField, SideSheet, Tabs, TermText } from "@volvel/ui";
 import { ArrowUpRight } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, useLoad } from "../api.ts";
+import { api, useLoad, useLoadOf } from "../api.ts";
 import { ask, failureText, noteWaiting } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
@@ -58,7 +58,7 @@ const POLICY: Record<string, string> = {
 
 /** How many rows of a table someone in a group sees, worked out as that group would. */
 function RowsFor({ root, table, group }: { root: string; table: string; group: string }) {
-  const counted = useLoad<{ items: { values: { count?: number } }[] }>(
+  const counted = useLoadOf<{ items: { values: { count?: number } }[] }>(
     `${root}/aggregate/${table}?asGroup=${group}`,
   );
   if (counted.error) return <span className="text-ink-subtle">—</span>;

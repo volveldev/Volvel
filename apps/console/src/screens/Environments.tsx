@@ -9,7 +9,7 @@ import {
   TextField,
 } from "@volvel/ui";
 import { type ReactNode, useEffect, useState } from "react";
-import { ApiError, api, apiFetch, askForAccess, useLoad } from "../api.ts";
+import { ApiError, api, apiFetch, askForAccess, useLoad, useLoadOf } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { Can, useLacking, useNeeds } from "../kit/Can.tsx";
 import { count, counted, endSentence } from "../kit/format.ts";
@@ -1041,7 +1041,7 @@ function EditLocation({ row, onDone }: { row: Location; onDone: () => void }) {
 
 /** The tenants that keep their tables in one location: where an operator sees what removing or editing it touches. */
 function LocationTenants({ name }: { name: string }) {
-  const loaded = useLoad<{ items: { id: string; name: string; slug: string }[] }>(
+  const loaded = useLoadOf<{ items: { id: string; name: string; slug: string }[] }>(
     `/tenants?dataLocation=${encodeURIComponent(name)}&limit=50`,
   );
   if (loaded.error)

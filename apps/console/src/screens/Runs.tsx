@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type ApiError, api, useLoad } from "../api.ts";
+import { type ApiError, api, useLoad, useLoadOf } from "../api.ts";
 import { ask, copyText, notify } from "../ask.tsx";
 import { StateAnnouncer } from "../kit/Announce.tsx";
 import { useAddressBox } from "../kit/addressBox.ts";
@@ -423,11 +423,11 @@ export function RunsWorkbench({
     notListed ? `${root}/runs/${selected}` : null,
   );
   // A child flow's run, and one older than the list's window, are no row here but are runs.
-  const flowRun = useLoad<{ flow?: string }>(
+  const flowRun = useLoadOf<{ flow?: string }>(
     notListed && stepRun.error ? `${root}/flow-runs/${selected}` : null,
   );
   // A pipeline run (a model's) older than the list's window, or opened from its own address.
-  const pipelineRun = useLoad<{ pipelineRun: PipelineRun }>(
+  const pipelineRun = useLoadOf<{ pipelineRun: PipelineRun }>(
     notListed && stepRun.error && flowRun.error ? `${root}/pipeline-runs/${selected}` : null,
   );
   const missing =
@@ -1158,7 +1158,7 @@ export function RunsWorkbench({
                 ) : looked.error && !picked ? (
                   <ErrorState error={looked.error} onRetry={looked.reload} />
                 ) : !picked && pipelineRun.data ? (
-                  <PipelineRunPanel root={root} link={link} id={selected} />
+                  <PipelineRunPanel key={selected} root={root} link={link} id={selected} />
                 ) : !picked && flowRun.data ? (
                   <Notice tone="info">
                     This flow run is not in the list: it may have started before the time shown, or
@@ -1177,16 +1177,21 @@ export function RunsWorkbench({
                         </Link>
                       </Notice>
                     ) : null}
-                    <ScriptRunPanel root={root} link={link} runId={selected as string} />
+                    <ScriptRunPanel
+                      key={selected}
+                      root={root}
+                      link={link}
+                      runId={selected as string}
+                    />
                   </div>
                 ) : !picked ? (
                   <Loading />
                 ) : picked.kind === "model" ? (
-                  <PipelineRunPanel root={root} link={link} id={picked.id} />
+                  <PipelineRunPanel key={picked.id} root={root} link={link} id={picked.id} />
                 ) : picked.kind === "flow" ? (
                   <FlowRunSummary run={picked} link={link} />
                 ) : (
-                  <ScriptRunPanel root={root} link={link} runId={selected} />
+                  <ScriptRunPanel key={selected} root={root} link={link} runId={selected} />
                 )}
               </Inspector>
             ) : null
@@ -1300,7 +1305,7 @@ export function RunsWorkbench({
  */
 function PipelineRunPanel({ root, link, id }: { root: string; link: string; id: string }) {
   const streaming = useStreamConnected();
-  const found = useLoad<PipelineRunDetail>(`${root}/pipeline-runs/${id}`, {
+  const found = useLoadOf<PipelineRunDetail>(`${root}/pipeline-runs/${id}`, {
     every: streaming ? undefined : 5000,
   });
   if (found.error && !found.data) return <ErrorState error={found.error} onRetry={found.reload} />;
@@ -1425,7 +1430,7 @@ export function ScriptRunPanel({
 }) {
   const { run, lines, earlier, error, reconnecting } = useLiveRun(root, runId);
   const may = useMay(root, "run:write");
-  const insight = useLoad<Insight>(
+  const insight = useLoadOf<Insight>(
     run && !["queued", "running"].includes(run.status) ? `${root}/runs/${runId}/insight` : null,
   );
   if (error && !run) return <Notice tone="danger">{error}</Notice>;

@@ -32,6 +32,7 @@ export const askToDelete = (paths: string[], where: string) =>
     text: "What each one holds there is cut off from whatever is created in its place. If one of them was renamed, give the new one its key in the repository instead, and nothing is lost.",
     action: "Delete them and look again",
     danger: true,
+    elsewhere: true,
   });
 
 /** Asks whether a pull may delete what is in files that are on the branch and no longer read. */

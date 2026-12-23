@@ -850,7 +850,7 @@ export function Shell({
   const [openedFolder] = useQueryValue("folder");
   const opened = openedAt(path, openedQuery);
   useRecordRecent(tenantId ?? undefined, workspaceId ?? undefined, opened?.kind, opened?.ref);
-  const wsCounts = useLoad<WorkspaceCounts>(
+  const wsCounts = useLoadOf<WorkspaceCounts>(
     tenantId && workspaceId ? `/tenants/${tenantId}/workspaces/${workspaceId}/summary` : null,
   );
   const heldAtTenant = useKnownAtTenant(tenantId ? `/tenants/${tenantId}` : null);

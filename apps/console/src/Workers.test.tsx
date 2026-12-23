@@ -139,6 +139,7 @@ test("the worker command hands the credential on standard input, never on the co
   expect(command.textContent).toContain("--token-stdin");
   expect(command.textContent).not.toMatch(/--token\s/);
   expect(command.textContent).toContain("vwk_abcdef0123456789");
+  expect(screen.getByText(/Copy the credential of the default pool now/)).toBeTruthy();
 });
 
 test("a member who may not change workers is told so, and nothing offers to (GOV-37)", async () => {

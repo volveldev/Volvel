@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { navigate } from "./router.tsx";
 import { Alerts } from "./screens/Alerts.tsx";
 import { QueuePanel } from "./screens/Execution.tsx";
-import { show } from "./testing.tsx";
+import { answer, show } from "./testing.tsx";
 
 const root = "/tenants/t1/workspaces/w1";
 const link = "/t/t1/workspaces/w1";
@@ -221,6 +222,21 @@ test("a pipeline run's alert names the pipeline by its title, with its path (#81
   show(<Alerts root={root} link={link} workspaceRoot={root} editable />);
   const run = await screen.findByRole("link", { name: "Sales sales" });
   expect(run.getAttribute("href")).toBe(`${link}/pipeline-runs/p1`);
+});
+
+test("leaving the alerts with a choice that is not saved asks first", async () => {
+  show(<Alerts root={root} link={link} workspaceRoot={root} editable />);
+  const handler = (await screen.findByLabelText("Start a script")) as HTMLSelectElement;
+  await waitFor(() => expect(handler.options.length).toBe(2));
+  fireEvent.change(handler, { target: { value: "orders/on-failure" } });
+  await waitFor(() =>
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  );
+  void navigate("/elsewhere");
+  expect(await answer("Stay")).toContain("Your changes to the alerts are not saved.");
+  expect(location.pathname).not.toBe("/elsewhere");
 });
 
 test("#1179: settings that could not be read cannot be saved over: the other choice is kept", async () => {

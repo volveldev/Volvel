@@ -11,7 +11,7 @@ import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { Code, StatePill } from "../kit/status.tsx";
 import { Breakable } from "../kit/Truncate.tsx";
 import { useOpenRow } from "../kit/useOpenRow.ts";
-import { CopyButton, Page, when } from "../ListScreen.tsx";
+import { Page, when } from "../ListScreen.tsx";
 import { useUrlParam } from "../router.tsx";
 import type { AppSummary } from "./Apps.tsx";
 
@@ -267,22 +267,24 @@ function DetailsDialog({
   domain: Domain | undefined;
   onClose: () => void;
   onChanged: (domain: Domain) => void;
-  onRemoved: () => void;
+  onRemoved: (id: string) => void;
 }) {
-  const [problem, setProblem] = useState<string>();
+  const [failure, setFailure] = useState<{ of: string | undefined; text: string }>();
+  // Of this hostname: Back can close one and open another.
+  const problem = failure?.of === domain?.id ? failure?.text : undefined;
   const [busy, setBusy] = useState(false);
   const can = useCan(base, "domain:write");
   const close = () => {
-    setProblem(undefined);
+    setFailure(undefined);
     onClose();
   };
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
-    setProblem(undefined);
+    setFailure(undefined);
     try {
       await action();
     } catch (error) {
-      setProblem(failed(error));
+      setFailure({ of: domain?.id, text: failed(error) });
     } finally {
       setBusy(false);
     }
@@ -351,7 +353,7 @@ function DetailsDialog({
                 if (!sure) return;
                 return run(async () => {
                   await api.delete(`${base}/domains/${domain.id}`);
-                  onRemoved();
+                  onRemoved(domain.id);
                 });
               }}
             >
@@ -577,12 +579,13 @@ export function Domains({ base }: { base: string }) {
         base={base}
         domain={shown}
         onClose={() => setShown(undefined)}
+        // The answer can come when another hostname is open: that one stays open.
         onChanged={(domain) => {
-          setShown(domain);
+          setFresh(domain);
           list.reload();
         }}
-        onRemoved={() => {
-          setShown(undefined);
+        onRemoved={(id) => {
+          if (new URLSearchParams(location.search).get("hostname") === id) setShown(undefined);
           list.reload();
         }}
       />

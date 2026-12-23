@@ -1,7 +1,7 @@
 import { Button, Dialog, Notice, SelectField } from "@volvel/ui";
 import { useState } from "react";
 import { api } from "../api.ts";
-import { failureText, notify } from "../ask.tsx";
+import { failureText, notify, WorkspaceLine } from "../ask.tsx";
 import { DurationField } from "./FlowStepFields.tsx";
 
 /** Shown in words: "2 days", "90 minutes". */
@@ -149,6 +149,7 @@ export function CancelOlder({
           <Notice tone="attention">
             This cancels every {chosen === "flow" ? "flow" : "script"} run started more than{" "}
             {lengthOf(seconds)} ago that has not finished. It cannot be undone.
+            <WorkspaceLine className="mt-2" />
           </Notice>
         ) : null}
       </div>

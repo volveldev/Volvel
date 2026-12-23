@@ -16,7 +16,7 @@ import {
 } from "../kit/layout.tsx";
 import { Junction, Wire } from "../kit/motifs.tsx";
 import { Mono, Tag } from "../kit/status.tsx";
-import { Link } from "../router.tsx";
+import { Link, useNavigationGuard } from "../router.tsx";
 import { GitPanel } from "./Git.tsx";
 import { askToDelete, askToDeleteUnread } from "./PromotionConfirm.tsx";
 
@@ -93,6 +93,14 @@ export function GitSync({
   const [choices, setChoices] = useState<Record<string, "mine" | "theirs">>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(DEFAULT_MESSAGE);
+  /** The message that the last push wrote to the branch: it is not lost any more. */
+  const [used, setUsed] = useState(DEFAULT_MESSAGE);
+  useNavigationGuard(
+    // An empty field pushes with the usual message: nothing of the person's is lost with it.
+    Object.keys(choices).length > 0 ||
+      (message.trim() !== "" && message !== used && message !== DEFAULT_MESSAGE),
+    "Your commit message and your choices for the conflicts are not used yet.",
+  );
   const [said, setSaid] = useState<{ tone: "success" | "danger" | "attention"; text: string }>();
   // Paths a pull stopped at because it took their deletion for a rename, or because their files are
   // still on the branch (`unread`).
@@ -116,7 +124,15 @@ export function GitSync({
       unread?: boolean;
     }>,
     done: string,
-    allowing: string[] = [],
+    {
+      pushes = false,
+      allowing = [],
+    }: {
+      /** A push: what it writes has the message. */
+      pushes?: boolean;
+      /** A pull that may delete these paths. */
+      allowing?: string[];
+    } = {},
   ) => {
     setBusy(true);
     setSaid(undefined);
@@ -139,6 +155,7 @@ export function GitSync({
       );
       // A pull that asks what it may delete is sent again with the same choices.
       if (!result.suspected?.length) setChoices({});
+      if (pushes && !["failed", "refused", "nothing"].includes(result.status)) setUsed(message);
       compare.reload();
       status.reload();
       operations.reload();
@@ -259,6 +276,7 @@ export function GitSync({
                 act(
                   () => api.post(`${root}/git/push`, { message: commitMessage }),
                   "Committed what is deployed here to the branch.",
+                  { pushes: true },
                 )
               }
             >
@@ -300,6 +318,7 @@ export function GitSync({
                           : commitMessage,
                     }),
                   "Committed what is deployed and what is drafted, for a developer to pick up. A plain push leaves these files on the branch while their drafts are saved.",
+                  { pushes: true },
                 )
               }
             >
@@ -326,7 +345,7 @@ export function GitSync({
                         allowDelete,
                       }),
                     "Deployed what changed on the branch.",
-                    allowDelete,
+                    { allowing: allowDelete },
                   );
                 }}
               >

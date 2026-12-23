@@ -274,6 +274,7 @@ function ReviewRequest({
         multiline: true,
         action: "Decline",
         danger: true,
+        elsewhere: true,
       });
       if (comment === null) return;
     } else {
@@ -282,6 +283,7 @@ function ReviewRequest({
         text: `${request.target.name} starts running it at once. Runs in progress there finish on the version they started with.${breakingText(shown)}`,
         action: "Promote",
         danger: true,
+        elsewhere: true,
       });
       if (!sure) return;
     }

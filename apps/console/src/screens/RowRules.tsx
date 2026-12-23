@@ -11,7 +11,7 @@ import {
 } from "@volvel/ui";
 import { ChevronDown, Ellipsis, Lock } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { api, useLoad } from "../api.ts";
+import { api, useLoad, useLoadOf } from "../api.ts";
 import { AttributeNameField, attributeReach, useAttributeNames } from "../kit/attributeNames.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { count, counted } from "../kit/format.ts";
@@ -1173,7 +1173,7 @@ export function SeeItAs({
   const [who, setWho] = useState<SeenAs>();
   const group = who && "asGroup" in who ? who.asGroup : undefined;
   const seen = who ? ("as" in who ? `as=${who.as}` : `asGroup=${who.asGroup}`) : undefined;
-  const rows = useLoad<{
+  const rows = useLoadOf<{
     items: Record<string, unknown>[];
     expanded?: Record<string, Record<string, unknown>>;
   }>(
@@ -1188,7 +1188,7 @@ export function SeeItAs({
     const label = column?.values?.find((one) => one.value === value)?.label;
     return label ?? showValue(typeOf(name), value);
   };
-  const total = useLoad<{ items: { values: { count?: number } }[] }>(
+  const total = useLoadOf<{ items: { values: { count?: number } }[] }>(
     group ? `${root}/aggregate/${table}?asGroup=${group}` : null,
   );
   const shown = rows.data?.items ?? [];

@@ -284,6 +284,9 @@ export function clearReads() {
   fallback?.clear();
 }
 
+/** What a read last gave, when it was asked: for words said outside a component. */
+export const lastRead = <T>(path: string) => active?.getQueryData<T>([path]);
+
 export function setActiveClient(client: QueryClient) {
   active = client;
 }
@@ -415,8 +418,11 @@ export function useLoad<T>(
  * `useLoad` for a read that follows what is chosen (a table's columns, a column's values): what
  * was read for the choice before is never given as this one's, nor anything when nothing is asked.
  */
-export function useLoadOf<T>(path: string | null): Loaded<T> {
-  const found = useLoad<T>(path);
+export function useLoadOf<T>(
+  path: string | null,
+  options: { every?: number | undefined } = {},
+): Loaded<T> {
+  const found = useLoad<T>(path, options);
   return path === null || found.stale ? { ...found, data: undefined } : found;
 }
 

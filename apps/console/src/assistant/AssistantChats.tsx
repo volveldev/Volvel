@@ -151,6 +151,7 @@ export function AssistantChats({
       text: `"${titleOf(item)}" and its messages are deleted. This cannot be undone.`,
       action: "Delete chat",
       danger: true,
+      elsewhere: true,
     });
     if (!sure) return;
     try {
@@ -175,6 +176,7 @@ export function AssistantChats({
       text: "Every chat of yours and its messages is deleted. This cannot be undone.",
       action: next ? "Delete all my chats" : `Delete all ${count}`,
       danger: true,
+      elsewhere: true,
     });
     if (!sure) return;
     setBusyAll(true);

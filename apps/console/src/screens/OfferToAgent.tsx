@@ -210,7 +210,14 @@ function OfferForm({
 }
 
 /** A button that opens the offer, for a script or flow in the workspace at `root` (`/tenants/:t/workspaces/:w`). */
-export function OfferButton({
+type OfferButtonProps = Parameters<typeof Offer>[0];
+
+/** The button and its dialog start afresh for another script or flow: "may now run" is of one. */
+export const OfferButton = (props: OfferButtonProps) => (
+  <Offer key={`${props.kind}:${props.path}`} {...props} />
+);
+
+function Offer({
   root,
   kind,
   path,

@@ -521,6 +521,7 @@ function RowsBrowser(
         action: "Leave",
         cancel: "Stay",
         danger: true,
+        elsewhere: true,
       });
       if (!leave) return;
     }

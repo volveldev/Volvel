@@ -9,7 +9,7 @@ import { OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Page } from "../ListScreen.tsx";
 import { folderOf, pipelineHref } from "../pipelines/pipelineRows.ts";
 import { RunName } from "../pipelines/RunName.tsx";
-import { Link } from "../router.tsx";
+import { Link, useNavigationGuard } from "../router.tsx";
 import { type TaskState, useTaskEnd } from "../tasks.ts";
 
 interface AlertRow {
@@ -160,6 +160,7 @@ export function Alerts({
   // Saving the default changes the workspace; the test posts through a connection, which is its own
   // permission (`connection:write`), so a developer who may do the one is not shut out of the other.
   const mayChange = useCan(workspaceRoot, "workspace:write");
+  useNavigationGuard(changed && mayChange, "Your changes to the alerts are not saved.");
   const mayTest = useMay(workspaceRoot, "connection:write")("connection:write");
 
   return (

@@ -1,6 +1,6 @@
 import { Button, Dialog, EmptyState, JsonView, Notice, SelectField } from "@volvel/ui";
 import { useState } from "react";
-import { api, useLoad } from "../api.ts";
+import { api, useLoad, useLoadOf } from "../api.ts";
 import { InputForm } from "../InputDialog.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { ErrorState, Loading, Pending } from "../kit/LoadState.tsx";
@@ -27,7 +27,7 @@ export function AgentAccess({ base, account }: { base: string; account: string }
   const [chosen, setChosen] = useUrlParam("item", undefined, { push: true });
   const [trying, setTrying] = useState<Tool>();
   const workspace = chosen ?? workspaces.data?.items[0]?.id;
-  const offered = useLoad<{ address: string; reachable: boolean; tools: Tool[] }>(
+  const offered = useLoadOf<{ address: string; reachable: boolean; tools: Tool[] }>(
     workspace ? `${base}/service-accounts/${account}/tools?workspace=${workspace}` : null,
   );
 

@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { isErrorCode } from "@volvel/manifest";
 import {
   CodeInputHost,
+  type ConfirmOptions,
   type Dialogs,
   DialogsProvider,
   setFailureExplainer,
@@ -12,12 +13,19 @@ import {
   useDialogs,
   useToast,
 } from "@volvel/ui";
-import { type ReactNode, useState } from "react";
-import { ApiError, codeOfWords, makeQueryClient, setActiveClient, withCode } from "./api.ts";
+import { Fragment, type ReactNode, useState } from "react";
+import {
+  ApiError,
+  codeOfWords,
+  lastRead,
+  makeQueryClient,
+  setActiveClient,
+  withCode,
+} from "./api.ts";
 import { ErrorMeans, errorDocsHref } from "./help/ErrorMeans.tsx";
 import { openHelp } from "./help/store.ts";
 import { ConsoleCodeInput } from "./kit/CodeInput.tsx";
-import { navigate, setLeaveQuestion } from "./router.tsx";
+import { match, navigate, setLeaveQuestion } from "./router.tsx";
 
 let dialogs: Dialogs | undefined;
 let toasts: Toasts | undefined;
@@ -70,11 +78,74 @@ function need<T>(value: T | undefined): T {
   return value;
 }
 
+interface NamedWorkspace {
+  name: string;
+  type: string;
+}
+
+/** The workspace on the screen, when the address is in one and it was read. */
+function workspaceHere(): NamedWorkspace[] {
+  const at = match("/t/:t/workspaces/:w/*", location.pathname);
+  const read = at && lastRead<NamedWorkspace>(`/tenants/${at.t}/workspaces/${at.w}`);
+  return read ? [read] : [];
+}
+
+/** Names the workspace that something is deleted or stopped in: the one on the screen, or `of`. */
+export function WorkspaceLine({
+  of = workspaceHere(),
+  className = "",
+}: {
+  of?: readonly NamedWorkspace[];
+  className?: string;
+}) {
+  if (of.length === 0) return null;
+  return (
+    <span className={`block [overflow-wrap:anywhere] ${className}`}>
+      {of.length === 1 ? "Workspace: " : "Workspaces: "}
+      {of.map((one, at) => (
+        <Fragment key={`${one.name} ${one.type}`}>
+          {at > 0 ? ", " : ""}
+          <strong>{one.name}</strong> {one.type === "production" ? "(production)" : "(dev)"}
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * `elsewhere` is set on a question that is not about the workspace on the screen: one that names
+ * another workspace, or is about something of the person's own, such as a chat. `workspaces` are
+ * the ones it is about, on a screen that shows those of several.
+ */
+type Asked<T> = T & { elsewhere?: true; workspaces?: readonly NamedWorkspace[] };
+
+/**
+ * A question that deletes, replaces or stops something in a workspace says which workspace, and
+ * whether it is production: the same names are in dev and in production.
+ */
+function inWorkspace<T extends ConfirmOptions>({ elsewhere, workspaces, ...asked }: Asked<T>): T {
+  const options = asked as unknown as T;
+  const of = workspaces ?? (options.danger && !elsewhere ? workspaceHere() : []);
+  if (of.length === 0) return options;
+  return {
+    ...options,
+    text: (
+      <>
+        {options.text}
+        <WorkspaceLine of={of} className={options.text ? "mt-2" : ""} />
+      </>
+    ),
+  };
+}
+
+type OptionsOf<K extends keyof Dialogs> = Parameters<Dialogs[K]>[0];
+
 /** Asks before acting. Each resolves when the person answers. */
-export const ask: Dialogs = {
-  confirm: (options) => need(dialogs).confirm(options),
-  prompt: (options) => need(dialogs).prompt(options),
-  typeToConfirm: (options) => need(dialogs).typeToConfirm(options),
+export const ask = {
+  confirm: (options: Asked<OptionsOf<"confirm">>) => need(dialogs).confirm(inWorkspace(options)),
+  prompt: (options: Asked<OptionsOf<"prompt">>) => need(dialogs).prompt(inWorkspace(options)),
+  typeToConfirm: (options: Asked<OptionsOf<"typeToConfirm">>) =>
+    need(dialogs).typeToConfirm(inWorkspace(options)),
 };
 
 /**
