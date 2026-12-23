@@ -212,9 +212,9 @@ export class JobQueue {
     return (await this.#boss.complete(queue, id, output ?? null, within(trx))).affected > 0;
   }
 
-  /** Fails the attempt. The job is retried if it has retries left. */
-  async fail(queue: string, id: string, error: object): Promise<boolean> {
-    return (await this.#boss.fail(queue, id, error)).affected > 0;
+  /** Fails the attempt, with `trx` in that transaction. The job is retried if it has retries left. */
+  async fail(queue: string, id: string, error: object, trx?: AnyTransaction): Promise<boolean> {
+    return (await this.#boss.fail(queue, id, error, within(trx))).affected > 0;
   }
 
   /**
@@ -226,8 +226,8 @@ export class JobQueue {
     return (await this.#boss.cancel(queue, id, within(trx))).affected > 0;
   }
 
-  async state(queue: string, id: string): Promise<JobState | null> {
-    const [job] = await this.#boss.findJobs(queue, { id });
+  async state(queue: string, id: string, trx?: AnyTransaction): Promise<JobState | null> {
+    const [job] = await this.#boss.findJobs(queue, { id, ...within(trx) });
     return job?.state ?? null;
   }
 

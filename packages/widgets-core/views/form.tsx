@@ -6,6 +6,7 @@ import {
   DateField,
   EmptyState,
   FieldMarks,
+  halfTypedIn,
   type JsonSchema,
   MoneyField,
   MultiSelectField,
@@ -13,8 +14,10 @@ import {
   NumberField,
   type Option,
   SelectField,
+  stopAtHalfTyped,
   TextAreaField,
   TextField,
+  useToastIfAny,
 } from "@volvel/ui";
 import type { ColumnInfo, RecordData, WidgetViewProps } from "@volvel/widgets";
 import { moneyFormatOf, mustGive } from "@volvel/widgets";
@@ -26,6 +29,7 @@ import {
   roundedOf,
 } from "@volvel/widgets/internal/json";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { defaultColumns } from "./cells.tsx";
 import { offeredFor } from "./format.ts";
 
 /** One field of the form, as `config.fields` lists it. */
@@ -130,8 +134,11 @@ function schemaOf(column: FormColumn, kind: Kind, held: unknown): JsonSchema {
   let one: JsonSchema;
   switch (kind) {
     case "integer":
-    case "money":
       one = { type: "integer" };
+      break;
+    case "money":
+      // Kept in whole units, a column of numbers takes a part of one: 12.50 dollars.
+      one = { type: column.type.toLowerCase() === "number" ? "number" : "integer" };
       break;
     case "number":
       one = { type: "number" };
@@ -319,6 +326,7 @@ function FormBody({
   choices,
   viewer,
   close: onClose,
+  unsaved,
 }: FormViewProps & { record: RecordData }) {
   const edit = config.mode === "edit";
   const columns = data.columns as readonly FormColumn[];
@@ -389,6 +397,42 @@ function FormBody({
   const [pending, setPending] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const off = building || pending;
+  // A form is sent by its own button, so another record chosen under it does not send it: the host
+  // says what was typed and not saved. One that was being sent goes on, and says if it fails.
+  const toast = useToastIfAny();
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const [name] = defaultColumns(columns);
+  const named = name ? original?.[name.name] : undefined;
+  const about =
+    typeof named === "string" || typeof named === "number" ? String(named) : "the record before";
+  // A field keeps half a value to itself: the form looks once the field has read what was typed.
+  const [half, setHalf] = useState(false);
+  const look = () => queueMicrotask(() => setHalf(halfTypedIn(form.current) !== undefined));
+  // What was sent and taken is saved, though the record is not read again yet: `baseOf` has it.
+  const dirty =
+    edit &&
+    !pending &&
+    (half ||
+      fields.some(({ column }) => {
+        const kind = kindOf(byName.get(column) as FormColumn);
+        const base = baseOf(column, original);
+        const text = typed[column];
+        // Text put back as it was is no change, also when it is no JSON to read.
+        const read =
+          text === undefined || text === jsonText(base)
+            ? { ok: true, value: text === undefined ? values[column] : base }
+            : jsonIn(text);
+        return problems[column] !== undefined || !read.ok || !agree(kind, read.value, base);
+      }));
+  useEffect(() => {
+    unsaved?.(dirty ? `What you typed for ${about} was not saved.` : undefined);
+  }, [unsaved, dirty, about]);
 
   // The record read again with another value for a column: a field nobody touched takes it, and
   // one that was touched keeps what was typed, said so.
@@ -415,6 +459,9 @@ function FormBody({
     const next = { ...now };
     const kept = new Set<string>();
     const others: string[] = [];
+    // Saved, and the record reads as it did before that save: its action does not write the
+    // column, or the old value was put back. Nobody can say which, so nobody is named.
+    const notTaken: string[] = [];
     for (const field of changed) {
       const name = field.column;
       const kind = kindIn(name);
@@ -428,7 +475,8 @@ function FormBody({
       delete saved.current[name];
       if (!holds(base) && !holds(original[name])) {
         kept.add(name);
-        if (!ownSave) others.push(field.label?.trim() || byName.get(name)?.label || words(name));
+        const label = field.label?.trim() || byName.get(name)?.label || words(name);
+        if (!ownSave) (agree(kind, before[name], original[name]) ? notTaken : others).push(label);
         continue;
       }
       const none = kind === "json" ? (original[name] ?? null) === null : isEmpty(original[name]);
@@ -441,11 +489,17 @@ function FormBody({
       for (const field of changed) if (!kept.has(field.column)) delete rest[field.column];
       return rest;
     });
-    if (others.length > 0) {
-      setNote(
-        `${others.join(", ")} ${others.length === 1 ? "was" : "were"} changed by someone else. What you typed is kept.`,
-      );
-    }
+    const says = [
+      ...(others.length > 0
+        ? [`${others.join(", ")} ${others.length === 1 ? "was" : "were"} changed by someone else.`]
+        : []),
+      ...(notTaken.length > 0
+        ? [
+            `${notTaken.join(", ")} ${notTaken.length === 1 ? "does" : "do"} not hold what you saved.`,
+          ]
+        : []),
+    ];
+    if (says.length > 0) setNote(`${says.join(" ")} What you typed is kept.`);
   }, [original]);
 
   const info = (field: FieldConfig) => {
@@ -527,6 +581,7 @@ function FormBody({
     if (off || !act) return;
     setFailure(undefined);
     setNote(undefined);
+    if (stopAtHalfTyped(form.current)) return;
     const found = check();
     setErrors(found);
     const first = Object.keys(found)[0];
@@ -574,7 +629,9 @@ function FormBody({
       });
     } catch (caught) {
       setPending(false);
-      setFailure(caught instanceof Error ? caught.message : "It could not be sent. Try again.");
+      const message = caught instanceof Error ? caught.message : "It could not be sent. Try again.";
+      if (here.current) setFailure(message);
+      else toast?.danger(`What you typed for ${about} was not saved. ${message}`);
       return;
     }
     setPending(false);
@@ -590,6 +647,10 @@ function FormBody({
       return;
     }
     if ("cancelled" in outcome) return;
+    if (!here.current) {
+      toast?.danger(`What you typed for ${about} was not saved. ${outcome.message}`);
+      return;
+    }
     const fromServer: Record<string, string> = {};
     for (const [path, message] of Object.entries(outcome.fields ?? {})) {
       fromServer[columnOf(path)] = message;
@@ -801,6 +862,8 @@ function FormBody({
         noValidate
         aria-busy={pending}
         onSubmit={submit}
+        onInput={look}
+        onBlur={look}
         className="flex min-w-0 flex-col gap-4"
       >
         {failure ? <Notice tone="danger">{failure}</Notice> : null}

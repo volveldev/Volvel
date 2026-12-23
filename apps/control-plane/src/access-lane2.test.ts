@@ -204,6 +204,11 @@ describe("releases of access, lane acc2", () => {
     const mine = await carol.get(`${at()}/releases`);
     expect(mine.status, JSON.stringify(mine.body)).toBe(200);
     expect(mine.body.items.map((row: Any) => row.id)).toEqual([one.body.release.id]);
+    // One by itself follows the same rule: their own, and nobody else's.
+    expect((await carol.get(`${at()}/releases/${one.body.release.id}`)).body.id).toBe(
+      one.body.release.id,
+    );
+    expect((await carol.get(`${at()}/releases/${two.body.release.id}`)).status).toBe(404);
     const withdrawn = await carol.post(`${at()}/releases/${one.body.release.id}/decision`, {
       decision: "withdraw",
     });

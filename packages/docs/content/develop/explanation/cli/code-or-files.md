@@ -34,6 +34,8 @@ To move a resource, give it the new `path` and set `key` to the path it had. Dep
 
 Without `key`, a move looks like a delete and a create. When the deleted resource holds rows, runs or history, the deploy refuses: `This deploy would delete something that holds history or data, and create something of the same kind.` Give the new one the old one's key, or allow the deletion by name with `--allow-delete <path>`.
 
+After a rename, the old path is free, but the key is not. A new resource that you make in the console at the old path gets a key of its own: the path with a number after it, such as `hello-2`. Its file says that `key:`. In your own files and code, you write the `key` of the new resource. Without it, the build stops, because two resources have the same key.
+
 A script or flow is offered to agents as a tool. Its name is the one its author chose, or `run_<path>` for a script and `start_<path>` for a flow, with `/` written `__` and `-` written `_`, cut at 64 characters. `get_run`, `get_flow_run`, `list_approvals` and `decide_approval` are taken. Renaming a path renames its tool, and a promotion to production lists that as a breaking change.
 
 ## How it fits

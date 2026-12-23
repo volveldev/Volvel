@@ -10,7 +10,7 @@ import {
   SideSheet,
   ToastProvider,
 } from "@volvel/ui";
-import type { DeployedWidget } from "@volvel/widgets";
+import type { DeployedWidget, ValueFormat } from "@volvel/widgets";
 import { keepAnswer } from "@volvel/widgets/internal/json";
 import { corePack } from "@volvel/widgets-core/views";
 import { labsPack } from "@volvel/widgets-labs/views";
@@ -100,6 +100,14 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
       if (filters && Object.keys(filters).length > 0) query.set("filters", JSON.stringify(filters));
       query.set("zone", Intl.DateTimeFormat().resolvedOptions().timeZone);
       return choicesOf(await api.get<FilterOptions>(`${workspaceApi()}/filter-options?${query}`));
+    },
+    async formats() {
+      const query = new URLSearchParams({ of: "interface", path, page });
+      return (
+        await api.get<{ formats: Record<string, ValueFormat> }>(
+          `${workspaceApi()}/filter-formats?${query}`,
+        )
+      ).formats;
     },
     async act(widget, at, given) {
       try {

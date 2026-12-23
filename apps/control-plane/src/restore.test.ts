@@ -1,5 +1,5 @@
 import { dataRoleName, openExternalPostgres, sql } from "@volvel/db";
-import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
+import { createTestDatabase, dropDatabases, type TestDatabase } from "@volvel/db/testing";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
@@ -132,17 +132,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await t.stop();
-  for (const name of toDrop) {
-    await sql
-      .raw(`drop database if exists "${name}" with (force)`)
-      .execute(t.db)
-      .catch(() => {});
-    await sql
-      .raw(`drop role if exists "${dataRoleName(name)}"`)
-      .execute(t.db)
-      .catch(() => {});
-  }
-  await database.drop();
+  // Its other name's role holds rights in it too, so the two go together.
+  await dropDatabases([nameOf(database.connectionString), ...toDrop]);
 }, 30_000);
 
 describe("a database restored onto another server", () => {

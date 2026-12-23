@@ -18,7 +18,7 @@ By the end you will have chosen who is told when a run of this workspace fails f
 
 :::steps
 1. Open **Configure**, then **Alerts**.
-2. Under **This workspace's default**, choose a script in **Start a script**, a connection in **Post to a connection**, or both. **None** turns one off.
+2. Under **This workspace's default**, choose a script in **Start a script**, a connection in **Post to a connection**, or both. **None** turns one off. With **None** in both, the workspace sends no alert by default.
 3. Press **Save**. The console says "Alerts will go there from the next failure."
 4. With a connection chosen, press **Send a test alert**. It reads "Sending…" while a worker posts it. The answer is "The test alert was posted." or the reason it was not.
 :::

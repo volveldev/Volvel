@@ -1,4 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { CompiledQuery, Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import copyStreams from "pg-copy-streams";
@@ -308,9 +309,6 @@ export interface DataStoreOptions {
   onConnectionError?: (error: Error) => void;
 }
 
-/** Whether a store has said once that Postgres would not let its model connections have a limit. */
-let tempLimitRefused = false;
-
 function pool(
   connectionString: string,
   max: number,
@@ -358,7 +356,8 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
     // Derived like the password: never stored here, and the same on every replica.
     const claimKey = createHmac("sha256", options.secret).update(`claim-key:${database}`).digest();
 
-    if (options.setUp !== false) await setUp(owner, options, role, password, claimKey);
+    const notGranted =
+      options.setUp === false ? undefined : await setUp(owner, options, role, password, claimKey);
 
     const address = new URL(options.connectionString);
 
@@ -368,13 +367,14 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
     const rows = new Kysely<PlatformSchema>({ dialect: new PostgresDialect({ pool: rowsPool }) });
     // Made lazily by `pg`: a store whose workspaces have no models opens none of these.
     const tempLimit = options.modelTempFileLimitMb ?? 0;
+    let tempLimitRefused = false;
     const models = new Kysely<PlatformSchema>({
       dialect: new PostgresDialect({
         pool: pool(address.toString(), options.modelConnections ?? 2, options, "volvel-models"),
         // A model that spills to disk stops at the limit, not when the disk is full (#401). The
         // setting is Postgres's to allow: `temp_file_limit` is a superuser's unless it was granted
         // (`grant set on parameter`, Postgres 15), which `setUp` tries. Without it, a run goes on
-        // under the server's own limit, and this is said once.
+        // under the server's own limit, and this is said once, with why it was not granted.
         ...(tempLimit > 0
           ? {
               onCreateConnection: async (connection) => {
@@ -387,7 +387,7 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
                     tempLimitRefused = true;
                     options.onConnectionError?.(
                       new Error(
-                        `Model runs have no limit on temporary files: Postgres refused MODEL_TEMP_FILE_LIMIT_MB (${(error as Error).message}). Grant it to the data role with "grant set on parameter temp_file_limit to ${role}", or set it on the server.`,
+                        `Model runs have no limit on temporary files: Postgres refused MODEL_TEMP_FILE_LIMIT_MB (${(error as Error).message}).${notGranted ? ` Volvel could not give the data role the right to it: ${notGranted.message}.` : ""} Grant it to the data role with "grant set on parameter temp_file_limit to ${role}", or set it on the server.`,
                       ),
                     );
                   }
@@ -456,15 +456,44 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
  */
 export const POLICY_NAMES = ["rows", "rows_read", "rows_insert", "rows_update", "rows_delete"];
 
-/** Makes sure the catalog exists, the role signs in with its password, and it may use every workspace table. */
+/**
+ * Lets the data role hold a limit on temporary files (#401). Only Postgres 15 and later know the
+ * grant, and only an owner allowed to give it can: either may say no, which is answered, not
+ * thrown. Every data role of the server has its right in one row of the catalog, and Postgres
+ * refuses the second of two changes to it at one time: that refusal alone is tried again.
+ */
+async function grantTempLimit(
+  trx: Kysely<PlatformSchema>,
+  role: string,
+): Promise<Error | undefined> {
+  for (let tries = 1; ; tries += 1) {
+    await sql`savepoint vx_temp_limit`.execute(trx);
+    try {
+      await sql`grant set on parameter temp_file_limit to ${sql.id(role)}`.execute(trx);
+      await sql`release savepoint vx_temp_limit`.execute(trx);
+      return undefined;
+    } catch (error) {
+      await sql`rollback to savepoint vx_temp_limit`.execute(trx);
+      if (tries === 50 || !/tuple concurrently/.test((error as Error).message)) {
+        return error as Error;
+      }
+      await sleep(Math.random() * 100);
+    }
+  }
+}
+
+/**
+ * Makes sure the catalog exists, the role signs in with its password, and it may use every
+ * workspace table. Answers why the role has no right to a limit on temporary files, if it has none.
+ */
 async function setUp(
   owner: Kysely<PlatformSchema>,
   options: DataStoreOptions,
   role: string,
   password: string,
   claimKey: Buffer,
-): Promise<void> {
-  await owner.transaction().execute(async (trx) => {
+): Promise<Error | undefined> {
+  return owner.transaction().execute(async (trx) => {
     await sql`select pg_advisory_xact_lock(${SETUP_LOCK})`.execute(trx);
     if (!options.platform) await sql.raw(CATALOG).execute(trx);
     await sql.raw(CLAIMS).execute(trx);
@@ -505,15 +534,7 @@ async function setUp(
         trx,
       );
     }
-    // So that the model connections may hold a limit on temporary files (#401). Only Postgres 15
-    // and later know the grant, and only an owner allowed to give it can: either may say no.
-    await sql`savepoint vx_temp_limit`.execute(trx);
-    try {
-      await sql`grant set on parameter temp_file_limit to ${sql.id(role)}`.execute(trx);
-      await sql`release savepoint vx_temp_limit`.execute(trx);
-    } catch {
-      await sql`rollback to savepoint vx_temp_limit`.execute(trx);
-    }
+    const notGranted = await grantTempLimit(trx, role);
     // Tables made before this role existed, by an earlier version.
     const schemas = await sql<{ name: string }>`
         select nspname as name from pg_namespace where nspname ~ '^ws_[0-9a-f]{32}$'
@@ -546,5 +567,6 @@ async function setUp(
         trx,
       );
     }
+    return notGranted;
   });
 }
