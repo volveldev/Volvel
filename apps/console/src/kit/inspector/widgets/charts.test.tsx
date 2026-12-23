@@ -405,6 +405,8 @@ test("look: show values on bars, axis titles with what they say, and a named pal
   // The axes are untitled until asked, as the boards draw them: the switch starts off.
   expect(last().config?.axisTitles).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: /^Colors/ }));
+  // The canvas is not drawn in the tenant's brand, and says so where the colors are chosen.
+  expect(await screen.findByText(/The published app starts with your brand color/)).toBeTruthy();
   fireEvent.click(await screen.findByRole("radio", { name: /Warm/ }));
   expect(last().config?.colors).toBe("warm");
 });

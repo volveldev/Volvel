@@ -290,6 +290,7 @@ export function ChoiceRow<Value extends string>({
   icon,
   value,
   options,
+  note,
   onChange,
 }: {
   idPrefix: string;
@@ -297,6 +298,8 @@ export function ChoiceRow<Value extends string>({
   icon?: ComponentType<{ size?: number; className?: string; "aria-hidden"?: boolean | "true" }>;
   value: Value | undefined;
   options: readonly { value: Value; label: string; swatches?: readonly string[] }[];
+  /** Said under the choices: what the canvas cannot show of them. */
+  note?: string;
   onChange: (value: Value) => void;
 }) {
   const current = options.find((one) => one.value === value);
@@ -336,6 +339,7 @@ export function ChoiceRow<Value extends string>({
               </label>
             );
           })}
+          {note ? <p className="m-0 px-3 pt-1 text-meta text-ink-muted">{note}</p> : null}
         </fieldset>
       }
     />

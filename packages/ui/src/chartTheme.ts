@@ -1,4 +1,5 @@
 import type { Config } from "vega-lite";
+import { colorDistance } from "./contrast.ts";
 
 /** The theme tokens a chart is drawn with, as the values they have where the chart sits. */
 export interface ChartTokens {
@@ -67,25 +68,64 @@ function isLight(color: string): boolean {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 140;
 }
 
+/** The action color of the kit itself, as `tokens.css` has it: the colors below were chosen beside it. */
+const KIT_ACTION = { light: "#0b6b88", dark: "#5cc2e6" };
+
+/**
+ * What stands in for a color that a brand is too near to, in the order of `seriesColors`: magenta
+ * for amber, pink for violet, cyan for green, gold for red, olive for blue, tan for gray. Each was
+ * measured against its neighbours, also as a color-blind person sees them, and has a contrast of 3
+ * or more with the surface.
+ */
+const STAND_INS = {
+  light: ["#c8327f", "#b8509c", "#1a8fbd", "#a87f0c", "#8c8a10", "#b07a35"],
+  dark: ["#ee4f8f", "#e4557a", "#dd3f9b", "#c9429f", "#b85ae0", "#e8623a"],
+};
+
+/** How far apart two colors must look (`colorDistance`): drawn side by side, and anywhere in one chart. */
+const BESIDE = 15;
+const ANYWHERE = 10;
+
 /**
  * The colors of a chart's series, in the order they are given out. Neighbours differ in hue as
  * well as in lightness (teal, amber, violet, green, coral, blue, gray), so that two series drawn
  * side by side are never two greens, in either theme. The first is the theme's action color.
+ *
+ * A tenant's brand sets that first color, and it can be as green as the fixed green. So a fixed
+ * color that is too near the brand gives its place to a stand-in, and is left out when the stand-in
+ * is too near one of the others.
  */
 export function seriesColors(tokens: ChartTokens): string[] {
-  const dark = isLight(tokens.ink);
-  const fixed = dark
-    ? { violet: "#a78bfa", blue: "#7aa7ff" }
-    : { violet: "#6741d9", blue: "#2f5fd0" };
-  return [
-    tokens.action,
+  const scheme = isLight(tokens.ink) ? "dark" : "light";
+  const fixed = [
     tokens.attention,
-    fixed.violet,
+    scheme === "dark" ? "#a78bfa" : "#6741d9",
     tokens.success,
     tokens.danger,
-    fixed.blue,
+    scheme === "dark" ? "#7aa7ff" : "#2f5fd0",
     tokens.inkMuted,
-  ].filter((color) => color !== "");
+  ];
+  const brand = tokens.action;
+  const apart = (a: string, b: string) => colorDistance(a, b) ?? Number.POSITIVE_INFINITY;
+  if (brand === "" || apart(brand, KIT_ACTION[scheme]) < 1) {
+    return [brand, ...fixed].filter((color) => color !== "");
+  }
+
+  const colors = [brand];
+  fixed.forEach((color, at) => {
+    const fits = (candidate: string) =>
+      candidate !== "" &&
+      colors.every((other, index) => {
+        // Two of the fixed colors were chosen together, and stay as they are.
+        const together = index > 0 && candidate === color && fixed.includes(other);
+        const beside = index === colors.length - 1;
+        if (together && (!beside || other === fixed[at - 1])) return true;
+        return apart(candidate, other) >= (beside ? BESIDE : ANYWHERE);
+      });
+    const chosen = [color, STAND_INS[scheme][at] ?? ""].find(fits);
+    if (chosen) colors.push(chosen);
+  });
+  return colors;
 }
 
 /**

@@ -539,6 +539,8 @@ export function ChartDisplay({ env, data }: SectionProps) {
             { value: "warm", label: "Warm", swatches: palette("warm") },
             { value: "mono", label: "Grays", swatches: palette("mono") },
           ]}
+          // The console keeps its own look, so the canvas is not drawn in the tenant's brand.
+          note="The canvas shows App theme in the console's colors. The published app starts with your brand color, and its other colors are easy to tell from it."
           onChange={(next) =>
             set("colors", next === "theme" ? undefined : next, "changing the colors")
           }

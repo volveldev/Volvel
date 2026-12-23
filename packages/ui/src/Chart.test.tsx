@@ -9,7 +9,7 @@ const tokens: ChartTokens = {
   ink: "#16202e",
   inkMuted: "#5b6777",
   line: "#d3dae2",
-  action: "#0e5f7a",
+  action: "#0b6b88",
   actionSoft: "#dcedf3",
   attention: "#b45309",
   success: "#1f7a4d",
@@ -46,7 +46,7 @@ describe("chart theme", () => {
     const config = chartConfig(tokens);
     expect(config.background).toBe("transparent");
     expect(config.font).toBe("Inter, sans-serif");
-    expect(config.mark).toEqual({ color: "#0e5f7a" });
+    expect(config.mark).toEqual({ color: "#0b6b88" });
     expect(config.text).toEqual({ color: "#16202e", fontSize: 11 });
     // Quiet axes: muted labels, one rule color, no box, no axis lines.
     expect(config.axis).toMatchObject({
@@ -61,9 +61,9 @@ describe("chart theme", () => {
     expect(config.title).toEqual({ color: "#16202e", subtitleColor: "#5b6777" });
     // Neighbours differ in hue: teal, amber, violet, green, coral, blue, grey.
     expect(config.range).toEqual({
-      category: ["#0e5f7a", "#b45309", "#6741d9", "#1f7a4d", "#b3261e", "#2f5fd0", "#5b6777"],
-      ramp: ["#dcedf3", "#0e5f7a"],
-      heatmap: ["#dcedf3", "#0e5f7a"],
+      category: ["#0b6b88", "#b45309", "#6741d9", "#1f7a4d", "#b3261e", "#2f5fd0", "#5b6777"],
+      ramp: ["#dcedf3", "#0b6b88"],
+      heatmap: ["#dcedf3", "#0b6b88"],
     });
   });
 
