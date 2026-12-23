@@ -179,7 +179,7 @@ const object = (
 });
 
 const FILTER_SCHEMA = {
-  description: `A filter: \`{ "column": "status", "op": "eq", "value": "open" }\`, or \`{ "and": [...] }\` / \`{ "or": [...] }\` of such, at most 50 conditions. \`op\` is one of ${ROW_OPERATORS.join(", ")}. \`ne\` skips nulls: add \`is_null\` for them. A reference column takes the ID, key or display of the row it points to.`,
+  description: `A filter: \`{ "column": "status", "op": "eq", "value": "open" }\`, or \`{ "and": [...] }\` / \`{ "or": [...] }\` of such, at most 50. \`op\` is one of ${ROW_OPERATORS.join(", ")}. \`ne\` skips nulls: add \`is_null\` for them. A reference column takes the ID, key or display of the row it points to.`,
   type: "object",
 };
 
