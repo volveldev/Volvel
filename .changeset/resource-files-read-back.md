@@ -20,11 +20,11 @@
   Run `volvel schemas` to get the new schemas.
 - **A push writes a file only where Volvel reads it back.** Before, the file of a folder that `roots:`
   in `volvel.yaml` also names was written to a place where the next build refused it. Volvel now
-  writes it to a place where it is read as that folder. If `volvel.yaml` leaves no such place, for
-  example because `ignore:` names the folder, the push writes nothing and names the file.
-- **A pull from Git asks before it deletes what is in a folder that Volvel does not read.** Before,
-  a file that was still on the branch, but in a folder that `ignore:` names or in a folder named
-  `build`, `dist` or `node_modules`, was taken as deleted. The next pull deleted its resource from
+  writes it to a place where it is read as that folder. If `volvel.yaml` leaves no such place, the
+  push writes nothing and names the file. This happens when `ignore:` names the folder.
+- **A pull from Git asks before it deletes what is in a folder that Volvel does not read.** This is
+  a folder that `ignore:` names, or a folder named `build`, `dist` or `node_modules`. Before, a file
+  there was taken as deleted, though it was still on the branch. The next pull deleted its resource from
   the workspace: a page or an app was gone, a schedule stopped, and a table was retired with its rows
   kept. The pull now changes nothing, names the files, and says how to keep the resources. To delete
   them, press **Delete them anyway**.
