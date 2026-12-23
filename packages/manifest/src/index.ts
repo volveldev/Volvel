@@ -91,6 +91,12 @@ export {
   StoredResource,
 } from "./envelope.js";
 export { ERROR_CODES, type ErrorCode, type ErrorCodeEntry, isErrorCode } from "./errors.js";
+export {
+  PASSPHRASE_HEADER,
+  PLAIN_PASSPHRASE_HEADER,
+  passphraseHeaders,
+  passphraseOf,
+} from "./export-passphrase.js";
 export * from "./figures.js";
 export { fileSchemas } from "./file-schema.js";
 export {

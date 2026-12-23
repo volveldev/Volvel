@@ -9,6 +9,7 @@ import type {
   TypeBoxTypeProvider,
 } from "@fastify/type-provider-typebox";
 import { newId } from "@volvel/db";
+import { PASSPHRASE_HEADER, PLAIN_PASSPHRASE_HEADER, passphraseOf } from "@volvel/manifest";
 import { Type } from "typebox";
 import { badRequest, HttpError, notFound } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
@@ -24,6 +25,37 @@ const MIN_PASSPHRASE = 12;
 const MAX_IMPORT_BYTES = 50 * 1024 ** 3;
 /** How long an uploaded export waits. */
 const STAGE_HOURS = 1;
+
+/** The header that carries an export's passphrase to an import, and the one older command lines send. */
+const PassphraseHeaders = Type.Object({
+  [PASSPHRASE_HEADER]: Type.Optional(
+    Type.String({
+      description:
+        "The export's passphrase, as UTF-8 and percent-encoded, as `encodeURIComponent` does. Any passphrase can be sent this way.",
+    }),
+  ),
+  [PLAIN_PASSPHRASE_HEADER]: Type.Optional(
+    Type.String({
+      description:
+        "The export's passphrase as it is, for clients made before version 0.15.0. A header cannot carry characters outside Latin-1 or a space at either end. Not read when the encoded header is there.",
+    }),
+  ),
+});
+type Headers = Readonly<Record<string, string | string[] | undefined>>;
+const givenPassphrase = (headers: Headers) => {
+  try {
+    return passphraseOf(headers);
+  } catch {
+    throw badRequest(`The header ${PASSPHRASE_HEADER} is not percent-encoded UTF-8 text.`);
+  }
+};
+const neededPassphrase = (headers: Headers) => {
+  const passphrase = givenPassphrase(headers);
+  if (passphrase === undefined) {
+    throw badRequest(`Send the export's passphrase in the header ${PASSPHRASE_HEADER}.`);
+  }
+  return passphrase;
+};
 
 const Passphrase = Type.String({ minLength: MIN_PASSPHRASE, maxLength: 500 });
 
@@ -264,7 +296,6 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       inspection: Inspection,
     });
     const StagedParams = Type.Object({ id: Id });
-    const OptionalPassphrase = Type.Object({ "x-export-passphrase": Type.Optional(Type.String()) });
     const findStaged = async (id: string) => {
       const row = await db
         .selectFrom("import_staging")
@@ -336,14 +367,14 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           tags: ["portability"],
           params: StagedParams,
           querystring: Type.Object({ slug: Type.Optional(Slug) }),
-          headers: OptionalPassphrase,
+          headers: PassphraseHeaders,
           response: { 200: Staged },
         },
       },
       async ({ params, query, headers }) => {
         const row = await findStaged(params.id);
         const inspection = await inspectImport(kernel, stagedPath(row.id), {
-          passphrase: headers["x-export-passphrase"],
+          passphrase: givenPassphrase(headers),
           slug: query.slug,
         });
         return {
@@ -377,15 +408,16 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               }),
             ),
           }),
-          headers: Type.Object({ "x-export-passphrase": Type.String({ minLength: 1 }) }),
+          headers: PassphraseHeaders,
           response: { 201: Type.Object({}, { additionalProperties: true }) },
         },
       },
       async ({ ctx, params, query, headers }, reply) => {
+        const passphrase = neededPassphrase(headers);
         const row = await findStaged(params.id);
         ctx.mutated = true;
         const report = await importTenant(kernel, ctx.actor, stagedPath(row.id), {
-          passphrase: headers["x-export-passphrase"],
+          passphrase,
           slug: query.slug,
           dataLocation: query.dataLocation,
           keepSignIns: query.keepSignIns,
@@ -445,11 +477,12 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             // Read as bytes, as sent: the schema says only that a body is taken.
             body: Type.Unknown(),
             querystring: Type.Object({ name: Type.Optional(Type.String({ maxLength: 200 })) }),
-            headers: OptionalPassphrase,
+            headers: PassphraseHeaders,
             response: { 201: Staged },
           },
         },
         async ({ ctx, body, query, headers }, reply) => {
+          const passphrase = givenPassphrase(headers);
           await ensureStageDir();
           const id = newId();
           const path = stagedPath(id);
@@ -464,7 +497,7 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           let inspection: Awaited<ReturnType<typeof inspectImport>>;
           try {
             inspection = await inspectImport(kernel, path, {
-              passphrase: headers["x-export-passphrase"],
+              passphrase,
             });
           } catch (error) {
             await rm(path, { force: true });
@@ -511,7 +544,7 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             summary: "Import an exported tenant as a new tenant on this instance",
             description:
               "For operators. The request body is the export file. Send its passphrase in the " +
-              "`x-export-passphrase` header. The whole file is checked against its own list of " +
+              "`x-export-passphrase-encoded` header, percent-encoded. The whole file is checked against its own list of " +
               "contents before anything is written, and the tenant arrives entirely or not at " +
               "all. IDs are kept. Members are matched by email: someone who already has an " +
               "account here keeps it, as it is, and nothing of the export's is applied to it. An " +
@@ -535,7 +568,7 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 }),
               ),
             }),
-            headers: Type.Object({ "x-export-passphrase": Type.String({ minLength: 1 }) }),
+            headers: PassphraseHeaders,
             response: {
               201: Type.Object({
                 tenant: Type.Object({
@@ -583,6 +616,7 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         async ({ ctx, query, headers, body }, reply) => {
           if (!(body instanceof Readable))
             throw badRequest("Send the export file as the request body.");
+          const passphrase = neededPassphrase(headers);
           const dir = await mkdtemp(join(tmpdir(), "tenant-import-"));
           const path = join(dir, "export.tar");
           try {
@@ -605,7 +639,7 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             await pipeline(body, limit, createWriteStream(path, { flags: "wx", mode: 0o600 }));
             ctx.mutated = true;
             const report = await importTenant(kernel, ctx.actor, path, {
-              passphrase: headers["x-export-passphrase"],
+              passphrase,
               slug: query.slug,
               dataLocation: query.dataLocation,
               keepSignIns: query.keepSignIns,

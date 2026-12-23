@@ -1,3 +1,4 @@
+import { passphraseHeaders } from "@volvel/manifest";
 import {
   Button,
   CheckboxField,
@@ -1267,7 +1268,7 @@ async function sendTar<T>(path: string, file: File, passphrase: string): Promise
     method: "POST",
     headers: {
       "content-type": "application/x-tar",
-      ...(passphrase ? { "x-export-passphrase": passphrase } : {}),
+      ...passphraseHeaders(passphrase),
     },
     body: file,
   });
@@ -1284,7 +1285,7 @@ async function withPassphrase<T>(
 ): Promise<T> {
   const response = await apiFetch(path, {
     method,
-    headers: passphrase ? { "x-export-passphrase": passphrase } : {},
+    headers: passphraseHeaders(passphrase),
   });
   const text = await response.text();
   const body = text === "" ? {} : JSON.parse(text);

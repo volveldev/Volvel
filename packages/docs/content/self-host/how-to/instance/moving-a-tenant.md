@@ -112,7 +112,7 @@ The tenant is in **All tenants** with the same name, the slug you chose, and the
 
 - **"This tenant is already on this instance. Delete it here first if it should be replaced."** The check line "This tenant is on this instance already" fails and **Import tenant** stays disabled. Delete the tenant, or import elsewhere.
 - **"Another tenant here already uses the slug "X". Import with a different slug."** Type a different **Slug on this instance**.
-- **"The passphrase does not open this export."** Retype it. Without the right passphrase the secrets cannot be read.
+- **"The passphrase does not open this export."** Retype it. Without the right passphrase the secrets cannot be read. A command line before version 0.15.0 cannot send a passphrase that has a space at one end or characters that are not Western European. Use the console, or a newer command line. An import by the API sends the passphrase percent-encoded in the header `x-export-passphrase-encoded`.
 - **"Made by an instance at another version: upgrade one of them first."** The two instances must be at the same migration level.
 - **"This file is not a tenant export."**, or "The export is damaged: PATH is not what was written." The file is not what an export wrote. Make a new export.
 - **"The uploaded file is no longer here: another replica of the control plane kept it, or it was removed. Upload it again."** An upload is kept on the replica that received it, for an hour. Use sticky routing, upload again, or use the command line.

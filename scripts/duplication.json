@@ -175,7 +175,7 @@
   "apps/control-plane/src/routes/permissions.ts apps/control-plane/src/routes/permissions.ts": 8,
   "apps/control-plane/src/routes/permissions.ts apps/control-plane/src/routes/tenants.ts": 8,
   "apps/control-plane/src/routes/pipelines.ts apps/control-plane/src/routes/pipelines.ts": 9,
-  "apps/control-plane/src/routes/portability.ts apps/control-plane/src/routes/portability.ts": 27,
+  "apps/control-plane/src/routes/portability.ts apps/control-plane/src/routes/portability.ts": 17,
   "apps/control-plane/src/routes/preferences.ts apps/control-plane/src/routes/preferences.ts": 21,
   "apps/control-plane/src/routes/queries.ts apps/control-plane/src/routes/queries.ts": 39,
   "apps/control-plane/src/routes/scim.ts apps/control-plane/src/routes/scim.ts": 40,

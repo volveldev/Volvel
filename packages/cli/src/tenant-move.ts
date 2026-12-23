@@ -6,6 +6,7 @@ import { basename, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
+import { passphraseHeaders } from "@volvel/manifest";
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type { ApiReply, Io, Settings } from "./cli.js";
 import { CliError } from "./errors.js";
@@ -298,6 +299,9 @@ interface Staged {
 function whyNot(inspection: Inspection, slug: string | undefined): string | undefined {
   if (inspection.problem) return inspection.problem;
   if (inspection.passphraseOk === false) return "The passphrase does not open this export.";
+  // Asked with a passphrase each time, so only an instance that cannot read it answers null.
+  if (inspection.passphraseOk === null)
+    return "This instance is older than version 0.15.0 and cannot read this passphrase: it has a space at one end, or characters that are not Western European. Upgrade the instance, then import again.";
   if (inspection.authenticated === false)
     return "The export's list of contents is not signed under its key.";
   if (!inspection.levelMatches)
@@ -349,7 +353,7 @@ export async function tenantImport(
       ...headers,
       "content-type": "application/x-tar",
       "content-length": String(size),
-      "x-export-passphrase": secret,
+      ...passphraseHeaders(secret),
     },
     counted.stream,
   ).catch((error: Error) => {
@@ -371,7 +375,7 @@ export async function tenantImport(
     // A name of its own is tried against what is here before anything is asked.
     const again = await fetch(
       `${base}/instance/tenant-imports/staged/${staged.id}?slug=${encodeURIComponent(values.slug)}`,
-      { headers: { ...headers, "x-export-passphrase": secret } },
+      { headers: { ...headers, ...passphraseHeaders(secret) } },
     );
     if (!again.ok) throw await api.failure(again, "look at the export again");
     staged = (await again.json()) as Staged;
@@ -428,7 +432,7 @@ export async function tenantImport(
     `${base}/instance/tenant-imports/staged/${staged.id}/import?${query}`,
     {
       method: "POST",
-      headers: { ...headers, "x-export-passphrase": secret },
+      headers: { ...headers, ...passphraseHeaders(secret) },
     },
   ).catch(() => {
     throw new CliError(
