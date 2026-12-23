@@ -423,6 +423,9 @@ test("a name a step does not give is underlined, says why on hover, and nothing 
   await page.keyboard.type("quote.price");
   await page.keyboard.press("Escape");
   await expect(page.locator(".squiggly-error")).toHaveCount(1, { timeout: 10_000 });
+  // The draft saves itself, and its first save gives the header a second line, which moves the
+  // editor down: the word would leave the pointer, and what the pointer shows would close.
+  await expect(page.getByText(/^Draft saved/)).toBeVisible();
   await page.locator("[data-cel-editor] .view-line span", { hasText: "price" }).last().hover();
   const hover = page.locator(".monaco-hover:not(.hidden)").first();
   await expect(hover).toContainText('it has no "price"', { timeout: 10_000 });
