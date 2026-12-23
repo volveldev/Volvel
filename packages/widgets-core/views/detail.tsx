@@ -509,7 +509,7 @@ export function DetailView({
   why,
   choices,
 }: WidgetViewProps<DetailConfig>) {
-  const { running, run } = useRunning();
+  const { run, stateOf } = useRunning();
   // Which field is being edited in place.
   const [editing, setEditing] = useState<string>();
   // The editor leaves with its field's name here; the button that took its place gets the focus.
@@ -673,8 +673,7 @@ export function DetailView({
               <Button
                 key={item.id}
                 variant={VARIANT[item.tone ?? "default"]}
-                disabled={!allowed || running !== undefined}
-                loading={running === item.id}
+                {...stateOf(item.id, allowed)}
                 tooltip={!allowed && decides ? (why?.(where, record) ?? CANNOT_NOW) : undefined}
                 onClick={() => void run(item.id, () => act?.(where, { record: id }))}
               >

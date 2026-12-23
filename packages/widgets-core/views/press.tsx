@@ -1,7 +1,7 @@
 import { Button, iconClassesOf, Menu } from "@volvel/ui";
 import { Ellipsis, LoaderCircle } from "@volvel/ui/icons";
 import type { ActOutcome, WidgetViewProps } from "@volvel/widgets";
-import { type KeyboardEvent, useState } from "react";
+import { type KeyboardEvent, useRef, useState } from "react";
 
 /** A host that knows which record's sheet is open says so as `selectedRecord`; a view marks that row. */
 /** A view of the contract: `selectedRecord` is now one of its props. */
@@ -60,18 +60,32 @@ export function press(
   };
 }
 
-/** Runs an action and says which is running: for a button's pending state. */
+/**
+ * Runs an action and says which is running. One at a time: a second press while one runs does
+ * nothing. `stateOf` gives a button what it shows meanwhile. The button that was pressed is busy
+ * and not disabled, because the browser takes the focus off a disabled button, and a window that
+ * the action opens could then not give it back. The others are disabled.
+ */
 export function useRunning() {
   const [running, setRunning] = useState<string | undefined>();
+  // Read at the press itself: a second press can come before the first is drawn.
+  const under = useRef(false);
   const run = async (key: string, go: () => Promise<ActOutcome> | undefined) => {
+    if (under.current) return;
+    under.current = true;
     setRunning(key);
     try {
       await go();
     } finally {
+      under.current = false;
       setRunning(undefined);
     }
   };
-  return { running, run };
+  const stateOf = (key: string, allowed = true) => ({
+    disabled: !allowed || (running !== undefined && running !== key),
+    loading: running === key,
+  });
+  return { running, run, stateOf };
 }
 
 /**
@@ -94,7 +108,7 @@ export function RowActionButtons({
   props: Pick<WidgetViewProps, "act" | "can" | "why" | "building" | "viewing">;
   always: boolean;
 }) {
-  const { running, run } = useRunning();
+  const { running, run, stateOf } = useRunning();
   if (actions.length === 0) return null;
   const state = actions.map((item, at) => {
     const where = `config/rowActions/${at}/action`;
@@ -116,8 +130,7 @@ export function RowActionButtons({
           key={item.id}
           size="small"
           variant={item.tone === "danger" ? "danger" : "quiet"}
-          disabled={!allowed || running !== undefined}
-          loading={running === item.id}
+          {...stateOf(item.id, allowed)}
           tooltip={reason}
           onClick={(event) => {
             // Not the row's own press.

@@ -57,7 +57,7 @@ export function ActionsView({
   building,
   viewing,
 }: WidgetViewProps<ActionsConfig>) {
-  const { running, run } = useRunning();
+  const { running, run, stateOf } = useRunning();
   const box = useRef<HTMLDivElement>(null);
   const layer = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState(0);
@@ -128,8 +128,7 @@ export function ActionsView({
           <Button
             key={one.id}
             variant={variantOf(index)}
-            disabled={!allowed(index) || running !== undefined}
-            loading={running === one.id}
+            {...stateOf(one.id, allowed(index))}
             tooltip={allowed(index) ? undefined : reason(index)}
             onClick={() => press(one.id, index)}
           >
