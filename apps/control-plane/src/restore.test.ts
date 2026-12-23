@@ -1,5 +1,10 @@
-import { dataRoleName, openExternalPostgres, sql } from "@volvel/db";
-import { createTestDatabase, dropDatabases, type TestDatabase } from "@volvel/db/testing";
+import { openExternalPostgres, sql } from "@volvel/db";
+import {
+  createTestDatabase,
+  dropDatabases,
+  dropDataRoleOf,
+  type TestDatabase,
+} from "@volvel/db/testing";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
@@ -151,10 +156,8 @@ describe("a database restored onto another server", () => {
           .execute(owner);
       }
     }
-    const role = dataRoleName(name);
-    await sql.raw(`drop owned by "${role}"`).execute(owner);
     await owner.destroy();
-    await sql.raw(`drop role "${role}"`).execute(t.db);
+    await dropDataRoleOf(as(name));
     await reopenAt(name);
     expect([await count("open"), await count("owner"), await count("rules")]).toEqual([1, 1, 1]);
     expect((await alice.post(rows("rules"), { label: "again" })).status).toBe(201);

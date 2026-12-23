@@ -6,6 +6,7 @@ import {
   QueryRefused,
   type ToCheckAgain,
 } from "@volvel/sql";
+import { readJson } from "@volvel/widgets/internal/json";
 import { badRequest, HttpError } from "../../errors.js";
 import type { Kernel } from "../../kernel.js";
 import type { AnyDb } from "../dialect.js";
@@ -113,7 +114,7 @@ export function readColumns(text: string): [string, unknown][] {
     const raw = text.slice(start, at).trim();
     out.push([
       name,
-      /^-?\d+$/.test(raw) && !Number.isSafeInteger(Number(raw)) ? raw : JSON.parse(raw),
+      /^-?\d+$/.test(raw) && !Number.isSafeInteger(Number(raw)) ? raw : readJson(raw),
     ]);
   }
   return out;

@@ -1,5 +1,17 @@
-import { keepPreviousData, QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  QueryClient,
+  QueryClientContext,
+  replaceEqualDeep,
+  useQuery,
+} from "@tanstack/react-query";
 import { grants, isErrorCode } from "@volvel/manifest";
+import {
+  fromRoundedHeader,
+  holdsChanged,
+  keepAnswer,
+  keepRounded,
+} from "@volvel/widgets/internal/json";
 import { useCallback, useContext } from "react";
 import { sessionIsOpen, whenRenewed } from "./session.ts";
 
@@ -113,6 +125,11 @@ export class ApiError extends Error {
   }
 }
 
+/** A body that is JSON text already, with numbers that `JSON.stringify` would round. */
+export class JsonText {
+  constructor(readonly text: string) {}
+}
+
 /**
  * Reads an answer. Something between the console and the server, such as a
  * proxy with its own error page, can answer with HTML: that is an `ApiError`
@@ -144,6 +161,14 @@ export async function read<T>(response: Response): Promise<T> {
       (parsed ?? {}) as ConstructorParameters<typeof ApiError>[1],
       requestId,
     );
+  }
+  // Numbers that the server had to round in JSON are kept as the database has them, so that a
+  // field shows them and does not save the rounded ones (`exactJson`).
+  keepAnswer(parsed);
+  const inRow = response.headers.get("volvel-rounded");
+  if (inRow) {
+    const row = parsed as Record<string, unknown>;
+    keepRounded([row], fromRoundedHeader(inRow, row));
   }
   // A change to a tenant's access that waits for a second person changed nothing. Whoever
   // asked for it is told so where a failure would be told, in the server's words.
@@ -212,7 +237,10 @@ async function call<T>(
         ...(signal ? { signal } : {}),
         ...(body === undefined
           ? {}
-          : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+          : {
+              headers: { "content-type": "application/json" },
+              body: body instanceof JsonText ? body.text : JSON.stringify(body),
+            }),
       }),
   );
   const parsed = await read<T>(response);
@@ -230,6 +258,11 @@ export function makeQueryClient(): QueryClient {
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,
         staleTime: 0,
+        // A read that says what the last one said keeps its objects, so nothing is drawn again. Not
+        // where one of them has numbers that were rounded: a value is known by the object it is, and
+        // two that read the same can stand for different numbers.
+        structuralSharing: (before, now) =>
+          holdsChanged(before) || holdsChanged(now) ? now : replaceEqualDeep(before, now),
       },
     },
   });

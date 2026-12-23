@@ -1,6 +1,7 @@
 import type { Socket } from "node:net";
 import { Kysely, PostgresDialect } from "kysely";
 import pg from "pg";
+import { type JsonReader, typesWith } from "./json-types.js";
 import { surviveLostConnections } from "./lost-connection.js";
 
 export interface ExternalPostgres {
@@ -17,15 +18,14 @@ export interface ExternalPostgres {
    * TCP, never a Unix socket.
    */
   stream?: (() => Socket) | undefined;
+  /** Reads the JSON in rows. Default: `JSON.parse`. */
+  readJson?: JsonReader | undefined;
   /**
    * Makes the shortest text of a `real` from the text of all its digits, which a Postgres before 12
    * gives (`float32Text` of `@volvel/manifest`): 0.1, not 0.100000001.
    */
   real?: ((text: string) => string) | undefined;
 }
-
-/** Postgres's OID of a `real`. */
-const FLOAT4 = 700;
 
 /**
  * The session every connection reads in: statements cut off after fifteen seconds, and each value
@@ -46,7 +46,6 @@ const SESSION = `select set_config('statement_timeout', '15000', false),
  */
 // biome-ignore lint/suspicious/noExplicitAny: an external database has no schema known in advance
 export function openExternalPostgres(config: ExternalPostgres): Kysely<any> {
-  const { real } = config;
   const pool = new pg.Pool({
     host: config.host,
     port: config.port,
@@ -63,16 +62,7 @@ export function openExternalPostgres(config: ExternalPostgres): Kysely<any> {
     onConnect: async (client) => {
       await client.query(SESSION);
     },
-    ...(real
-      ? {
-          types: {
-            getTypeParser: (type: number, format?: "text" | "binary") =>
-              type === FLOAT4 && format !== "binary"
-                ? (text: string) => Number(real(text))
-                : pg.types.getTypeParser(type, format as "text"),
-          } as pg.CustomTypesConfig,
-        }
-      : {}),
+    types: typesWith(config.readJson, config.real),
     ...(config.stream ? { stream: config.stream } : {}),
   });
   // An idle connection the source closes must not take the control plane down.

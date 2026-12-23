@@ -1,3 +1,4 @@
+import type { IncomingMessage } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import { endedEarly, sql } from "@volvel/db";
 import {
@@ -21,6 +22,7 @@ import {
   writerOf,
 } from "./dialect.js";
 import { postgresDialect } from "./dialects/postgres.js";
+import { ExactJson, hasLongNumbers, keepBare, longNumbersDiffer } from "./exact-json.js";
 import { PLATFORM_TYPES } from "./platform-types.js";
 export type Row = Record<string, unknown>;
 
@@ -484,6 +486,8 @@ function toDatabase(column: ColumnMeta, value: unknown, kept?: unknown): unknown
       if (!isCalendarDate(value)) throw fail("a day that exists, such as 2026-01-31");
       return value;
     case "json":
+      // What was read from a row and is copied to another (`exactText`).
+      if (value instanceof ExactJson) return value.text;
       if (hasNul(value)) throw fail("json without the character with code 0");
       return JSON.stringify(value);
     case "enum":
@@ -563,10 +567,13 @@ function fromDatabase(column: ColumnMeta, value: unknown): unknown {
 
 const selectList = (target: RowTarget, dialect: RowDialect) =>
   sql.join(target.columns.map((column) => dialect.selected(column)));
-const shape = (target: RowTarget, row: Row): Row =>
-  Object.fromEntries(
+function shape(target: RowTarget, row: Row): Row {
+  const shaped: Row = Object.fromEntries(
     target.columns.map((column) => [column.name, fromDatabase(column, row[column.name])]),
   );
+  for (const column of target.columns) if (column.type === "json") keepBare(shaped, column.name);
+  return shaped;
+}
 
 function column(target: RowTarget, name: unknown, path: string): ColumnMeta {
   const found =
@@ -1432,7 +1439,8 @@ function sameValue(meta: ColumnMeta, a: unknown, b: unknown): boolean {
  * column of `values` had when the caller began. A column that holds a third value now refuses the
  * whole change; one that holds what is sent already does not, and neither does a change of
  * another column. The row is held until the transaction ends, so `db` is one, and the write
- * that follows changes the values that were compared.
+ * that follows changes the values that were compared. `request` is the one that `from` came in:
+ * its text has the numbers of a `json` value that reading it rounds.
  */
 export async function refuseChangedSince(
   db: AnyDb,
@@ -1440,6 +1448,7 @@ export async function refuseChangedSince(
   id: string,
   values: Record<string, unknown>,
   from: Record<string, unknown>,
+  request: IncomingMessage,
 ): Promise<void> {
   refuseDerived(target);
   // Asked before the row is held, which a database that Volvel only reads would refuse in its own words.
@@ -1459,12 +1468,16 @@ export async function refuseChangedSince(
   // As for a write: a row the policy hides, or lets nobody change, is not there.
   if (held.rows.length === 0) throw notFound("The row");
   const now = await getRow(db, target, id);
-  const changed = target.columns.filter(
-    (meta) =>
-      Object.hasOwn(values, meta.name) &&
-      !sameValue(meta, now[meta.name], from[meta.name]) &&
-      !sameValue(meta, now[meta.name], values[meta.name]),
-  );
+  const changed = target.columns.filter((meta) => {
+    if (!Object.hasOwn(values, meta.name)) return false;
+    const held = now[meta.name];
+    const long = meta.type === "json" && hasLongNumbers(now, meta.name);
+    const asBegun =
+      sameValue(meta, held, from[meta.name]) &&
+      !(meta.type === "json" && longNumbersDiffer(request, now, meta.name));
+    // What is sent never has such a number (`refuseRounded`), so a value with one is another.
+    return !asBegun && (long || !sameValue(meta, held, values[meta.name]));
+  });
   if (changed.length === 0) return;
   throw new HttpError(
     409,

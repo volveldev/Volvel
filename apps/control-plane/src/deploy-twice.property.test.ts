@@ -4,7 +4,7 @@ import { type Bundle, type BundleManifest, bundleDigest, formatFor } from "@volv
 import { anyManifest, anyText, fc, PROPERTY_TIMEOUT, runs, sound } from "@volvel/manifest/testing";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { mutate } from "./kernel/audit.js";
-import { deployConsoleManaged } from "./kernel/authoring.js";
+import { deployConsoleManaged, whatRuns } from "./kernel/authoring.js";
 import { startTestApp, type TestApp } from "./testing.js";
 import { manifest, manual, place, script } from "./testing-flows.js";
 
@@ -259,8 +259,9 @@ test(
     const workspace = { id, tenantId: p.tenant };
     const principal = { type: "system" as const, id: null };
     const context = { principal } as unknown as Parameters<typeof mutate>[1];
-    const take = (given: BundleManifest[]) =>
-      mutate(t.db, context, (trx, audit) =>
+    const take = async (given: BundleManifest[]) => {
+      const ran = await whatRuns(t.db, id);
+      return await mutate(t.db, context, (trx, audit) =>
         deployConsoleManaged(
           t.kernel,
           trx,
@@ -269,8 +270,11 @@ test(
           principal as unknown as Parameters<typeof deployConsoleManaged>[4],
           given,
           "Pulled",
+          [],
+          ran,
         ),
       );
+    };
     await fc.assert(
       fc.asyncProperty(inConsole, async (given) => {
         await take(given);

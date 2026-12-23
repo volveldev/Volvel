@@ -4,6 +4,7 @@ import {
   ComboboxField,
   DateField,
   Dialog,
+  isUntouched,
   localWall,
   MultiSelectField,
   Notice,
@@ -225,14 +226,17 @@ export function ColumnRulesDialog({
 }) {
   const [required, setRequired] = useState(column.required ? "yes" : "no");
   const [unique, setUnique] = useState(column.unique ? "yes" : "no");
-  const [fallback, setFallback] = useState(defaultText(column.type, column.default));
+  const [opened] = useState(() => defaultText(column.type, column.default));
+  const [fallback, setFallback] = useState(opened);
   const [problem, setProblem] = useState<string>();
   const canBeUnique = !["json", "file", "enum_list"].includes(column.type);
   const saving = useSaving(async () => {
     setProblem(undefined);
     let given: unknown = null;
+    // A default that nobody changed stays as the definition writes it.
+    const kept = isUntouched(column.type, fallback, opened);
     try {
-      given = hasNoDefault(column.type) ? null : parseValue(column.type, fallback);
+      given = kept || hasNoDefault(column.type) ? null : parseValue(column.type, fallback);
     } catch (caught) {
       setProblem((caught as Error).message);
       throw new Error("Fix the value for rows that give none, then save.");
@@ -242,6 +246,7 @@ export function ColumnRulesDialog({
       else delete body.required;
       if (canBeUnique && unique === "yes") body.unique = true;
       else delete body.unique;
+      if (kept) return;
       if (given === null || given === undefined) delete body.default;
       else body.default = given;
     });

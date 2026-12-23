@@ -61,6 +61,8 @@ export interface ModelRun {
   after: string[];
   /** Another run of the same model it waits behind. */
   waitingFor: string | null;
+  /** While it waits for a worker: why none has taken it yet, in the control plane's words. */
+  waitsForWorker?: string;
   writeMode: WriteMode;
   /**
    * How it read and wrote, as its model said when it started (#625): its key, its `by`, its

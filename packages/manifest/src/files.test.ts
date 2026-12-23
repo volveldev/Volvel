@@ -1291,6 +1291,22 @@ describe("a problem that says a source has no resource file beside it", () => {
   });
 });
 
+test("a default of a json column with a number that reading would change is refused, with where it is", () => {
+  const table = (value: string, type = "json") => [
+    {
+      path: "notes.table.yaml",
+      content: `schemaVersion: 1\nbody:\n  columns:\n    extra:\n      type: ${type}\n      default: ${value}\n`,
+    },
+  ];
+  const said = parseResourceFiles(table("{ owner: { id: 1234567890123456789 } }")).problems;
+  expect(said).toEqual([
+    "notes.table.yaml: body/columns/extra/default has the number 1234567890123456789, which has too many digits for a JSON number. Put it in quotes to keep it as text.",
+  ]);
+  for (const kept of ['{ id: "1234567890123456789" }', "{ a: 1.0, b: 1e2, c: 0.1 }", "0x1F"]) {
+    expect(parseResourceFiles(table(kept)).problems).toEqual([]);
+  }
+});
+
 describe("what the console writes is read back as the same resource", () => {
   const kinds = new Set(platformKinds.map((kind) => kind.kind));
   const at = (kind: string, path: string, body: Record<string, unknown>): BundleManifest => ({

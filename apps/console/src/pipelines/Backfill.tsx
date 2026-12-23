@@ -93,6 +93,7 @@ export interface BackfillPlan {
     paused: boolean;
     /** The pause that holds it: its own path, or a paused folder above it (#763). */
     heldBy?: string | null | undefined;
+    skips?: string | null | undefined;
     last: {
       written: number;
       given: number;
@@ -1080,9 +1081,11 @@ function PlanBox({
               words: (
                 <>
                   <Code>{one.path}</Code>
-                  {one.slices === null
-                    ? ", once, after the last"
-                    : `, the same ${counted(one.slices, unit, many(unit))}`}
+                  {one.skips
+                    ? `, not run. ${one.skips}`
+                    : one.slices === null
+                      ? ", once, after the last"
+                      : `, the same ${counted(one.slices, unit, many(unit))}`}
                   {one.paused ? ", paused, so skipped" : ""}
                 </>
               ),

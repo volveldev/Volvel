@@ -86,6 +86,35 @@ describe("form", () => {
     });
   });
 
+  test("a moment nobody changed keeps its seconds, also when its field was opened and left", async () => {
+    const onSubmit = vi.fn();
+    const at = "2026-03-09T14:30:15.250Z";
+    render(
+      <Form
+        schema={{
+          type: "object",
+          properties: { note: { type: "string" }, at: { type: "string", format: "date-time" } },
+        }}
+        value={{ note: "a", at }}
+        onSubmit={onSubmit}
+        submitLabel="Save"
+      />,
+    );
+    fireEvent.focus(screen.getByLabelText("At"));
+    fireEvent.blur(screen.getByLabelText("At"));
+    type("Note", "b");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ note: "b", at }));
+    // One that was changed is the minute that was given.
+    type("At", "2026-03-10T09:05");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(onSubmit.mock.lastCall?.[0]).toEqual({
+      note: "b",
+      at: new Date("2026-03-10T09:05").toISOString(),
+    });
+  });
+
   test("says what is wrong under each field, and does not submit", async () => {
     const onSubmit = vi.fn();
     render(<Form schema={schema} onSubmit={onSubmit} submitLabel="Place order" />);

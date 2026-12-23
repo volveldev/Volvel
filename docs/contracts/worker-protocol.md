@@ -33,7 +33,7 @@ All under `/api/v1/worker`.
 
 Asks for the next job. The control plane holds the request for up to `waitSeconds` (at most 25) and answers as soon as there is a job.
 
-Request: `workerId` (a UUID the worker chooses once, at start), optional `version`, optional `waitSeconds`, and optional `kinds`: the kinds of job the worker takes, `run` and any [task kinds](#tasks) it knows. A worker that sends no `kinds` is given runs only. Added in 0.6.0.
+Request: `workerId` (a UUID the worker chooses once, at start), optional `version`, optional `waitSeconds`, and optional `kinds`: the kinds of job the worker takes, `run` and any [task kinds](#tasks) it knows. A worker that sends no `kinds` is given runs only. Added in 0.6.0. The control plane keeps the kinds that all the claims of a worker named: a model's work that no connected worker of its pool takes fails after 10 minutes, and says so. Kept since 0.15.0.
 
 Optional `connectors`: the databases the worker has a reader for, of `postgres`, `mysql` and `sqlserver` (decision 0023 §9). Added in 0.12.0. A task that reads a data source is given only to a worker that names the source's connector. A worker that sends no `connectors`, as one older than 0.12 does, reads `postgres` only. The control plane keeps what a worker last said beside its version, and the tenant's `GET /workers` lists it.
 

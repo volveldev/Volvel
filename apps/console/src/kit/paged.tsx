@@ -1,6 +1,6 @@
 import { Button } from "@volvel/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, useLoad } from "../api.ts";
+import { api, type Loaded, useLoad } from "../api.ts";
 
 interface Page<T> {
   items: T[];
@@ -15,6 +15,27 @@ const withQuery = (path: string, query: Record<string, string | undefined>) => {
   if (!text) return path;
   return `${path}${path.includes("?") ? "&" : "?"}${text}`;
 };
+
+/**
+ * For a list shown one page at a time, with Previous and Next. When the last rows of a page past
+ * the first are gone, as after a delete, the list goes to the page before: an empty page would say
+ * that the whole list is empty. True while it goes, when there is nothing to say yet.
+ */
+export function useBackFromEmptyPage(
+  page: Pick<Loaded<{ items: readonly unknown[] }>, "data" | "stale" | "error">,
+  /** The cursor of the page shown. The first page has none. */
+  cursor: string | null | undefined,
+  previous: () => void,
+): boolean {
+  const empty = Boolean(cursor) && !page.stale && !page.error && page.data?.items.length === 0;
+  const back = useRef(previous);
+  back.current = previous;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the page before may be empty too, and is another cursor
+  useEffect(() => {
+    if (empty) back.current();
+  }, [empty, cursor]);
+  return empty;
+}
 
 /**
  * A list the server pages and searches: the first page, the pages after it on

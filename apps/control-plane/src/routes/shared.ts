@@ -20,7 +20,9 @@ export const RowChange = Type.Object({
     description: "The columns to change, with their new values.",
   }),
   from: Type.Record(Type.String({ maxLength: 200 }), Type.Unknown(), {
-    description: "The value that each of these columns had when it was read, as the API gave it.",
+    description:
+      "The value that each of these columns had when it was read, as the API gave it. A long number " +
+      "in a `json` column may have all its digits here, and each digit is then compared.",
   }),
 });
 

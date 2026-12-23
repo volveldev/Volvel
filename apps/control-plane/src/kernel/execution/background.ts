@@ -1,6 +1,6 @@
 import { sweepDueAppFiles } from "../apps/assets.js";
 import { removeExpiredAppSessions } from "../apps/sessions.js";
-import { failUntakenModelRuns } from "../code-models.js";
+import { failUntakenModelRuns, tellOfWaits } from "../code-models.js";
 import { checkDueSources, HEALTH_EVERY_MS } from "../data/health.js";
 import { sweepLanding } from "../data/landing.js";
 import { foldAllChanges } from "../data/marks.js";
@@ -102,6 +102,7 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     if (Date.now() - untaken < 15_000) return;
     untaken = Date.now();
     await failUntakenModelRuns(kernel);
+    await tellOfWaits(kernel);
   };
   let passed = 0;
   /** Every 15 seconds: what trigger sources gave that could not be passed on at once (#1040). */

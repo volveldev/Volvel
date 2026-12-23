@@ -24,6 +24,7 @@ import {
   type GridColumn,
   type GridSort,
   iconClassesOf,
+  isUntouched,
   keepsKey,
   localWall,
   Menu,
@@ -47,6 +48,7 @@ import {
   ValueChip,
   withItsBreaks,
 } from "@volvel/ui";
+import { exactJson, foundIn } from "@volvel/widgets/internal/json";
 import { Download, Ellipsis, Keyboard, Lock } from "lucide-react";
 import {
   createContext,
@@ -57,7 +59,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ApiError, api, useLoad, useLoadOf, withCode } from "../api.ts";
+import { ApiError, api, JsonText, useLoad, useLoadOf, withCode } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { AttachedPages, workspaceOf } from "../help/glossary.tsx";
 import { useAddressBox } from "../kit/addressBox.ts";
@@ -588,10 +590,10 @@ function RowsBrowser(
     let began = from;
     for (;;) {
       try {
-        const saved = await api.post<DataRow>(at.replace(/\/(row|source-row)\//, "/$1-changes/"), {
-          values: send,
-          from: began,
-        });
+        const saved = await api.post<DataRow>(
+          at.replace(/\/(row|source-row)\//, "/$1-changes/"),
+          changeOf(send, began),
+        );
         keep(saved);
         return { row: saved, wrote: true };
       } catch (error) {
@@ -1232,7 +1234,7 @@ function CellControl({
             event.preventDefault();
             if (stopAtHalfTyped(event.currentTarget)) return;
             // Nothing was changed: what someone else saved meanwhile stays.
-            if (text === start) {
+            if (isUntouched(column.type, text, start)) {
               cancel();
               return;
             }
@@ -1602,6 +1604,16 @@ function FileField({
   );
 }
 
+/** The body that saves values of a row. In `from`, a long number is as the database has it. */
+function changeOf(values: Record<string, unknown>, from: Record<string, unknown>): JsonText {
+  const began = Object.entries(from).map(([name, value]) => {
+    // Not all of its long numbers are known here: it goes back as the API gave it.
+    const given = foundIn(value).more ? JSON.stringify(value) : exactJson(value ?? null);
+    return `${JSON.stringify(name)}:${given}`;
+  });
+  return new JsonText(`{"values":${JSON.stringify(values)},"from":{${began.join(",")}}}`);
+}
+
 /** Saves values of a row, given what each was when the person began. */
 type SaveRow = (
   values: Record<string, unknown>,
@@ -1651,7 +1663,7 @@ function RowEditor({
       : value === null || value === undefined
         ? ""
         : column.type === "json" || typeof value === "object"
-          ? JSON.stringify(value, null, 2)
+          ? exactJson(value, 2)
           : column.type === "timestamp"
             ? // The reader's own clock, as a date field holds it; what is stored shows on hover.
               localWall(String(value), "T")
@@ -1660,7 +1672,9 @@ function RowEditor({
   /** Whether a field holds something else than it began with. One put back as it was is no change. */
   const isChanged = ([name, typed]: [string, string]) => {
     const column = columns.find((one) => one.name === name);
-    return !column || withItsBreaks(typed, began[name]) !== inField(column, began[name]);
+    if (!column) return true;
+    const text = withItsBreaks(typed, began[name]);
+    return !isUntouched(column.type, text, inField(column, began[name]));
   };
   // Counts each Discard: a date that could not be read is taken out of its box too.
   const [discarded, setDiscarded] = useState(0);
@@ -1695,7 +1709,7 @@ function RowEditor({
           const column = columns.find((one) => one.name === name);
           if (!column) continue;
           try {
-            values[name] = parseValue(column.type, withItsBreaks(typed, began[name]));
+            values[name] = parseValue(column.type, withItsBreaks(typed, began[name]), began[name]);
           } catch (error) {
             wrong[name] = (error as Error).message;
           }

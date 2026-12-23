@@ -12,6 +12,7 @@ import {
   PasswordLinkDialog,
   RESET_LINK,
 } from "../kit/PasswordLink.tsx";
+import { useBackFromEmptyPage } from "../kit/paged.tsx";
 import { noMatch, SearchBox } from "../kit/SearchBox.tsx";
 import { StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
@@ -149,6 +150,8 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
     `${base}/end-users?${query}`,
   );
   const rows = page.data?.items ?? [];
+  const previous = () => setTrail((current) => current.slice(0, -1));
+  const goingBack = useBackFromEmptyPage(page, cursor, previous);
 
   const act = async (user: EndUser, run: () => Promise<unknown>) => {
     setProblem(undefined);
@@ -269,11 +272,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
     trail.length > 1 || page.data?.nextCursor ? (
       <div className="flex items-center gap-2 text-meta text-ink-muted">
         <span>Page {trail.length}</span>
-        <Button
-          size="small"
-          disabled={trail.length <= 1}
-          onClick={() => setTrail((current) => current.slice(0, -1))}
-        >
+        <Button size="small" disabled={trail.length <= 1} onClick={previous}>
           Previous
         </Button>
         <Button
@@ -324,7 +323,7 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
         }
         needs={{ base, permission: "end_user:write", what: "this tenant's end users" }}
         label="End users"
-        rows={page.data ? rows : undefined}
+        rows={page.data && !goingBack ? rows : undefined}
         error={page.error}
         onRetry={page.reload}
         rowKey={(row) => row.id}

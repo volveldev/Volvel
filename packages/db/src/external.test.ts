@@ -117,4 +117,26 @@ describe("a Postgres source the instance reads", () => {
       await db.destroy();
     }
   });
+
+  test("a row's `real` and its JSON each have their own reader", async () => {
+    const db = openExternalPostgres({
+      host: url.hostname,
+      port: Number(url.port || 5432),
+      database: name,
+      user: decodeURIComponent(url.username),
+      password: decodeURIComponent(url.password),
+      real: (text) => (text === "0.1" ? "0.25" : text),
+      readJson: (text) => ({ text }),
+    });
+    try {
+      const { rows } = await sql`
+        select 0.1::real as r, '{"id": 1234567890123456789}'::jsonb as doc, '[1]'::json as plain,
+          12 as n`.execute(db);
+      expect(rows).toEqual([
+        { r: 0.25, doc: { text: '{"id": 1234567890123456789}' }, plain: { text: "[1]" }, n: 12 },
+      ]);
+    } finally {
+      await db.destroy();
+    }
+  });
 });

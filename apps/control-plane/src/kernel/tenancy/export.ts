@@ -149,6 +149,13 @@ const snapshot = async (db: Kysely<PlatformSchema>) =>
 
 /** A part of a table is closed and written once it reaches about this size. */
 const PART_BYTES = 4 * 1024 * 1024;
+/**
+ * The size of the next part, after `written` ones. A part's number has 4 digits, so the parts of
+ * a very large table grow: 9,999 of them hold more than an import takes.
+ */
+export const partBytes = (written: number) => PART_BYTES * (1 + Math.floor(written / 1000));
+/** How many rows are fetched at once: fewer when they are large. */
+const FETCH_ROWS = { many: "500", some: "50", few: "10", one: "1" } as const;
 const part = (n: number) => String(n).padStart(4, "0");
 
 /**
@@ -271,23 +278,32 @@ export async function* exportTenant(
     let lines: string[] = [];
     let bytes = 0;
     let parts = 0;
+    async function* flush() {
+      yield* write(`${prefix}.${part(++parts)}.jsonl`, Buffer.from(`${lines.join("\n")}\n`));
+      lines = [];
+      bytes = 0;
+    }
     counts[countAs] = 0;
+    // Few rows at first, then as many as fill a part, so that large rows do not fill the memory.
+    let take: keyof typeof FETCH_ROWS = "few";
     for (;;) {
-      const fetched = await sql<{ line: string }>`fetch 500 from ${cursor}`.execute(db);
+      const fetched = await sql<{
+        line: string;
+      }>`fetch ${sql.raw(FETCH_ROWS[take])} from ${cursor}`.execute(db);
+      let size = 0;
       for (const fetchedRow of fetched.rows) {
         const line = change ? change(fetchedRow.line) : fetchedRow.line;
         lines.push(line);
         bytes += line.length + 1;
+        size += line.length + 1;
+        if (bytes >= partBytes(parts)) yield* flush();
       }
       counts[countAs] += fetched.rows.length;
-      const last = fetched.rows.length === 0;
-      if (lines.length > 0 && (bytes >= PART_BYTES || last)) {
-        yield* write(`${prefix}.${part(++parts)}.jsonl`, Buffer.from(`${lines.join("\n")}\n`));
-        lines = [];
-        bytes = 0;
-      }
-      if (last) break;
+      if (fetched.rows.length === 0) break;
+      const fit: number = (PART_BYTES * fetched.rows.length) / size;
+      take = fit >= 500 ? "many" : fit >= 50 ? "some" : fit >= 10 ? "few" : "one";
     }
+    if (lines.length > 0) yield* flush();
     await sql`close ${cursor}`.execute(db);
   }
 

@@ -21,6 +21,13 @@ import {
 } from "@volvel/ui";
 import type { ColumnInfo, RecordData, WidgetViewProps } from "@volvel/widgets";
 import { moneyFormatOf, mustGive } from "@volvel/widgets";
+import {
+  exactJson,
+  heldProblem,
+  longNumberProblem,
+  readJson,
+  roundedOf,
+} from "@volvel/widgets/internal/json";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { defaultColumns } from "./cells.tsx";
 import { offeredFor } from "./format.ts";
@@ -172,7 +179,7 @@ const same = (a: unknown, b: unknown) =>
  * its quotes: without them "12" would read back as a number, and "hello" as no JSON at all.
  */
 const jsonText = (value: unknown) =>
-  value === undefined || value === null ? "" : JSON.stringify(value, null, 2);
+  value === undefined || value === null ? "" : exactJson(value, 2);
 
 /** A moment as the reader's clock writes it, `2026-03-09T14:30`: what a time field is given. */
 export function localTime(instant: string): string {
@@ -196,13 +203,20 @@ const spelt = (value: unknown) =>
       : one,
   );
 
+/** The numbers a double cannot hold in a value, as the database has them: two can be read as one. */
+const longNumbers = (value: unknown) =>
+  roundedOf(value)
+    .map((one) => `${one.path}=${one.number}`)
+    .sort()
+    .join();
+
 /**
  * Whether two values of a column are one to the person at its field. What the field makes of a
  * value is not always written as the record writes it: a time without its seconds, text without
  * its carriage returns, JSON in another layout. Neither is a change.
  */
 function agree(kind: Kind, a: unknown, b: unknown): boolean {
-  if (kind === "json") return spelt(a) === spelt(b);
+  if (kind === "json") return spelt(a) === spelt(b) && longNumbers(a) === longNumbers(b);
   if (same(a, b)) return true;
   if (typeof a !== "string" || typeof b !== "string") return false;
   // The moment, not the clock: the hour that comes twice when clocks go back is two hours.
@@ -273,10 +287,10 @@ function startValues(
 const columnOf = (path: string) => path.replace(/^\/?inputs\//, "").replace(/^\//, "");
 
 /** A json column's text, read: nothing when empty, not ok when it is not JSON. */
-function readJson(text: string): { ok: boolean; value?: unknown } {
+function jsonIn(text: string): { ok: boolean; value?: unknown } {
   if (text.trim() === "") return { ok: true };
   try {
-    return { ok: true, value: JSON.parse(text) };
+    return { ok: true, value: readJson(text) };
   } catch {
     return { ok: false };
   }
@@ -423,7 +437,11 @@ function FormBody({
         const kind = kindOf(byName.get(column) as FormColumn);
         const base = baseOf(column, original);
         const text = typed[column];
-        const read = text === undefined ? { ok: true, value: values[column] } : readJson(text);
+        // Text put back as it was is no change, also when it is no JSON to read.
+        const read =
+          text === undefined || text === jsonText(base)
+            ? { ok: true, value: text === undefined ? values[column] : base }
+            : jsonIn(text);
         return problems[column] !== undefined || !read.ok || !agree(kind, read.value, base);
       }));
   useEffect(() => {
@@ -463,7 +481,7 @@ function FormBody({
       const kind = kindIn(name);
       // JSON being typed is not in the values. Text that is not a value yet is like no value.
       const text = liveTyped.current[name];
-      const read = text === undefined ? { ok: true, value: now[name] } : readJson(text);
+      const read = text === undefined ? { ok: true, value: now[name] } : jsonIn(text);
       const holds = (value: unknown) =>
         read.ok && !liveProblems.current[name] && agree(kind, read.value, value);
       const base = baseOf(name, before);
@@ -536,7 +554,16 @@ function FormBody({
       const value = values[column.name];
       if (kind === "json") {
         const text = typed[column.name] ?? jsonText(value);
-        if (readJson(text).ok === false) found[column.name] = "This is not valid JSON.";
+        // What the record holds and nobody changed is not sent, so it may hold any number.
+        const held = edit ? original?.[column.name] : undefined;
+        const untouched = edit && text === jsonText(held);
+        const { ok } = jsonIn(text);
+        const long = untouched
+          ? undefined
+          : ok
+            ? longNumberProblem(text, held)
+            : (heldProblem(held) ?? "This is not valid JSON.");
+        if (long) found[column.name] = long;
         else if (required && text.trim() === "") found[column.name] = "This is required.";
         continue;
       }
@@ -592,8 +619,10 @@ function FormBody({
       const value: unknown = values[column.name];
       const text = kind === "json" ? typed[column.name] : undefined;
       if (text !== undefined) {
+        // The text of a value that is not shown exactly is no JSON, and is not a change.
+        if (edit && text === jsonText(original?.[column.name])) continue;
         // JSON says itself what is empty: an empty list or text is a value, and only no text is none.
-        const spelled = readJson(text).value ?? null;
+        const spelled = jsonIn(text).value ?? null;
         if (edit ? !agree(kind, spelled, baseOf(column.name, original)) : spelled !== null) {
           inputs[column.name] = spelled;
         }

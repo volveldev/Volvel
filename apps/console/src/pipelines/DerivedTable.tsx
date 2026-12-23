@@ -14,7 +14,6 @@ import { count, duration, listOf } from "../kit/format.ts";
 import { ObjectLink, objectHref } from "../kit/objects.tsx";
 import { type OwnedIn, ownedIn } from "../kit/ownership.ts";
 import {
-  HeldSinceCopy,
   historyWritten,
   type IncrementalReads,
   type ModelRunWindow,
@@ -23,6 +22,7 @@ import {
   modelRunState,
   modelStatusOf,
   readersCounted,
+  WhyHeld,
   WindowAt,
   WindowRead,
   type WriteMode,
@@ -93,6 +93,8 @@ export interface DerivedModelFacts {
   copied?: boolean | undefined;
   inputsChanged?: boolean | undefined;
   heldSinceCopy?: boolean | undefined;
+  heldAfterRename?: boolean | undefined;
+  heldForRows?: boolean | undefined;
   runs: DerivedRun[];
 }
 
@@ -113,7 +115,7 @@ export function runsNowAndLast(runs: readonly DerivedRun[]): {
 /** The model's status, from its runs, by the one rule every pipelines screen uses. */
 export function derivedStatus(
   runs: readonly DerivedRun[],
-  said: Pick<DerivedModelFacts, "copied" | "inputsChanged"> = {},
+  said: Pick<DerivedModelFacts, "copied" | "inputsChanged" | "heldForRows"> = {},
 ): {
   status: ModelStatus;
   built: boolean;
@@ -121,7 +123,10 @@ export function derivedStatus(
   const { current, last } = runsNowAndLast(runs);
   return {
     status: modelStatusOf({ current, last, ...said }),
-    built: said.copied === true || runs.some((run) => run.status === "succeeded"),
+    built:
+      said.copied === true ||
+      said.heldForRows === true ||
+      runs.some((run) => run.status === "succeeded"),
   };
 }
 
@@ -222,8 +227,9 @@ export function DerivedFacts({
       <dl className="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-body-sm sm:gap-x-6">
         <dt className="text-ink-subtle">Status</dt>
         <dd className="m-0 min-w-0">
-          <ModelStatusPill status={status} built={built} explain />
-          {table.model?.heldSinceCopy ? <HeldSinceCopy /> : null}
+          {/* One held for its rows has had no run, and the sentence below says all there is. */}
+          <ModelStatusPill status={status} built={built} explain={!table.model?.heldForRows} />
+          <WhyHeld of={table.model} />
         </dd>
         <div className="hidden sm:contents">
           <dt className="text-ink-subtle">Rows last changed</dt>
@@ -324,6 +330,12 @@ export function DerivedHistory({
               The rows of this table came with the copy of this workspace. The model{" "}
               <Code wrap>{builtBy}</Code> has not run here. Each run will be listed here, with the
               rows it added, changed and removed, and how its tests went.
+            </EmptyState>
+          ) : model?.heldForRows ? (
+            <EmptyState title="Not run yet">
+              The table had rows before the first run of the model <Code wrap>{builtBy}</Code>. Each
+              run will be listed here, with the rows it added, changed and removed, and how its
+              tests went.
             </EmptyState>
           ) : (
             <EmptyState title="Never built">
