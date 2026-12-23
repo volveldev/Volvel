@@ -632,6 +632,18 @@ describe("the other ways a bundle or an access change comes to be the one that h
       const done = await alice.post(`${at(id)}/deployments`, { bundleId: uploaded.body.id });
       expect(done.status, JSON.stringify(done.body)).toBe(201);
     };
+    const cloned = async (as: Client, from: string, slug: string) => {
+      const asked = await as.post(`${at(from)}/clones`, { slug, name: slug });
+      expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+      await expect
+        .poll(
+          async () =>
+            (await alice.get(`/tenants/${tenant}/workspace-clones/${asked.body.id}`)).body.status,
+          { timeout: 20_000 },
+        )
+        .toBe("succeeded");
+      return asked.body.workspaceId as string;
+    };
     const refusedClone = async (as: Client, from: string, slug: string) => {
       const asked = await as.post(`${at(from)}/clones`, { slug, name: slug });
       expect(asked.status, JSON.stringify(asked.body)).toBe(403);
@@ -640,27 +652,30 @@ describe("the other ways a bundle or an access change comes to be the one that h
       return asked.body.detail as string;
     };
 
-    test("a role the deployed bundle holds counts, though the console deleted it since", async () => {
+    test("a role deleted since the deploy is not asked about, and is not in the copy", async () => {
       const { client } = await person("cora", [{ roleId: await role("clones_only", BASE) }]);
       const from = await source("clone-deleted");
       await shipRole(from, "was_here", ["run:read"]);
       expect((await alice.delete(`${at(from)}/resources/roles/d`)).status).toBeLessThan(300);
-      const detail = await refusedClone(client, from, "copy-deleted");
-      expect(detail).toContain("roles/d");
-      expect(detail).toContain("role:write");
+      const copy = await cloned(client, from, "copy-deleted");
+      expect((await alice.get(`${at(copy)}/resources/roles/d`)).status).toBe(404);
     });
 
-    test("a role is held to what it gives in the deployed bundle too, and the refusal names it", async () => {
+    test("a role narrowed since the deploy is held to what it gives now, and the refusal names it", async () => {
       const { client } = await person("dora", [
         { roleId: await role("clones_and_roles", [...BASE, "role:write", "run:read"]) },
       ]);
       const from = await source("clone-narrowed");
       await shipRole(from, "was_wide", ["secret:write"]);
-      await putRole(from, "roles/d", "was_wide", ["run:read"]);
       const detail = await refusedClone(client, from, "copy-narrowed");
       expect(detail).toContain("roles/d");
       expect(detail).toContain("secret:write");
       expect(detail).not.toContain("that workspace");
+      await putRole(from, "roles/d", "was_wide", ["run:read"]);
+      const copy = await cloned(client, from, "copy-narrowed");
+      expect((await alice.get(`${at(copy)}/resources/roles/d`)).body.body.permissions).toEqual([
+        "run:read",
+      ]);
     });
 
     test("a permission lost while the clone waits still stops the copying", async () => {
