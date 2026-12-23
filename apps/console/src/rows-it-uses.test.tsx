@@ -13,6 +13,7 @@ const chart = { ...coreChart, type: "plain/core/chart" };
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { conditionSentence } from "./kit/inspector/actionModel.ts";
+import { ConditionsEditor } from "./kit/inspector/conditions.tsx";
 import {
   fromEditor,
   isComplete,
@@ -296,6 +297,25 @@ test("a condition or a rule with no value yet reads as not finished, whatever th
     "Status is not Paid",
   );
   expect(sentenceOf({ column: "status", op: "is_null" }, status as never).value).toBe("");
+  for (const [test, said] of [
+    ["is_empty", "Status is empty"],
+    ["is_not_empty", "Status is not empty"],
+  ] as const) {
+    const rule = { field: "status", test } as const;
+    expect(conditionSentence(rule, ctx)).toBe(said);
+    const { container, unmount } = render(
+      <ConditionsEditor
+        id="rules"
+        conditions={[rule]}
+        ctx={ctx}
+        groups={[]}
+        onChange={() => undefined}
+      />,
+    );
+    expect(container.textContent).toContain(said);
+    expect(container.textContent).not.toContain("…");
+    unmount();
+  }
 });
 
 test("what an editor makes of a condition: a list for several values, one test for each 'is not'", () => {
