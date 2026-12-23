@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { lockKey } from "@volvel/db";
 
 /** The longest name Postgres keeps whole. */
 const MAX_NAME_BYTES = 63;
@@ -22,12 +23,5 @@ export const namedInSql = (path: string): boolean =>
 /** The schema that holds a workspace's query views (views.ts). */
 export const querySchema = (workspaceId: string) => `q_${workspaceId.replaceAll("-", "")}`;
 
-/** An advisory lock's key, made from some text. */
-export const lockKey = (text: string) =>
-  String(BigInt(`0x${createHash("sha256").update(text).digest("hex").slice(0, 15)}`));
-
 /** Serializes the making of a workspace's query schema, and the noting of its views as all made. */
 export const queryViewsLock = (workspaceId: string) => lockKey(`q:${workspaceId}`);
-
-/** Serializes the making of the schema that holds a workspace's tables. */
-export const workspaceSchemaLock = (workspaceId: string) => lockKey(`ws:${workspaceId}`);

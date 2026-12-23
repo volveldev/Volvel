@@ -1,7 +1,14 @@
-import { sql } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Database } from "./database.js";
-import { changeTrigger, claimSignature, dataRoleName, openDataStore } from "./datastore.js";
+import {
+  changeTrigger,
+  claimSignature,
+  type DataStore,
+  dataRoleName,
+  openDataStore,
+} from "./datastore.js";
+import type { PlatformSchema } from "./schema.js";
 import { createTestDatabase, type TestDatabase } from "./testing.js";
 
 const secret = Buffer.alloc(32, 7);
@@ -314,6 +321,124 @@ describe("data stores", () => {
       await sql.raw(`drop schema ${schema} cascade`).execute(store.owner);
       await store.close();
     }
+  });
+});
+
+describe("a store that opens beside a deploy", () => {
+  const schema = "ws_0190a0000000700080000000000000bb";
+  const stock = sql.id(schema, "stock");
+  const open = () => openDataStore({ connectionString: dedicatedDb.connectionString, secret });
+  const mayRead = async (store: DataStore, table: string) =>
+    (
+      await sql<{ ok: boolean }>`
+        select has_table_privilege(${store.role}, ${`${schema}.${table}`}, 'select') as ok
+      `.execute(store.owner)
+    ).rows[0]?.ok;
+  let serving: DataStore;
+
+  beforeAll(async () => {
+    serving = await open();
+    await sql`create schema ${sql.id(schema)}`.execute(serving.owner);
+    await sql`create table ${stock} (id int)`.execute(serving.owner);
+    // The next one to open gives the role its rights, as on a restored database.
+    await (await open()).close();
+    expect(await mayRead(serving, "stock")).toBe(true);
+  });
+  afterAll(async () => {
+    await sql.raw(`drop schema ${schema} cascade`).execute(serving.owner);
+    await serving.close();
+  });
+
+  /** Opens a store while a transaction holds what `change` did, and says whether it had to wait. */
+  async function openBeside(change: (trx: Transaction<PlatformSchema>) => Promise<unknown>) {
+    let opened: Promise<DataStore> | undefined;
+    let done = false;
+    const waited = await serving.owner.transaction().execute(async (trx) => {
+      await change(trx);
+      opened = open().then((store) => {
+        done = true;
+        return store;
+      });
+      opened.catch(() => {});
+      await expect.poll(async () => done || (await waiting()) > 0, { timeout: 10_000 }).toBe(true);
+      return !done;
+    });
+    const store = (await opened) as DataStore;
+    await store.close();
+    return waited;
+  }
+  /** How many sessions of this database wait for another's lock. */
+  const waiting = async () =>
+    Number(
+      (
+        await sql<{ n: number }>`
+          select count(*) as n from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'
+        `.execute(serving.owner)
+      ).rows[0]?.n,
+    );
+
+  test("does not wait for a table that a deploy changes, and does not fail", async () => {
+    const changes = {
+      "a column": sql`alter table ${stock} add column extra int`,
+      "the schema": sql`grant usage on schema ${sql.id(schema)} to ${sql.id(serving.role)}`,
+      "the catalog": sql`insert into data_table (id, tenant_id, workspace_id, name, physical_name, status)
+        values (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'x', 'x', 'active')`,
+      "a dropped table": sql`drop table ${stock}`,
+    };
+    for (const [what, change] of Object.entries(changes)) {
+      expect(await openBeside((trx) => change.execute(trx)), what).toBe(false);
+    }
+    await sql`create table if not exists ${stock} (id int)`.execute(serving.owner);
+  });
+
+  test("waits for a table whose right is missing, then gives it", async () => {
+    await sql`create table ${sql.id(schema, "restored")} (id int)`.execute(serving.owner);
+    const waited = await openBeside((trx) =>
+      sql`alter table ${sql.id(schema, "restored")} add column extra int`.execute(trx),
+    );
+    expect(waited).toBe(true);
+    expect(await mayRead(serving, "restored")).toBe(true);
+  });
+
+  test("leaves a table that is dropped while it waits", async () => {
+    await sql`create table ${sql.id(schema, "leaving")} (id int)`.execute(serving.owner);
+    const waited = await openBeside((trx) =>
+      sql`drop table ${sql.id(schema, "leaving")}`.execute(trx),
+    );
+    expect(waited).toBe(true);
+  });
+
+  test("brings a catalog that an earlier version made up to date", async () => {
+    await sql.raw("comment on table data_table is null").execute(serving.owner);
+    await sql.raw("alter table data_table drop column built_by").execute(serving.owner);
+    await (await open()).close();
+    expect(await shape(serving.owner)).toEqual(await shape(database.router.platform()));
+  });
+
+  test("runs its own statements after a replica of another version ran its own, and says so", async () => {
+    const mark = async () =>
+      (
+        await sql<{ mark: string }>`
+          select obj_description('data_table'::regclass, 'pg_class') as mark
+        `.execute(serving.owner)
+      ).rows[0]?.mark;
+    const own = await mark();
+    expect(own).toMatch(/^volvel:[0-9a-f]{64}$/);
+    const kept = await sql`select id from data_table`.execute(serving.owner);
+    await sql.raw("comment on table data_table is 'volvel:another'").execute(serving.owner);
+    await sql
+      .raw(
+        "create or replace function data_table_changed() returns trigger language plpgsql as 'begin return null; end'",
+      )
+      .execute(serving.owner);
+    await (await open()).close();
+    expect(await mark()).toBe(own);
+    const { rows } = await sql<{ body: string }>`
+      select prosrc as body from pg_proc where proname = 'data_table_changed'
+    `.execute(serving.owner);
+    expect(rows[0]?.body).toContain("insert into public.data_change");
+    expect((await sql`select id from data_table`.execute(serving.owner)).rows).toEqual(kept.rows);
   });
 });
 

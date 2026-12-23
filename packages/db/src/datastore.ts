@@ -1,6 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { CompiledQuery, Kysely, PostgresDialect, sql } from "kysely";
+import { CompiledQuery, Kysely, PostgresDialect, sql, type Transaction } from "kysely";
 import pg from "pg";
 import copyStreams from "pg-copy-streams";
 import { type JsonReader, typesWith } from "./json-types.js";
@@ -485,6 +485,39 @@ async function grantTempLimit(
   }
 }
 
+/** Says which catalog a dedicated database has: the statements that made it, as a digest. */
+const CATALOG_MARK = `volvel:${createHash("sha256").update(CATALOG).digest("hex")}`;
+const MARK_CATALOG = `comment on table public.data_table is '${CATALOG_MARK}'`;
+
+/**
+ * Makes a dedicated database's catalog, or brings it up to this version's. Its statements lock the
+ * catalog's tables also when they change nothing, and a deploy on another replica uses both: so
+ * they run only for a catalog that another version made, once both tables are free.
+ */
+async function makeCatalog(trx: Transaction<PlatformSchema>): Promise<void> {
+  const found = await sql<{ mark: string | null }>`
+    select obj_description(to_regclass('public.data_table'), 'pg_class') as mark
+    where to_regclass('public.data_table') is not null
+      and to_regclass('public.data_column') is not null
+  `.execute(trx);
+  if (found.rows[0]?.mark === CATALOG_MARK) return;
+  if (found.rows.length > 0) {
+    await sql`lock table public.data_table, public.data_column in access exclusive mode`.execute(
+      trx,
+    );
+  }
+  await sql.raw(CATALOG).execute(trx);
+  await sql.raw(MARK_CATALOG).execute(trx);
+}
+
+/** An advisory lock's key, made from some text. */
+export const lockKey = (text: string) =>
+  String(BigInt(`0x${createHash("sha256").update(text).digest("hex").slice(0, 15)}`));
+
+/** Serializes the making of the schema that holds a workspace's tables, and the right to use it. */
+export const workspaceSchemaLock = (workspaceId: string) =>
+  lockKey(`ws:${workspaceId.replaceAll("-", "")}`);
+
 /**
  * Makes sure the catalog exists, the role signs in with its password, and it may use every
  * workspace table. Answers why the role has no right to a limit on temporary files, if it has none.
@@ -496,9 +529,9 @@ async function setUp(
   password: string,
   claimKey: Buffer,
 ): Promise<Error | undefined> {
-  return owner.transaction().execute(async (trx) => {
+  const notGranted = await owner.transaction().execute(async (trx) => {
     await sql`select pg_advisory_xact_lock(${SETUP_LOCK})`.execute(trx);
-    if (!options.platform) await sql.raw(CATALOG).execute(trx);
+    if (!options.platform) await makeCatalog(trx);
     await sql.raw(CLAIMS).execute(trx);
     await sql.raw(LANDING).execute(trx);
     // The platform database has it from its migrations, which have run by now.
@@ -530,46 +563,107 @@ async function setUp(
       where schemaname = 'public' and tablename = 'data_model_write' and policyname = 'rows_insert'
         and ${role} = any (roles)
     `.execute(trx);
-    await sql`alter table data_model_write enable row level security`.execute(trx);
+    // Only when it is off: the statement waits for every model's write that goes on, also to do nothing.
+    const secured = await sql`
+      select 1 from pg_class where oid = 'public.data_model_write'::regclass and relrowsecurity
+    `.execute(trx);
+    if (secured.rows.length === 0) {
+      await sql`alter table data_model_write enable row level security`.execute(trx);
+    }
     if (written.rows.length === 0) {
       await sql`drop policy if exists rows_insert on data_model_write`.execute(trx);
       await sql`create policy rows_insert on data_model_write for insert to ${sql.id(role)} with check (table_id::text = (select vx.claim()) ->> 'build')`.execute(
         trx,
       );
     }
-    const notGranted = await grantTempLimit(trx, role);
-    // Tables made before this role existed, by an earlier version.
-    const schemas = await sql<{ name: string }>`
-        select nspname as name from pg_namespace where nspname ~ '^ws_[0-9a-f]{32}$'
-      `.execute(trx);
-    for (const { name } of schemas.rows) {
-      await sql`grant usage on schema ${sql.id(name)} to ${sql.id(role)}`.execute(trx);
-      await sql`grant select, insert, update, delete on all tables in schema ${sql.id(name)} to ${sql.id(role)}`.execute(
-        trx,
-      );
-      // The functions a row rule that follows a reference calls (`rr_…`, no arguments), and no
-      // others: only those that check the claim's workspace (decision 0032). One made before is
-      // made again, or dropped, by the control plane's upgrade of the policies.
-      const rules = await sql<{ fn: string }>`
-        select p.proname as fn from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-        where n.nspname = ${name} and p.proname like 'rr\\_%' and p.pronargs = 0
-          and p.prosrc like ${"%->> 'workspace') = '%"}
-      `.execute(trx);
-      for (const { fn } of rules.rows) {
-        await sql`grant execute on function ${sql.id(name, fn)}() to ${sql.id(role)}`.execute(trx);
+    return grantTempLimit(trx, role);
+  });
+  await handOver(owner, role);
+  return notGranted;
+}
+
+/** What Postgres says of something that was dropped after it was found: a table, a policy, a function. */
+const GONE = new Set(["42P01", "42704", "42883", "3F000"]);
+
+/**
+ * Gives the data role what it lacks in workspaces' schemas: tables made before the role existed, by
+ * an earlier version or in a restored database.
+ *
+ * A replica starts beside others that serve, and a deploy may be changing a table at that moment.
+ * Postgres refuses the second of two transactions that change one table's entry in the catalog. So
+ * what the role has already is not granted again, and each grant that is missing waits for its
+ * table, in a transaction of its own that holds nothing a deploy could wait for in turn.
+ */
+async function handOver(owner: Kysely<PlatformSchema>, role: string): Promise<void> {
+  const once = async (statements: (trx: Transaction<PlatformSchema>) => Promise<void>) => {
+    for (let tries = 1; ; tries += 1) {
+      try {
+        return await owner.transaction().execute(async (trx) => {
+          await sql`select pg_advisory_xact_lock(${SETUP_LOCK})`.execute(trx);
+          await statements(trx);
+        });
+      } catch (error) {
+        if (GONE.has((error as { code?: string }).code ?? "")) return;
+        // A function or a schema has no lock to wait for: a deploy that changed it is waited out.
+        if (tries === 50 || !/tuple concurrently/.test((error as Error).message)) throw error;
+        await sleep(Math.random() * 100);
       }
     }
-    // A restore under another database name leaves each policy handed to the old name's role.
-    const policies = await sql<{ schema: string; table: string; name: string }>`
-        select schemaname as schema, tablename as "table", policyname as name from pg_policies
-        where schemaname ~ '^ws_[0-9a-f]{32}$' and policyname = any (${sql.val(POLICY_NAMES)})
-          and not (${role} = any (roles))
-      `.execute(trx);
-    for (const policy of policies.rows) {
+  };
+  const schemas = await sql<{ name: string }>`
+    select nspname as name from pg_namespace
+    where nspname ~ '^ws_[0-9a-f]{32}$' and not has_schema_privilege(${role}, oid, 'usage')
+  `.execute(owner);
+  for (const { name } of schemas.rows) {
+    await once(async (trx) => {
+      await sql`select pg_advisory_xact_lock(${workspaceSchemaLock(name.slice("ws_".length))}::bigint)`.execute(
+        trx,
+      );
+      await sql`grant usage on schema ${sql.id(name)} to ${sql.id(role)}`.execute(trx);
+    });
+  }
+  const tables = await sql<{ schema: string; name: string; plain: boolean }>`
+    select n.nspname as schema, c.relname as name, c.relkind in ('r', 'p') as plain
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname ~ '^ws_[0-9a-f]{32}$' and c.relkind in ('r', 'p', 'v', 'm', 'f')
+      and not (has_table_privilege(${role}, c.oid, 'select')
+        and has_table_privilege(${role}, c.oid, 'insert')
+        and has_table_privilege(${role}, c.oid, 'update')
+        and has_table_privilege(${role}, c.oid, 'delete'))
+  `.execute(owner);
+  for (const { schema, name, plain } of tables.rows) {
+    const table = sql.id(schema, name);
+    await once(async (trx) => {
+      if (plain) await sql`lock table ${table} in share update exclusive mode`.execute(trx);
+      await sql`grant select, insert, update, delete on ${table} to ${sql.id(role)}`.execute(trx);
+    });
+  }
+  // The functions a row rule that follows a reference calls (`rr_…`, no arguments), and no
+  // others: only those that check the claim's workspace (decision 0032). One made before is
+  // made again, or dropped, by the control plane's upgrade of the policies.
+  const rules = await sql<{ schema: string; fn: string }>`
+    select n.nspname as schema, p.proname as fn
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname ~ '^ws_[0-9a-f]{32}$' and p.proname like 'rr\\_%' and p.pronargs = 0
+      and p.prosrc like ${"%->> 'workspace') = '%"}
+      and not has_function_privilege(${role}, p.oid, 'execute')
+  `.execute(owner);
+  for (const { schema, fn } of rules.rows) {
+    await once(async (trx) => {
+      await sql`grant execute on function ${sql.id(schema, fn)}() to ${sql.id(role)}`.execute(trx);
+    });
+  }
+  // A restore under another database name leaves each policy handed to the old name's role.
+  const policies = await sql<{ schema: string; table: string; name: string }>`
+    select schemaname as schema, tablename as "table", policyname as name from pg_policies
+    where schemaname ~ '^ws_[0-9a-f]{32}$' and policyname = any (${sql.val(POLICY_NAMES)})
+      and not (${role} = any (roles))
+  `.execute(owner);
+  for (const policy of policies.rows) {
+    await once(async (trx) => {
       await sql`alter policy ${sql.id(policy.name)} on ${sql.id(policy.schema, policy.table)} to ${sql.id(role)}`.execute(
         trx,
       );
-    }
-    return notGranted;
-  });
+    });
+  }
 }

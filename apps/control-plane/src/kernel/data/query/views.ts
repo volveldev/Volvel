@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { type Kysely, type PlatformSchema, sql } from "@volvel/db";
+import { type Kysely, lockKey, type PlatformSchema, sql } from "@volvel/db";
 import { HttpError } from "../../errors.js";
 import { loadCatalog, workspaceSchema } from "../apply.js";
-import { lockKey, querySchema, queryViewsLock, viewName } from "./view-name.js";
+import { querySchema, queryViewsLock, viewName } from "./view-name.js";
 
 export { querySchema };
 
