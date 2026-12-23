@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, test } from "vitest";
 import { run } from "./cli.js";
+import { showPipelineRun } from "./model-run.js";
 
 /**
  * An instance that goes away for a moment, or for good, while a command follows a run or changes
@@ -306,6 +307,15 @@ test("a canceled run whose models go on is shown as one that has not ended", asy
   const { code, out } = await volvel(await canceledLate(), "logs", ID);
   expect(code).toBe(0);
   expect(out).toContain("canceled. Not all of its models have ended yet.");
+  // The same as JSON: the state it gives is that of a run that goes on.
+  const url = await canceledLate();
+  const shown = (json: boolean) =>
+    showPipelineRun({ url, token: "k" }, "/tenants/t/workspaces/w", ID, json, {
+      out: () => {},
+      err: () => {},
+      env: {},
+    });
+  expect([await shown(true), await shown(false)]).toEqual(["running", "running"]);
 });
 
 /** Takes requests that change something, counts them, and answers them with `away`. */

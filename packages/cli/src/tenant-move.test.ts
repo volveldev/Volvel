@@ -49,6 +49,22 @@ const good = {
   slugTaken: false,
 };
 
+/** What Node's fetch sends through: undici's dispatcher, as far as it is used here. */
+interface Dispatcher {
+  dispatch: (options: object, handler: unknown) => boolean;
+}
+
+const REPORT = {
+  tenant: { slug: "big", dataLocation: null },
+  counts: { a: 1234 },
+  objects: 2,
+  members: { created: 3, linked: 0, withPassword: 0, withoutPassword: 3 },
+  pausedWorkspaces: 1,
+  heldModels: [{ workspace: "main", model: "sales/log" }],
+  cancelled: { runs: 0, flowRuns: 0 },
+  notCarried: [],
+};
+
 const json = (res: ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
@@ -92,16 +108,7 @@ beforeAll(async () => {
     if (path === "POST /api/v1/instance/tenant-imports/staged/s1/import") {
       importQuery = req.url?.split("?")[1];
       if (importAnswer) return importAnswer(res);
-      return json(res, 201, {
-        tenant: { slug: "big", dataLocation: null },
-        counts: { a: 1234 },
-        objects: 2,
-        members: { created: 3, linked: 0, withPassword: 0, withoutPassword: 3 },
-        pausedWorkspaces: 1,
-        heldModels: [{ workspace: "main", model: "sales/log" }],
-        cancelled: { runs: 0, flowRuns: 0 },
-        notCarried: [],
-      });
+      return json(res, 201, REPORT);
     }
     return json(res, 404, { detail: path });
   });
@@ -278,6 +285,29 @@ describe("tenant import", () => {
   const file = () => join(home, "in.tar");
   beforeEach(async () => {
     await writeFile(file(), ARCHIVE);
+  });
+
+  test("waits for an import that takes longer than Node's fetch waits, and gives its report", async () => {
+    // The limit is 5 minutes. Here it is made short, for every fetch of this process.
+    const all = globalThis as unknown as Record<symbol, Dispatcher>;
+    await fetch(url).then((res) => res.text());
+    // Newer versions of Node send through the second, and keep the first for older callers.
+    const second = Symbol.for("undici.globalDispatcher.2");
+    const key = all[second] ? second : Symbol.for("undici.globalDispatcher.1");
+    const before = all[key] as Dispatcher;
+    all[key] = {
+      dispatch: (options, handler) => before.dispatch({ ...options, headersTimeout: 200 }, handler),
+    };
+    importAnswer = (res) => void setTimeout(() => json(res, 201, REPORT), 3000);
+    try {
+      const asked = `${url}/api/v1/instance/tenant-imports/staged/s1/import`;
+      await expect(fetch(asked, { method: "POST" })).rejects.toThrow("fetch failed");
+      const done = await cli(["tenant", "import", file(), "--yes"]);
+      expect(done.code, done.err).toBe(0);
+      expect(done.out).toContain("Imported big: 1234 rows");
+    } finally {
+      all[key] = before;
+    }
   });
 
   test("sends the file as it is, says what it holds, and imports with --yes", async () => {

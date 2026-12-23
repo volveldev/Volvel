@@ -554,11 +554,12 @@ export async function showPipelineRun(
   if (read.status !== 200) throw refusal(read, "read the pipeline run");
   const pipelineRun = read.body.pipelineRun as PipelineRun;
   const modelRuns = read.body.modelRuns as ModelRun[];
+  const ended = hasEnded(pipelineRun);
+  const status = ended ? pipelineRun.status : "running";
   if (json) {
     io.out(JSON.stringify({ pipelineRun, modelRuns }));
-    return pipelineRun.status;
+    return status;
   }
-  const ended = hasEnded(pipelineRun);
   const kind = pipelineRun.fullRefresh
     ? ", a full refresh"
     : pipelineRun.range
@@ -571,7 +572,7 @@ export async function showPipelineRun(
     io.out(`  ${modelRunLine(one, pipelineRun.fullRefresh === true)}`);
     for (const line of failedRuleLines(one.tests)) io.out(`  ${line}`);
   }
-  return ended ? pipelineRun.status : "running";
+  return status;
 }
 
 /** A backfill's range from `--from`, `--until` and `--slice`, checked before anything is sent. */
