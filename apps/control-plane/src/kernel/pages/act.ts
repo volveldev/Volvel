@@ -36,7 +36,7 @@ import type { Kernel } from "../kernel.js";
 import { resolveResource } from "../resolve.js";
 import { workspaceWidgets } from "../widgets.js";
 import { dayIn } from "../zones.js";
-import { type LocatedPage, locatePage, type PageRequest } from "./locate.js";
+import { type LocatedPage, locatePage, type PageRequest, widgetGone } from "./locate.js";
 import { checkRunBy, principalEmail } from "./who.js";
 
 /** The most records one action is run on at once. */
@@ -220,14 +220,15 @@ export async function runAction(
   params: { t: string; w: string },
   request: ActRequest,
 ): Promise<ActResult> {
-  const located = await locatePage(kernel, ctx, params, request);
+  const typed = Object.keys(request.inputs ?? {}).length > 0;
+  const located = await locatePage(kernel, ctx, params, request, typed);
   const widget = located.widgets.find((one) => one.id === request.widget);
-  if (!widget) throw notFound("The widget");
+  if (!widget) throw widgetGone(typed);
   const editing = request.at === EDIT_AT;
   const inputs = request.inputs ?? {};
   if (editing) {
     if (widget.type !== "core/detail" || widget.config?.edit !== true) {
-      throw notFound("The action");
+      throw widgetGone(typed);
     }
     if (typeof inputs !== "object" || inputs === null || Array.isArray(inputs)) {
       throw badRequest("The inputs must be an object.", [
@@ -263,7 +264,7 @@ export async function runAction(
         ],
       }
     : findAction(widget, request.at, await workspaceWidgets(kernel.db, located.at.workspaceId));
-  if (!action) throw notFound("The action");
+  if (!action) throw widgetGone(typed);
   // ---- Who can run it: checked before anything is read or run.
   await checkRunBy(kernel, ctx, located.at.tenantId, action);
 

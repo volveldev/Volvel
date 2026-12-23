@@ -6,6 +6,7 @@ import { notify } from "../ask.tsx";
 import { Can, useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { WhileHidden } from "../kit/DataTable.tsx";
+import { ErrorBoundary } from "../kit/ErrorBoundary.tsx";
 import { useEditorKey } from "../kit/editorKey.ts";
 import { clock } from "../kit/format.ts";
 import { KeyValues } from "../kit/layout.tsx";
@@ -1170,9 +1171,12 @@ function NewModelSlot(props: { root: string; link: string; editable: boolean }) 
   }, [request]);
   if (!opened && !request) return null;
   return (
-    <Suspense fallback={null}>
-      <NewModelHost {...props} />
-    </Suspense>
+    // Drawn over a screen that can hold unsaved work: when it does not load, that screen stays.
+    <ErrorBoundary what="The dialog for a new model" compact>
+      <Suspense fallback={null}>
+        <NewModelHost {...props} />
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 

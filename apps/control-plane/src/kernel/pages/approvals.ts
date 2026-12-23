@@ -12,7 +12,7 @@ import { decideApproval, kickFlow } from "../flows/engine.js";
 import { flowKnown } from "../flows/known.js";
 import type { RequestContext } from "../http.js";
 import type { Kernel } from "../kernel.js";
-import { type LocatedPage, locatePage, type PageRequest } from "./locate.js";
+import { type LocatedPage, locatePage, type PageRequest, widgetGone } from "./locate.js";
 import { inGroups } from "./who.js";
 
 /**
@@ -508,7 +508,7 @@ export async function decideFromPage(
   const at = located.at;
   const widget = located.widgets.find((one) => one.id === request.widget);
   const source = widget ? approvalsSourceOf(widget) : undefined;
-  if (!widget || !source) throw notFound("The widget");
+  if (!widget || !source) throw widgetGone();
   const draft = request.draft === true || request.draft === "1" || request.draft === "true";
 
   const standing = await approvalStanding(db, ctx.principal, at);
@@ -518,7 +518,7 @@ export async function decideFromPage(
     );
   }
   if (!(await seenBy(kernel, widget, at.tenantId, standing.memberId, draft))) {
-    throw notFound("The widget");
+    throw widgetGone();
   }
 
   // An app written as code is sandboxed and acts with an app token, which never has the

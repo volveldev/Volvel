@@ -8,7 +8,7 @@ import {
   type PageFilter,
   type PageWidget,
 } from "@volvel/manifest";
-import { badRequest, forbiddenBecause, notFound } from "../errors.js";
+import { badRequest, forbiddenBecause, HttpError, notFound } from "../errors.js";
 import { findWorkspace, type RequestContext } from "../http.js";
 import type { Kernel } from "../kernel.js";
 
@@ -41,6 +41,26 @@ export interface LocatedPage {
 }
 
 /**
+ * The page a tab shows was deployed again since it was opened, without what the tab asks for. The
+ * tab does not know, so the words say what to do.
+ */
+const goneSince = (what: string, now: "app" | "page", typed: boolean) =>
+  new HttpError(
+    404,
+    "not_found",
+    typed
+      ? `${what} Nothing was saved. Copy what you typed, then reload to see the ${now} as it is now.`
+      : `${what} Reload to see the ${now} as it is now.`,
+  );
+
+/**
+ * The widget, or what it did, is not on its page, or not for this caller: said with the same words.
+ * `typed`: the request holds what a person typed, which a reload would lose.
+ */
+export const widgetGone = (typed = false) =>
+  goneSince("This part of the page is not there any more.", "page", typed);
+
+/**
  * Finds the page a request names as the caller may read it: the deployed one, or the draft for
  * someone who may edit it in a dev workspace. The same rules as `widget-data` reads a page by,
  * so that an action is run only where its widget is shown.
@@ -50,6 +70,8 @@ export async function locatePage(
   ctx: RequestContext,
   params: { t: string; w: string },
   query: PageRequest,
+  /** Whether the request holds what a person typed. */
+  typed = false,
 ): Promise<LocatedPage> {
   const { db } = kernel;
   const workspace = await findWorkspace(kernel, params.t, params.w);
@@ -126,7 +148,7 @@ export async function locatePage(
     if (!found || !allowed) throw notFound("The interface");
     const body = found.body as unknown as InterfaceBody;
     const page = body.pages.find((one) => one.id === query.page);
-    if (!page) throw notFound("The page");
+    if (!page) throw goneSince("This page is not in the app any more.", "app", typed);
     return {
       at,
       surface: "app",
