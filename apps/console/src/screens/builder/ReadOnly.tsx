@@ -1,5 +1,6 @@
 import { Eye } from "lucide-react";
-import { useLoad } from "../../api.ts";
+import { useState } from "react";
+import { useLoadOf } from "../../api.ts";
 
 /** What `GET …/summary` says of who may edit what is built in a workspace (the fields this uses). */
 interface Authoring {
@@ -10,15 +11,25 @@ interface Authoring {
 export type ReadOnlyWhy = "production" | "permission" | null;
 
 /**
+ * Whether something is known of `of`, which stays so once it was. A read that failed is asked again
+ * after each save, and has no answer and no failure meanwhile: a screen that waited for it anew
+ * would be drawn afresh, without its open menu, its tab and the focus. Another `of` is waited for.
+ */
+export function useOnceKnown(of: string, now: boolean): boolean {
+  const [was, setWas] = useState<string>();
+  if (now && was !== of) setWas(of);
+  return now || was === of;
+}
+
+/**
  * Whether the builder is read only for this person: they may not edit here, or the workspace is
  * production. `known` is false until the workspace's summary has been read, so a screen waits for
  * it before it chooses what to draw.
  */
 export function useReadOnly(root: string): { known: boolean; readOnly: boolean; why: ReadOnlyWhy } {
-  const summary = useLoad<Authoring>(`${root}/summary`);
-  if (summary.data === undefined && !summary.error) {
-    return { known: false, readOnly: false, why: null };
-  }
+  const summary = useLoadOf<Authoring>(`${root}/summary`);
+  const known = useOnceKnown(root, summary.data !== undefined || summary.error !== undefined);
+  if (!known) return { known: false, readOnly: false, why: null };
   // A server that does not say is taken as one that allows: its own refusals still stand.
   const readOnly = summary.data?.mayAuthor === false;
   return {
