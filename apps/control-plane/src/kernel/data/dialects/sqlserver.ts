@@ -136,6 +136,7 @@ export const sqlserverDialect: RowDialect = {
     const from = sql`cast(switchoffset(cast(${value} as datetimeoffset), '+00:00') as datetime2)`;
     return { from, to: sql`dateadd(millisecond, 1, ${from})` };
   },
+  number: (text) => sql`${text}`,
   // Buckets begin at midnight UTC, counted from a Monday: the 2017 equivalent of `datetrunc`.
   bucket: (unit, ref, type) => {
     const at = type === "timestamp" ? inUtc(ref) : sql`cast(${ref} as datetime2)`;

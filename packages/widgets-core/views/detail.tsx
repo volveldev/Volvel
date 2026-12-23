@@ -10,7 +10,7 @@ import {
   isCode,
   SYSTEM_COLUMNS,
 } from "./cells.tsx";
-import { labelOf } from "./format.ts";
+import { labelOf, offeredFor } from "./format.ts";
 import { NamedIcon, type Tone, VARIANT } from "./look.tsx";
 import { CANNOT_NOW, useRunning } from "./press.tsx";
 
@@ -202,9 +202,10 @@ function FieldEditor({
   };
   // The field is left as the mouse goes down. What is under the pointer must not move before the
   // press is over, or the click falls beside it.
-  const press = useRef<{ target: Node; after: (() => void)[] }>(undefined);
+  const press = useRef<{ target: Node; main: boolean; after: (() => void)[] }>(undefined);
   const afterPress = (draw: () => void) => {
-    if (byLeaving.current && press.current) press.current.after.push(draw);
+    // Only the main button makes a click; the press of another may never be let go here.
+    if (byLeaving.current && press.current?.main) press.current.after.push(draw);
     else draw();
   };
   const fail = (message: string) => {
@@ -222,7 +223,8 @@ function FieldEditor({
   const finish = () => {
     over.current = true;
     afterPress(() => {
-      if (!gone.current) stop(!byLeaving.current);
+      // Typed in again while it waited: it is not finished.
+      if (!gone.current && over.current) stop(!byLeaving.current);
     });
   };
   const commit = async () => {
@@ -240,7 +242,7 @@ function FieldEditor({
     if (type === "enum_list") {
       setSaving(true);
       const failed = await save(
-        (info?.values ?? []).map((one) => one.value).filter((one) => ticked.includes(one)),
+        listed.map((one) => one.value).filter((one) => ticked.includes(one)),
       );
       setSaving(false);
       if (failed === undefined) finish();
@@ -295,8 +297,10 @@ function FieldEditor({
   }, []);
   useEffect(() => {
     const down = (event: MouseEvent) => {
+      // A press that was never let go here (outside the window) has waited long enough.
+      for (const draw of press.current?.after ?? []) draw();
       const target = event.target as Node;
-      press.current = { target, after: [] };
+      press.current = { target, main: event.button === 0, after: [] };
       // A list whose focus is already gone, after a press between its boxes, is left by the next one.
       const inside = (one: Node | null) => list.current?.contains(one) === true;
       if (list.current && !inside(target) && !inside(document.activeElement)) left.current();
@@ -313,10 +317,12 @@ function FieldEditor({
     document.addEventListener("mousedown", down, true);
     document.addEventListener("mouseup", up, true);
     document.addEventListener("dragend", up, true);
+    document.addEventListener("contextmenu", up, true);
     return () => {
       document.removeEventListener("mousedown", down, true);
       document.removeEventListener("mouseup", up, true);
       document.removeEventListener("dragend", up, true);
+      document.removeEventListener("contextmenu", up, true);
       up();
     };
   }, []);
@@ -333,6 +339,7 @@ function FieldEditor({
   };
   const write = (text: string) => {
     touched.current = true;
+    over.current = false;
     setDraft(text);
   };
   const common = {
@@ -352,7 +359,7 @@ function FieldEditor({
   };
   const listed =
     type === "enum" || type === "enum_list"
-      ? (info?.values ?? []).map((one) => ({ value: one.value, label: one.label ?? one.value }))
+      ? offeredFor(info, value)
       : type === "boolean"
         ? [
             { value: "true", label: "Yes" },
@@ -381,7 +388,7 @@ function FieldEditor({
           if (!within(to) && !within(document.activeElement)) leave();
         }}
       >
-        {(info?.values ?? []).map((one, at) => (
+        {listed.map((one, at) => (
           <label key={one.value} className="flex items-center gap-2 text-body-sm">
             <input
               type="checkbox"
@@ -391,12 +398,13 @@ function FieldEditor({
               disabled={saving}
               onChange={(event) => {
                 touched.current = true;
+                over.current = false;
                 setTicked((now) =>
                   event.target.checked ? [...now, one.value] : now.filter((x) => x !== one.value),
                 );
               }}
             />
-            {one.label ?? one.value}
+            {one.label}
           </label>
         ))}
         <span className="flex gap-2">

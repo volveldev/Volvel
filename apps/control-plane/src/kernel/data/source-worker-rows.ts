@@ -34,6 +34,7 @@ import type { Kernel } from "../kernel.js";
 import { dialectOf } from "./dialect.js";
 import { poolOf, readSourceTables } from "./source-descriptions.js";
 import {
+  askerLeft,
   noWorkerOnlineWords,
   poolPresence,
   readThroughWorker,
@@ -174,8 +175,9 @@ export async function openThroughWorkers(
     };
     const share = shareKey(stamp, at.workspaceId, statement);
     let task = await readThroughWorker(kernel, at, path, request, { ...options, share });
-    // A read shared with someone who went away before a worker took it is asked again.
-    if (task.status === "failed" && task.error?.message === "Whoever asked went away.") {
+    // A read shared with someone who went away before a worker took it is asked again, as often as
+    // that happens: each time, one who asked has left.
+    while (askerLeft(task)) {
       task = await readThroughWorker(kernel, at, path, request, { ...options, share });
     }
     return answerRows(engine, answerOf(path, task));

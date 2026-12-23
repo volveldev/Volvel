@@ -58,6 +58,16 @@ const hasRecord = (inputs: Record<string, WireData> | undefined) =>
   Object.values(inputs ?? {}).some((one) => one.shape === "record" && one.record !== null);
 
 /**
+ * The same rows read again are the ones that are drawn: nothing on the page changes for them. A
+ * record is handed on every time: a form that saved must hear that someone put the old value back,
+ * which reads the same as before the save.
+ */
+function sameOr(before: Record<string, WireData> | undefined, read: Record<string, WireData>) {
+  if (!before || Object.values(read).some((one) => one.shape === "record")) return read;
+  return JSON.stringify(before) === JSON.stringify(read) ? before : read;
+}
+
+/**
  * Reads what a widget draws: when it mounts, when the page's filters or its
  * own data change, and when `refreshKey` does. A read still on its way when
  * the next begins is abandoned. A widget with no data inputs reads nothing.
@@ -165,10 +175,7 @@ export function useWidgetData({
       .then(
         (read) => {
           if (controller.signal.aborted) return;
-          // The same rows read again are the ones that are drawn: nothing on the page changes for them.
-          setInputs((before) =>
-            before && JSON.stringify(before) === JSON.stringify(read.inputs) ? before : read.inputs,
-          );
+          setInputs((before) => sameOr(before, read.inputs));
           setReadUnder(filterOf);
           setReadFor(chosenOf);
           setReadOf(of);
@@ -195,8 +202,14 @@ export function useWidgetData({
                   .catch(() => undefined)
               : undefined;
           if (controller.signal.aborted) return;
+          const why = sentence(error);
           if (bare) setInputs(bare.inputs);
-          setFailure(sentence(error));
+          else if (why.forbidden) {
+            // What may no longer be read is not kept, to be shown again under a later failure.
+            setInputs(undefined);
+            kept?.delete(widget.id);
+          }
+          setFailure(why);
           setLoading(false);
         },
       );
@@ -395,7 +408,7 @@ export function useWidgetData({
     state,
     data,
     stale: reads && read && loading,
-    ofAnother: reads && read && readFor !== chosenOf,
+    ofAnother: reads && (read || failure?.forbidden === true) && readFor !== chosenOf,
     more:
       reads && (more.loading || more.error)
         ? { loading: more.loading, ...(more.error ? { error: more.error } : {}), retry: retryMore }

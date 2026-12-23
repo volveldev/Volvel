@@ -552,7 +552,11 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   withoutPassword: Type.Integer(),
                 }),
                 objects: Type.Integer(),
-                cancelled: Type.Object({ runs: Type.Integer(), flowRuns: Type.Integer() }),
+                cancelled: Type.Object({
+                  runs: Type.Integer(),
+                  flowRuns: Type.Integer(),
+                  pipelineRuns: Type.Integer(),
+                }),
                 pausedWorkspaces: Type.Integer(),
                 notCarried: Type.Array(Type.String()),
                 leftOut: Type.Union([

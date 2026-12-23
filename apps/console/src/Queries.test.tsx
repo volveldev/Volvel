@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { navigate } from "./router.tsx";
 import { Queries } from "./screens/Queries.tsx";
 import { show } from "./testing.tsx";
 
@@ -572,4 +573,94 @@ test("a folder of saved queries has the ⋯ every screen's folders have (#766)",
       "Delete folder…Nothing is in it",
     ]),
   );
+});
+
+describe("one query after another", () => {
+  const two = ["first", "second"].map((name) => ({
+    path: `reports/${name}`,
+    description: "",
+    sql: `select '${name}'`,
+    parameters: [],
+    ownership: "ui",
+    draft: null,
+  }));
+  const openQuery = async (name: string) =>
+    fireEvent.click(await screen.findByRole("row", { name: new RegExp(`^${name}`) }));
+  const shows = (text: string) =>
+    waitFor(() =>
+      expect((screen.getByLabelText("The query") as HTMLTextAreaElement).value).toBe(text),
+    );
+
+  test("rows that arrive after another query is opened are not shown under it (#1092)", async () => {
+    listed = two;
+    const before = globalThis.fetch;
+    const answers: (() => void)[] = [];
+    vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+      if (!address.endsWith("/queries/run")) return before(address, init);
+      const { sql } = JSON.parse(String(init.body)) as { sql: string };
+      await new Promise<void>((done) => answers.push(done));
+      return Response.json({
+        columns: [{ name: "answer", type: "text" }],
+        rows: [[`rows of ${sql}`]],
+        truncated: false,
+        tables: [],
+        sql,
+      });
+    });
+    history.replaceState(null, "", "/?query=reports/first");
+    show(<Queries root={root} link={link} />);
+    await shows("select 'first'");
+    fireEvent.click(screen.getByRole("button", { name: /^Run/ }));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await openQuery("second");
+    await shows("select 'second'");
+    answers[0]?.();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(screen.queryByText("rows of select 'first'")).toBeNull();
+    // The one that is open can be run while an earlier run goes on, and shows its own answer.
+    fireEvent.click(screen.getByRole("button", { name: /^Run/ }));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await openQuery("first");
+    await shows("select 'first'");
+    fireEvent.click(screen.getByRole("button", { name: /^Run/ }));
+    await waitFor(() => expect(answers).toHaveLength(3));
+    answers[2]?.();
+    await screen.findByText("rows of select 'first'");
+    answers[1]?.();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(screen.queryByText("rows of select 'second'")).toBeNull();
+    expect(screen.getByText("rows of select 'first'")).toBeTruthy();
+  });
+
+  test("a query opened again after New query has its text, not an empty editor", async () => {
+    listed = two;
+    workspaceType = "dev";
+    history.replaceState(null, "", "/?query=reports/first");
+    show(<Queries root={root} link={link} />);
+    await shows("select 'first'");
+    fireEvent.click(screen.getByRole("button", { name: "More for reports/first" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New query" }));
+    await shows("");
+    await openQuery("first");
+    await shows("select 'first'");
+  });
+
+  test("leaving the screen with SQL not saved asks first, and a query opened and not changed does not (#1093)", async () => {
+    listed = two;
+    workspaceType = "dev";
+    history.replaceState(null, "", "/?query=reports/first");
+    show(<Queries root={root} link={link} />);
+    await shows("select 'first'");
+    navigate("/elsewhere");
+    expect(location.pathname).toBe("/elsewhere");
+    history.replaceState(null, "", "/?query=reports/first");
+    fireEvent.change(screen.getByLabelText("The query"), { target: { value: "select 42" } });
+    navigate("/tables");
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Leave without saving?");
+    expect(dialog.textContent).toContain("Your changes to reports/first are not saved.");
+    expect(location.pathname).toBe("/");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(location.pathname).toBe("/tables"));
+  });
 });

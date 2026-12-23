@@ -9,6 +9,13 @@ export const Time = Type.String({ format: "date-time" });
 export const NullableId = Type.Union([Id, Type.Null()]);
 export const NullableTime = Type.Union([Time, Type.Null()]);
 export const NullableString = Type.Union([Type.String(), Type.Null()]);
+/** Which page a widget's route is asked about: an interface's or a dashboard, as published or its draft. */
+export const PageAsked = {
+  of: Type.Union([Type.Literal("interface"), Type.Literal("dashboard")]),
+  path: Type.String({ minLength: 1, maxLength: 255 }),
+  page: Type.Optional(Type.String({ maxLength: 40 })),
+  draft: Type.Optional(Type.String({ maxLength: 5 })),
+};
 export const AnyObject = Type.Unsafe<Record<string, unknown>>({
   type: "object",
   additionalProperties: true,

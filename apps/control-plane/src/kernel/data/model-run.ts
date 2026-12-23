@@ -30,6 +30,7 @@ import type { Trx } from "../audit.js";
 import {
   firstKeptDay,
   partitionEnd,
+  partitionOf,
   partitionsBetween,
   partitionWords,
   rangeOf,
@@ -389,7 +390,8 @@ interface History {
 
 /**
  * How an incremental model reads (decision 0019): past the highest value of `by` its table holds,
- * less the lookback, to when the run starts. A run whose table is empty reads every row.
+ * less the lookback, to when the run starts. A run whose table is empty reads every row up to
+ * then (decision 0034).
  */
 interface Incremental {
   by: WrittenColumn;
@@ -430,6 +432,8 @@ interface Ran {
    * days, known once the window is; for a read of every row, those it wrote, known after.
    */
   partitions?: string[];
+  /** A replace's: the last partition whose time has come. It keeps no row after it. */
+  lastPartition?: string;
   /** The rows of each partition it covers after the write, counted in its transaction. */
   counts?: Map<string, number>;
   /** It replaced the whole table: a partition it did not write has no rows now. */
@@ -456,7 +460,7 @@ interface Prepared {
   mode: ModelWriteMode;
   table: CatalogTable;
   catalog: CatalogTable[];
-  /** What the rows come from: the tenant's SELECT as checked, or a landing session's staging table. */
+  /** What a read of every row writes: the SELECT, without the rows that wait for their time. */
   select: string;
   /** The workspace tables it reads, by name. None for landed rows: the worker read them. */
   inputs: string[];
@@ -465,6 +469,11 @@ interface Prepared {
   /** Every column of the table, a history's own three too: what a test may name. */
   every: WrittenColumn[];
   key: WrittenColumn[];
+  /**
+   * The columns the table holds one row (or one current version) for: the key, and a merge's under
+   * a full refresh too, which writes as a replace but still cannot repeat it.
+   */
+  unique: WrittenColumn[];
   history?: History;
   tests: ModelTest[];
   /** The statement the platform built, without the plan that counts what it did. */
@@ -479,6 +488,13 @@ interface Prepared {
   landed: boolean;
   /** An incremental model's `by`, under a full refresh too: its highest value is recorded after the write. */
   by?: WrittenColumn;
+  /**
+   * `by` is a time or a day, so a row past the run's start waits (decision 0034), and a read of
+   * every row takes that upper bound as its `$1`. An integer has none.
+   */
+  waits: boolean;
+  /** The upper bound an extract's read was asked with, before its snapshot. */
+  askedTo?: string;
   /** A partitioned model's grain, and what it keeps (decision 0021). */
   partition?: Partitioned;
   /** Where its partitions are recorded: the model's resource, and the run's pipeline run. */
@@ -645,20 +661,21 @@ async function prepare(
   // closed version (decision 0020 §6).
   const declared = body.writeMode ?? "replace";
   const mode = full && declared !== "history" ? "replace" : declared;
-  const keyed = mode === "merge" || mode === "history";
-  const key = keyed
-    ? (body.mergeKey ?? []).map((name) => {
-        const found = columns.find((column) => column.name === name);
-        if (!found) {
-          throw new RunStopped(
-            "failed",
-            "no_key",
-            `The table has no column "${name}" for the key ${mode === "merge" ? "to merge on" : "of its history"}: deploy the model again.`,
-          );
-        }
-        return found;
-      })
-    : [];
+  const unique =
+    declared === "merge" || declared === "history"
+      ? (body.mergeKey ?? []).map((name) => {
+          const found = columns.find((column) => column.name === name);
+          if (!found) {
+            throw new RunStopped(
+              "failed",
+              "no_key",
+              `The table has no column "${name}" for the key ${declared === "merge" ? "to merge on" : "of its history"}: deploy the model again.`,
+            );
+          }
+          return found;
+        })
+      : [];
+  const key = mode === declared ? unique : [];
 
   const target = `${q(schema)}.${q(table.physicalName)}`;
   const most = kernel.config.limits.modelRowsMost;
@@ -668,9 +685,10 @@ async function prepare(
   // bounds bound as `$1` and `$2`, never written into the text (decision 0019 §2). It goes before
   // the cap, which counts the window's rows. One row past the most is read, to know there were
   // more, and nothing after it. The SELECT is held whole in its place (`holdQuery`).
-  const selectOf = (window?: { by: WrittenColumn; upper: boolean }) =>
+  const selectOf = (window?: { by: WrittenColumn; upper: boolean } | string) =>
     holdQuery(select, (query) => {
       if (!window) return `select * from (${query}) as vx_q`;
+      if (typeof window === "string") return `select * from (${query}) as vx_q where ${window}`;
       const by = `vx_q.${q(window.by.name)}`;
       const upper = window.upper ? ` and ${by} < $2::${window.by.type}` : "";
       return `select * from (${query}) as vx_q where ${by} >= $1::${window.by.type}${upper}`;
@@ -678,14 +696,24 @@ async function prepare(
       if (error instanceof QueryRefused) throw new RunStopped("failed", "refused", error.message);
       throw error;
     });
-  const whole = await selectOf();
+  // A read of every row leaves out the rows whose time has not come, as a window does: they would
+  // be the table's highest value, or be written twice (decision 0034). A row with no `by` is read.
+  const by = body.incremental
+    ? columns.find((column) => column.name === body.incremental?.by)
+    : undefined;
+  const waits = by !== undefined && !isInteger(by);
+  const begun = by && waits ? `(vx_q.${q(by.name)} < $1::${by.type}) is not false` : undefined;
+  const all = await selectOf();
+  const whole = begun ? await selectOf(begun) : all;
   // A history's columns and how it keeps versions: a full read closes the keys it no longer
   // gives, a window never does (decision 0020 §6).
   const kept = mode === "history" ? historyOf(body, every, columns, key) : undefined;
   const historyFor = (select: string, windowed: boolean) => {
     if (!kept) return undefined;
     const how = windowed ? { ...kept, gone: false } : kept;
-    const built = historyStatement(target, `${select} limit ${most + 1}`, columns, key, how);
+    // A key whose row waits for its time is still given: it is not closed as gone.
+    const given = how.gone && begun ? { all: `${all} limit ${most + 1}`, where: begun } : undefined;
+    const built = historyStatement(target, `${select} limit ${most + 1}`, columns, key, how, given);
     return { history: { ...how, early: built.early }, insert: built.insert };
   };
   const insertOf = (select: string, windowed = false) => {
@@ -707,9 +735,6 @@ async function prepare(
   const history = historyFor(whole, false)?.history;
   const statement = mode === "replace" ? `delete from ${target};\n${insert};` : `${insert};`;
 
-  const by = body.incremental
-    ? columns.find((column) => column.name === body.incremental?.by)
-    : undefined;
   let incremental: Incremental | undefined;
   // A partitioned model cuts its table by `by`, a date or a timestamp (decision 0021 §1): its
   // window, a full read's records and what it keeps all go by partition.
@@ -730,7 +755,8 @@ async function prepare(
   }
   // An extract's slice is read by its worker, its days given as the window's bounds; a code
   // model's rows are its code's, which reads no window.
-  const extractWindow = Boolean(landed && isExtractModel(body) && run.window_from);
+  const extractRead = Boolean(landed && isExtractModel(body));
+  const extractWindow = extractRead && Boolean(run.window_from);
   if (slice && (!body.incremental || (landed && !extractWindow))) {
     throw new RunStopped(
       "failed",
@@ -740,7 +766,7 @@ async function prepare(
   }
   if (body.incremental && !full && extractWindow && run.window_from) {
     // An extract's worker read its window (decision 0019 §9): from the bound it was given, to the
-    // highest value in its snapshot, or for a backfill's slice, to the slice's end, excluded
+    // moment it was asked for (decision 0034), or for a backfill's slice, to the slice's end
     // (§6). Its landed rows are the window's, so a merge merges them, a history keeps them as a
     // window does, and a replace deletes what the table holds of the window.
     const { by: column, lookback } = lookbackOf(body, columns);
@@ -748,13 +774,13 @@ async function prepare(
       mode === "replace"
         ? `delete from ${target} where ${q(column.physical)} >= $1::${column.type}${slice ? ` and ${q(column.physical)} < $2::${column.type}` : ""}`
         : undefined;
-    const windowInsert = insertOf(whole, true);
-    const windowHistory = historyFor(whole, true)?.history;
+    const windowInsert = insertOf(all, true);
+    const windowHistory = historyFor(all, true)?.history;
     incremental = {
       by: column,
       lookback,
       insert: windowInsert,
-      select: whole,
+      select: all,
       ...(remove ? { remove } : {}),
       ...(windowHistory ? { history: windowHistory } : {}),
       statement: remove ? `${remove};\n${windowInsert};` : `${windowInsert};`,
@@ -824,11 +850,12 @@ async function prepare(
     mode,
     table,
     catalog,
-    select,
+    select: whole,
     inputs,
     columns,
     every,
     key,
+    unique,
     ...(history ? { history } : {}),
     tests: body.tests ?? [],
     // Before the write, the statement it will most likely run: its window's, for an incremental model.
@@ -838,6 +865,8 @@ async function prepare(
     full,
     landed: !!landed,
     ...(by ? { by } : {}),
+    waits,
+    ...(extractRead && !slice && run.window_to ? { askedTo: run.window_to } : {}),
     ...(incremental ? { incremental } : {}),
     ...(partition ? { partition } : {}),
     tenantId: run.tenant_id,
@@ -901,9 +930,12 @@ function historyOf(
  * current versions whose tracked values changed, one changes the untracked values of the others in
  * place, one closes the keys a full read no longer gives, and the insert opens the new keys and
  * the keys just closed, as an anti-join and a join (the shape that was measured: a `not exists …
- * or key in …` scanned the table once for each row). `vx_empty`, `vx_undated` and `vx_early` are
- * counted in the plan: past zero, the run fails and rolls back, and they keep the insert from
- * opening anything meanwhile.
+ * or key in …` scanned the table once for each row). `vx_empty`, `vx_repeated`, `vx_undated` and
+ * `vx_early` are counted in the plan: past zero, the run fails and rolls back, and they keep the
+ * insert from opening anything meanwhile. A key that comes back with an `at` before its last
+ * version ended starts where that one ended (`vx_last`), so one version is true at a time, and
+ * a change dated before that start is made in place (`vx_placed`, decision 0035). With `given`, the SELECT is read once as `vx_all`, the write takes
+ * the rows of it whose time has come, and only a key in none of its rows is gone (decision 0034).
  */
 function historyStatement(
   target: string,
@@ -911,6 +943,7 @@ function historyStatement(
   columns: WrittenColumn[],
   key: WrittenColumn[],
   history: History,
+  given?: { all: string; where: string },
 ): { insert: string; early: string } {
   const { from, to, current, tracked, untracked, at } = history;
   const m = (column: WrittenColumn) => `vx_m.${q(column.name)}::${column.type}`;
@@ -927,9 +960,27 @@ function historyStatement(
     key.map((column) => `${t(column, alias)} = ${m(column)}`).join(" and ");
   const time = at ? `vx_m.${q(at.name)}::timestamp with time zone` : "now()";
   const parts = [
-    `vx_m as materialized (${select})`,
-    `vx_closed as (update ${target} as vx_t set ${q(to.physical)} = ${time}, ${q(current.physical)} = false, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked)} returning ${key.map((column) => t(column)).join(", ")})`,
+    ...(given
+      ? [
+          `vx_all as materialized (${given.all})`,
+          // Read in place, so that the rows are held once; those that wait are counted beside it.
+          `vx_m as not materialized (select * from vx_all as vx_q where ${given.where})`,
+          `vx_waits as materialized (select 1 from vx_all as vx_q where not (${given.where}))`,
+        ]
+      : [`vx_m as materialized (${select})`]),
+    `vx_closed as (update ${target} as vx_t set ${q(to.physical)} = ${time}, ${q(current.physical)} = false, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked)}${at ? ` and ${time} > ${t(from)}` : ""} returning ${key.map((column) => t(column)).join(", ")})`,
   ];
+  // A version is dated by its row's own `at`. It can begin later than that, when its key came back
+  // (decision 0035). A change dated between the two would begin where the version does, so the
+  // version takes it in place: none is kept that lasted no time. Without a value there (the column
+  // is new to the table), or with a later one, the version is dated by its start.
+  const datedAt = at ? `least(${t(at)}::timestamp with time zone, ${t(from)})` : t(from);
+  if (at) {
+    const all = [...tracked, ...untracked, at];
+    parts.push(
+      `vx_placed as (update ${target} as vx_t set ${all.map((column) => `${q(column.physical)} = ${m(column)}`).join(", ")}, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked)} and ${time} <= ${t(from)} and ${time} > ${datedAt} returning 1)`,
+    );
+  }
   if (untracked.length > 0) {
     parts.push(
       `vx_touched as (update ${target} as vx_t set ${untracked.map((column) => `${q(column.physical)} = ${m(column)}`).join(", ")}, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked, true)} and ${differs(untracked)} returning 1)`,
@@ -937,29 +988,46 @@ function historyStatement(
   }
   if (history.gone) {
     parts.push(
-      `vx_gone as (update ${target} as vx_t set ${q(to.physical)} = now(), ${q(current.physical)} = false, updated_at = now() where ${t(current)} and not exists (select 1 from vx_m where ${sameKey("vx_t")}) returning 1)`,
+      `vx_gone as (update ${target} as vx_t set ${q(to.physical)} = now(), ${q(current.physical)} = false, updated_at = now() where ${t(current)} and not exists (select 1 from ${given ? "vx_all as vx_m" : "vx_m"} where ${sameKey("vx_t")}) returning 1)`,
     );
   }
   const checks = [
     `vx_empty as materialized (select 1 from vx_m where ${key.map((column) => `vx_m.${q(column.name)} is null`).join(" or ")})`,
+    // Before the write: two rows that both match the current version would each change it in
+    // place, and which one stays would be Postgres's to pick.
+    `vx_repeated as materialized (select 1 from vx_m group by ${key.map((column) => `vx_m.${q(column.name)}`).join(", ")} having count(*) > 1)`,
   ];
   if (at) {
     checks.push(
       `vx_undated as materialized (select 1 from vx_m where vx_m.${q(at.name)} is null)`,
-      `vx_early as materialized (select 1 from vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${t(from)} and ${differs(tracked)})`,
+      `vx_early as materialized (select 1 from vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${datedAt} and ${differs(tracked)})`,
     );
   }
   parts.push(...checks);
+  // When a version opens. The name is free: a history's SELECT may not give it.
+  const opens = q(from.name);
+  const isNew = `not exists (select 1 from ${target} as vx_c where ${t(current, "vx_c")} and ${sameKey("vx_c")})`;
+  if (at) {
+    parts.push(
+      `vx_new as materialized (select vx_m.* from vx_m where ${isNew})`,
+      `vx_last as materialized (select ${key.map((column) => t(column)).join(", ")}, max(${t(to)}) as ended from ${target} as vx_t join vx_new as vx_m on ${sameKey("vx_t")} group by ${key.map((column) => t(column)).join(", ")})`,
+    );
+  }
+  const fresh = at
+    ? `select vx_m.*, greatest(${time}, vx_last.ended) as ${opens} from vx_new as vx_m left join vx_last on ${sameKey("vx_last")}`
+    : `select vx_m.*, ${time} as ${opens} from vx_m where ${isNew}`;
   parts.push(
-    `vx_open as (select vx_m.* from vx_m where not exists (select 1 from ${target} as vx_c where ${t(current, "vx_c")} and ${sameKey("vx_c")}) union all select vx_m.* from vx_m join vx_closed on ${key.map((column) => `vx_closed.${q(column.physical)} = ${m(column)}`).join(" and ")})`,
+    `vx_open as (${fresh} union all select vx_m.*, ${time} as ${opens} from vx_m join vx_closed on ${sameKey("vx_closed")})`,
   );
-  const held = checks
-    .map((check) => `(select count(*) from ${check.slice(0, check.indexOf(" "))}) = 0`)
-    .join(" and ");
+  const held = [
+    ...checks.map((check) => `(select count(*) from ${check.slice(0, check.indexOf(" "))}) = 0`),
+    // Always so: a CTE that nothing reads is not run, and its rows would not be counted.
+    ...(given ? ["(select count(*) from vx_waits) >= 0"] : []),
+  ].join(" and ");
   // The changes dated at or before the version they would close, a few of them, read again once
   // the write is rolled back (decision 0020 §5).
-  const early = `select jsonb_build_array(${key.map((column) => `vx_m.${q(column.name)}`).join(", ")}) as key, ${time} as at, ${t(from)} as began, count(*) over () as n from (${select}) as vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${t(from)} and ${differs(tracked)} order by ${t(from)} - ${time} desc limit ${SAMPLE}`;
-  const insert = `with ${parts.join(",\n")}\ninsert into ${target} (id${columns.map((c) => `, ${q(c.physical)}`).join("")}, ${q(from.physical)}, ${q(to.physical)}, ${q(current.physical)}) select vx.uuid7()${columns.map((c) => `, ${m(c)}`).join("")}, ${time}, null, true from vx_open as vx_m where ${held}`;
+  const early = `select jsonb_build_array(${key.map((column) => `vx_m.${q(column.name)}`).join(", ")}) as key, ${time} as at, ${datedAt} as began, count(*) over () as n from (${select}) as vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${datedAt} and ${differs(tracked)} order by ${datedAt} - ${time} desc limit ${SAMPLE}`;
+  const insert = `with ${parts.join(",\n")}\ninsert into ${target} (id${columns.map((c) => `, ${q(c.physical)}`).join("")}, ${q(from.physical)}, ${q(to.physical)}, ${q(current.physical)}) select vx.uuid7()${columns.map((c) => `, ${m(c)}`).join("")}, vx_m.${opens}, null, true from vx_open as vx_m where ${held}`;
   return { insert, early };
 }
 
@@ -999,17 +1067,46 @@ const INCREMENTAL_KIND: Record<string, string> = {
   integer: "integer",
   smallint: "integer",
 };
+/** A window as a run reads it. No lower bound reads every row; an integer has no upper bound. */
+interface Bounds {
+  from: string | null;
+  to: string | null;
+}
+
+const isInteger = (by: WrittenColumn) => INCREMENTAL_KIND[by.type] === "integer";
+
+/** The day after today: the first day whose time has not come. A day is a day in UTC. */
+const TOMORROW = sql`((now() at time zone 'UTC')::date + 1)`;
+
+/** The upper bound of every read by a time or a day, excluded: the rows past it wait (decision 0034). */
+const startOfRun = (by: WrittenColumn) => (by.type === "date" ? TOMORROW : sql`now()`);
+
+/**
+ * The highest value of `by` a table (as `vx_t`) holds that a next run may start from. A row counts
+ * only when its time had come as it was written (`updated_at`, which a clone and an import carry):
+ * the run that wrote it had read everything before it. One written ahead of its time, by a
+ * release before 0.15 or before the model read by `by`, says nothing of the rows before it, not
+ * even once its time has come (decision 0034).
+ */
+const highest = (workspaceId: string, physicalName: string, by: WrittenColumn) => {
+  const column = sql.ref(`vx_t.${by.physical}`);
+  // Both conditions: the first is read from the index on `by`, from its end.
+  const begun = isInteger(by)
+    ? sql`true`
+    : by.type === "date"
+      ? sql`${column} < ${TOMORROW} and ${column} <= (vx_t.updated_at at time zone 'UTC')::date`
+      : sql`${column} < now() and ${column} < vx_t.updated_at`;
+  return sql`select max(${column}) as top
+    from ${sql.id(workspaceSchema(workspaceId), physicalName)} as vx_t where ${begun}`;
+};
+
 /**
  * The bounds of an incremental run's window, read in its transaction after the lock: the highest
  * value of `by` the table holds, less the lookback, included; and the run's start, excluded. For a
- * date, the day after today (runs are in UTC); for an integer, no upper bound. None when the table
+ * date, the day after today in UTC; for an integer, no upper bound. No lower one when the table
  * holds no value of `by` yet: its first run reads every row (decision 0019 §3).
  */
-async function windowOf(
-  trx: Trx,
-  plan: Prepared,
-  incremental: Incremental,
-): Promise<{ from: string; to: string | null } | undefined> {
+async function windowOf(trx: Trx, plan: Prepared, incremental: Incremental): Promise<Bounds> {
   if (incremental.fixed) {
     return { from: incremental.fixed.from, to: incremental.fixed.to ?? null };
   }
@@ -1026,9 +1123,25 @@ async function windowOf(
   );
 }
 
+/** The upper bound of a read of every row: an extract's was fixed before its snapshot. */
+async function upperOf(trx: Trx, plan: Prepared): Promise<string | null> {
+  if (!plan.by || !plan.waits) return null;
+  return plan.askedTo ?? (await upperBound(trx, plan.by));
+}
+
+/** The upper bound of a read that starts now, as Postgres writes the type of `by`. */
+export async function upperBound(
+  db: Trx | DataStore["owner"],
+  by: WrittenColumn,
+): Promise<string | null> {
+  if (isInteger(by)) return null;
+  const found = await sql<{ to: string }>`select ${startOfRun(by)}::text as "to"`.execute(db);
+  return found.rows[0]?.to ?? null;
+}
+
 /**
  * The bounds of a window over a table, read now: its highest value of `by` less the lookback, and
- * the upper bound a SQL model's run reads to. An extract asks its worker to read from the lower.
+ * the upper bound. An extract's worker is asked for the same.
  */
 export async function boundsOf(
   trx: Trx | DataStore["owner"],
@@ -1037,9 +1150,7 @@ export async function boundsOf(
   by: WrittenColumn,
   lookback: Lookback,
   partition?: Partitioned,
-): Promise<{ from: string; to: string | null } | undefined> {
-  const target = sql.id(workspaceSchema(workspaceId), physicalName);
-  const column = sql.ref(`vx_t.${by.physical}`);
+): Promise<Bounds> {
   // A partitioned model's window starts at the start of the partition that holds its lower bound,
   // so that each partition it touches is written whole (decision 0021 §3). Weeks start on Monday,
   // as `date_trunc` has them; the zone is UTC. It keeps nothing before its first day kept: no
@@ -1056,18 +1167,19 @@ export async function boundsOf(
       ? sql`greatest(${cut}, ${firstKept}::date::${sql.raw(type === "date" ? "date" : "timestamptz")})::text`
       : sql`(${cut})::text`;
   };
-  const bounds =
+  const from =
     lookback.type === "timestamp"
-      ? sql`${lower(sql`max(${column}) - ${lookback.interval}::interval`, "timestamptz")} as "from", now()::text as "to"`
+      ? lower(sql`vx_h.top - ${lookback.interval}::interval`, "timestamptz")
       : lookback.type === "date"
-        ? sql`${lower(sql`max(${column}) - ${lookback.days}::integer`, "date")} as "from", (current_date + 1)::text as "to"`
-        : sql`(max(${column}) - ${lookback.by}::bigint)::text as "from", null::text as "to"`;
-  const found = await sql<{ from: string | null; to: string | null; empty: boolean }>`
-    select ${bounds}, max(${column}) is null as "empty" from ${target} as vx_t
+        ? lower(sql`vx_h.top - ${lookback.days}::integer`, "date")
+        : sql`(vx_h.top - ${lookback.by}::bigint)::text`;
+  const to = lookback.type === "integer" ? sql`null` : startOfRun(by);
+  // With nothing to start from there is no lower bound, whatever `keep` says.
+  const found = await sql<Bounds>`
+    select case when vx_h.top is not null then ${from} end as "from", ${to}::text as "to"
+    from (${highest(workspaceId, physicalName, by)}) as vx_h
   `.execute(trx);
-  const row = found.rows[0];
-  if (!row?.from || row.empty) return undefined;
-  return { from: row.from, to: row.to };
+  return found.rows[0] as Bounds;
 }
 
 /**
@@ -1075,8 +1187,7 @@ export async function boundsOf(
  * an extract's start work it out, for a check to say which days a run rewrites: its table's
  * highest value of `by` less the lookback, a partitioned model's widened to whole partitions, to
  * now. Undefined for a model that reads every row: one that is not incremental, a code model, a
- * full refresh, or a first run, whose table holds no value of `by` yet. An extract's upper bound is
- * its snapshot's highest value, known once its worker has read it, so it is null.
+ * full refresh, or a first run, whose table holds no value of `by` yet.
  */
 export async function plannedWindow(
   kernel: Kernel,
@@ -1125,8 +1236,8 @@ export async function plannedWindow(
     lookback,
     partition,
   );
-  if (!bounds) return undefined;
-  return { by: by.name, from: bounds.from, to: extract ? null : bounds.to };
+  if (bounds.from === null) return undefined;
+  return { by: by.name, from: bounds.from, to: bounds.to };
 }
 
 /** Each partition record, in batches: a full read of years by day is a thousand rows or more. */
@@ -1176,7 +1287,7 @@ async function markPartitions(kernel: Kernel, plan: Prepared, partitions: string
  * that records the run's end (decision 0021 §5). One that succeeded sets each partition's rows, as
  * counted in its write's transaction; a replace of the whole table empties the partitions it did
  * not write. One that did not keeps their rows and when they last succeeded. The records below
- * `keep`, and of another grain, go.
+ * `keep`, past the last partition whose time has come, and of another grain, go.
  */
 async function recordPartitions(
   trx: Trx,
@@ -1241,6 +1352,7 @@ async function recordPartitions(
       eb.or([
         eb("grain", "!=", partition.grain),
         ...(partition.firstKept ? [eb("starts", "<", partition.firstKept)] : []),
+        ...(ran.lastPartition ? [eb("starts", ">", ran.lastPartition)] : []),
       ]),
     )
     .execute();
@@ -1250,7 +1362,8 @@ async function recordPartitions(
  * A backfill's slice as bounds: its days, at midnight UTC (runs set the zone), as the column's
  * type writes them, whatever the table holds already. The first is included, the last excluded.
  * Only a date or a timestamp column is cut into slices. A partitioned model's slice starts no
- * earlier than its first day kept.
+ * earlier than its first day kept. A slice reads no further than any run does: one of days still
+ * to come is empty (decision 0034).
  */
 export async function sliceBounds(
   trx: Trx | DataStore["owner"],
@@ -1263,16 +1376,16 @@ export async function sliceBounds(
   const from = firstKept && firstKept > slice.from ? firstKept : slice.from;
   const bounds = await sql<{ from: string; to: string }>`
     select ${from}::date::${type}::text as "from",
-      ${slice.to}::date::${type}::text as "to"
+      greatest(${from}::date::${type}, least(${slice.to}::date::${type}, ${startOfRun(by)}))::text as "to"
   `.execute(trx);
   return bounds.rows[0] as { from: string; to: string };
 }
 
 /** The highest value of `by` the table holds, read after the write: what the next run starts from. */
 async function watermarkOf(trx: Trx, plan: Prepared, by: WrittenColumn) {
-  const target = sql.id(workspaceSchema(plan.workspaceId), plan.table.physicalName);
   const found = await sql<{ top: string | null }>`
-    select max(${sql.id(by.physical)})::text as top from ${target}
+    select vx_h.top::text as top
+    from (${highest(plan.workspaceId, plan.table.physicalName, by)}) as vx_h
   `.execute(trx);
   return found.rows[0]?.top ?? null;
 }
@@ -1319,12 +1432,15 @@ function scanned(node: PlanNode, into: Map<string, number>) {
 /** What a history's statement did, by its CTEs' plans (decision 0020 §3). */
 interface HistoryCounts {
   given: number;
+  /** The rows the SELECT gave with those that wait for their time: what the cap counts. */
+  all: number;
   opened: number;
   closed: number;
   touched: number;
   gone: number;
-  /** Rows refused: an empty key, an empty `at`, a change dated before its current version. */
+  /** Rows refused: an empty key, keys given more than once, an empty `at`, a change dated before its current version. */
   empty: number;
+  repeated: number;
   undated: number;
   early: number;
 }
@@ -1342,14 +1458,16 @@ function cteRows(node: PlanNode, name: string): number {
 function historyCounts(root: PlanNode): HistoryCounts {
   const of = (name: string) => Math.max(cteRows(root, name), 0);
   return {
-    given: of("vx_m"),
+    given: of("vx_m") + of("vx_all") - of("vx_waits"),
+    all: of("vx_m") + of("vx_all"),
     // The insert's own input: the rows of `vx_open` that held.
     opened: actual(root.Plans?.find((one) => one["Parent Relationship"] === "Outer")),
     // An `update … returning` plans as many rows as it changed.
     closed: of("vx_closed"),
-    touched: of("vx_touched"),
+    touched: of("vx_touched") + of("vx_placed"),
     gone: of("vx_gone"),
     empty: of("vx_empty"),
+    repeated: of("vx_repeated"),
     undated: of("vx_undated"),
     early: of("vx_early"),
   };
@@ -1372,7 +1490,7 @@ const shownKey = (names: string[], values: unknown[]) =>
 
 /**
  * Fails a history's run for the rows its statement counted and could not place (decision 0020
- * §2, §5): an empty key, an empty `at`, a change dated at or before the version it would close.
+ * §2, §5): an empty key, a key given twice, an empty `at`, a change dated at or before the version it would close.
  * The write is rolled back first, so the changes are named against the table as it was.
  */
 async function historyRefusals(
@@ -1381,9 +1499,10 @@ async function historyRefusals(
   history: History,
   counts: HistoryCounts,
   signed: () => Promise<unknown>,
+  select: string,
   bound: unknown[],
 ) {
-  if (counts.empty + counts.undated + counts.early === 0) return;
+  if (counts.empty + counts.repeated + counts.undated + counts.early === 0) return;
   await sql`rollback to savepoint vx_write`.execute(trx);
   await signed();
   const names = plan.key.map((column) => column.name);
@@ -1395,6 +1514,7 @@ async function historyRefusals(
       `The key (${names.join(", ")}) is empty in ${rows(counts.empty)} the SELECT gives. A history's key may not be empty, so that each version is found by it. Nothing was written. Leave those rows out, as \`where ${names[0]} is not null\`, or give them a key.`,
     );
   }
+  if (counts.repeated > 0) throw await repeatedKeys(trx, plan, select, bound);
   if (counts.undated > 0 && history.at) {
     throw new RunStopped(
       "failed",
@@ -1410,7 +1530,7 @@ async function historyRefusals(
   const n = Number(found.rows[0]?.n ?? counts.early);
   const said = found.rows.map(
     (row) =>
-      `${shownKey(names, row.key)} is dated ${shownTime(row.at)}, before its current version began (${shownTime(row.began)})`,
+      `${shownKey(names, row.key)} is dated ${shownTime(row.at)}, which is not after the date of its current version (${shownTime(row.began)})`,
   );
   throw new RunStopped(
     "failed",
@@ -1419,6 +1539,50 @@ async function historyRefusals(
       ? `The change of ${said[0]}. Versions are written in time order, so it cannot be placed. Nothing was written.`
       : `${n.toLocaleString("en-US")} changes are dated at or before the version they would close: ${said.join("; ")}${n > said.length ? `, and ${n - said.length} more` : ""}. Versions are written in time order, so they cannot be placed. Nothing was written.`,
   );
+}
+
+/**
+ * Takes out the rows a table holds ahead of their time (decision 0034): written by a release
+ * before 0.15, or before the model read by `by`. Each comes back when its time does, if the
+ * SELECT still gives it. A replace's would stay beside the row it became, when that moved to a
+ * day that has come. A history's versions, when `by` dates them, have not begun: they go, and the
+ * versions they closed are current again, or a change dated now could not be placed. A merge
+ * keeps them: its key finds each one again. Returns how many rows went.
+ */
+async function takeOutEarly(trx: Trx, plan: Prepared, by: WrittenColumn, ran: Ran, whole: boolean) {
+  const target = sql.id(workspaceSchema(plan.workspaceId), plan.table.physicalName);
+  if (plan.mode === "replace") {
+    if (plan.partition) {
+      const today = await sql<{ day: string }>`
+        select to_char(now() at time zone 'UTC', 'YYYY-MM-DD') as day
+      `.execute(trx);
+      ran.lastPartition = partitionOf(today.rows[0]?.day as string, plan.partition.grain);
+    }
+    const gone = await sql`
+      delete from ${target} where ${sql.id(by.physical)} >= ${startOfRun(by)}
+    `.execute(trx);
+    return Number(gone.numAffectedRows ?? 0);
+  }
+  const history = plan.history;
+  if (history?.at !== by) return 0;
+  const start = sql`${startOfRun(by)}::timestamptz`;
+  // No index holds `valid_from`, and one holds `by`. A version dated by `by` holds the value it
+  // began at, or an earlier one: the write changes a history's `at` in place only for a version
+  // that has begun (decision 0035). Only one written while `at` was
+  // another column can differ, and a read of every row, which scans the table anyway, finds it.
+  const indexed = whole ? sql`` : sql`and ${sql.id(by.physical)} >= ${startOfRun(by)}`;
+  const gone = await sql`
+    delete from ${target} where ${sql.id(history.from.physical)} >= ${start} ${indexed}
+  `.execute(trx);
+  const count = Number(gone.numAffectedRows ?? 0);
+  if (count > 0) {
+    await sql`
+      update ${target} set ${sql.id(history.to.physical)} = null,
+        ${sql.id(history.current.physical)} = true
+      where ${sql.id(history.to.physical)} >= ${start}
+    `.execute(trx);
+  }
+  return count;
 }
 
 /**
@@ -1472,12 +1636,15 @@ async function write(
         );
       }
       const target = sql.id(workspaceSchema(plan.workspaceId), plan.table.physicalName);
-      // An incremental run reads its window; with none yet (an empty table), every row, written
-      // by its mode. The bounds are bound values, as the statement's `$1` and `$2`.
+      // An incremental run reads its window; with nothing to start from (an empty table), every
+      // row up to its start, written by its mode. The bounds are bound values, as the statement's
+      // `$1` and `$2`.
       const incremental = plan.incremental;
-      const window = incremental ? await windowOf(trx, plan, incremental) : undefined;
-      const windowed = window && incremental ? incremental : undefined;
-      const bound = window ? [window.from, ...(window.to === null ? [] : [window.to])] : [];
+      const found = incremental ? await windowOf(trx, plan, incremental) : undefined;
+      const windowed = found && found.from !== null ? incremental : undefined;
+      const window: Bounds =
+        windowed && found ? found : { from: null, to: await upperOf(trx, plan) };
+      const bound = [window.from, window.to].filter((one) => one !== null);
       // An extract's window was read by its worker: its rows take no bound, only its delete does.
       const selectBound = windowed?.fixed ? [] : bound;
       const insert = windowed ? windowed.insert : plan.insert;
@@ -1489,9 +1656,9 @@ async function write(
             : `${plan.insert};`,
         mode: plan.mode,
         by: plan.by?.name ?? null,
-        from: window?.from ?? null,
-        // Landed rows' upper bound is their worker's to say (an extract's snapshot), as it ends.
-        to: plan.landed ? undefined : (window?.to ?? null),
+        from: window.from,
+        // An extract's was recorded when its read was asked for.
+        to: plan.landed ? undefined : window.to,
         watermark: null,
       };
       plan.ran = ran;
@@ -1501,7 +1668,7 @@ async function write(
         plan.by && partition
           ? sql.raw(plan.by.type === "date" ? "date" : "timestamptz")
           : undefined;
-      if (partition && window && window.to !== null && byType) {
+      if (partition && windowed && byType) {
         // The partitions its window covers, from its first day to the day before its end, set
         // running while it goes (decision 0021 §5).
         const days = await sql<{ first: string; last: string }>`
@@ -1513,18 +1680,19 @@ async function write(
         await markPartitions(kernel, plan, ran.partitions);
       }
       let deleted = 0;
+      if (plan.by && plan.waits) deleted += await takeOutEarly(trx, plan, plan.by, ran, !windowed);
       if (windowed?.remove) {
         // A replace by window: the rows of the window go, and the window's rows are written.
         const gone = await trx.executeQuery(CompiledQuery.raw(windowed.remove, bound));
-        deleted = Number(gone.numAffectedRows ?? 0);
+        deleted += Number(gone.numAffectedRows ?? 0);
       } else if (plan.mode === "replace" && !windowed) {
         // Readers see the rows there were until this transaction commits (decision 0012 §3).
         const gone = await sql`delete from ${target}`.execute(trx);
-        deleted = Number(gone.numAffectedRows ?? 0);
+        deleted += Number(gone.numAffectedRows ?? 0);
       }
       await signed();
-      const keyed = plan.mode === "merge" || plan.mode === "history";
-      if (keyed) await sql`savepoint vx_write`.execute(trx);
+      const selected = windowed ? windowed.select : plan.select;
+      if (plan.unique.length > 0) await sql`savepoint vx_write`.execute(trx);
       let root: PlanNode;
       try {
         // The plan of the write as it ran: what it inserted, what it found already there, and
@@ -1538,15 +1706,15 @@ async function write(
         root = explained.rows[0]?.["QUERY PLAN"][0]?.Plan as PlanNode;
       } catch (error) {
         const { code, constraint } = error as { code?: string; constraint?: string };
-        // A merge's `on conflict` met a key twice (`21000`); a history's insert opened two
-        // versions of one key, held off by the key's partial index (`23505`, decision 0020 §5).
+        // A merge's `on conflict` met a key twice (`21000`). A full refresh of a merge wrote it
+        // twice as a replace, which the key's unique index refused (`23505`).
         const repeated =
           (plan.mode === "merge" && code === "21000") ||
-          (plan.mode === "history" && code === "23505" && !!constraint?.startsWith("ux_"));
+          (plan.unique.length > 0 && code === "23505" && !!constraint?.startsWith("ux_"));
         if (!repeated) throw error;
         await sql`rollback to savepoint vx_write`.execute(trx);
         await signed();
-        throw await repeatedKeys(trx, plan, windowed ? windowed.select : plan.select, selectBound);
+        throw await repeatedKeys(trx, plan, selected, selectBound);
       }
       // A window keeps versions as a full read does, but closes no key it did not read.
       const keeps = windowed ? windowed.history : plan.history;
@@ -1556,7 +1724,9 @@ async function write(
       const given = history
         ? history.given
         : actual(root.Plans?.find((one) => one["Parent Relationship"] === "Outer"));
-      if (given > most && partition && ran.partitions?.length) {
+      // The cap is on the rows read: a history's full read counts those that wait too.
+      const past = (history?.all ?? given) > most;
+      if (past && partition && ran.partitions?.length) {
         // `MODEL_ROWS_MOST` holds per run, so per partition (decision 0021 §3).
         const [first, last] = [ran.partitions[0] as string, ran.partitions.at(-1) as string];
         const which =
@@ -1575,14 +1745,14 @@ async function write(
           `${which} gives more than ${most.toLocaleString("en-US")} rows, the most one run may write (MODEL_ROWS_MOST). Nothing was written. ${smaller}`,
         );
       }
-      if (given > most && incremental?.slice) {
+      if (past && incremental?.slice) {
         throw new RunStopped(
           "failed",
           "too_many_rows",
           `Its slice, ${sliceWords(incremental.slice)}, gives more than ${most.toLocaleString("en-US")} rows, the most one run may write (MODEL_ROWS_MOST). Nothing was written. Backfill by a shorter slice.`,
         );
       }
-      if (given > most) {
+      if (past) {
         // A full read of an incremental model by a time or a day is backfilled in slices instead.
         const backfill = Boolean(
           (incremental && !windowed && incremental.lookback.type !== "integer") ||
@@ -1597,7 +1767,7 @@ async function write(
         );
       }
       if (history && keeps) {
-        await historyRefusals(trx, plan, keeps, history, signed, selectBound);
+        await historyRefusals(trx, plan, keeps, history, signed, selected, selectBound);
       }
       const conflicting = root["Conflicting Tuples"] ?? 0;
       const inserted = history ? history.opened : (root["Tuples Inserted"] ?? given);
@@ -1736,8 +1906,8 @@ const duration = (ms: number) => {
 };
 
 /**
- * The keys a merge's SELECT gives more than once, read after Postgres refused the write for them
- * (`21000`, which names none), from the same SELECT in the same transaction (decision 0012 §3).
+ * The keys a SELECT gives more than once, read after a merge's or a history's write was refused
+ * for them, from the same SELECT in the same transaction (decision 0012 §3).
  */
 async function repeatedKeys(
   trx: Trx,
@@ -1745,7 +1915,7 @@ async function repeatedKeys(
   select: string,
   bound: unknown[],
 ): Promise<RunStopped> {
-  const names = plan.key.map((column) => column.name);
+  const names = plan.unique.map((column) => column.name);
   const keyed = names.map(q).join(", ");
   const found = await trx.executeQuery<{ keys: string; rows: string; sample: unknown[][] }>(
     CompiledQuery.raw(

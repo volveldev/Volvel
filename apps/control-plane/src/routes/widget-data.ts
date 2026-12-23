@@ -1,6 +1,12 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import type { DataInput, FilterBinding } from "@volvel/manifest";
-import { type ColumnFilter, choiceWords, columnFiltersProblem } from "@volvel/widgets";
+import {
+  type ColumnFilter,
+  choiceWords,
+  columnFiltersProblem,
+  type FormatColumn,
+  filterFormats,
+} from "@volvel/widgets";
 import { Type } from "typebox";
 import { resolveFilters } from "../kernel/data/query/filters.js";
 import { readWidget } from "../kernel/data/query/inputs.js";
@@ -13,7 +19,7 @@ import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { locatePage, UUID } from "../kernel/pages/locate.js";
 import { isTimeZone, todayIn } from "../kernel/zones.js";
-import { AnyObject, Id } from "./shared.js";
+import { AnyObject, Id, PageAsked } from "./shared.js";
 
 /** The most values a choice filter offers. */
 const MAX_OPTIONS = 200;
@@ -238,6 +244,72 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     );
 
     app.get(
+      "/tenants/:t/workspaces/:w/filter-formats",
+      {
+        config: {
+          access: access.custom(
+            "Needs what the widget data of the page needs. A format that a widget of the page gives is returned. What the definition of a table says of its columns is used only where the caller may read that table (`data:read`).",
+          ),
+          rateLimit: guestLimit,
+        },
+        schema: {
+          summary: "How the number filters of a page are typed",
+          description:
+            "For each filter of type `number`, by its name: how the columns it narrows are shown, " +
+            "from a widget's own format or from what the table's definition says, such as money " +
+            "kept in cents. The filter's value is always the number the column keeps: 10000 for " +
+            "$100.00, 0.25 for 25%. A filter is left out when it is a plain number, when its " +
+            "columns are kept in different ways, or when it fills a query's parameter. A column of " +
+            "a table that the caller may not read is not looked at. " +
+            "Authorized as the widget data of the page is.",
+          tags: ["apps", "dashboards"],
+          params: Type.Object({ t: Id, w: Id }),
+          querystring: Type.Object(PageAsked),
+          response: { 200: Type.Object({ formats: Type.Record(Type.String(), AnyObject) }) },
+        },
+      },
+      async ({ ctx, params, query }) => {
+        const { at, filters, widgets } = await locate(ctx, params, query);
+        if (!filters.some((one) => one.type === "number")) return { formats: {} };
+        const catalog = await workspaceCatalog(kernel, at.tenantId, at.workspaceId);
+        // The tables the page reads and the ones their rows point to, as far as the caller may.
+        const read = new Set(
+          widgets
+            .flatMap((widget) => Object.values(widget.data ?? {}))
+            .flatMap((input) => ("visual" in input.source ? [input.source.visual.table] : []))
+            .flatMap((path) => [
+              path,
+              ...(catalog.tables.get(path)?.columns ?? []).flatMap(
+                (one) => one.referenceTable ?? [],
+              ),
+            ]),
+        );
+        const readable = new Set<string>();
+        const refused = new Set<string>();
+        for (const path of read) {
+          const resourceId = catalog.tables.get(path)?.resourceId ?? undefined;
+          const may = await ctx.allowed("data:read", { ...at, resourceId });
+          (may ? readable : refused).add(path);
+        }
+        const columnOf = (path: string, name: string): FormatColumn | null | undefined => {
+          if (refused.has(path)) return null;
+          if (!readable.has(path)) return undefined;
+          const column = catalog.tables
+            .get(path)
+            ?.columns.find((one) => one.name === name && one.status === "active");
+          if (!column) return undefined;
+          return {
+            type: column.type,
+            description: catalog.described.get(path)?.get(name),
+            references: column.referenceTable,
+          };
+        };
+        const formats = filterFormats(widgets, filters, columnOf);
+        return { formats: formats as unknown as Record<string, Record<string, unknown>> };
+      },
+    );
+
+    app.get(
       "/tenants/:t/workspaces/:w/filter-options",
       {
         config: {
@@ -262,9 +334,7 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           tags: ["apps", "dashboards"],
           params: Type.Object({ t: Id, w: Id }),
           querystring: Type.Object({
-            of: Type.Union([Type.Literal("interface"), Type.Literal("dashboard")]),
-            path: Type.String({ minLength: 1, maxLength: 255 }),
-            page: Type.Optional(Type.String({ maxLength: 40 })),
+            ...PageAsked,
             filter: Type.String({ minLength: 1, maxLength: 60 }),
             filters: Type.Optional(
               Type.String({
@@ -281,7 +351,6 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   "The reader's time zone, for a date range and the day a time falls on. UTC when left out.",
               }),
             ),
-            draft: Type.Optional(Type.String({ maxLength: 5 })),
           }),
           response: {
             200: Type.Object({

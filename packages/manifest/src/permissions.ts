@@ -257,7 +257,8 @@ export const PERMISSION_KINDS: readonly PermissionKind[] = [
     scope: "workspace",
     verbs: {
       read: "See a workspace.",
-      write: "Create, clone, pause and delete workspaces.",
+      write:
+        "Create, clone, pause and delete workspaces. With dashboard:write, take over a shared dashboard whose owner was removed.",
     },
   },
   {

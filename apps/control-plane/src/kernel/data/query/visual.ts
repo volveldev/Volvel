@@ -11,6 +11,7 @@ import {
 import { dayAfter, lastRange } from "./filters.js";
 import { cutToPeriod, dayValue } from "./reader-days.js";
 import { viewName } from "./view-name.js";
+import { wholeNumbers } from "./whole-numbers.js";
 
 /**
  * Writes the SQL of a query built from menus. What it writes is one SELECT
@@ -130,6 +131,31 @@ export function rowsGroupKey(
   // The ID of the row it points to, as far as the reader may read it and it has a name.
   if (type === "reference") return pointedColumn(group, sql, "id") ?? "null::uuid";
   return sql;
+}
+
+/**
+ * The order of the groups, as SQL. Choices come as their table lists them, and one it no longer
+ * lists after them. The rows a reference points to come by their names, two of the same name each
+ * kept together by its ID. The rest come by what the group is, and the group of none is last.
+ * `sql` is the column, or the group itself, as the query names it, and `key` writes the group.
+ */
+export function rowsGroupOrder(
+  group: RowsGroup,
+  type: string,
+  sql: string,
+  key: () => string,
+  bind: (value: unknown) => string,
+): string[] {
+  const direction = `${group.descending ? "desc" : "asc"} nulls last`;
+  return [
+    ...(type === "enum" && group.values
+      ? [`array_position(${bind([...group.values])}::text[], ${sql}::text) ${direction}`]
+      : []),
+    ...(type === "reference" && group.pointed
+      ? [`${pointedColumn(group, sql, group.pointed.display)} ${direction}`]
+      : []),
+    `${key()} ${direction}`,
+  ];
 }
 
 const DAY_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -318,9 +344,12 @@ export function compileVisual(
       }
       const [from, to] = one.value as [string | number, string | number];
       if (typeof from === "number")
-        return `(${at.sql} >= ${bind(from)} and ${at.sql} <= ${bind(to)})`;
+        return `(${condition({ ...one, op: "gte", value: from }, path)} and ${condition({ ...one, op: "lte", value: to }, path)})`;
       return `(${at.sql} >= ${dayStart(at, from)} and ${at.sql} < ${dayStart(at, dayAfter(to as string))})`;
     }
+    const [whole, ...more] = wholeNumbers(one, at.type);
+    if (whole && whole !== one)
+      return [whole, ...more].map((each) => condition(each, path)).join(" and ");
     if (at.type === "json" || at.type === "file" || at.type === "enum_list") {
       throw new VisualRefused(
         `${path}/op`,
@@ -480,18 +509,8 @@ export function compileVisual(
         `rows cannot be grouped by "${lead.column}", which is a ${at.type}`,
       );
     }
-    const direction = `${lead.descending ? "desc" : "asc"} nulls last`;
-    // Choices come as their table lists them, and one it no longer lists after them. The rows a
-    // reference points to come by their names, two of the same name each kept together by its ID.
-    return (name) => [
-      ...(at.type === "enum" && lead.values
-        ? [`array_position(${bind([...lead.values])}::text[], ${name}::text) ${direction}`]
-        : []),
-      ...(at.type === "reference" && lead.pointed
-        ? [`${pointedColumn(lead, name, lead.pointed.display)} ${direction}`]
-        : []),
-      `${rowsGroupKey(lead, at.type, name, bind)} ${direction}`,
-    ];
+    return (name) =>
+      rowsGroupOrder(lead, at.type, name, () => rowsGroupKey(lead, at.type, name, bind), bind);
   };
   const leading = led();
   // With a limit, the rows are chosen in their own order, and those are what is grouped.
