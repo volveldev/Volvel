@@ -5,9 +5,25 @@ import type { Db, Trx } from "../audit.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
 import { loadBundle } from "../execution/bundles.js";
 import type { Kernel } from "../kernel.js";
+import { removeStored } from "../tenancy/remove.js";
 
 /** The largest single file of an app. */
 export const MAX_ASSET_BYTES = 25 * 1024 * 1024;
+
+/**
+ * The object of a file: in the folder of its tenant and checksum, with a name of its own there.
+ * Files stored before 0.15.0 are at the folder's own name. A file is read only from its own folder:
+ * whatever name the row gives there, the object was stored as this same file.
+ */
+const folderOf = (tenantId: string, sha256: string) => `assets/${tenantId}/${sha256}`;
+const OWN_NAME = /^\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const isKeyOf = (tenantId: string, sha256: string, key: string) => {
+  const folder = folderOf(tenantId, sha256);
+  return key === folder || (key.startsWith(folder) && OWN_NAME.test(key.slice(folder.length)));
+};
+
+const newAssetKey = (tenantId: string, sha256: string) =>
+  `${folderOf(tenantId, sha256)}/${newId()}`;
 
 /** The row of one file, by its checksum. */
 const assetRow = (db: Db | Trx, tenantId: string, sha256: string) =>
@@ -56,25 +72,23 @@ export async function storeAsset<T>(
       if (!swept) throw error;
     }
   }
-  const key = `assets/${tenantId}/${sha256}/${newId()}`;
+  const key = newAssetKey(tenantId, sha256);
   await kernel.storage.put(key, content, "application/octet-stream");
-  try {
-    return await save(async (trx) => {
-      const added = await trx
-        .insertInto("bundle_asset")
-        .values({ tenant_id: tenantId, sha256, size_bytes: content.length, storage_key: key })
-        .onConflict((conflict) => conflict.columns(["tenant_id", "sha256"]).doNothing())
-        .returning("sha256")
-        .executeTakeFirst();
-      return added !== undefined;
-    });
-  } finally {
-    // Another upload of the file came first, or the save failed. The row is asked, because a save
-    // can fail in its answer after it was made. If it cannot be asked, the object stays.
-    await assetRow(kernel.db, tenantId, sha256)
-      .then((row) => (row?.storage_key === key ? undefined : kernel.storage.remove(key)))
-      .catch(() => {});
-  }
+  let added = false;
+  const result = await save(async (trx) => {
+    const row = await trx
+      .insertInto("bundle_asset")
+      .values({ tenant_id: tenantId, sha256, size_bytes: content.length, storage_key: key })
+      .onConflict((conflict) => conflict.columns(["tenant_id", "sha256"]).doNothing())
+      .returning("sha256")
+      .executeTakeFirst();
+    added = row !== undefined;
+    return added;
+  });
+  // Another upload of the file came first: no row names this object. After a save that failed the
+  // object stays, because the row can be there although the answer to its commit was lost.
+  if (!added) await removeStored(kernel, [key]);
+  return result;
 }
 
 /** The files a bundle lists that the tenant does not have yet, or has at another size. */
@@ -129,7 +143,7 @@ export async function readAsset(kernel: Kernel, tenantId: string, sha256: string
     return known;
   }
   const row = await assetRow(kernel.db, tenantId, sha256);
-  if (!row) throw notFound("The file");
+  if (!row || !isKeyOf(tenantId, sha256, row.storage_key)) throw notFound("The file");
   const content = await kernel.storage.get(row.storage_key);
   if (content.length <= CACHE_BYTES / 8) {
     cached.set(key, content);

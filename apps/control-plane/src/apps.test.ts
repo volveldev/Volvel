@@ -2568,6 +2568,23 @@ describe("moving a tenant", () => {
         await b.db.selectFrom("app_session").select("id").where("host", "!=", MAIN).execute(),
       ).toEqual([]);
       expect(await b.db.selectFrom("app_domain").select("id").execute()).toEqual([]);
+      // Each file keeps its object's name, and goes with the tenant.
+      const stored = b.kernel.storage as MemoryObjectStore;
+      const objects = () =>
+        [...stored.objects.keys()].filter((key) => key.startsWith("assets/")).sort();
+      const rows = await b.db
+        .selectFrom("bundle_asset")
+        .select(["sha256", "storage_key"])
+        .execute();
+      expect(objects()).toEqual(rows.map((row) => row.storage_key).sort());
+      expect(objects()).toContainEqual(
+        expect.stringMatching(
+          new RegExp(`^assets/${tenant}/${sha(files.script?.content as Buffer)}/[0-9a-f-]{36}$`),
+        ),
+      );
+      const gone = await b.admin.post(`/tenants/${tenant}/deletion`, { confirm: "acme" });
+      expect(gone.status, JSON.stringify(gone.body)).toBe(204);
+      expect(objects()).toEqual([]);
     } finally {
       await b.stop();
     }
@@ -2729,6 +2746,101 @@ describe("an app's file and the object store (#1261)", () => {
     expect((await readAsset(t.kernel, tenant, sha(content))).equals(content)).toBe(true);
   });
 
+  test("a file is read from the folder of its own tenant and checksum, or from where 0.14.0 stored it", async () => {
+    const content = Buffer.from("stored before");
+    const name = async (key: string) => {
+      await t.db.deleteFrom("bundle_asset").where("sha256", "=", sha(content)).execute();
+      await t.kernel.storage.put(key, content, "application/octet-stream");
+      await t.db
+        .insertInto("bundle_asset")
+        .values({
+          tenant_id: tenant,
+          sha256: sha(content),
+          size_bytes: content.length,
+          storage_key: key,
+        })
+        .execute();
+      return readAsset(t.kernel, tenant, sha(content));
+    };
+    const folder = `assets/${tenant}/${sha(content)}`;
+    for (const key of [
+      `files/${tenant}/${randomUUID()}`,
+      `assets/${tenant}/${sha(Buffer.from("another"))}`,
+      `assets/${randomUUID()}/${sha(content)}`,
+      `${folder}/${randomUUID()}/more`,
+      `${folder}${randomUUID()}`,
+    ])
+      await expect(name(key), key).rejects.toMatchObject({ statusCode: 404 });
+    expect((await name(folder)).equals(content)).toBe(true);
+    expect((await upload(content)).status).toBe(200);
+  });
+
+  test("a cloned workspace keeps the files it shares after the first workspace is deleted and swept", async () => {
+    const make = await alice.post(`/tenants/${tenant}/workspaces`, {
+      slug: "original",
+      name: "Original",
+      type: "dev",
+    });
+    expect(make.status, JSON.stringify(make.body)).toBe(201);
+    const place = ws(make.body.id);
+    const content = Buffer.from("<html><head></head><body>cloned</body></html>");
+    expect((await alice.put(`${place}/bundle-assets/${sha(content)}`, content)).status).toBe(201);
+    const unsigned = {
+      formatVersion: 2 as const,
+      sdkVersion: "0.5.0",
+      core: { min: "0.0.0", below: "99.0.0" },
+      manifests: [manifest("app", "site", { title: "Site", entry: "index.html" })],
+      code: "export {};",
+      assets: [
+        {
+          app: "site",
+          path: "index.html",
+          sha256: sha(content),
+          size: content.length,
+          contentType: "text/html",
+        },
+      ],
+    };
+    const bundled = await alice.post(`${place}/bundles`, {
+      ...unsigned,
+      digest: bundleDigest(unsigned),
+    });
+    expect(bundled.status, JSON.stringify(bundled.body)).toBe(201);
+    const deployed = await alice.post(`${place}/deployments`, { bundleId: bundled.body.id });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    const asked = await alice.post(`${place}/clones`, { slug: "copied", name: "Copied" });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    const clone = await vi.waitFor(
+      async () => {
+        const now = await alice.get(`/tenants/${tenant}/workspace-clones/${asked.body.id}`);
+        expect(now.body.status, JSON.stringify(now.body)).toBe("succeeded");
+        return now.body.workspaceId as string;
+      },
+      { timeout: 10_000, interval: 50 },
+    );
+    const deleted = await alice.delete(`${place}?confirm=original`);
+    expect(deleted.status, JSON.stringify(deleted.body)).toBeLessThan(300);
+    // A week on, only the clone's bundle names the file.
+    const old = new Date(Date.now() - 9 * 86_400_000);
+    await t.db
+      .updateTable("bundle")
+      .set({ created_at: old })
+      .where("workspace_id", "=", clone)
+      .execute();
+    await t.db
+      .updateTable("bundle_asset")
+      .set({ created_at: old })
+      .where("tenant_id", "=", tenant)
+      .where("sha256", "=", sha(content))
+      .execute();
+    await sweepAppFiles(t.kernel, tenant);
+    const staff = browser(t, MAIN);
+    expect(await staff.signInMember("alice@acme.example", PASSWORD)).toBe(200);
+    const page = await staff.get("/apps/acme/copied/site/");
+    expect([clone === make.body.id, page.status]).toEqual([false, 200]);
+    expect(objectsOf(content)).toEqual([(await rowOf(content))?.storage_key]);
+  });
+
   test("the same file uploaded twice at the same moment is kept once", async () => {
     const content = Buffer.from("twice");
     const slow = held("put");
@@ -2741,7 +2853,7 @@ describe("an app's file and the object store (#1261)", () => {
     expect((await readAsset(t.kernel, tenant, sha(content))).equals(content)).toBe(true);
   });
 
-  test("a store that fails leaves no row, and a save that fails leaves no object", async () => {
+  test("a store that fails leaves no row, and a save that fails removes no object", async () => {
     const content = Buffer.from("not stored");
     const spy = vi.spyOn(t.kernel.storage, "put").mockRejectedValueOnce(new Error("store down"));
     expect((await upload(content)).status).toBeGreaterThanOrEqual(500);
@@ -2755,7 +2867,7 @@ describe("an app's file and the object store (#1261)", () => {
         }),
       ),
     ).rejects.toThrow("not saved");
-    expect([await rowOf(content), objectsOf(content)]).toEqual([undefined, []]);
+    expect(await rowOf(content)).toBeUndefined();
     // Its answer was lost, but it was saved: the object stays.
     await expect(
       storeAsset(t.kernel, tenant, sha(content), content, async (keep) => {
