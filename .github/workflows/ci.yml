@@ -895,7 +895,7 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       # They use a database, and each case starts runs or deploys: they try fewer cases.
-      SENT_TWICE: "{deploy-twice,landing,model-runs-twice,repeated-starts}.property.test.ts"
+      SENT_TWICE: "{deploy-twice,landing,model-runs-twice,pipeline-runner,repeated-starts}.property.test.ts"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -912,14 +912,14 @@ jobs:
           export VOLVEL_PROPERTY_SEED="$(shuf -i 0-2147483647 -n 1)"
           echo "VOLVEL_PROPERTY_SEED=${VOLVEL_PROPERTY_SEED} VOLVEL_PROPERTY_TIMES=${VOLVEL_PROPERTY_TIMES}"
           pnpm vitest run .property.test.ts --exclude "**/${SENT_TWICE}"
-      - name: What is sent twice takes effect once, 5 times as many cases
+      - name: What is sent twice takes effect once, and the pipeline runner keeps its rules, 5 times as many cases
         if: success() || failure()
         env:
           VOLVEL_PROPERTY_TIMES: 5
         run: |
           export VOLVEL_PROPERTY_SEED="$(shuf -i 0-2147483647 -n 1)"
           echo "VOLVEL_PROPERTY_SEED=${VOLVEL_PROPERTY_SEED} VOLVEL_PROPERTY_TIMES=${VOLVEL_PROPERTY_TIMES}"
-          pnpm vitest run deploy-twice.property landing.property model-runs-twice.property repeated-starts.property
+          pnpm vitest run deploy-twice.property landing.property model-runs-twice.property pipeline-runner.property repeated-starts.property
 
   passed:
     name: CI passed
