@@ -10,7 +10,7 @@ import { Type } from "typebox";
 import { appUrl, domainUrl } from "../kernel/apps/address.js";
 import { MAX_ASSET_BYTES, storeAsset } from "../kernel/apps/assets.js";
 import { challengeProblem, challengeOf as domainChallenge } from "../kernel/apps/challenge.js";
-import { hostnameOf } from "../kernel/apps/hosts.js";
+import { hostnameOf, type Place } from "../kernel/apps/hosts.js";
 import { messagePage, PLAIN_THEME_PATH } from "../kernel/apps/pages.js";
 import { sendPage } from "../kernel/apps/send-page.js";
 import { actorOf, createHandoff, startAppSession, takeHandoff } from "../kernel/apps/sessions.js";
@@ -1104,6 +1104,11 @@ export function appRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
 
     // ----- Staff at an app's address -----
 
+    /** The address of a place, as its pages name it. */
+    const nameOf = (place: Place) =>
+      place.kind === "domain"
+        ? place.domain.hostname
+        : new URL(place.kind === "apps" ? kernel.hosts.appsOrigin : kernel.hosts.mainOrigin).host;
     /** A refusal at an address that a browser opens: a page, under the name of the address. */
     const refusedPage = async (
       request: FastifyRequest,
@@ -1117,7 +1122,7 @@ export function appRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         status,
         messagePage(
           {
-            tenantName: request.host,
+            tenantName: nameOf(place),
             themeHref:
               place.kind === "domain"
                 ? `/api/v1/tenants/${place.domain.tenantId}/theme.css`
@@ -1257,7 +1262,8 @@ export function appRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async (request, reply) => {
         const { query } = request;
-        if ((await kernel.hosts.place(request)).kind === "main") throw notFound("The page");
+        const place = await kernel.hosts.place(request);
+        if (place.kind === "main") throw notFound("The page");
         const handoff = await db.transaction().execute(async (trx) => {
           const taken = await takeHandoff(trx, query.code, request.host);
           if (!taken) return null;
@@ -1283,7 +1289,7 @@ export function appRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           return refusedPage(request, reply, 403, {
             title: "This sign-in did not finish",
             text: "It took too long, or was already used. Go back and start again.",
-            link: { href: safePath(query.return) ?? "/", label: `Back to ${request.host}` },
+            link: { href: safePath(query.return) ?? "/", label: `Back to ${nameOf(place)}` },
           });
         }
         return reply
