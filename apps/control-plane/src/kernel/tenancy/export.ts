@@ -140,6 +140,8 @@ const PART_BYTES = 4 * 1024 * 1024;
  * a very large table grow: 9,999 of them hold more than an import takes.
  */
 export const partBytes = (written: number) => PART_BYTES * (1 + Math.floor(written / 1000));
+/** How many rows are fetched at once: fewer when they are large. */
+const FETCH_ROWS = { many: "500", some: "50", few: "10", one: "1" } as const;
 const part = (n: number) => String(n).padStart(4, "0");
 
 /**
@@ -257,11 +259,11 @@ export async function* exportTenant(
     }
     counts[countAs] = 0;
     // Few rows at first, then as many as fill a part, so that large rows do not fill the memory.
-    let take = 20;
+    let take: keyof typeof FETCH_ROWS = "few";
     for (;;) {
       const fetched = await sql<{
         line: string;
-      }>`fetch ${sql.raw(String(take))} from ${cursor}`.execute(db);
+      }>`fetch ${sql.raw(FETCH_ROWS[take])} from ${cursor}`.execute(db);
       let size = 0;
       for (const fetchedRow of fetched.rows) {
         const line = change ? change(fetchedRow.line) : fetchedRow.line;
@@ -272,7 +274,8 @@ export async function* exportTenant(
       }
       counts[countAs] += fetched.rows.length;
       if (fetched.rows.length === 0) break;
-      take = Math.max(1, Math.min(500, Math.floor((PART_BYTES * fetched.rows.length) / size)));
+      const fit: number = (PART_BYTES * fetched.rows.length) / size;
+      take = fit >= 500 ? "many" : fit >= 50 ? "some" : fit >= 10 ? "few" : "one";
     }
     if (lines.length > 0) yield* flush();
     await sql`close ${cursor}`.execute(db);
