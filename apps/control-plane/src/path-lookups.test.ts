@@ -32,6 +32,8 @@ const ALLOWED: Record<string, number> = {
   "kernel/data/sources.ts": 2,
   // The table's definition by the name already followed through renames (moved from routes/data.ts).
   "kernel/data/enter.ts": 1,
+  // The model of a derived table, at the table's own path, already followed through renames (#1182).
+  "kernel/data/derived-facts.ts": 1,
   // The extract a finding names, as deployed now (#597): a rename carries the finding's path with
   // it (`PATH_STATE`), so a model no longer at the path has been removed, never renamed away.
   "kernel/data/source-versions.ts": 1,
@@ -54,6 +56,8 @@ const ALLOWED: Record<string, number> = {
   "routes/execution.ts": 1,
   "routes/flows.ts": 3,
   "routes/interfaces.ts": 1,
+  // The list of runs of what has the path now; a former path finds the runs that recorded it (#1246).
+  "routes/operations.ts": 1,
   "routes/search.ts": 1,
   // The connector declared at a binding's own path, for the list and the binding form (#587).
   "routes/sources.ts": 1,

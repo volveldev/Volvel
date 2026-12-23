@@ -62,7 +62,19 @@ import {
   toolSpec,
   unlistedWords,
 } from "./tools.js";
-import { autoSummary, type ReplyStop, type StopDetail, stopWords } from "./words.js";
+import {
+  answerNotShown,
+  autoSummary,
+  FAILED_ON_INSTANCE,
+  failedSummary,
+  isNotKnown,
+  LEFT_OUT_RESULT,
+  leftOutSummary,
+  notKnownSummary,
+  type ReplyStop,
+  type StopDetail,
+  stopWords,
+} from "./words.js";
 
 /** What the stream sends, in order (#262). */
 export type ReplyEvent =
@@ -122,6 +134,12 @@ export interface ReplySetup {
   trimAt?: number;
   /** The chat's mode (#288). Ask first when absent. */
   mode?: ChatMode;
+  /**
+   * The chat's mode and the admin's list as they are now, read before each step and each change
+   * Auto makes: either can be taken back while the reply is written. It also ends the turn when a
+   * Stop was noted, which another replica may have taken.
+   */
+  now?: () => Promise<{ mode: ChatMode; listed: ReadonlySet<string> }>;
   /** In Auto: the flows and scripts the tenant admin lets the assistant run without asking. */
   listed?: ReadonlySet<string>;
   /** In Auto: the most steps one task may take, from the person's last message (#288). */
@@ -406,6 +424,9 @@ const resultPart = (
   workspaceId: answer.workspaceId,
 });
 
+/** The answer of a call that the reply never began. */
+const NOT_BEGUN = { content: LEFT_OUT_RESULT, isError: true, workspaceId: null };
+
 /** A tool's line in the stream, in plain words: never its arguments. */
 const toolLine = (name: string, phase: "running" | "done" | "failed", words?: string) =>
   phase === "running"
@@ -420,8 +441,31 @@ const toolLine = (name: string, phase: "running" | "done" | "failed", words?: st
  */
 export async function runReply(setup: ReplySetup): Promise<void> {
   const { emit } = setup;
-  const mode: ChatMode = setup.mode ?? "ask_first";
-  const listed = setup.listed ?? new Set<string>();
+  const began: ChatMode = setup.mode ?? "ask_first";
+  let listed: ReadonlySet<string> = setup.listed ?? new Set<string>();
+  /** Goes from Auto to Ask first when the person turns Auto off, and never back in one reply. */
+  let mode = began;
+  const readNow = async () => {
+    const now = await setup.now?.();
+    if (!now) return;
+    if (mode === "auto") mode = now.mode;
+    listed = now.listed;
+  };
+  /**
+   * The error that a step ran into between or after its changes: nothing more is done, the results
+   * so far are kept, so the model is never told that a change that was made was not, and the reply
+   * ends.
+   */
+  let broke: { error: unknown } | undefined;
+  /** Reads what holds now in the middle of a step, whose results so far must be kept. */
+  const lookAgain = async () => {
+    if (setup.signal.aborted || broke) return;
+    try {
+      await readNow();
+    } catch (error) {
+      broke = { error };
+    }
+  };
   const loaded = await loadHistory(setup.db, setup.conversationId, setup.tenantId, setup.masking);
   /** The workspaces a tool read in the conversation, by ID. */
   const read = workspacesIn(loaded.flatMap((message) => message.parts));
@@ -494,6 +538,10 @@ export async function runReply(setup: ReplySetup): Promise<void> {
           : JSON.stringify(redactKnown(one.summary.diff, known)),
     };
   };
+  /** The changes this reply asked for and never began, because it was ended first. */
+  const leftOut: { summary: string }[] = [];
+  /** How a change of Auto ended, where writing it on its action failed: written again at the end. */
+  const unsettled: (() => Promise<unknown>)[] = [];
   /** The last message this reply kept, which its stop is written on. */
   let lastKept: string | undefined;
   let steps = 0;
@@ -530,14 +578,27 @@ export async function runReply(setup: ReplySetup): Promise<void> {
 
   /** Ends the reply: its stop on the last message kept, or on an empty one when none was. */
   const finish = async (reason: ReplyStop, detail: StopDetail = {}) => {
-    // Auto sums up what it did by itself in the task, once the task ends (#288).
-    const done = mode === "auto" && reason === "end" ? await autoDone() : [];
-    const message =
-      done.length > 0
-        ? [autoSummary(done), stopWords(reason, { provider: setup.provider, cut, ...detail })]
-            .filter(Boolean)
-            .join(" ")
-        : stopWords(reason, { provider: setup.provider, cut, ...detail });
+    // Auto sums up what it did by itself, once the task ends (#288) or is ended early, and what
+    // it did not do any more.
+    const sums =
+      ["end", "stopped", "cut_off"].includes(reason) ||
+      detail.limit?.kind === "time" ||
+      detail.autoOff === true ||
+      broke !== undefined ||
+      leftOut.length > 0;
+    for (const settle of unsettled.splice(0)) await settle().catch(() => undefined);
+    const { done, failed, notKnown } =
+      began === "auto" && sums ? await autoDone() : { done: [], failed: [], notKnown: [] };
+    const words = stopWords(reason, { provider: setup.provider, cut, ...detail });
+    const early = reason !== "end" && reason !== "waiting";
+    const message = [
+      ...(early ? [words, autoSummary(done)] : [autoSummary(done), words]),
+      failedSummary(failed),
+      notKnownSummary(notKnown),
+      leftOutSummary(leftOut),
+    ]
+      .filter(Boolean)
+      .join(" ");
     if (lastKept) {
       const id = lastKept;
       await setup.keep((db) =>
@@ -554,7 +615,10 @@ export async function runReply(setup: ReplySetup): Promise<void> {
     emit({ type: "stop", reason, message });
   };
 
-  /** What Auto did by itself since the person's last message, and was not undone. */
+  /**
+   * What Auto did by itself since the person's last message, and was not undone, and what it tried
+   * and did not do at a later try either.
+   */
   const autoDone = async () => {
     const since = await setup.db
       .selectFrom("assistant_message")
@@ -562,18 +626,27 @@ export async function runReply(setup: ReplySetup): Promise<void> {
       .where("conversation_id", "=", setup.conversationId)
       .where("role", "=", "user")
       .executeTakeFirst();
-    return setup.db
+    const tried = await setup.db
       .selectFrom("assistant_action as a")
       .innerJoin("assistant_message as m", "m.id", "a.message_id")
-      .select(["a.summary", "a.tool"])
+      .select(["a.summary", "a.status", "a.result"])
       .where("a.conversation_id", "=", setup.conversationId)
       .where("a.auto", "=", true)
-      .where("a.status", "=", "done")
+      .where("a.status", "in", ["done", "failed"])
       .where("a.undone_at", "is", null)
       .where("m.seq", ">", Number(since?.seq ?? 0))
       .orderBy("m.seq")
       .orderBy("a.position")
       .execute();
+    const done = tried.filter((one) => one.status === "done");
+    const made = new Set(done.map((one) => one.summary));
+    const failed = tried.filter((one) => one.status === "failed" && !made.has(one.summary));
+    const maybeMade = (one: { result: unknown }) => isNotKnown(one.result);
+    return {
+      done,
+      failed: failed.filter((one) => !maybeMade(one)),
+      notKnown: failed.filter(maybeMade),
+    };
   };
 
   const endedWords = (): [ReplyStop, StopDetail] => {
@@ -586,6 +659,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
 
   try {
     for (;;) {
+      if (!setup.signal.aborted) await readNow();
       if (setup.signal.aborted) return await finish(...endedWords());
       if (mode === "auto") {
         // Auto's own limit is the task's, and stands in for the reply's (#288).
@@ -753,6 +827,17 @@ export async function runReply(setup: ReplySetup): Promise<void> {
         proposed.flatMap((each) => ("refused" in each ? [[each.one.call.id, each.refused]] : [])),
       );
       type Proposed = Valid & { summary: Summary; auto: boolean };
+      await readNow();
+      /** The change as it waits on a card. A run of models says which are not listed (#497). */
+      const carded = (one: Valid & { summary: Summary }): Proposed => {
+        const unlisted = unlistedWords(one.tool, mode, listed);
+        const { summary } = one;
+        return {
+          ...one,
+          summary: unlisted ? { ...summary, summary: `${summary.summary} ${unlisted}` } : summary,
+          auto: false,
+        };
+      };
       const ready: Proposed[] = proposed.flatMap((each) => {
         if (!("summary" in each) || !each.summary) return [];
         const { one, summary } = each;
@@ -760,19 +845,10 @@ export async function runReply(setup: ReplySetup): Promise<void> {
         const auto =
           gateOf(one.tool, mode, listed) === "runs" &&
           !(one.tool.effect === "draft" && setup.draftOpen?.(summary.diff));
-        // A run of models that waits in Auto says which of them are not listed (#497).
-        const unlisted = auto ? undefined : unlistedWords(one.tool, mode, listed);
-        return [
-          {
-            ...one,
-            summary: unlisted ? { ...summary, summary: `${summary.summary} ${unlisted}` } : summary,
-            auto,
-          },
-        ];
+        return [auto ? { ...one, summary, auto } : carded({ ...one, summary })];
       });
       const waiting = ready.filter((one) => !one.auto);
       const byItself = ready.filter((one) => one.auto);
-      const questions = waiting.filter((one) => one.tool.effect === "ask").length;
       const assistantId = await keepMessage("assistant", step.parts, {
         usage: step.usage,
         stop: waiting.length > 0 ? "waiting" : "tool",
@@ -816,6 +892,10 @@ export async function runReply(setup: ReplySetup): Promise<void> {
           continue;
         }
         if (!("input" in one) || !one.tool || !reads.has(one.call.id)) continue;
+        if (setup.signal.aborted) {
+          results.push(resultPart(one, NOT_BEGUN));
+          continue;
+        }
         // A read that waits on a worker says so while it waits (POLISH-001, decision 0024 §6).
         const words = await one.tool.waiting?.(one.input).catch(() => undefined);
         emit({
@@ -838,34 +918,49 @@ export async function runReply(setup: ReplySetup): Promise<void> {
       }
       // What Auto runs by itself: each kept as an action marked `auto`, named on the call so
       // what it writes says so, and run as the person with the action's id as its key (#288).
+      // A change that has begun is finished. Before each one: a reply that was ended makes no
+      // more of them, and one that Auto may no longer make waits on a card.
       for (const one of byItself) {
+        await lookAgain();
+        if (setup.signal.aborted || broke || gateOf(one.tool, mode, listed) !== "runs") {
+          waiting.push(carded(one));
+          continue;
+        }
         const { diff } = one.summary;
         const id = newId();
-        const shownAction = await keptAction(one);
-        const { summary } = shownAction;
         const position = calls.indexOf(one.call);
-        await setup.keep((db) =>
-          db
-            .insertInto("assistant_action")
-            .values({
-              id,
-              tenant_id: setup.tenantId,
-              conversation_id: setup.conversationId,
-              message_id: assistantId,
-              call_id: one.call.id,
-              position,
-              workspace_id: setup.workspaceId,
-              tool: one.tool.name,
-              input: shownAction.input,
-              permission: one.tool.permission ?? null,
-              summary,
-              diff: shownAction.diff,
-              masked: shownAction.masked,
-              status: "running",
-              auto: true,
-            })
-            .execute(),
-        );
+        let summary: string;
+        try {
+          const shownAction = await keptAction(one);
+          summary = shownAction.summary;
+          await setup.keep((db) =>
+            db
+              .insertInto("assistant_action")
+              .values({
+                id,
+                tenant_id: setup.tenantId,
+                conversation_id: setup.conversationId,
+                message_id: assistantId,
+                call_id: one.call.id,
+                position,
+                workspace_id: setup.workspaceId,
+                tool: one.tool.name,
+                input: shownAction.input,
+                permission: one.tool.permission ?? null,
+                summary,
+                diff: shownAction.diff,
+                masked: shownAction.masked,
+                status: "running",
+                auto: true,
+              })
+              .execute(),
+          );
+        } catch (error) {
+          // It has not begun.
+          broke = { error };
+          waiting.push(carded(one));
+          continue;
+        }
         emit({
           type: "tool",
           id: one.call.id,
@@ -895,20 +990,34 @@ export async function runReply(setup: ReplySetup): Promise<void> {
           });
           answer = await masked(ran, one.call.input);
         } catch (error) {
-          await settle(
-            ran ? (ran.isError ? "failed" : "done") : "failed",
-            ran
-              ? "It was done, but its answer is not shown, because Volvel could not read the secret values to hide in it. See what it did in the console."
-              : "It failed on the instance and was not done. An operator can see why in the instance's logs.",
-          );
-          throw error;
+          const isError = ran ? ran.isError : true;
+          const content = ran ? answerNotShown(isError) : FAILED_ON_INSTANCE;
+          results.push(resultPart(one, { content, isError, workspaceId: null }));
+          broke = { error };
+          const settled = () => settle(isError ? "failed" : "done", content);
+          await settled().catch(() => unsettled.push(settled));
+          emit({
+            type: "tool",
+            id: one.call.id,
+            name: one.tool.name,
+            phase: isError ? "failed" : "done",
+            summary: isError ? `${one.tool.name} did not work.` : `Done by itself: ${summary}`,
+          });
+          continue;
         } finally {
           if (setup.chat) {
             setup.chat.actionId = undefined;
             setup.chat.mode = undefined;
           }
         }
-        await settle(answer.isError ? "failed" : "done", answer.content);
+        results.push(resultPart(one, answer));
+        const settled = () => settle(answer.isError ? "failed" : "done", answer.content);
+        try {
+          await settled();
+        } catch (error) {
+          broke = { error };
+          unsettled.push(settled);
+        }
         emit({
           type: "tool",
           id: one.call.id,
@@ -918,9 +1027,23 @@ export async function runReply(setup: ReplySetup): Promise<void> {
             ? `${one.tool.name} did not work${answer.words ? `: ${answer.words}` : "."}`
             : `Done by itself: ${summary}`,
         });
-        results.push(resultPart(one, answer));
       }
+      waiting.sort((a, b) => calls.indexOf(a.call) - calls.indexOf(b.call));
+      // No card is shown for a reply that was ended while its reads and changes ran.
+      if (waiting.length > 0) await lookAgain();
+      const ended = setup.signal.aborted || broke !== undefined;
+      if (ended) results.push(...waiting.map((one) => resultPart(one, NOT_BEGUN)));
       await keepMessage("tool", results);
+      if (ended) {
+        for (const one of waiting) {
+          // A question is no change.
+          if (one.tool.effect === "ask") continue;
+          // What cannot be masked is not shown: the tool's name stands for it.
+          leftOut.push(await keptAction(one).catch(() => ({ summary: one.tool.name })));
+        }
+        if (setup.signal.aborted) return await finish(...endedWords());
+        throw broke?.error;
+      }
       messages = [...messages, { role: "tool", parts: results }];
       // What the model writes from now on is masked by the workspaces these calls read too.
       addRead(read, results);
@@ -969,7 +1092,13 @@ export async function runReply(setup: ReplySetup): Promise<void> {
             ...(action.diff !== null ? { diff: JSON.parse(action.diff) as JSONValue } : {}),
           });
         }
-        return await finish("waiting", { waiting: actions.length, questions });
+        return await finish("waiting", {
+          waiting: actions.length,
+          questions: waiting.filter((one) => one.tool.effect === "ask").length,
+          // Said only of what Auto would have done by itself.
+          autoOff:
+            mode !== began && waiting.some((one) => gateOf(one.tool, began, listed) === "runs"),
+        });
       }
     }
   } catch (error) {

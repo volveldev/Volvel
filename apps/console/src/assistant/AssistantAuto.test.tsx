@@ -185,6 +185,22 @@ const autoSwitch = () =>
     return found;
   });
 
+describe("a change that the reply never began, because it was stopped", () => {
+  test("draws no line of its own: the reply's end names it", async () => {
+    conversation([autoDraft()], { call2: { leftOut: true, error: "It was not done." } });
+    const reply = kept.messages[1];
+    if (!reply) throw new Error("no reply");
+    reply.parts.push({ type: "tool_call", id: "call2", name: "draft_resource", input: {} });
+    reply.stop = "stopped";
+    reply.stopMessage = "Stopped. This change was not made: Save a draft of y.";
+    show(<Screen />);
+    act(() => openAssistant("c1"));
+    await within(panel()).findByText(/This change was not made: Save a draft of y\./);
+    expect(panel().querySelectorAll("[data-auto-action]")).toHaveLength(1);
+    expect(panel().querySelectorAll("[data-tool]")).toHaveLength(0);
+  });
+});
+
 describe("the Auto switch (#288)", () => {
   test("shows beside the composer, named Auto, and says what it does", async () => {
     await opened(null);

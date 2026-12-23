@@ -45,10 +45,12 @@ import {
   type TurnIo,
 } from "../kernel/assistant/turns.js";
 import {
+  answerNotShown,
   CLOSED_WORDS,
   capWords,
   DECLINED_RESULT,
   EXPIRED_RESULT,
+  FAILED_ON_INSTANCE,
   UNDONE_RESULT,
   type unknownResult,
   WROTE_AGAIN,
@@ -356,11 +358,14 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       conversationId: string,
       settings: Awaited<ReturnType<typeof readySettings>>,
     ): Promise<ChatMode> => {
-      const { mode: kept } = await db
+      const { mode: kept, stop_asked_at: stopAsked } = await db
         .selectFrom("assistant_conversation")
-        .select("mode")
+        .select(["mode", "stop_asked_at"])
         .where("id", "=", conversationId)
         .executeTakeFirstOrThrow();
+      // Noted by the replica that took the Stop, for the one that runs the turn. A new turn's
+      // claim clears it, so it is this turn's.
+      if (stopAsked) kernel.assistantTurns.here(conversationId)?.stop();
       return kept === "auto" && settings.autoAllowed ? "auto" : "ask_first";
     };
 
@@ -395,6 +400,13 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         tools,
         system,
         mode,
+        now: async () => {
+          const [mode, unasked] = await Promise.all([
+            modeOf(conversationId, settings),
+            unaskedRuns(db, tenantId),
+          ]);
+          return { mode, listed: mode === "auto" ? unasked : new Set<string>() };
+        },
         listed,
         chat,
         autoSteps: kernel.config.limits.assistantAutoSteps,
@@ -528,24 +540,16 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               tenantId: params.t,
               conversationId: params.id,
               workspaceId: workspace?.id ?? null,
-              masking: setup.masking,
+              ...setup,
               provider: settings.provider,
               adapter: assistantAdapter(kernel, settings.provider, signal, {
                 tenantId: params.t,
                 conversationId: params.id,
               }),
-              key: setup.key,
               model: settings.model,
               thinking: settings.thinking,
-              system: setup.system,
-              tools: setup.tools,
               maxSteps: kernel.config.limits.assistantMaxSteps,
               trimAt: kernel.config.limits.assistantTrimAt,
-              mode: setup.mode,
-              listed: setup.listed,
-              autoSteps: setup.autoSteps,
-              chat: setup.chat,
-              draftOpen: setup.draftOpen,
               signal,
               ended,
               capReached: () => capReached(params.t, settings.cap),
@@ -934,24 +938,16 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               tenantId: params.t,
               conversationId: params.id,
               workspaceId: workspace?.id ?? null,
-              masking: setup.masking,
+              ...setup,
               provider: settings.provider,
               adapter: assistantAdapter(kernel, settings.provider, signal, {
                 tenantId: params.t,
                 conversationId: params.id,
               }),
-              key: setup.key,
               model: settings.model,
               thinking: settings.thinking,
-              system: setup.system,
-              tools: setup.tools,
               maxSteps: kernel.config.limits.assistantMaxSteps,
               trimAt: kernel.config.limits.assistantTrimAt,
-              mode: setup.mode,
-              listed: setup.listed,
-              autoSteps: setup.autoSteps,
-              chat: setup.chat,
-              draftOpen: setup.draftOpen,
               signal,
               ended,
               capReached: () => capReached(params.t, settings.cap),
@@ -1366,17 +1362,9 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         );
       } catch (error) {
         if (ran) {
-          await settle(
-            ran.isError ? "failed" : "done",
-            "It was done, but its answer is not shown, because Volvel could not read the secret values to hide in it. See what it did in the console.",
-            ran.isError,
-          );
+          await settle(ran.isError ? "failed" : "done", answerNotShown(ran.isError), ran.isError);
         } else {
-          await settle(
-            "failed",
-            "It failed on the instance and was not done. An operator can see why in the instance's logs.",
-            true,
-          );
+          await settle("failed", FAILED_ON_INSTANCE, true);
         }
         throw error;
       }

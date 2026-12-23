@@ -28,6 +28,8 @@ export const MAX_COLUMN_FILTERS = 20;
 export const MAX_FILTER_VALUES = 50;
 /** The longest text a filter looks for. */
 export const MAX_FILTER_TEXT = 200;
+/** The most words a page's search is given: each must be found, so more only slows the reading. */
+export const MAX_SEARCH_WORDS = 10;
 
 const scalar = (value: unknown): value is string | number | boolean =>
   (typeof value === "string" && value.length <= MAX_FILTER_TEXT) ||

@@ -77,8 +77,8 @@ The browser tab keeps the panel for each tenant until it is closed: whether it i
 | **Jump to latest** | In the same place, when the conversation is not at its end and nothing new arrived. Scrolls to the end. |
 | **Message the assistant** | The message box, with the placeholder "Ask about this screen…". It grows with what you type, to a limit. :kbd[Enter] sends, :kbd[Shift+Enter] adds a line. What you typed and did not send is kept for the tab, for each chat. |
 | **Auto**, a switch under the message box | Turns [Auto](#auto) on or off for this chat. It says "Works through the task by itself. Still asks before saving code, running, pausing, canceling, approving, sharing, binding or removing anything." while on, and "Off: every change waits for you to press Do it." while off. Kept on the chat, also after a reload; a new chat starts off. Not shown when a tenant admin turned Auto off. |
-| **Send** | Sends the message. Disabled while the box is empty. |
-| **Stop** | Takes the place of **Send** while a reply is being written. Ends the reply and keeps what was written. |
+| **Send** | Sends the message. Disabled while the box is empty, and while your first message starts a new chat. What you type meanwhile stays in the box, and a line above it says why. |
+| **Stop** | Takes the place of **Send** while a reply is being written. Ends the reply and keeps what was written. A change that has begun is finished. No other change of the reply is made. |
 | **Continue** | Under a reply that was cut at the model's limit. Sends "Continue" for you. |
 | **Do it**, **Don't**, **Apply** | On a change card. See below. |
 | **Remove it**, **Send anyway** | On the warning above the message box when what you wrote looks like a password or key. See [The message box notices a secret](#the-message-box-notices-a-secret). |
@@ -218,6 +218,8 @@ Each thing Auto did by itself is a quiet line under the reply, with no buttons t
 | Someone saved the draft since | "Someone saved this flow after the assistant did, and Undo would lose that work. Open the flow to change it." |
 | The draft is open in an editor | "This flow is open in an editor, so Undo here would save behind it. Open it and use the editor's Undo, or close it there and press Undo again." |
 | The model was code before the assistant changed it | "Undo does not restore code here, because a worker runs code as soon as it is saved. Open the model and use History to restore the earlier version." |
+
+You can turn **Auto** off while a reply is being written. The change that has begun is finished, and each change after it waits on a card. When a tenant admin takes a flow, script, model or pipeline off the list during a reply, the assistant asks before it runs that one.
 
 What Auto did is recorded in the audit log as you, with `mode: "auto"` beside `via: "assistant"`.
 
@@ -369,6 +371,10 @@ A reply that ends other than plainly has a line under it. The line is the words 
 | Too many steps or too long | "The assistant took N steps without finishing, the most one reply may take, and was stopped. Ask it to go on, or ask for less at a time. An operator sets the limit with ASSISTANT_MAX_STEPS." Or, for time: "The reply took 5 minutes, the most one reply may take, and was stopped. … An operator sets the limit with ASSISTANT_TURN_SECONDS." |
 | Auto's own limit | "Auto took 25 steps on this task, the most it takes by itself, and stopped. What it did is listed above. Say how to go on, and it takes up to 25 more. An operator sets the limit with ASSISTANT_AUTO_STEPS." The number is the limit. |
 | Auto did something, once the task ends | "Auto did this by itself in this task: <what>. Each is listed above, with Undo for a draft." With more than one: "Auto did these N things by itself in this task: <what>; <what>. Each is listed above, with Undo for a draft." The first five are named, then "; and N more". |
+| You pressed **Stop**, the time ran out, or the instance stopped or failed, while Auto worked | The line of that end, then what Auto did, then what it did not do: "This change was not made: <what>." With more than one: "These N changes were not made: <what>; <what>." The first five are named, then "; and N more". |
+| A change that Auto tried failed | "This change failed: <what>." With more than one: "These N changes failed: <what>; <what>." The first five are named, then "; and N more". A change that failed and was then made is not named. |
+| A change that Auto tried failed on the instance, perhaps after it was made | "This change failed, and it is not known whether it was made: <what>. Look before you ask for it again." With more than one: "These N changes failed, and it is not known whether they were made: <what>; <what>. Look before you ask for them again." |
+| You turned **Auto** off during the reply | What Auto did, then "Auto is off now, so this change waits for you. Press Do it to make it (Apply, when its draft is open here), or Don't." With more than one: "Auto is off now, so N changes wait for you. Press Do it on each to make it, in order, or Don't." |
 | A question waits | "The assistant asked you a question, and waits for your answer. Select one, or write your own." With a change too: "The assistant asked you a question, and proposed a change that waits for you. Answer, and press Do it or Don't on the change." |
 | The conversation was long | "Older messages of this conversation were left out: it is longer than the model takes at once. Start a new chat to keep everything in view." |
 

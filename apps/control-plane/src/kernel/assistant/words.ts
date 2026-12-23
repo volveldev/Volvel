@@ -48,6 +48,8 @@ export interface StopDetail {
   waiting?: number | undefined;
   /** How many of those are questions the assistant asked (`ask_person`, #288). */
   questions?: number | undefined;
+  /** Auto was turned off during the reply, and what it would have done waits, for `waiting`. */
+  autoOff?: boolean | undefined;
   /** Older messages were left out of what was sent, for `end`. */
   cut?: boolean | undefined;
 }
@@ -90,6 +92,11 @@ export function stopWords(reason: ReplyStop, detail: StopDetail = {}): string {
           ? "The assistant asked you a question, and waits for your answer. Select one, or write your own."
           : "The assistant asked you a question, and proposed a change that waits for you. Answer, and press Do it or Don't on the change.";
       }
+      if (detail.autoOff) {
+        return (detail.waiting ?? 1) > 1
+          ? `Auto is off now, so ${detail.waiting} changes wait for you. Press Do it on each to make it, in order, or Don't.`
+          : "Auto is off now, so this change waits for you. Press Do it to make it (Apply, when its draft is open here), or Don't.";
+      }
       return (detail.waiting ?? 1) > 1
         ? `The assistant proposed ${detail.waiting} changes, and nothing is done yet. Press Do it on each to make it, in order, or Don't.`
         : "The assistant proposed a change, and nothing is done yet. Press Do it to make it (Apply, when its draft is open here), or Don't.";
@@ -123,6 +130,28 @@ export function stopWords(reason: ReplyStop, detail: StopDetail = {}): string {
 /** What the model is told of a change the person declined. */
 export const DECLINED_RESULT =
   "The person declined this, so it was not done. Do not propose it again unless they ask for it.";
+
+/**
+ * The result of a call the reply never began, because it was ended first: by Stop, by the time
+ * limit, or by an instance that stopped. `leftOut` tells the console to draw no line for it.
+ */
+export const LEFT_OUT_RESULT = {
+  leftOut: true,
+  error: "The reply was stopped before this was done, so it was not done.",
+};
+
+/** The result kept of a change that ran, when its answer could not be masked, so is not shown. */
+export const answerNotShown = (isError: boolean) =>
+  isError
+    ? "It did not work. Its answer is not shown, because Volvel could not read the secret values to hide in it."
+    : "It was done, but its answer is not shown, because Volvel could not read the secret values to hide in it. See what it did in the console.";
+
+/**
+ * The result kept of a change that failed on the instance. It may have failed after what it did was
+ * committed, as its answer was made. Only a refusal says that a change was not done.
+ */
+export const FAILED_ON_INSTANCE =
+  "It failed on the instance, so it is not known whether it was done. Read what it changed before you do it again. An operator can see why in the instance's logs.";
 
 /** What the model is told of a change that was never confirmed. */
 export const EXPIRED_RESULT =
@@ -163,6 +192,13 @@ export const unknownResult = (tool: string) => ({
     "This may have been done. Before you propose it again, use your tools to see whether it was. If you cannot see it, ask the person.",
 });
 
+/** Whether the result kept of a failed change says that it may have been made. */
+export const isNotKnown = (result: unknown): boolean =>
+  result === FAILED_ON_INSTANCE ||
+  (typeof result === "object" &&
+    result !== null &&
+    (result as { unknown?: unknown }).unknown === true);
+
 /** What the model is told of a draft Auto saved, once the person undid it (#288). */
 export const UNDONE_RESULT =
   "The person pressed Undo on this afterwards: the draft is back as it was before you saved it. Do not count on it; save it again only if they ask.";
@@ -178,17 +214,49 @@ export const CLOSED_WORDS = {
 
 /** A card's words for what will happen, as what was done: "Save a draft" is "Saved a draft". */
 const PAST: Record<string, string> = { Save: "Saved", Run: "Ran", Start: "Started", Use: "Used" };
+const firstSentence = (summary: string) => summary.replace(/\.$/, "").split(". ")[0] ?? summary;
 const doneWords = (summary: string) => {
-  const first = summary.replace(/\.$/, "").split(". ")[0] ?? summary;
+  const first = firstSentence(summary);
   const verb = first.split(" ")[0] ?? "";
   return PAST[verb] ? `${PAST[verb]}${first.slice(verb.length)}` : first;
 };
 
+/** The first five of a list, said as plain words under the reply: no code marks. */
+const firstFive = (words: string[]) => {
+  const shown = words.slice(0, 5).map((one) => one.replaceAll("`", ""));
+  return `${shown.join("; ")}${words.length > 5 ? `; and ${words.length - 5} more` : ""}`;
+};
+
+/** What the stop says of the changes a reply asked for and never began. */
+export function leftOutSummary(left: { summary: string }[]): string {
+  if (left.length === 0) return "";
+  const named = firstFive(left.map((one) => firstSentence(one.summary)));
+  return left.length === 1
+    ? `This change was not made: ${named}.`
+    : `These ${left.length} changes were not made: ${named}.`;
+}
+
+/** What the stop says of the changes Auto tried and that failed. */
+export function failedSummary(failed: { summary: string }[]): string {
+  const each = [...new Set(failed.map((one) => firstSentence(one.summary)))];
+  if (each.length === 0) return "";
+  return each.length === 1
+    ? `This change failed: ${firstFive(each)}.`
+    : `These ${each.length} changes failed: ${firstFive(each)}.`;
+}
+
+/** What the stop says of the changes Auto tried and that may have been made (`isNotKnown`). */
+export function notKnownSummary(notKnown: { summary: string }[]): string {
+  const each = [...new Set(notKnown.map((one) => firstSentence(one.summary)))];
+  if (each.length === 0) return "";
+  return each.length === 1
+    ? `This change failed, and it is not known whether it was made: ${firstFive(each)}. Look before you ask for it again.`
+    : `These ${each.length} changes failed, and it is not known whether they were made: ${firstFive(each)}. Look before you ask for them again.`;
+}
+
 /** What the stop says Auto did by itself in a task, once it ends (#288). */
 export function autoSummary(done: { summary: string }[]): string {
   if (done.length === 0) return "";
-  // Said as plain words under the reply: no code marks.
-  const shown = done.slice(0, 5).map((one) => doneWords(one.summary).replaceAll("`", ""));
-  const more = done.length > 5 ? `; and ${done.length - 5} more` : "";
-  return `Auto did ${done.length === 1 ? "this" : `these ${done.length} things`} by itself in this task: ${shown.join("; ")}${more}. Each is listed above, with Undo for a draft.`;
+  const named = firstFive(done.map((one) => doneWords(one.summary)));
+  return `Auto did ${done.length === 1 ? "this" : `these ${done.length} things`} by itself in this task: ${named}. Each is listed above, with Undo for a draft.`;
 }

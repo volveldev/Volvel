@@ -56,7 +56,11 @@ export class RuntimeFiles {
 
   /** Every file, by its path under the app. Read once: the image does not change while it runs. */
   files(): Promise<Map<string, RuntimeFile & { content: Buffer }>> {
-    this.#index ??= this.#read();
+    this.#index ??= this.#read().catch((error) => {
+      // A failed read is not remembered: the next request tries again.
+      this.#index = undefined;
+      throw error;
+    });
     return this.#index;
   }
 

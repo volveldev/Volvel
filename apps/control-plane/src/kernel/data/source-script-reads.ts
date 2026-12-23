@@ -74,6 +74,7 @@ export function describedRowTarget(
         ...(meta.conversion ? { conversion: meta.conversion } : {}),
         // SQL Server's row layer writes a value as text by its type (`sqlserverTextSql`).
         ...(connector === "sqlserver" ? { sourceType: column.type } : {}),
+        ...(column.collation ? { collation: column.collation } : {}),
         ...(connector === "mysql" ? mysqlSourceType(column.type) : {}),
         required: !column.nullable,
         hasDefault: false,

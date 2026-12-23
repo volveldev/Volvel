@@ -2,6 +2,8 @@
 "@volvel/sdk": patch
 ---
 
+### For operators
+
 - **A number filter of a page takes the amount that the table shows.** For a column kept in cents, type 100 to find $100.00. Before, 100 meant 100 cents, which is $1.00. The filter now shows the sign of the currency. Links that you saved, and the value that a filter starts with, keep their meaning.
 - **A percentage is typed as you see it.** Type 25 for 25%, in a filter by column and in a number filter of a page. Before, you typed 0.25. Links that you saved keep their meaning.
 - **"Starts as" of a number filter is typed in the same way.** In the builder, type 100 for $100.00. The page's file still holds the number that the column keeps, such as 10000.

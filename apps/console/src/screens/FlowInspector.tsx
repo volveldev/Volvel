@@ -5,6 +5,7 @@ import { type ReactNode, useId, useRef, useState } from "react";
 import { useLoad } from "../api.ts";
 import { useContractIndex, useFlowContracts } from "../kit/flowContracts.ts";
 import { LoadState } from "../kit/LoadState.tsx";
+import { useLater } from "../kit/later.ts";
 import { StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Link, TEXT_LINK } from "../router.tsx";
@@ -278,6 +279,7 @@ export function ConnectionsBody({
 }) {
   const [adding, setAdding] = useState(false);
   const also = useRef<HTMLButtonElement>(null);
+  const { onFrame } = useLater();
   const name = (target: string) => {
     const found = targets.find((one) => one.id === target);
     return found ? `${found.id} (${found.kind})` : target;
@@ -352,7 +354,7 @@ export function ConnectionsBody({
                 event.preventDefault();
                 event.stopPropagation();
                 setAdding(false);
-                requestAnimationFrame(() => also.current?.focus());
+                onFrame(() => also.current?.focus());
               }}
               onChange={(target) => {
                 if (!target) return;

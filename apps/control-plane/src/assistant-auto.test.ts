@@ -8,10 +8,18 @@ import {
   type ScriptTurn,
   scriptedAdapter,
 } from "@volvel/assistant";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { sql } from "@volvel/db";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { type AssistantTool, TOOL_SOURCES } from "./kernel/assistant/tools.js";
 import { AssistantTurns } from "./kernel/assistant/turns.js";
+import {
+  answerNotShown,
+  FAILED_ON_INSTANCE,
+  LEFT_OUT_RESULT,
+  stopWords,
+} from "./kernel/assistant/words.js";
 import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
+import { HttpError } from "./kernel/errors.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -53,9 +61,20 @@ const standIn = (options: AdapterOptions): ProviderAdapter => ({
   id: "anthropic",
 });
 const lastPrompt = () => JSON.stringify(calls.at(-1)?.prompt);
+/** What the model was told of a call, in the last prompt sent. */
+const told = (callId: string) =>
+  JSON.stringify(
+    ((calls.at(-1)?.prompt ?? []) as Any[])
+      .filter((one) => one.role === "tool")
+      .flatMap((one) => one.content)
+      .find((one: Any) => one.toolCallId === callId),
+  );
 
 // ---------------------------------------------------------------- the tools
 
+/** A secret of the workspace, which `operate_secret` answers with. */
+const SECRET = "auto-secret-value-5150";
+const logged: string[] = [];
 const called: Record<string, number> = {};
 /** What `decide_slowly` waits for. */
 let slow: Promise<void> = Promise.resolve();
@@ -63,6 +82,27 @@ const count = (name: string) => {
   called[name] = (called[name] ?? 0) + 1;
 };
 const none = { type: "object", properties: {}, additionalProperties: false } as const;
+
+/** A call that has begun and ends only when the test says so. */
+let held: { begun: Promise<void>; begin: () => void; ended: Promise<void>; end: () => void };
+const hold = () => {
+  let begin = () => {};
+  let end = () => {};
+  const begun = new Promise<void>((resolve) => {
+    begin = resolve;
+  });
+  const ended = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  held = { begun, begin, ended, end };
+  return held;
+};
+const heldCall = (name: string) => async () => {
+  count(name);
+  held.begin();
+  await held.ended;
+  return { did: name };
+};
 
 const testTools: (typeof TOOL_SOURCES)[number] = async (_kernel, _caller, workspace) => {
   if (!workspace) return [];
@@ -108,6 +148,32 @@ const testTools: (typeof TOOL_SOURCES)[number] = async (_kernel, _caller, worksp
         return { did: "decide_slowly" };
       },
     }),
+    tool("operate_held", "operate", {
+      resourceId: reorderId,
+      call: heldCall("operate_held"),
+    }),
+    tool("operate_secret", "operate", {
+      resourceId: reorderId,
+      call: async () => {
+        await heldCall("operate_secret")();
+        return { token: SECRET };
+      },
+    }),
+    tool("operate_fails", "operate", {
+      resourceId: reorderId,
+      call: async () => {
+        throw new HttpError(403, "forbidden", "This needs a permission.");
+      },
+    }),
+    tool("operate_second_try", "operate", {
+      resourceId: reorderId,
+      call: async () => {
+        count("operate_second_try");
+        if (called.operate_second_try === 1) throw new HttpError(409, "conflict", "Not yet.");
+        return { did: "operate_second_try" };
+      },
+    }),
+    tool("read_held", "read", { call: heldCall("read_held") }),
   ];
 };
 
@@ -212,7 +278,9 @@ const FLOW = (value: string) => ({
 beforeAll(async () => {
   PROVIDER_ADAPTERS.anthropic = standIn;
   TOOL_SOURCES.push(testTools);
-  t = await startTestApp();
+  t = await startTestApp({
+    log: { level: "info", stream: { write: (line) => void logged.push(line) } },
+  });
   url = await t.app.listen({ host: "127.0.0.1", port: 0 });
   const roles = Object.fromEntries(
     (
@@ -641,6 +709,437 @@ describe("the Auto step limit", () => {
   }, 60_000);
 });
 
+describe("Stop, the time limit and the switch while Auto works", () => {
+  const draftCall = (id: string, path: string) =>
+    callOf(id, "draft_resource", {
+      kind: "flow",
+      path,
+      title: path,
+      body: FLOW("1"),
+      create: true,
+    });
+  const runsOf = async (id: string) =>
+    (await t.db.selectFrom("flow_run").select("trigger_detail").execute()).filter(
+      (one) => (one.trigger_detail as Any)?.conversationId === id,
+    ).length;
+  const resultsOf = async (id: string) =>
+    ((await loaded(id)).messages as Any[])
+      .filter((one) => one.role === "tool")
+      .flatMap((one) => one.parts);
+  /** Asks `text`, does `during` while the held call runs, lets that call end, and reads the reply. */
+  const whileHeld = async (id: string, text: string, during: () => Promise<unknown>) => {
+    const { begun, end } = hold();
+    const reply = ask(id, text);
+    try {
+      await begun;
+      await during();
+    } finally {
+      end();
+    }
+    return (await reply).events;
+  };
+
+  beforeAll(async () => {
+    expect((await settings({ runWithoutAsking: [reorderId] })).status).toBe(200);
+  });
+  afterAll(async () => {
+    await settings({ runWithoutAsking: [] });
+  });
+
+  const ends = [
+    {
+      name: "Stop",
+      key: "stop",
+      reason: "stopped",
+      end: (id: string) => bea().post(`${base()}/${id}/stop`, {}),
+    },
+    {
+      name: "Stop that another replica takes",
+      key: "stop-elsewhere",
+      reason: "stopped",
+      // The replica that takes it does not run the reply: it only notes the Stop.
+      end: async (id: string) => {
+        const stopHere = vi.spyOn(t.kernel.assistantTurns, "stopHere").mockReturnValue(false);
+        try {
+          const asked = await bea().post(`${base()}/${id}/stop`, {});
+          expect(asked.body).toEqual({ asked: true });
+        } finally {
+          stopHere.mockRestore();
+        }
+      },
+    },
+    {
+      name: "the time limit",
+      key: "limit",
+      reason: "limit",
+      end: async (id: string) => {
+        const turn = t.kernel.assistantTurns.here(id);
+        await new Promise<void>((resolve) => {
+          turn?.controller.signal.addEventListener("abort", () => resolve());
+        });
+      },
+    },
+    {
+      name: "an instance that stops",
+      key: "instance",
+      reason: "cut_off",
+      // What `close` does to each turn this replica runs.
+      end: async (id: string) => t.kernel.assistantTurns.here(id)?.controller.abort(),
+    },
+  ];
+
+  test.each(ends)(
+    "$name finishes the change that has begun, and makes none of the others",
+    async ({ key, reason, end }) => {
+      const text = `zz three changes, then ${key}.`;
+      const path = `inventory/left-${key}`;
+      say(
+        text,
+        [
+          ...callOf("c_held", "operate_held", {}),
+          ...draftCall("c_left_draft", path),
+          ...callOf("c_left_start", "start", { path: "inventory/reorder" }),
+          ...callOf("c_left_card", "decide_thing", {}),
+        ],
+        [{ type: "text", text: "All done." }],
+      );
+      const id = await conversation("auto");
+      if (reason === "limit") t.kernel.config.limits.assistantTurnSeconds = 1;
+      let events: Sent[];
+      try {
+        events = await whileHeld(id, text, () => end(id));
+      } finally {
+        t.kernel.config.limits.assistantTurnSeconds = 300;
+      }
+      expect(await draftRow(path)).toBeUndefined();
+      expect(await runsOf(id)).toBe(0);
+      expect(actionOf(events)).toBeUndefined();
+      const stop = stopOf(events);
+      expect(stop.reason).toBe(reason);
+      expect(stop.message).toContain("Auto did this by itself in this task: Used operate_held");
+      expect(stop.message).toContain("These 3 changes were not made: ");
+      expect(stop.message).toContain(path);
+      expect((await autoRows(id)).map((one) => [one.tool, one.status])).toEqual([
+        ["operate_held", "done"],
+      ]);
+      const results = await resultsOf(id);
+      expect(results.map((one) => [one.callId, one.isError])).toEqual([
+        ["c_held", false],
+        ["c_left_draft", true],
+        ["c_left_start", true],
+        ["c_left_card", true],
+      ]);
+      expect(results[1].content).toEqual(LEFT_OUT_RESULT);
+    },
+    60_000,
+  );
+
+  test("Stop during a read leaves out the reads after it", async () => {
+    say(
+      "zz two reads, then stop",
+      [...callOf("c_first", "read_held", {}), ...callOf("c_second", "read_note", { topic: "x" })],
+      [{ type: "text", text: "Read." }],
+    );
+    const id = await conversation();
+    const before = called.read_note ?? 0;
+    const events = await whileHeld(id, "zz two reads, then stop", () =>
+      bea().post(`${base()}/${id}/stop`, {}),
+    );
+    expect(called.read_note ?? 0).toBe(before);
+    expect(stopOf(events)).toEqual({ reason: "stopped", message: stopWords("stopped") });
+    expect((await resultsOf(id)).map((one) => [one.callId, one.isError])).toEqual([
+      ["c_first", false],
+      ["c_second", true],
+    ]);
+  }, 60_000);
+
+  test("with Auto turned off, the rest of the step waits on cards, in the order asked for", async () => {
+    say(
+      "zz switch off in a step",
+      [
+        ...callOf("c_held", "operate_held", {}),
+        ...draftCall("c_off_draft", "inventory/off-in-step"),
+        ...callOf("c_off_card", "decide_thing", {}),
+        ...callOf("c_off_start", "start", { path: "inventory/reorder" }),
+      ],
+      [{ type: "text", text: "All done." }],
+    );
+    const id = await conversation("auto");
+    const events = await whileHeld(id, "zz switch off in a step", () =>
+      bea().patch(`${base()}/${id}`, { mode: "ask_first" }),
+    );
+    expect(await draftRow("inventory/off-in-step")).toBeUndefined();
+    expect(await runsOf(id)).toBe(0);
+    const cards = events.filter((one) => one.event === "action").map((one) => one.data);
+    expect(cards.map((one) => one.tool)).toEqual(["draft_resource", "decide_thing", "start"]);
+    expect(stopOf(events)).toEqual({
+      reason: "waiting",
+      message:
+        "Auto did this by itself in this task: Used operate_held. Each is listed above, with Undo for a draft. Auto is off now, so 3 changes wait for you. Press Do it on each to make it, in order, or Don't.",
+    });
+    const { events: after } = await decideWith(id, cards[0].id, { decision: "do" });
+    expect(stopOf(after).reason).toBe("waiting");
+    expect(await draftRow("inventory/off-in-step")).toBeDefined();
+  }, 60_000);
+
+  test("a flow taken off the admin's list is not started: it waits on a card, and the drafts go on", async () => {
+    say("zz off the list", [
+      ...callOf("c_held", "operate_held", {}),
+      ...callOf("c_unlisted", "start", { path: "inventory/reorder" }),
+      ...draftCall("c_after", "inventory/after-the-list"),
+    ]);
+    const id = await conversation("auto");
+    try {
+      const events = await whileHeld(id, "zz off the list", () =>
+        settings({ runWithoutAsking: [] }),
+      );
+      expect(await runsOf(id)).toBe(0);
+      expect(actionOf(events)).toMatchObject({ tool: "start" });
+      expect(stopOf(events).reason).toBe("waiting");
+      expect(await draftRow("inventory/after-the-list")).toBeDefined();
+    } finally {
+      await settings({ runWithoutAsking: [reorderId] });
+    }
+  }, 60_000);
+
+  test("an error between two changes keeps what was done: the model is not told to do it again", async () => {
+    say("zz an error between", [
+      ...callOf("c_held", "operate_held", {}),
+      ...draftCall("c_after_error", "inventory/after-an-error"),
+    ]);
+    const id = await conversation("auto");
+    const rename = (from: string, to: string) =>
+      sql`alter table ${sql.table(from)} rename to ${sql.table(to)}`.execute(t.db);
+    let events: Sent[];
+    try {
+      events = await whileHeld(id, "zz an error between", () =>
+        rename("assistant_unasked_run", "unasked_gone"),
+      );
+    } finally {
+      await rename("unasked_gone", "assistant_unasked_run");
+    }
+    expect(await draftRow("inventory/after-an-error")).toBeUndefined();
+    const stop = stopOf(events);
+    expect(stop.reason).toBe("error");
+    expect(stop.message).toContain("Auto did this by itself in this task: Used operate_held");
+    expect(stop.message).toContain("This change was not made: ");
+    expect(await resultsOf(id)).toMatchObject([
+      { callId: "c_held", content: { did: "operate_held" }, isError: false },
+      { callId: "c_after_error", content: LEFT_OUT_RESULT },
+    ]);
+  }, 60_000);
+
+  test("a change whose answer cannot be masked is kept as done, and the answer is nowhere", async () => {
+    const text = "zz an answer that cannot be masked";
+    say(text, [
+      ...callOf("c_secret", "operate_secret", {}),
+      ...draftCall("c_after_secret", "inventory/after-a-secret"),
+    ]);
+    const id = await conversation("auto");
+    let events: Sent[];
+    try {
+      events = await whileHeld(id, text, () =>
+        sql`alter table secret rename to secret_gone`.execute(t.db),
+      );
+    } finally {
+      await sql`alter table secret_gone rename to secret`.execute(t.db);
+    }
+    expect(await draftRow("inventory/after-a-secret")).toBeUndefined();
+    const stop = stopOf(events);
+    expect(stop.reason).toBe("error");
+    expect(stop.message).toContain("Auto did this by itself in this task: Used operate_secret");
+    expect(stop.message).toContain("This change was not made: ");
+    expect((await autoRows(id)).map((one) => [one.tool, one.status])).toEqual([
+      ["operate_secret", "done"],
+    ]);
+    expect(await resultsOf(id)).toMatchObject([
+      { callId: "c_secret", content: answerNotShown(false), isError: false },
+      { callId: "c_after_secret", content: LEFT_OUT_RESULT },
+    ]);
+    // What the model is told next is the result that was kept.
+    say("zz after the secret", [{ type: "text", text: "Here." }]);
+    await ask(id, "zz after the secret");
+    expect(lastPrompt()).toContain("It was done, but its answer is not shown");
+    const kept = await t.db
+      .selectFrom("assistant_message")
+      .selectAll()
+      .where("conversation_id", "=", id)
+      .execute();
+    const turnEvents = await t.db
+      .selectFrom("assistant_turn_event")
+      .selectAll()
+      .where("conversation_id", "=", id)
+      .execute();
+    expect(logged.join("")).toContain("The assistant's reply failed");
+    for (const place of [events, kept, turnEvents, await autoRows(id), logged, lastPrompt()])
+      expect(JSON.stringify(place)).not.toContain(SECRET);
+  }, 60_000);
+
+  test.each(["Auto", "a card"])(
+    "a draft that %s saved, and an error after it was committed: it is not known whether it was done",
+    async (by) => {
+      const path = by === "Auto" ? "inventory/broken-in-auto" : "inventory/broken-on-a-card";
+      say(`zz broken after the commit, ${by}`, draftCall("c_broken", path));
+      const id = await conversation(by === "Auto" ? "auto" : undefined);
+      // The tool saves the draft, then tries its deploy to say what it would do.
+      await sql`create function broken() returns trigger language plpgsql as $$ begin
+        if exists (select 1 from resource_draft where path like 'inventory/broken-%') then
+          raise exception 'the database broke off';
+        end if;
+        return new;
+      end $$`.execute(t.db);
+      await sql`create trigger broken before insert on deployment
+        for each row execute function broken()`.execute(t.db);
+      let events: Sent[];
+      try {
+        ({ events } = await ask(id, `zz broken after the commit, ${by}`));
+        if (by !== "Auto")
+          ({ events } = await decideWith(id, actionOf(events).id, { decision: "do" }));
+      } finally {
+        await sql`drop trigger broken on deployment`.execute(t.db);
+        await sql`drop function broken()`.execute(t.db);
+      }
+      expect(await draftRow(path)).toBeDefined();
+      expect(stopOf(events).reason).toBe("error");
+      if (by === "Auto")
+        expect(stopOf(events).message).toContain(
+          "This change failed, and it is not known whether it was made: ",
+        );
+      const [result] = await resultsOf(id);
+      expect(result).toMatchObject({ callId: "c_broken", isError: true });
+      expect(result.content).not.toContain("was not done");
+      expect(result.content).toBe(FAILED_ON_INSTANCE);
+      await alice.delete(`${ws()}/drafts/${path}`);
+    },
+    60_000,
+  );
+
+  test("an instance killed before a step is kept: the model is told what was done, and what is not known", async () => {
+    say("zz killed in a step", callOf("c_killed", "operate_held", {}), [
+      { type: "text", text: "Done." },
+    ]);
+    const id = await conversation("auto");
+    await whileHeld(id, "zz killed in a step", async () => undefined);
+    // As the kill leaves it: the change's action is kept, and the step's results are not.
+    await t.db
+      .deleteFrom("assistant_message")
+      .where("conversation_id", "=", id)
+      .where("role", "=", "tool")
+      .execute();
+    say("zz after the kill", [{ type: "text", text: "Here." }]);
+    await ask(id, "zz after the kill");
+    expect(lastPrompt()).not.toContain("This was not done.");
+    expect(told("c_killed")).toContain('"did":"operate_held"');
+    await t.db
+      .updateTable("assistant_action")
+      .set({ status: "running" })
+      .where("conversation_id", "=", id)
+      .execute();
+    await ask(id, "zz after the kill");
+    expect(lastPrompt()).not.toContain("This was not done.");
+    expect(told("c_killed")).toContain("it is not known whether it was done");
+    // It failed on the instance, perhaps after it was made.
+    await t.db
+      .updateTable("assistant_action")
+      .set({ status: "failed", result: JSON.stringify(FAILED_ON_INSTANCE) })
+      .where("conversation_id", "=", id)
+      .execute();
+    await ask(id, "zz after the kill");
+    expect(lastPrompt()).not.toContain("This was not done.");
+    expect(told("c_killed")).toContain("it is not known whether it was done");
+    // It was refused.
+    await t.db
+      .updateTable("assistant_action")
+      .set({ result: JSON.stringify("This needs a permission.") })
+      .where("conversation_id", "=", id)
+      .execute();
+    await ask(id, "zz after the kill");
+    expect(told("c_killed")).toContain("This needs a permission.");
+  }, 60_000);
+
+  test("a change whose end could not be written is written again, and named as done", async () => {
+    say("zz an end not written", callOf("c_unwritten", "operate_held", {}));
+    const id = await conversation("auto");
+    // Fails once: a sequence keeps its count when the transaction is taken back.
+    await sql`create sequence broken_once`.execute(t.db);
+    await sql`create function broken_once() returns trigger language plpgsql as $$ begin
+      if nextval('broken_once') = 1 then raise exception 'the database broke off'; end if;
+      return new;
+    end $$`.execute(t.db);
+    await sql`create trigger broken_once before update on assistant_action
+      for each row execute function broken_once()`.execute(t.db);
+    let events: Sent[];
+    try {
+      events = await whileHeld(id, "zz an end not written", async () => undefined);
+    } finally {
+      await sql`drop trigger broken_once on assistant_action`.execute(t.db);
+      await sql`drop function broken_once()`.execute(t.db);
+      await sql`drop sequence broken_once`.execute(t.db);
+    }
+    expect(stopOf(events).reason).toBe("error");
+    expect(stopOf(events).message).toContain(
+      "Auto did this by itself in this task: Used operate_held",
+    );
+    expect((await autoRows(id)).map((one) => one.status)).toEqual(["done"]);
+    expect(await resultsOf(id)).toMatchObject([{ callId: "c_unwritten", isError: false }]);
+  }, 60_000);
+
+  test("a Stop that another replica takes during a read shows no card for the change after it", async () => {
+    say("zz a card too late", [
+      ...callOf("c_read", "read_held", {}),
+      ...callOf("c_card", "decide_thing", {}),
+    ]);
+    const id = await conversation();
+    const stopHere = vi.spyOn(t.kernel.assistantTurns, "stopHere").mockReturnValue(false);
+    try {
+      const events = await whileHeld(id, "zz a card too late", () =>
+        bea().post(`${base()}/${id}/stop`, {}),
+      );
+      expect(actionOf(events)).toBeUndefined();
+      expect(stopOf(events).reason).toBe("stopped");
+      expect(stopOf(events).message).toContain("This change was not made: ");
+    } finally {
+      stopHere.mockRestore();
+    }
+  }, 60_000);
+
+  test("the end names a change that failed, and not one that was made at a second try", async () => {
+    const flow = (id: string, path: string, body: unknown) =>
+      callOf(id, "draft_resource", { kind: "flow", path, body, create: true });
+    say(
+      "zz one fails",
+      [
+        ...callOf("c_fails", "operate_fails", {}),
+        ...callOf("c_retried", "operate_second_try", {}),
+        ...flow("c_made", "inventory/beside-a-failure", FLOW("1")),
+      ],
+      callOf("c_again", "operate_second_try", {}),
+      [{ type: "text", text: "All done." }],
+    );
+    const id = await conversation("auto");
+    const stop = stopOf((await ask(id, "zz one fails")).events);
+    expect(stop.reason).toBe("end");
+    expect(stop.message).toContain("This change failed: Use operate_fails.");
+    expect(stop.message).toContain("Used operate_second_try");
+  }, 60_000);
+
+  test("with Auto turned off, a change of a later step waits on a card", async () => {
+    say(
+      "zz switch off between steps",
+      callOf("c_held", "operate_held", {}),
+      draftCall("c_later", "inventory/off-later"),
+      [{ type: "text", text: "All done." }],
+    );
+    const id = await conversation("auto");
+    const events = await whileHeld(id, "zz switch off between steps", () =>
+      bea().patch(`${base()}/${id}`, { mode: "ask_first" }),
+    );
+    expect(await draftRow("inventory/off-later")).toBeUndefined();
+    expect(actionOf(events)).toMatchObject({ tool: "draft_resource" });
+    expect(stopOf(events).message).toContain("Auto is off now, so this change waits for you.");
+  }, 60_000);
+});
+
 describe("an open editor wins", () => {
   test("a draft on a path open in an editor waits on a card in Auto, and is not saved", async () => {
     const opened = await alice.put(`${ws()}/presence/inventory/open-one`, {
@@ -755,12 +1254,6 @@ describe("when an admin turns Auto off", () => {
 });
 
 describe("a change whose answer the conversation does not hold", () => {
-  /** What the model was told of a call, in the last prompt sent. */
-  const told = (callId: string) =>
-    ((calls.at(-1)?.prompt ?? []) as Any[])
-      .filter((one) => one.role === "tool")
-      .flatMap((one) => one.content)
-      .find((one: Any) => one.toolCallId === callId);
   const rowOf = (id: string) =>
     t.db.selectFrom("assistant_action").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
   /** The reply under way is one whose instance has said nothing for two minutes. */
@@ -791,11 +1284,18 @@ describe("a change whose answer the conversation does not hold", () => {
     expect(stopOf(events).reason).toBe("error");
     expect((await autoRows(id)).map((one) => one.status)).toEqual(["done", "failed"]);
     await ask(id, "zz go on after it");
-    expect(JSON.stringify(told("c_works"))).toContain('"did":"operate_listed"');
-    expect(JSON.stringify(told("c_works"))).not.toContain("not done");
-    expect(JSON.stringify(told("c_breaks"))).toContain("It failed on the instance");
+    expect(told("c_works")).toContain('"did":"operate_listed"');
+    expect(told("c_works")).not.toContain("not done");
+    expect(told("c_breaks")).toContain("It failed on the instance");
     // Never begun: it has no row.
-    expect(JSON.stringify(told("c_never"))).toContain("This was not done.");
+    expect(told("c_never")).toContain("so it was not done.");
+    // The same when the instance is killed before the step's answers are kept.
+    expect((await loaded(id)).actions[0].result).toBeUndefined();
+    await t.db
+      .deleteFrom("assistant_message")
+      .where("conversation_id", "=", id)
+      .where("role", "=", "tool")
+      .execute();
     const shown = (await loaded(id)).actions;
     expect(shown[0].result).toEqual({ content: { did: "operate_listed" }, isError: false });
     expect(shown[1].result.isError).toBe(true);
@@ -808,7 +1308,7 @@ describe("a change whose answer the conversation does not hold", () => {
       .execute();
     say("zz go on after the undo", [{ type: "text", text: "Going on." }]);
     await ask(id, "zz go on after the undo");
-    expect(JSON.stringify(told("c_works"))).toContain("pressed Undo on this afterwards");
+    expect(told("c_works")).toContain("pressed Undo on this afterwards");
   }, 60_000);
 
   test("a change being done when its instance stopped ends as not known, and is not done again", async () => {
@@ -852,7 +1352,7 @@ describe("a change whose answer the conversation does not hold", () => {
     expect(pressed.json.detail).toContain("not known whether it was done");
     expect(called.decide_thing ?? 0).toBe(before);
     await ask(id, "zz go on after the stop");
-    expect(JSON.stringify(told("c_lost"))).toContain("not known whether it was done");
+    expect(told("c_lost")).toContain("not known whether it was done");
   }, 60_000);
 
   test("a change an older version left as being done ends when its chat is opened", async () => {

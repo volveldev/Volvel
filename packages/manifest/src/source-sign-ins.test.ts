@@ -118,6 +118,19 @@ describe("a stored secret goes only where it was given (decision 0025 §2)", () 
   });
 });
 
+describe("a source that could not be reached", () => {
+  test.each(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"])(
+    "%s is the source's fault, in words",
+    (code) => {
+      expect(sourceProblem("ledger", Object.assign(new Error("x"), { code }))).toEqual({
+        status: 502,
+        code: "source_unreachable",
+        message: 'The data source "ledger" could not be reached. Check its address.',
+      });
+    },
+  );
+});
+
 describe("what Entra and the database refused, in words", () => {
   const said = (error: unknown) => sourceProblem("ledger", error)?.message;
 
