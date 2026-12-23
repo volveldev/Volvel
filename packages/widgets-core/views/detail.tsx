@@ -1,6 +1,7 @@
 import { Button, Details, isUntouched, useToastIfAny, withItsBreaks } from "@volvel/ui";
 import type { ColumnInfo, RecordData, RowsData, WidgetViewProps } from "@volvel/widgets";
 import { formatOfColumn, moneyText, parseMoney } from "@volvel/widgets";
+import { typedNumberProblem } from "@volvel/widgets/internal/json";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -271,6 +272,11 @@ function FieldEditor({
         return;
       }
       amount = read.value ?? null;
+    }
+    const long = !money && (type === "number" || type === "integer") && typedNumberProblem(draft);
+    if (long) {
+      fail(long);
+      return;
     }
     const parsed: unknown =
       amount !== undefined

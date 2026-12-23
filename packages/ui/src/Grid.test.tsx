@@ -387,6 +387,11 @@ describe("grid", () => {
   test("values are parsed and shown by type", () => {
     expect(parseValue("integer", " 42 ")).toBe(42);
     expect(() => parseValue("integer", "4.2")).toThrow("Enter a whole number.");
+    for (const type of ["integer", "number"]) {
+      expect(() => parseValue(type, "12345678901234567891")).toThrow(
+        "This number has too many digits to save as you typed it.",
+      );
+    }
     expect(parseValue("boolean", "Yes")).toBe(true);
     expect(parseValue("boolean", "no")).toBe(false);
     expect(parseValue("json", '{"a":1}')).toEqual({ a: 1 });
