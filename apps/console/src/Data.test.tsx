@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { parseValue } from "@volvel/ui";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { invalidatePrefix } from "./api.ts";
 import {
   APPLIED_LABEL,
   applyInEditor,
@@ -2927,6 +2928,110 @@ test("a choice cell is saved when it is confirmed, not at each arrow key, and Es
   arrow(select, "open");
   fireEvent.blur(select);
   await waitFor(() => expect(patched()).toEqual([{ state: "closed" }, { state: "open" }]));
+});
+
+test("a choice cell that nobody changed does not undo another person's change (#1087)", async () => {
+  openEmptyCells();
+  let state = "open";
+  routes[`GET /api/v1${root}/rows/orders`] = () => [
+    200,
+    { items: [{ ...rows[0], state }], nextCursor: null },
+  ];
+  await act(async () => invalidatePrefix(""));
+  await screen.findByText("open");
+  fireEvent.doubleClick(await firstRowCell("state"));
+  const select = (await screen.findByLabelText("state")) as HTMLSelectElement;
+  expect(select.value).toBe("open");
+  // The second person's "closed" arrives with the next read, while the cell is open.
+  state = "closed";
+  const before = calls.length;
+  await act(async () => invalidatePrefix(""));
+  await waitFor(() => expect(calls.length).toBeGreaterThan(before));
+  await act(async () => {});
+  fireEvent.blur(select);
+  await screen.findByText("Closed");
+  expect(patched()).toEqual([]);
+});
+
+test("Enter and Escape in the open list of a choice cell are the list's, as Firefox sends them", async () => {
+  openEmptyCells();
+  fireEvent.doubleClick(await firstRowCell("state"));
+  const select = (await screen.findByLabelText("state")) as HTMLSelectElement;
+  let open = true;
+  const matches = select.matches.bind(select) as (selector: string) => boolean;
+  vi.spyOn(select, "matches").mockImplementation((selector) =>
+    selector === ":open" ? open : matches(selector),
+  );
+  fireEvent.keyDown(select, { key: "Escape" });
+  expect(screen.queryByLabelText("state")).toBe(select);
+  fireEvent.keyDown(select, { key: "Enter" });
+  expect(screen.queryByLabelText("state")).toBe(select);
+  // The list closes with the choice, and the next Enter saves it.
+  open = false;
+  fireEvent.change(select, { target: { value: "closed" } });
+  expect(patched()).toEqual([]);
+  fireEvent.keyDown(select, { key: "Enter" });
+  await waitFor(() => expect(patched()).toEqual([{ state: "closed" }]));
+});
+
+test("two rows saved at the same time both show what was saved", async () => {
+  const waiting: (() => void)[] = [];
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
+  let reads = 0;
+  const first = routes[`GET /api/v1${root}/rows/orders`] as NonNullable<(typeof routes)[string]>;
+  // Only the first read is answered: what the cells show then is what the saves gave.
+  routes[`GET /api/v1${root}/rows/orders`] = (body, url) =>
+    reads++ === 0 ? first(body, url) : new Promise(() => {});
+  for (const row of rows)
+    routes[`PATCH /api/v1${root}/row/${row.id}/orders`] = async (body) => {
+      await new Promise<void>((done) => waiting.push(done));
+      return [200, { ...row, ...(body as object) }];
+    };
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  for (const [was, now] of [
+    ["A-1", "B-1"],
+    ["A-2", "B-2"],
+  ] as const) {
+    fireEvent.doubleClick(await screen.findByText(was));
+    const box = await screen.findByLabelText("number", { selector: "td textarea" });
+    fireEvent.change(box, { target: { value: now } });
+    fireEvent.blur(box);
+  }
+  await waitFor(() => expect(waiting).toHaveLength(2));
+  await act(async () => {
+    for (const go of waiting) go();
+  });
+  expect(await screen.findByText("B-2")).toBeTruthy();
+  expect(await screen.findByText("B-1")).toBeTruthy();
+});
+
+test("the open row chosen again keeps what is typed in it, and still asks before it closes", async () => {
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
+  navigate("/t/t1/workspaces/w1/tables/orders");
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  const cell = await screen.findByText("A-1");
+  fireEvent.click(cell);
+  const field = await screen.findByLabelText("number", { selector: "input[name=number]" });
+  fireEvent.input(field, { target: { value: "A-1 changed" } });
+  fireEvent.click(cell);
+  const buttons = screen.getAllByRole("button", { name: "Close" });
+  fireEvent.click(buttons[buttons.length - 1] as HTMLElement);
+  expect(await answer("Leave")).toContain("Your changes to this row are not saved.");
+  navigate("/t/t1/workspaces/w1/tables/orders");
+});
+
+test("a text changed in the row's inspector keeps its kind of line break (#1088)", async () => {
+  const held = { ...rows[0], number: "Line one\r\nLine two" };
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
+  routes[`GET /api/v1${root}/rows/orders`] = () => [200, { items: [held], nextCursor: null }];
+  routes[`PATCH /api/v1${root}/row/r1/orders`] = (body) => [200, { ...held, ...(body as object) }];
+  navigate("/t/t1/workspaces/w1/tables/orders?row=r1");
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  const field = await screen.findByLabelText("number", { selector: "textarea" });
+  fireEvent.input(field, { target: { value: "Line one\nLine two!" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save row" }));
+  await waitFor(() => expect(patched()).toEqual([{ number: "Line one\r\nLine two!" }]));
+  navigate("/t/t1/workspaces/w1/tables/orders");
 });
 
 test("what is typed in a row while it is saved stays in its field, unsaved (#1095)", async () => {

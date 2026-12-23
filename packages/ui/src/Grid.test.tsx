@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { keepsKey } from "./Grid.tsx";
 import { Grid, type GridColumn, parseValue, showValue } from "./index.ts";
@@ -369,6 +369,57 @@ describe("grid navigation (the WAI-ARIA grid pattern)", () => {
     fireEvent.keyDown(again, { key: "Enter" });
     fireEvent.blur(again);
     await waitFor(() => expect(onEdit).toHaveBeenCalledWith(rows[0], "title", "Renamed"));
+  });
+
+  test("a cell opened while another is saved keeps what is typed in it (#1088)", async () => {
+    let saved: () => void = () => {};
+    const { grid } = mount({ onEdit: () => new Promise<void>((done) => (saved = done)) });
+    const cell = (at: string) => grid.querySelector(`[data-cell="${at}"]`) as HTMLElement;
+    fireEvent.doubleClick(cell("1:1"));
+    const first = await screen.findByRole("textbox", { name: "title" });
+    fireEvent.change(first, { target: { value: "Changed" } });
+    fireEvent.blur(first);
+    fireEvent.doubleClick(cell("2:1"));
+    const second = cell("2:1").querySelector("textarea") as HTMLTextAreaElement;
+    second.focus();
+    fireEvent.change(second, { target: { value: "typed meanwhile" } });
+    await act(async () => saved());
+    await flush();
+    expect(cell("2:1").querySelector("textarea")?.value).toBe("typed meanwhile");
+    expect(document.activeElement).toBe(second);
+  });
+
+  test("a press in the text box of a cell does not choose its row", async () => {
+    const onSelect = vi.fn();
+    const { grid } = mount({ onSelect });
+    fireEvent.doubleClick(grid.querySelector('[data-cell="1:1"]') as HTMLElement);
+    fireEvent.click(await screen.findByRole("textbox", { name: "title" }));
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  test("a text typed back to what it was does not undo another person's change", async () => {
+    const onEdit = vi.fn(async () => {});
+    const at = (title: string) => (
+      <Grid
+        navigation="grid"
+        label="Rows of orders"
+        columns={columns}
+        rows={[{ ...rows[0], title }]}
+        rowKey={() => "a"}
+        empty="None"
+        onEdit={onEdit}
+      />
+    );
+    const { rerender } = render(at("First"));
+    fireEvent.doubleClick(screen.getByText("First"));
+    const box = screen.getByRole("textbox", { name: "title" });
+    fireEvent.change(box, { target: { value: "First!" } });
+    rerender(at("Theirs"));
+    fireEvent.change(box, { target: { value: "First" } });
+    fireEvent.blur(box);
+    await flush();
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(screen.getByText("Theirs")).toBeTruthy();
   });
 
   test("a yes/no cell toggles on Enter and on a double-click, and says why a refusal failed (A2-05)", async () => {

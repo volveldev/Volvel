@@ -359,7 +359,7 @@ export function parseValue(type: string, text: string): unknown {
 }
 
 /** A text box gives every line break as `\n`: a text that held `\r\n` gets its own back. */
-function withItsBreaks(text: string, held: unknown): string {
+export function withItsBreaks(text: string, held: unknown): string {
   const own = typeof held === "string" && /\r\n/.test(held) && !/(^|[^\r])\n/.test(held);
   return own ? text.replace(/\r?\n/g, "\r\n") : text;
 }
@@ -396,6 +396,10 @@ function EditableCell<Row extends Record<string, unknown>>({
   const [busy, setBusy] = useState(false);
   const hint = useId();
   const value = row[column.name];
+  // The value that what is typed began from. The row can get another one meanwhile, from someone
+  // else: only what the person changed is saved.
+  const from = useRef(value);
+  if (own === undefined) from.current = value;
 
   const save = async (next: unknown) => {
     setBusy(true);
@@ -513,8 +517,8 @@ function EditableCell<Row extends Record<string, unknown>>({
       cancelled.current = false;
       return;
     }
-    const typed = withItsBreaks(text, value);
-    if (typed === editText(column.type, value)) {
+    const typed = withItsBreaks(text, from.current);
+    if (own === undefined || typed === editText(column.type, from.current)) {
       setText(undefined);
       onEnd?.(false);
       return;
@@ -616,12 +620,25 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
   // Row 0 is the headings; rows 1 to n are the data. Column 0 is the checkbox when there is one.
   const [active, setActive] = useState({ r: 1, c: offset });
   const [editing, setEditing] = useState<string>();
+  /** The cell that is open now, for one whose save ends after another was opened. */
+  const open = useRef(editing);
+  open.current = editing;
   const table = useRef<HTMLTableElement>(null);
   const last = { r: rows.length, c: width - 1 };
   const at = {
     r: Math.min(active.r, last.r),
     c: Math.min(active.c, last.c),
   };
+  /** Gives focus back to a cell whose editing ended, unless the person has gone somewhere else. */
+  const focusBack = (r: number, c: number) =>
+    requestAnimationFrame(() => {
+      const cell = table.current?.querySelector<HTMLElement>(`[data-cell="${r}:${c}"]`);
+      const now = document.activeElement;
+      if (now && now !== document.body && !cell?.contains(now) && !now.closest("[role=dialog]"))
+        return;
+      setActive({ r, c });
+      cell?.focus();
+    });
   const focus = (r: number, c: number) => {
     const next = { r: Math.max(0, Math.min(r, last.r)), c: Math.max(0, Math.min(c, last.c)) };
     setActive(next);
@@ -808,7 +825,8 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
                   aria-selected={checking ? ticked : chosen}
                   className={`${ground} hover:bg-sunken/60`}
                   onClick={(event) => {
-                    if ((event.target as HTMLElement).closest("input, a, button")) return;
+                    if ((event.target as HTMLElement).closest("button, input, a, select, textarea"))
+                      return;
                     props.onSelect?.(row);
                   }}
                 >
@@ -869,8 +887,9 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
                             {...(props.editor ? { editor: props.editor } : {})}
                             editing={editing === here}
                             onEnd={(back) => {
+                              if (open.current !== here) return;
                               setEditing(undefined);
-                              if (back) focus(r, c);
+                              if (back) focusBack(r, c);
                             }}
                           />
                         ) : (
