@@ -303,22 +303,69 @@ export function parseTime(raw: string): Hm | undefined {
 
 export type Entry = { day: Ymd; time: Hm | undefined };
 
+/** Which clock a field's times are on: the reader's, or UTC. */
+export type Clock = "local" | "UTC";
+
+/** The minutes that a typed zone (`Z`, `+02:00`, `-0330`) is ahead of UTC, or nothing for none that exists. */
+function zoneMinutes(zone: string): number | undefined {
+  if (/^z$/i.test(zone)) return 0;
+  const hour = Number(zone.slice(1, 3));
+  const minute = Number(zone.slice(-2));
+  if (hour > 23 || minute > 59) return undefined;
+  return (zone.startsWith("-") ? -1 : 1) * (hour * 60 + minute);
+}
+
+/** A time typed with its zone, on the field's own clock. Nothing when that clock cannot say it. */
+function onClock({ d, m, y }: Ymd, { h, mi }: Hm, ahead: number, clock: Clock): Entry | undefined {
+  const at = new Date(utcDate({ y, m, d }).getTime() + (h * 60 + mi - ahead) * 60_000);
+  if (clock === "UTC")
+    return {
+      day: { y: at.getUTCFullYear(), m: at.getUTCMonth() + 1, d: at.getUTCDate() },
+      time: { h: at.getUTCHours(), mi: at.getUTCMinutes() },
+    };
+  const entry = { day: todayYmd(at), time: { h: at.getHours(), mi: at.getMinutes() } };
+  // When the clocks go back, an hour comes twice, and the text of the field means the first.
+  const back = new Date(`${ymdText(entry.day)}T${hmText(entry.time)}`);
+  return back.getTime() === at.getTime() ? entry : undefined;
+}
+
 /**
  * What a box holds, read: a day, and with a time asked for, a time too. `2026-11-21T14:30`,
- * "21 nov 2026 9am", "tomorrow 14:30". A day alone keeps the time the field had.
+ * "21 nov 2026 9am", "tomorrow 14:30". A day alone keeps the time the field had. A time with its
+ * zone (`2026-11-21T14:30Z`, `+02:00`) is that moment, on the field's `clock`. A zone that the
+ * field cannot take comes back as the `problem` to say.
  */
 export function parseEntry(
   raw: string,
   withTime: boolean,
   locale: string,
   now: Date = new Date(),
-): Entry | undefined {
+  clock: Clock = "local",
+): Entry | { problem: string } | undefined {
   const text = raw.trim();
-  const iso = /^(\d{4}-\d{1,2}-\d{1,2})[T ](\d{1,2}:\d{2})(?::\d{2}(?:\.\d+)?)?Z?$/i.exec(text);
+  const iso =
+    /^(\d{4}-\d{1,2}-\d{1,2})[T ](\d{1,2}:\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i.exec(
+      text,
+    );
   if (iso) {
     const day = parseDay(iso[1] ?? "", locale, now);
     const time = parseTime(iso[2] ?? "");
-    return day && time ? { day, time: withTime ? time : undefined } : undefined;
+    if (!day || !time) return undefined;
+    const zone = iso[3];
+    // A year below 1000 is one that is half typed: it has no moment yet.
+    if (!zone || day.y < 1000) return { day, time: withTime ? time : undefined };
+    const ahead = zoneMinutes(zone);
+    if (ahead === undefined) return undefined;
+    if (!withTime) {
+      const today = todayYmd(now);
+      const sample = `${formatDay(today, locale)} or ${ymdText(today)}`;
+      return { problem: `A date here has no time zone. Try ${sample}.` };
+    }
+    return (
+      onClock(day, time, ahead, clock) ?? {
+        problem: "Your clock shows this time twice, when it goes back. Enter another time.",
+      }
+    );
   }
   if (!withTime) {
     const day = parseDay(text, locale, now);

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import {
   addDays,
   addMonths,
+  type Clock,
   compareYmd,
   datePattern,
   daysInMonth,
@@ -42,13 +43,16 @@ const inlineBox =
 const trimWall = (text: string | undefined, withTime: boolean) =>
   text ? text.slice(0, withTime ? 16 : 10) : "";
 
-const WHOLE_ISO = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?)?$/i;
+const WHOLE_ISO =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i;
 
 export interface DateInputProps {
   /** `2026-11-21`, or with `withTime` `2026-11-21T14:30`: no zone, the wall clock the field shows. */
   value: string;
   onChange: (value: string) => void;
   withTime?: boolean;
+  /** Which clock the wall string is on, for a time typed with its zone. The reader's when not said. */
+  clock?: Clock;
   /** Earliest and latest, in the same form as `value`. */
   min?: string | undefined;
   max?: string | undefined;
@@ -93,6 +97,7 @@ export function DateInput({
   value,
   onChange,
   withTime = false,
+  clock = "local",
   min,
   max,
   required,
@@ -163,7 +168,11 @@ export function DateInput({
       if (settle) setText("");
       return;
     }
-    const entry = parseEntry(typed, withTime, locale);
+    const entry = parseEntry(typed, withTime, locale, undefined, clock);
+    if (entry && "problem" in entry) {
+      if (settle) say(entry.problem);
+      return;
+    }
     // A year below 1000 is one that is half typed.
     if (!entry || entry.day.y < 1000) {
       if (!settle) return;
