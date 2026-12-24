@@ -42,10 +42,10 @@ By the end you will have an instance running on one machine, with its own Postgr
 3. Pull the image of the newest release. Images are on Docker Hub from 0.6.0:
 
    ```bash
-   docker pull volvel/volvel:0.14.0
+   docker pull volvel/volvel:0.15.0
    ```
 
-   Then name it in `deploy/compose/.env`: `VOLVEL_IMAGE=volvel/volvel:0.14.0`. Without `VOLVEL_IMAGE`, Compose builds an image from the repository and names it `volvel/volvel:local`.
+   Then name it in `deploy/compose/.env`: `VOLVEL_IMAGE=volvel/volvel:0.15.0`. Without `VOLVEL_IMAGE`, Compose builds an image from the repository and names it `volvel/volvel:local`.
 4. Start it:
 
    ```bash

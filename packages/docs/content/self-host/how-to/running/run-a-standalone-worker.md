@@ -69,7 +69,7 @@ The console shows this command when a credential is made. It runs while the term
 
 ```bash
 printf '%s\n' 'the credential' | docker run -i --rm --init --read-only --tmpfs /tmp \
-  volvel/worker:0.14.0 --url https://volvel.example.com --token-stdin
+  volvel/worker:0.15.0 --url https://volvel.example.com --token-stdin
 ```
 
 The number after `volvel/worker:` is the version of the worker. Use the version of your instance. The command in the console names it already.

@@ -4,6 +4,1158 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.15.0, released 2026-12-24
+
+### For operators
+
+- **A 0 or an empty value in an API request does not clear a setting by accident.** Before, a request with a monthly cap of 0 for the assistant took the cap away. A request to keep events for 0 days put the default back, and older events were deleted. An empty key, credential or password deleted the saved one. Now the API refuses such a request with 400 and names the field. To clear a field, send `null`. If a script of yours sends `""` to clear a field, change it to send `null`. The console and the `volvel` command do not send such values, except `--pool ""`: use `--no-pool`.
+
+- **A person who can open one workspace only no longer causes a refused request on each screen.**
+  Before, each screen of the console asked for the tenant's counts, which this person cannot read.
+  The browser's console then showed an error. Now only the tenant's **Overview** asks for them.
+
+- **Two databases prepared at the same moment both get the limit on temporary files.** Before, one of
+  them sometimes missed it, and a model run there had no limit on the disk space it used. If Postgres
+  refuses the limit, the log now also gives the reason. To repair a database that missed it, start the
+  instance again.
+
+- **The audit log and the list of sessions show the whole IPv6 address of a member who signs in.** Before, the last half was zeros. All entries now show the address in the same way, without the port that some proxies add. Entries from before the upgrade do not change.
+
+- **When you remove the last proved email domain of a sign-in that end users must use, their passwords work again.** Before, the provider then covered every end user of the tenant, so nobody could sign in with a password. Now the provider stays on and is no longer required. The dialog says so before you remove the domain, and the audit log has an entry. To require the provider of everyone, press **Require it** after you remove the domain.
+- **A sign-in through a provider that is refused because the account exists here now gives the true reason.** The page said that the account was tied to a different identity, also when it was not.
+
+- **An invitation or a password reset link leads to single sign-on where it is required.** The page asked for a password, refused it and showed no way on. Now it has a button to the identity provider and no field for a password. The dialog that shows the link names the provider too.
+- **You can give an end user a new way in after you remove their identity provider.** If someone has no password and no provider signs them in, their panel on **End users** shows **New invitation link**. This includes a provider that is off or paused. Before, the console showed no link to anyone who had signed in once.
+- **A staff sign-in that is refused shows a page, not JSON.** The page says why, and has a link back to the app.
+
+- **After an import, an identity provider is required only when you choose it.** An imported provider is paused. If it was required at the other instance, it became required here as soon as someone turned it on. With no proved domain, that turned off the passwords of every end user. Now people can sign in with the provider or with a password until you press **Require it**. The console says so before you turn the provider on. This applies to providers of members too.
+
+- **The console says why a single sign-on was refused, also when you are signed in already.** Before, it showed your tenants and no message.
+
+- **A password link that you pass on works fully on an instance that sends no mail.** Someone can sign up while the instance sends mail, and not use the mailed link. If the instance then stops sending mail, make them a password link. Before, that link let them in once, and later sign-ins were refused. Now they can sign in every time. Their address stays **Not proved**.
+
+- **A replica can start while a deploy changes a table.** Before, the start or the deploy could fail
+  with `tuple concurrently updated`. A start now changes nothing in the database when nothing is
+  missing, and otherwise it waits for the deploy to end.
+
+- **A chart that you add as soon as the app builder opens can be published.** Before, the chart did not know the columns of its table yet, so it had nothing to break the numbers down by. The builder said "1 to fix", and **Publish** stayed off. The chart now gets its columns when they arrive, if you changed nothing in it. The same is true for a pivot table and a list, and on dashboards.
+
+- **Database locations has no empty cells.** A location without a description says "Not said", and
+  one whose address Volvel cannot read says so in its row.
+
+- **An assistant card lists the inputs in the same order as its sentence.** Before, the two orders
+  could differ, and you had to match them by name.
+- **Show all is on an assistant card only when a part is hidden.** A diff or a value that fits on the
+  card has no button.
+
+- **All members says why you cannot create a password reset link.** The button is gray until you have
+  operator access open to every tenant the member belongs to. Its reason names those tenants.
+  Before, the button answered that the member was not found.
+- **A password link's page says when there were too many tries.** It tells the person to wait one
+  minute, and has a button to try again. Before, its title was "Nothing to set here". The
+  portal's sign-in pages say it on a page of their own too, in place of one line of plain text.
+- **A password reset link has the same question, dialog and words for a member and for an end user.**
+  In End users the action is now called "Create a password reset link", and it asks before it
+  replaces a link you made earlier.
+
+- **A save on the Alerts page keeps the choice that the page did not read.** If the read of the
+  alert settings failed, the page showed **None** for the script and for the connection. If you then
+  chose one and saved, the other one was removed, and its alerts stopped. The page now shows no
+  choices until it knows the stored ones. If the read fails, select **Try again**.
+- **Two people on the Alerts page keep each other's choices.** The page sent both choices with each
+  save. So the save of one person removed what another had chosen since. A save now changes only what
+  you chose. If someone else changed the same choice, the page says so, and you decide.
+- **A secret of several lines also keeps its line breaks when you paste it from a phone's keyboard.**
+  The clipboard of an Android keyboard hands its text over as if it was typed, so the console put a
+  private key on one line. The field now keeps the lines, as it does for any other paste.
+
+- **A slow object store does not use up the database connections while files of an app are uploaded.**
+  Before, each upload kept a database connection until the store had the file. With many uploads at
+  the same time, other requests waited for a connection.
+- **A file of an app that is uploaded again while Volvel removes the old one is kept.** Volvel removes
+  files that no app used for a week. If a build uploaded the same file at that moment, the file
+  was sometimes lost, and the app answered with an error for it.
+
+- **The archive of an audit month keeps its entries when the month comes back.** An import can
+  bring entries of a month that the instance archived before. When the instance archived that month
+  again, it wrote over the files of the first archive. The entries of all other tenants in that
+  month were then lost. Now it adds the new entries in files of their own. If this happened to an
+  archive before, only a backup of the object store has the lost entries.
+- **The files of an audit archive have longer names.** An example is
+  `part-0001-1f2e3d4c5b6a.jsonl.gz`. The manifest lists each file of the archive. A file that the
+  manifest does not list is left from a pass that failed, and the archive does not need it.
+
+- **When the database is busy, a request gets the answer "busy" and not an internal error.** Volvel
+  waits a short time for a free database connection. If none came free in that time, some requests
+  got the status 500. They now get 503 with the code `busy` and a `retry-after` header, as the
+  other requests already did.
+
+- **When you cancel a flow, its sub-flows stop too.** Before, a sub-flow sometimes started one more script after you canceled the flow. That script then ran to its end. Now it is canceled with the flow. The same is true when a flow fails while its sub-flow runs.
+- **A step of a canceled flow shows how its script ended.** Before, if a script finished at the moment you canceled its flow, the step showed **Canceled**. A retry from the failed step then ran the script a second time. Now the step shows **Succeeded**, and the retry does not run the script again.
+- **Cancel by age works while flows end.** Before, the console sometimes showed an error, and some runs were not canceled.
+
+- **Update the workers that you host yourself, too.** Both corrections are in the worker.
+
+- **A cloned workspace keeps what you paused, the time zone and the limit on model runs.** Before,
+  a model that you paused by itself was not paused in the copy, and it ran after you resumed the
+  triggers of the copy. The copy also used UTC. Volvel does not change copies that you already
+  made: look at their paused models and their time zone.
+- **You can import a tenant into the database location that it had before.** This is about a tenant
+  that you deleted with **Delete anyway** while its database did not answer. First, drop the
+  schemas that the audit log names. Then import the tenant. Before, Volvel refused the import with
+  "That already exists." If a schema is still there, the answer now names it.
+
+- **A clone that a restart cut off now ends.** Before, it stayed "running", and nobody could delete the
+  copy or the workspace that it was copied from. Now Volvel sees that the process which made the clone
+  is gone, and says that the clone failed and why. This takes some seconds after the start, or about a
+  minute when a machine lost its network. You can then delete both workspaces. A clone that is still
+  copying is left alone, however long it takes. Clones that an earlier version left as "running" end
+  too, after you update.
+- **A clone that fails removes the files that it had copied.** For a tenant with its own database, it
+  also removes the tables that it had made there.
+- **A replica opens one more database connection while it clones workspaces.** It is not one of
+  `DATABASE_POOL_SIZE`. If you keep the number of connections close to the limit of your database, leave
+  room for it.
+
+- **A table stays on the page when a filter by column cannot be read.** Before, an error replaced the whole table, with its headings and the button that clears the filter. The error came back after a reload, because the filter is in the page's address. The table now keeps its headings and its filters, and the error shows above them.
+- **A range that starts after its end is not sent.** The field says "The start is after the end.", and the table keeps the filter that it had. This also happens for a moment while you type 100 after a From of 50.
+- **Money that a column keeps in cents is filtered in the amount you see.** Type 100 to find $100.00 and more. Before, 100 meant 100 cents, which is $1.00. The filter above the table now shows the amount as money too. A link that you saved keeps its meaning.
+
+- **A database location keeps its connections when a commit fails there.** This is about tenants that
+  keep their tables in a database of their own. Before, each failed commit cost one of the instance's
+  five connections to that database. After five, every request for the tables there got the answer
+  "The database is busy" until you started the instance again.
+- **A connection with an open transaction is closed and not used again.** The log then says "A
+  connection was given back with a transaction still open."
+
+- **A trial instance on Compose can keep its mail in a folder.** Start it with the second file
+  `deploy/compose/compose.captured-mail.yaml`, and name the folder in `MAIL_DIR`. The instance then
+  writes each mail to a file and sends none. The deploy tutorial needs this. Do not use it for an
+  instance that people use, because the files hold one-time links. "Set up mail" has the steps.
+
+- **A money field shows the code of its currency once.** Before, a currency with no sign of its own,
+  such as the Kuwaiti dinar, showed "KWD" on both sides of the box.
+
+- **Days are always days in UTC, whatever time zone your Postgres is set to.** Before, this was not true if the server or the database had another time zone. The partitions page of a model could count a row under the day before or after. A backfill of an extract could read some hours too early or too late. You do not need to change your database. Did you backfill an extract while your database was not set to UTC? Then run that backfill again.
+- **Only if your Postgres is not set to UTC: a timestamp column that you change to text now gets its text in UTC.** Before, the text was in the time zone of the server. For example, 03:00 UTC on a server set to Los Angeles was stored as `2026-03-03 19:00:00-08`. Now it is stored as `2026-03-04 03:00:00+00`. Text that is already stored does not change.
+
+- **A deploy holds up other work less.** A run starts while a deploy runs, and a draft that you
+  change is saved at once. Before, both waited until the deploy ended. To start a new draft, to
+  rename or to delete still waits for the end of the deploy.
+
+- **The passphrase of an export now opens it, whatever characters it has.** Before, you could export a tenant with a passphrase in Cyrillic or Polish, for example, or with a space at the end. The import then refused the passphrase, in the console and on the command line. Now both take it. Exports that you made before open too. If you use the command line, upgrade the command line and the instance.
+- **The API has a new header for the passphrase of an import.** The header `x-export-passphrase-encoded` carries the passphrase percent-encoded. The old header `x-export-passphrase` still works.
+
+- **An export no longer loses the rows of a table that changes during the export.** Before, if someone changed the type of a column while the export was made, the export had none of the rows of that table, and nothing said so. The import then made an empty table. Now the export stops, and the tenant's audit log names the table. Export the tenant again. If you exported a tenant while someone deployed, compare the number of rows of its tables before you delete the tenant on the old instance.
+- **The export of a tenant that has its own database now reads both databases at the start.** Before, it read the tables of the tenant later than the rest. Rows that were written during the export could refer to files that the export did not have.
+
+- **An export now has every column of a table that has a column named `t`.** Before, the file of
+  such a table had only the values of that one column, and the export did not say so. An import of
+  the file then failed with an internal server error. If a tenant has a table with a column named
+  `t`, make a new export of the tenant. Do this before you delete the tenant, because Volvel cannot
+  get the other columns back from the old file.
+- **An export and an import now check that the rows of your tables have all their columns.** If a
+  column is missing, the export fails. The import refuses such a file, names the table, and writes
+  nothing.
+
+- **The files of a deleted tenant or workspace go, also when the file storage does not answer.** Before, Volvel tried once to remove each file. If the storage did not answer, or Volvel stopped at that moment, the file stayed for good. Now Volvel tries again until the file is gone. The log has a warning while files cannot be removed.
+- **An import that fails or stops part way leaves no files behind.** Files that it already stored are removed, at the latest after a day. If an import fails after the tenant is saved, the tenant keeps its files. Before, they were removed.
+- Files that an earlier version left in the storage stay there. Volvel does not list the storage, so it cannot find them.
+
+- **Large values and files that are past their time go, also when the file storage does not answer.** The clean-up of old runs, of replaced files and of bundles that were made to try a draft now tries again until each file is gone. Before, it tried once, and a file that it could not remove stayed for good.
+
+- **Volvel keeps each file that a row names, also when the tenant has a database of its own.**
+  This fault was only in tenants whose tables are in a database location. **Files** showed no
+  table for their files, so a person was able to delete a file that a row used. The regular
+  clean-up of old history was also able to delete one. This occurred when two rows used the same file, and one of
+  the rows stopped using it. After the retention time of the audit log, the clean-up deleted the
+  file that the other row still used. The row still has the ID of the file, but the file does not
+  open. A deleted file comes back only from a backup of your database and your object store.
+- **The files of a deleted row go when their time ends, also when the tenant has a database of its
+  own.** One deleted row can take the rows that refer to it with it. Volvel did not record the
+  files of those rows, so the files stayed. The files of a table that you deleted permanently
+  stayed too. This version does not delete those old files. You can delete them in **Files**.
+
+- **A number filter of a page takes the amount that the table shows.** For a column kept in cents, type 100 to find $100.00. Before, 100 meant 100 cents, which is $1.00. The filter now shows the sign of the currency. Links that you saved, and the value that a filter starts with, keep their meaning.
+- **A percentage is typed as you see it.** Type 25 for 25%, in a filter by column and in a number filter of a page. Before, you typed 0.25. Links that you saved keep their meaning.
+- **"Starts as" of a number filter is typed in the same way.** In the builder, type 100 for $100.00. The page's file still holds the number that the column keeps, such as 10000.
+- **A form does not blame another person when the record did not take what you saved.** This happens when a button gives a field only to a flow. If you type on after the save, the form now says "Notes does not hold what you saved. What you typed is kept."
+- **An amount in a currency without cents is typed as it is written.** Yen are shown as 1500 in a form, not as 1500.00. When a column holds a part of a yen, the form shows it too, such as 1500.55. An amount in dinars can have three decimals, such as 1.234, when the column keeps whole dinars. Before, a form refused it.
+- **A form takes a part of a unit for money kept in whole units.** Type 12.50 for a column of numbers that keeps dollars. Before, the form said "Enter a whole number."
+- **An amount that can mean two things is refused with both of them.** For 10.000, the form says "This can mean 10,000 or 10." and how to write each.
+
+- **A flow goes on after a decision, also when Volvel stops at that moment.** Before, a flow could stand still for good. This occurred when somebody decided an approval while another step of the flow still ran, and the control plane stopped before the flow moved on. Now Volvel finds such a flow when it starts again. Flows that stand still today for this reason go on by themselves after the update, so an old flow run can start its next step then.
+
+- **A retry does not run the items of a finished For each again.** This happened when you canceled a flow, or when another step failed, just after the last item of a **For each** ended. The step showed **Canceled**, and a retry from the failed step ran every item a second time. Now the step shows how its items ended, and the retry keeps their results. If an item was still running, the step is canceled as before, and a retry runs all of its items.
+
+- **A form saves a record that holds a choice the list no longer offers.** Before, the form refused every save with "Choose one of the options.", also when you changed another field. The list now shows the choice with "(no longer offered)" after it, and the record keeps it until you change it. A change of a list of choices in a record's details also keeps it. Before, that change removed it.
+- **A form does not change JSON that you did not touch.** A JSON field that holds text now shows the text in quotes. Before, the text "hello" stopped every save, and the text "12" became the number 12. When someone else changes the record, the JSON that you are typing stays.
+- **A form does not send again what you already saved.** You save a field, and another person then changes it. Before, your next save of a different field could write your old value over that change. Now the form sends only what you changed after your last save. If another person puts the old value back, the form shows that value and keeps it.
+- **A number filter does not change what you type.** Before, "1.0" became "1" after a short pause, so 1.05 became 15.
+- **A choice such as "Not started" is found by its name in a table's rows.** Before, the filter box read it as "not" and "started", and found the other rows. For the rows with any other choice, type `!Not started`.
+- **A day in the filter of a date and time column is the whole day.** `2026-06-01..2026-06-03` now includes all of 3 June in your time zone, and `2026-06-03` alone finds every time on that day. Before, both used midnight at the start of the day. `<=`, `>` and `!` follow the same rule. Saved views and links with such a filter now find these rows too.
+
+- **A pipeline run that was not finished arrives as canceled when you import a tenant with
+  history.** Before, the pipeline run stayed "running", and a model that waited for another model
+  ran on the new instance by itself. Nobody could delete the tenant until someone canceled that
+  run. The answer of an import now also has the number of canceled pipeline runs.
+- **You can import a tenant that has dashboards of a removed member.** Before, Volvel refused the
+  import with "It refers to something that does not exist, or is still referred to." Export files
+  that you already have work too. If the removed member shared a dashboard, a tenant admin becomes
+  its owner. The import leaves out the dashboards that the member did not share, because nobody
+  else was able to open them.
+
+- **An import takes a table with many large rows.** Before, the import stopped with an internal server error when 500 rows together had more than about 256 MB. The files that you exported before come in too. An export and an import now also use less memory for such a table.
+- **An import is no longer refused with "That already exists." because of an email domain.** This occurred when another tenant on the instance had proved the same domain. The domain now comes in unproved, as the documentation says. To use it for sign-in, prove it again.
+
+- **An imported tenant no longer adds rows to a model's table twice.** This was about models that add rows on each run (`writeMode: append`) and run when their inputs change. After an import they ran once more, though nothing had changed. If you imported a tenant with an earlier version, ask its developers to look for rows that are twice in the tables of these models.
+- **An export from an earlier version does not say what its models had read.** After you import such a file, each model that adds rows, and whose table and inputs have rows, waits. It does not start by itself for the rows that came with the import. The result of the import names these models. Make the export again after the update, if the first instance still runs: then only the models that Volvel is not sure of wait.
+- **Stop all replicas of the earlier version before you clone, import or resume a copy.** An earlier version does not know which models must wait, so it can add their rows once more.
+- **The last runs of each model are kept longer than other runs.** Volvel deletes old runs after 30 days, or after the period that you set. It now keeps the last run of each model, and the last one that succeeded, because they say what the model has already read.
+
+- **A tenant with a long history of pipeline runs can always be imported.** Before, Volvel could
+  refuse the import with "It refers to something that does not exist, or is still referred to."
+  This happened in some exports that had a model waiting for a later run of the same model. Export
+  files that you already have work too.
+
+- **Some models run once more after this upgrade.** These are models that run when their inputs change. Volvel now counts changes in a more exact way, so it cannot tell if the last run before the upgrade read the newest rows. You do not need to do anything.
+- **The upgrade waits for a new index of the model runs.** While Volvel builds it, nothing can read or write model runs. This takes about 2 seconds for 2 million runs, and longer if the database server has just started.
+
+- **The install pages name the newest release.** The README and the install pages told you to pull
+  the image `volvel/volvel:0.6.0`, and the worker page named `volvel/worker:0.12.0`. They now name
+  the release that they are part of. If you installed from those pages, look at the version of your
+  instance and upgrade it: you can go from any earlier version straight to the newest.
+
+- **The first start of the new version takes longer when there are many runs.** It changes the
+  tables of runs and flow runs. In a test, 5 million runs added about one minute. Runs do not start
+  or end in that time.
+
+- **End users: when you delete the last person on a page, the list goes to the page before.** Before,
+  it said "No end users yet", although there were people on the other pages.
+- **The pages of the portal fit a phone when an email address is long.** This is so for the page to
+  choose a password, the page to finish an account, and each page that says who is signed in.
+  Before, the address made the page wider than the screen.
+
+- **In an app, a text of several lines keeps its lines after a change.** Before, an edit form showed the text on one line. If you changed one letter, the save joined all the lines. The form now shows such a text in a larger box, with its lines.
+- **A text from Windows keeps its own line breaks.** Windows marks the end of a line in its own way. Before, one new letter in the details of a record changed that mark on every line.
+
+- **Live updates start again after a first try that failed.** Volvel opens one database connection to hear about changes. Before, if the first try failed, live updates stayed off until you restarted Volvel. For example, the database had no free connection at that moment. Workers also took new work later than they do with live updates. Now Volvel tries again.
+- **Apps open again after their files were not read once.** Volvel reads the files that draw an app one time and keeps them. Before, if that read failed, these apps did not open until you restarted Volvel. Now the next visit reads the files again.
+- **A connection test ends after one failed request.** Before, if the console did not get the result at the first try, the test did not end on the screen. The same was true for a test alert, and for a schema that a worker reads from code. Now the console asks again, and it shows each result once.
+- **A retry that fails says why.** When a list shows what was not done, such as runs that were not canceled, you can retry those. Before, if that request failed, the console said nothing. Now it shows the error, and the list stays open.
+
+- **A reply of the assistant that Volvel could not finish is kept.** When Volvel stops while the assistant writes, the text written so far stays in the conversation, marked as cut off. Before, that text could be lost if the database failed at the same moment.
+
+- **An approval link's page says when there were too many tries.** It tells the person to wait one
+  minute, and has a button to try again. Before, its title was "Nothing to decide here", as if the
+  approval was over.
+- **Single sign-on to a portal says it on a page too.** Before, the person saw one line of plain
+  text, with no way back to the sign-in page.
+
+- **A member who comes past the limit of single sign-on is told so on the sign-in screen.** The limit is
+  60 requests a minute from one address. Before, the browser showed the JSON of an API error, with no way
+  back.
+
+- **A console page now shows the changes that it missed while its live connection was closed.** The
+  console keeps a connection open to hear about changes. The server can refuse that connection, for
+  example when one person has more than five tabs open. The page connected again after a few seconds,
+  but it did not read the changes made before that. For example, a model stayed **Queued** on the
+  screen after its run finished. Now the page reads its data again when it connects.
+
+- **The failure alert now also comes for a model that waits long for a worker.** If a model has waited 30 minutes behind busy workers, Volvel sends the workspace's failure alert once: "Still waiting for a worker". The run goes on waiting.
+
+- **An export without history now has the tokens that the assistant used each month.** Before, the count started again from zero after a move, so a tenant could use its monthly cap a second time.
+- **An export without history now has the notes on replaced files.** Volvel uses these notes to remove an old file when its period is over. Before, such files stayed on the new instance until a person deleted them. If you moved a tenant without history before this version, its old files stay. They show as "No row" on the **Files** screen, together with files that no row used yet. Look at them there, and delete the ones that you do not need.
+
+- **Update the workers that you host yourself, too.** They read the numbers.
+
+- **A name cannot be only spaces.** Before, the API took such a name for a tenant or a workspace, and lists showed an entry with nothing to read. Now the API removes the spaces around a name and then checks it, as the console does. This is also for the names of groups, service accounts, API keys, dashboards, saved views and sign-in providers. Names that are saved already stay as they are.
+
+- **The keyboard focus stays on Previous and Next in the side sheet of an app.** You press Enter on **Next** until the last row shows, and **Next** turns off. Before, no control had the focus then. Now **Previous** has it. On the first row, **Next** has it.
+
+- **A number with too many digits is not saved as another number.** Volvel keeps about 16 digits of a number. Before, `12345678901234567890.5` was saved as `12345678901234567000`, and nothing said so. Now the field says that the number has too many digits, and your text stays there. This is the same in a form, in the details of a record and in the rows of a table. A money field now says it too.
+
+- **One tenant has one export at a time, also when the instance has several replicas.** Before, each replica counted only its own exports, so two replicas could export the same tenant at the same time. `EXPORTS_PER_TENANT` now applies to all replicas together. The next request gets the same 429 answer as before, on every replica. `EXPORTS_AT_ONCE` is still for each replica. Each export opens one more database connection until it ends.
+
+- **A field that shows a stored text of several lines keeps its lines.** Before, a field of one line joined them, and the first change saved the text as one line. This was so for the default of a text column and for the input of a flow or a script. The field now shows such a text in a larger box, where **Enter** makes a new line. A text of one line looks and works as before.
+
+- **Two messages sent quickly in a new chat of the assistant stay in one chat.** Before, each of them
+  started a chat of its own. The second message now waits in the box until the first one has started
+  the chat, and the panel says why.
+- **A message that the assistant did not take is always back in the box.** If you had typed another
+  one since, the first one was lost. Now both are there.
+- **A chat that you open stays open.** If you opened another chat while a new one started, the panel
+  changed to the new one by itself.
+
+- **A second click starts no second run.** If you selected **Fire now** on a schedule two times
+  quickly, it ran two times. The same was true for **Run again with the same input**. The button now
+  shows that it works, and a second click does nothing until the first one has its answer.
+- **A second click makes no second link.** This is true for **Create a password reset link** and **New
+  invitation link** of an end user. A new link stops the one before it.
+- **End access says when the access did not end.** An operator can open access to a tenant for a
+  service account of the instance. If the request to end it failed, the page said nothing. The row
+  now stays and says why.
+- **A message in the corner no longer covers the buttons of a side panel.** It now stays above them.
+  Before, you had to close a message about an error to click **Fire now** again.
+- **A screen reader can read a message about an error while a side panel or a dialog is open.** The
+  message was on the screen, but hidden from the screen reader.
+- **Escape closes the question, not the panel behind it.** If you pressed Escape at the same moment
+  that a question opened over a side panel, the panel closed and the question stayed. What you typed
+  in the panel was lost.
+- **End users says a refusal in the panel of the person.** The message was on the page behind the
+  panel, so you did not see it on a phone.
+
+- **A page shows and changes only the record that is open.** Some pages kept something of the last
+  record when Back, Forward or a link led directly to another one. A save then changed the wrong
+  one: a new value for one secret replaced the value of another, or a service account got the name
+  and the description of the last one. On a slow connection, **Delete** on a service account of the
+  instance asked about the last one and deleted the one that was opening. These pages now start
+  empty for each record.
+- **If you think that this happened to you, look at the audit log.** It names each secret that was
+  set and each service account that was changed or deleted.
+- **A question before something is deleted or stopped names the workspace.** It also says whether
+  the workspace is dev or production. Before, "Delete the secret STRIPE_KEY?" was the same in both.
+- **What a person or a group sees is never shown under another name.** On a slow connection, "See it
+  as" in the row rules, the access of a member and the tools of an agent showed the last choice
+  until the new one arrived. The bar at the top did the same with drafts and versions after a
+  switch to another workspace.
+- **The Git and Alerts pages ask before you leave what is not saved.** On the Git page, this is your
+  commit message and your choices for conflicts.
+- **A new key is shown with the name of its account.** The box with the key of a service account
+  names the account. The box with the credential of a worker names its pool.
+
+- **A failure alert is sent also when Volvel stops just after the run failed.** Before, a restart at
+  that moment lost the alert, and nobody was told. Now Volvel looks each minute for failures of the
+  last hour that nobody was told of, and sends their alert once. Flows and pipelines are included.
+  Triggers that listen for `platform/run-failed` start too.
+
+- **A custom widget keeps what you typed in it when its data cannot be read.** Before, the widget started again when a refresh failed and when the next one succeeded, and your text was gone. Now it stays, with **Try again** under it.
+
+- **The Help and Assistant window keeps the keyboard focus when you resize the browser.** This is
+  about the window that you pop out of the side panel. When the browser became narrower or wider
+  than 1280 pixels, the console closed that window and opened a new one. You then had to click in
+  the window again before you typed. Now the same window stays open.
+
+- **The instance can read a PostgreSQL source behind a connection pooler such as PgBouncer.** Before, the pooler refused the instance's connection, because the connection asked for settings as it started. The pooler must give each connection its own server connection (`pool_mode = session`). Extracts by a worker also work with `pool_mode = transaction`.
+- **Update the workers that you host yourself, too.** The corrections for dates and numbers are also in the worker.
+
+- **A save that is refused always says so.** You save a field or a form in an app, and choose another record at once. If the save was refused in the moment that the other record appeared, the message was lost. It now shows, with the reason.
+
+- **If a form is refused after you leave it, the message says which field was wrong.** You save an edit form in an app and open the next record before the answer comes. Before, the message said only that something needs another look. Now it names the field, the reason and what you typed.
+
+- **When Volvel refuses to save a page of settings, you see why.** The reason is now in the bar with
+  **Save**, or the page goes to the field that is wrong. Before, the reason was sometimes outside
+  the screen, and **Save** seemed to do nothing. This was so on the pages for branding, single
+  sign-on, the AI assistant and retention.
+
+- **A run ends once.** A run that a person canceled stays canceled. Before, a run could change to
+  Succeeded if its worker reported at the same moment.
+- **A run no longer stays Running when Volvel could not store its output the first time.** The
+  worker sends the result again, and Volvel takes it.
+- **Volvel ends the runs that were stuck in Running.** After the upgrade, Volvel marks as Failed
+  each run that is Running, has no job left in the queue, and was silent for five minutes. This
+  can send the failure alerts of those runs. Volvel did not save how these runs ended. Check what
+  the script did before you start such a run again.
+
+- **The documentation names the four rights that a key for Amazon S3 needs.** They are `s3:ListBucket` on the bucket, and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the files in it. The pages did not name `s3:ListBucket` before. Without it, the instance stops at start with "boot failed". "Use your own object store" now has a policy to copy.
+
+- **A search on a page says how much it takes.** If you type more than 10 words, "Use at most 10 words." shows under the box. If you type more than 200 letters, "Use at most 200 letters." shows. A text filter says the same about its letters. The table keeps the rows that it had. Before, the table was replaced by "The filters are not valid."
+
+- **A secret of several lines keeps its line breaks when you paste it.** The console put a pasted
+  private key on one line and did not say so. Scripts that read the key then failed. Now the field
+  keeps the lines and shows how many it holds, and it does not show the value. This is also true
+  for a replaced value and for a connection's token or key. If you pasted a key of several lines
+  into the console before this release, replace it.
+
+- **Volvel reads a secret without a write to the database.** Before, each read of a secret or a credential also tried to store a new key for the tenant. Now Volvel makes that key once, when it stores the first secret of the tenant.
+
+- **You can sign in to the console without the mouse.** After **Continue**, the focus is on the
+  password, or on the button of your organization's sign-in. After **Change**, it is on the email
+  again. Before, you had to press Tab or click first.
+
+- **Volvel gives up on an object store that does not answer.** Before, a page, a worker or a background step could wait without end when the store took a request and stayed silent. The documentation said that a request ends after 60 seconds, but that was not true. Now Volvel gives up after 60 seconds of silence, and tries up to three times. A large file on a slow line is not cut off.
+
+- **A webhook with a trigger source is not lost when the database fails for a moment.** Volvel
+  keeps the answer of the source and starts the script or flow later, usually within a minute. If
+  Volvel cannot do this for an hour, it marks the run of the source as Failed and sends your
+  failure alert.
+
+- **Update the workers that you host yourself, too.** The two corrections above are in the worker as well as in the instance. An older worker still copies the wrong letters and leaves out the row.
+
+- **Update the workers that you host yourself, too.** An older worker still leaves out the columns of an alias type.
+  For a source that only workers reach, select **Read the tables again** after the update. Until then **Next** gives every row, but pages far into a large table are slow.
+
+- **Stop ends the changes that Auto still had to make.** Before, the assistant made the other changes of the same step after **Stop**: it saved drafts and started listed flows. Now it finishes only the change that has begun. The line under the reply says what Auto did and which changes were not made. The same holds when the time limit of a reply ends it, or when the instance stops.
+- **Turning Auto off works during a reply.** Before, the assistant went on without cards until the reply ended. Now it finishes the change that has begun, and each change after it waits on a card.
+- **A flow taken off the list to run without asking is not started by a reply that goes on.** Before, the assistant read the list only when the reply began. Now it reads the list before each change. This holds for scripts, models and pipelines too.
+- **The end of a task in Auto names the changes that failed.** Before, the last line named only the changes that were made.
+- **A change that Auto made is kept as made, also when the reply then fails.** Before, an error on the instance, or an instance that was killed, could lose that. The assistant then believed that the change was not made, and could make it again. If Volvel cannot hide the secret values in the answer of a change, the result says that the change was made and that its answer is not shown.
+- **When a change fails on the instance, the assistant no longer says that it was not done.** The change can fail after it was saved. The assistant is now told that this is not known, and to look before it tries again. The same holds for a change that you make with **Do it**.
+
+- **A flow that Volvel gives up on tells you that it failed.** If Volvel cannot continue a flow, it stops the flow after three tries. This can happen when the file storage is away. Before, no failure alert went out, and the other scripts of the flow continued to run. Now you get the failure alert of the workspace, and those scripts and sub-flows are canceled. Flows and scripts that start when a flow run finishes now start too.
+- **Only the item that failed shows as Failed.** When one item of a **For each** fails, Volvel stops its other items. Before, those items showed **Failed** too. Now they show **Canceled**, so you can find the item that broke.
+
+- **A schedule always shows its time zone.** The field was empty for a zone stored by its current
+  name, such as `Asia/Kolkata` or `Europe/Kyiv`, because the list had only the old names. The list
+  now has the current names, and you can still search for the old ones. The same is true for the time
+  zone of a workspace.
+- **Words you type while the assistant starts a new chat stay in the box.** Before, they were lost
+  from that chat, and they came back in the next new chat.
+- **A list no longer mixes rows from two searches or shows a page twice.** This happened when you
+  asked for more files and then searched, or when you selected **Next** two times quickly under
+  **End users**.
+- **A new logo shows at once.** For some minutes after you replaced a logo, a page you opened again
+  sometimes showed the old one. This is true for the logo of the
+  console, the sign-in pages and the documentation.
+
+- **Access changes shows every change, not only the newest 200.** Select **Load more** to go back to
+  the first change of the tenant. The changes that wait for approval come first. A link to an old
+  change opens it, and says if the change was applied.
+- **A member's panel no longer says "Nothing" when the read of the roles failed.** It now says that
+  the read failed, and you can try again. This is also true for the people in a group, the people
+  who hold a role, and the people an app is shared with.
+- **The audit log keeps showing what you filter by.** When the other filters left no entry of the
+  person you chose, **Who** said "Anyone" but the list was still filtered. The same was true for
+  **Action** and **Done to**.
+- **A wrong year in a date of the audit log no longer closes the page.** The screen says which date
+  it does not use.
+- **Alerts says when a workspace sends no alert.** If you saved **None** for both choices, it said
+  that alerts would go there.
+- **A new password that is too long is refused at its field.** Before, the screen said that your
+  current password was wrong. A member's password has 12 to 128 characters.
+
+- **A save does not change a value that you did not change.** A field can show less than the value holds. For example, 1234.5 cents shows as 12.35 in the details of a record. Before, Enter with nothing typed saved 12.35. A price of 0.0125 dollars became 0.01, and a long number lost its last digits. Now the value stays as it is, and nothing is saved.
+- **A date and time keeps its seconds.** This is for a cell in a table's rows and for a column's default in **Rules**. Before, a save with no change to the time cut the parts of a second.
+
+- **Stop all old replicas before the first replica of 0.15.0 starts.** Stop the worker host with them.
+  An old replica does not know what a new one writes down about its work, so both can do the same
+  work. The page "Upgrade an instance" has the commands for Docker Compose and Fly.io. Standalone
+  workers can go on. Upgrade them soon after the instance, because some fixes of a release are in the
+  worker.
+
+- **When you switch to another workspace, the console no longer shows the lists of the last one.** On
+  a slow connection, a list showed the rows of the last workspace until its own rows arrived. If you
+  deleted or changed a row in that time, the console did it in the new workspace. For example, you
+  switched from a dev workspace to production and deleted a secret, and a secret with the same name
+  was deleted in production. This was true for secrets, variables, connections and data sources: the
+  console finds them by name. The list now says that it is loading
+  until its own rows arrive.
+- **A new value that you typed for a secret does not go to another workspace.** If you went to the
+  page of a secret with the same name in another workspace, with Back or a link, the value stayed in
+  the field. A save then put it there. The console now asks before you leave a value that is not
+  saved.
+- **If you think that this happened to you, look at the audit log.** Each entry names the workspace
+  in which something was deleted or replaced.
+
+### For tenant developers
+
+- **Breaking: the API refuses a 0, an empty text or `false` that it took as `null` before.** This applies to a field that takes a value or `null`, when the value you send is not one that the field takes. Before, such a value cleared the field. The answer is now 400 and names the field, and nothing is changed. If your program sends `""` to clear a field, send `null`.
+
+- **Breaking: the API refuses a long number in a `json` column that it would change.** This applies to a number that a double does not hold, such as an ID of 19 digits. Before, the API stored `1234567890123456789` as `1234567890123456800` and said nothing. The answer is now 400, with the path of the number, and nothing is stored. If your program sends such numbers, send them as text: `"1234567890123456789"`. If your program reads that JSON, make it accept text there. This applies when you add or change rows, also in a data source, and when you run an action of a page.
+- **An answer says which numbers in JSON it rounded.** A list of rows and the result of a query have `roundedNumbers`, and the answer for one row has the header `volvel-rounded`. Both give the path of the number and the exact number as text. The rows in the answer are the same as before.
+- **A form does not change a long number in JSON when you save.** The console and the forms of an app show the number as the table has it. Before, a change of another key in the same JSON stored the rounded number. The form now says which number has too many digits. You can put it in quotes, or save the other fields.
+- **A CSV file has the long numbers in JSON as the table has them.** This applies to the export of a table and to the download of a widget. Before, they were rounded.
+- **A table's file is refused when the default of a `json` column has such a number.** The message names the column and the number. Put the number in quotes.
+- **A cell in a table's rows shows the whole reason that it was not saved.** Before, a long reason was cut at the edge of the column.
+- **An action of a page copies long numbers in JSON as the record has them.** This applies to an action that sets a `json` column from another one. Before, the copy had the rounded number.
+- **Numbers that an earlier save rounded stay wrong.** Volvel does not have the digits that were lost. If your tables have JSON with IDs of more than 15 digits, compare them with the system that they came from, and correct them from there. Write them as text.
+
+- **A script or a flow that changes a row does not round the long numbers in its JSON.** This applies to a number with more digits than a script can hold, such as an ID of 19 digits. Before, a script that read the row, changed another key and wrote the JSON back stored a rounded number. Volvel now keeps the stored number where the new JSON has what it rounds to. This also applies to a row in a data source, and to a program that uses the API.
+- **The run's log says when a long number was kept, and when a number can be rounded.** Volvel cannot always tell which number is meant: for example, when two customers in the JSON have IDs that round to the same number, and one of the customers changed. The line has the column and the path. To keep each digit, write the number as text.
+- **The answer of the API names the long numbers that it kept.** When a program changes a row, the answer has the header `volvel-kept`, with the path and the exact number. To store the rounded number itself, make the column empty first and then write it.
+- **An app can read the header `volvel-rounded`.** Before, the browser did not show this header to an app.
+
+- **An idempotency key that already started one model or pipeline does not hide the start of
+  another.** Before, `POST …/models/run` with a used key always returned the first run. The other
+  model or pipeline did not run, and nothing told you. Now a different request with a used key gets
+  the error 409. The error says what the key started. The same request with the same key still
+  returns the first run.
+- **A repeat of `POST …/models/run` now answers 200, not 201.** Scripts and flows already do this. The
+  audit log marks a repeat as repeated.
+- **What to do.** If your program uses one key for more than one model, pipeline or range, give each
+  of them its own key. If your program checks for 201, let it accept 200 too.
+
+- **Breaking: the API refuses `null` for a field that does not take it.** Before, the API made `false`, `0` or an empty text of the `null`, and saved that. For example, `"triggersPaused": null` started the triggers of a workspace. The answer is now 400 and names the field, and nothing is changed. If your program sends `null` for such a field, send a value or leave the field out. The rows of a table still take `null`. Workers of earlier versions are not affected.
+
+- **A run says when a number in its input was rounded.** Volvel reads a number with about 15 digits. A longer one, such as an ID of 19 digits, becomes another number in the input. Before, nothing said so. The run now says how many such numbers there were and where, above its input in the console. A script finds the same in `ctx.run.trigger.roundedNumbers`. This applies to a webhook, to a run or a flow that the API starts, and to `volvel run --remote`. Ask the sender to send such an ID as text.
+
+- **You get your rows when another person who opened the same rows closes the page.** This is about
+  a data source that only workers reach. When several people open the same rows at the same time,
+  Volvel asks a worker once for all of them. Before, the others got an error if the first person
+  closed the page before a worker started the read. Now Volvel asks a worker again.
+
+- **The first press of Save counts when a field above it has a mistake.** The line that says what
+  is wrong moved the button away while you pressed it, so nothing happened. The line now comes after
+  the press, and the focus goes to the field.
+
+- **The console asks only for what you can read on the overviews, Members, Dashboards and Deploy.**
+  Before, these screens also asked for parts that your role does not give you, and the browser
+  logged an error for each. Where a part is missing, the screen now says so and names the
+  permission.
+- **If you cannot see all drafts, Deploy tells you.** Before, it said that nothing was waiting, also
+  when the workspace had drafts of a kind that you cannot read.
+
+- **You can scroll the side panel of a flow with the keyboard.** Press Tab until the panel has the
+  focus, then use the arrow keys. Before, some browsers did not let you reach the end of the panel
+  when the flow was read-only. The same is true for the settings that open from the bottom of a
+  small screen.
+- **The script editor's Test tab has its headings in order.** A screen reader no longer finds a
+  heading level that is left out.
+
+- **Two tables of one workspace that are saved at the same moment are both made.** Before, one of the
+  two requests could fail with "That already exists." or with an internal error, and you had to send
+  it again.
+
+- **The flow editor opens a draft with a value of the wrong kind.** An example is `input: {}` where
+  an expression belongs. The API can save such a draft, because a draft may be unfinished. Before,
+  an error took the place of the editor. Now the editor names the step and the field, and shows the
+  value. You can give the field a new value there, or remove the wrong one. Until you do, a save
+  keeps the value as it was.
+- **One such draft no longer keeps the lists of its workspace from opening.** The list of flows, the
+  list of drafts and the list of what uses what could answer "Internal Server Error" (500) for
+  everyone in the workspace.
+
+- **On a phone-sized screen, the settings of a flow's step get the keyboard focus when they open.**
+  Before, the focus could stay on the canvas behind them when the browser was busy. A person who
+  works by keyboard or with a screen reader was then not in the settings.
+
+- **In the assistant, a line that you open while a reply is written stays open when the reply ends.**
+  For example, "Read 2 things" shows what the assistant read. Before, the line closed by itself at
+  the end of the reply, and it lost the keyboard focus.
+
+- **A deploy names the property of a widget's config that is not a schema.** An example is
+  `target: null` in `config.properties`. Before, the deploy and the check before it answered
+  "Internal Server Error" (500), and `volvel build` stopped with a `TypeError`. Now each of them
+  names the widget and the property.
+
+- **An editor that was left open does not replace a colleague's newer draft.** Before, each new draft
+  of a resource started at revision 1. If a draft that you had open was deployed or deleted, and a
+  colleague then made a new one, your next save replaced it. Now a revision number is never used
+  again, and your save is refused with the code `draft_changed`. If you use the API, do not expect
+  the first draft of a resource to have revision 1: send back the `revision` that you read.
+- **`volvel deploy` no longer deletes a draft that you did not pull.** `volvel pull` takes the drafts
+  of the console into your folder, and `volvel deploy` then removes those drafts. When a draft was
+  deleted or deployed after your pull, and another person started a new one, the deploy removed the
+  new one. Now the new draft stays. You do not have to update the CLI for this.
+
+- **A filter refuses a date and time that does not exist, also when it has a zone.** For
+  `>=2026-02-31T09:00Z`, the rows of a table were filtered from 3 March, and nothing said so. The
+  filter box now says "Enter a date and time that exists, such as 2026-06-01 09:00.", as it did for
+  a time with no zone.
+
+- **A date and time field keeps the zone that you type.** For `2026-02-28T09:00Z`, the field dropped
+  the `Z` and saved 09:00 in your own time zone. It now saves 09:00 UTC, and shows that moment in the
+  time zone of the field. An offset, such as `+02:00`, works too. This is so in the console and in apps.
+- **A field for a date refuses a time with a zone.** It took the day and dropped the rest.
+
+- **A dashboard no longer loses a change that could not be saved.** Before, if the connection was
+  lost or the server refused a save, the dashboard editor said "Saved." and the change was gone
+  when you left. Now the change stays on the page, and the editor says "Not saved" and why. It
+  tries again by itself, up to five times. You can also press Ctrl+S (⌘S on a Mac) or select
+  **Done**. If you leave with a change that is not saved, you are asked first.
+
+- **The clone dialog says what Safety needs before you submit.** If you do not have a permission
+  that a copy with Safety off needs, **Off** is gray, and the text under the field names the
+  permission. On a phone, the field shows its whole value.
+- **Volvel refuses a clone that you cannot finish, and makes no empty workspace.** A copy also gets
+  the roles and bindings of the workspace. If you do not have the permission to make them in a new
+  workspace, the refusal names that permission. If a clone fails later, the dialog says how to
+  delete the empty workspace.
+- **Lists keep their words whole.** On **Data sources** and in other lists with folders, a narrow
+  column no longer breaks a word in two. If a table on a phone has more columns than fit, such as
+  the preview under **See it as**, it scrolls sideways.
+
+- **A header that a flow cannot set stays in the flow editor after a reload.** Before, the row was
+  gone, and nothing said why. Now the draft keeps the row, with the reason next to it. The
+  flow's problems list it too, until you change it or remove it.
+- **The list of header names shows which names the step already has.** They are gray, and you cannot
+  select one twice.
+- **The sentence at the top of a flow step separates the parts of an object.** It reads
+  "ok: true, id: trigger · id". Before, the names and the values ran together.
+- **The flow editor says what a test does.** A test runs the steps for real, so they can change data
+  and send messages. It does not deploy the flow. The test panel says this before you start a test,
+  and the banner says it during the test.
+- **The question before you run a flow or a script again names its path in the version that runs.**
+  If the flow or the script was moved after the run, the question also says the path it had then.
+
+- **The console does not ask for drafts that are not there.** Before, the browser's console
+  showed a 404 error each time you opened a script, a flow, a model or another resource
+  without a draft.
+- **You can ask the API for the draft at one path.** `GET …/drafts?path=<path>` lists only that
+  draft. The list is empty when there is no draft there, or none you may see.
+
+- **A role or a binding that you remove through the API stays removed.** This is the `DELETE` of a
+  resource. Before, the role or the binding came back in a clone of the workspace, and after a
+  deploy of drafts or of code alone. A change through `PUT` now stays too.
+- **A clone asks about the roles and bindings that the workspace has now.** Before, Volvel also
+  asked for the permissions of a role that was in the deployed version and was removed since.
+
+- **An action waits for its record.** Its button is gray until the record is loaded, and says why.
+  Before, a person who pressed it early was asked "Mark this record as paid?", with no name. The same
+  is true after a move to the next record, after a reload, and when the record could not be loaded.
+  An action that only opens or closes something does not wait.
+
+- **The assistant knows what it did before a step broke.** In Auto, the assistant can make several changes in one step. When a fault in Volvel stopped one of them, the assistant was told that the changes before it were not made. It then sometimes made them again, and a flow could start twice. The assistant is now told which changes were made.
+- **A change no longer stays on "Being done…" when Volvel stops.** The card now says that it is not known whether the change was made, and where you can look. Volvel does not make the change again by itself.
+
+- **The assistant no longer tries two filter operators that do not exist.** When it read or counted rows, it could use `not_in` or `starts_with`. Volvel refused them, and the assistant had to try again. It now knows the operators that the rows API has. It also knows that `ne` does not find the rows with no value.
+
+- **The app builder stays as it is when it saves.** If the builder could not read your rights or the
+  list of apps when it opened, each save closed the open menu and moved the focus. Now the
+  menu, the tab and the focus stay.
+
+- **A widget that compares is told which days it covers.** The data of a `summary` input has a new field, `compared`, beside `previous`. It holds the first and last day of the range that the page asks for. The period before has the same number of days and ends the day before that range. Use it to match the rows of `previous` by date, because a day without rows is not in either list.
+
+- **`volvel run --full-refresh` asks before it replaces the rows of a model that adds rows.** This is a model whose `writeMode` is `append`. A full refresh writes its table again, and rows that the model no longer gives are deleted. In a terminal, the command now names each such model and its number of rows. Then it asks. `--yes` skips the question. Without a terminal, such as in CI, the run starts as before. The command first prints the same list as a warning on standard error.
+
+- **A CLI command that follows a run goes on after a lost connection.** Before, one request without
+  an answer, for example while the instance restarted, ended `volvel logs -f`, `volvel run --remote`
+  and `volvel run <model>` as if the run failed. Now they ask again for up to 2 minutes, and so do
+  `volvel sources read`, `volvel sources test` and the start of `volvel tenant export`.
+- **Exit code 6 says that the command does not know how it ended.** It is new. A command that stops
+  following a run while the run goes on exits 6 and prints the command to follow it again. A deploy,
+  a promotion, a rollback, a tenant import or a start of a run whose answer did not come back also
+  exits 6 and says where to look. The CLI does not send such a request twice. `volvel sources read`
+  now exits 6, not 1, when no worker answers in 30 seconds. If your CI script reads exit codes, add
+  this one.
+- **`volvel runs <id>` shows a flow run.** `volvel runs` listed flow runs, but their IDs gave "The
+  run was not found." Now the command prints the state of the flow run and each step. `--json` gives
+  the same as JSON.
+- **`volvel logs <id> -f` follows a pipeline run.** Use the ID that `volvel run <model>` prints.
+
+- **A copy of only new rows no longer loses rows from the hour when the clocks change.** This happened to an extract that reads new rows by a time without a time zone, and that names a zone whose clocks change, such as `zones: { updated_at: Europe/Madrid }`. With `writeMode: replace`, a run deleted some rows of that hour from the table and did not copy them again. With `merge` or `history`, no row was lost, but a run missed late changes to rows of that hour.
+  Your extract can have this problem if it ran incrementally on the days around a clock change. To find out, compare the number of rows from that night in the source and in the table. For Madrid in 2026, these are the rows from 02:00 to 03:00 on 25 October. If the numbers are different, run a full refresh: `volvel run <model> --full-refresh`. If you are not sure, run the full refresh.
+- **Older names of time zones work with every PostgreSQL source.** Some PostgreSQL servers do not know names such as `Asia/Calcutta` or `Europe/Kiev`, and the extract failed. Volvel now asks the server for its own name of the same zone.
+
+- **A view is told why its rows cannot be read under the reader's filters.** The new field `filterProblem` of a `rows` input holds the reason. The rows are then empty and the columns are still there, so the view can show its headings and a way to clear the filter.
+
+- **How a workspace differs from where it promotes to now includes code.** This is on the **Promote**
+  step of **Deploy**. Before, a script with new code, or an app with a new file, was shown as in sync.
+  The row now says "Changes its code." or "Changes its files." The page also says when no resource
+  differs but the two bundles do.
+
+- **A merge model whose only columns are its key no longer says that it updated rows.** Such a run has nothing to update. Before, it counted every row that it met as updated. Now it counts zero.
+
+- **The console shows and reads the default of a date and time column in UTC.** The default `2026-03-04 03:00:00` means 03:00 UTC. Before, the console read it in the time zone of your browser, and **Save** in **Rules** wrote another time. The field now says "Times are in UTC." Did someone save the rules of such a column in a browser that is not in UTC? Then look at the default of that column.
+
+- **A deploy says which apps and widgets really changed.** Before, a change to one script made every
+  app of files and every custom widget count as "updated", in the preview, the deploy and the
+  promotion. A changed file of an app, with no change to a script, counted as "unchanged". Volvel now
+  compares the files of each app and widget. (#1200)
+- **The groups that a widget is given come in the order of its rows.** This is the list `groups`, with
+  how many rows each group has. It came in no fixed order. A choice now comes as its table lists the
+  values, and the group with no value is last. (#1202)
+
+- **The Deploy screen says "Not set up here" only of what is not set up.** Before a deploy, the console put
+  every warning under these words and said that a run would fail. That is true for a connection, a
+  secret, a variable or a data source that the workspace does not have yet. Other warnings, such as
+  one about a folder's page, now have a heading of their own. In the API, a warning about something
+  that is not set up has `notSetUp: true`.
+
+- **Two deploys at the same time both take effect.** Before, the later deploy sometimes removed
+  what the earlier one added. This happened with two deploys of drafts, with a deploy from the CLI or CI, and with a pull from Git. Now the later deploy
+  starts from what the earlier one left.
+- **A draft that you save during a deploy stays a draft.** Before, the deploy deleted it, and your
+  last change was lost. Now the deploy uses the earlier save, and the newer one stays a draft. A draft
+  that you delete during a deploy is not deployed.
+
+- **`volvel dev` shows your own widgets on the pages of an interface.** Before, the page said
+  "There is no widget called" and the name of the widget. The widgets are the ones that the
+  deployed interface uses, as they are deployed.
+- **The documentation of `volvel dev` names one address, `localhost`.** It also named `127.0.0.1`,
+  where an app made of files does not answer on some computers.
+
+- **On a phone, nothing covers a dialog that you open from the More panel.** Before, the **More** panel of a flow covered the title of the **Name and path** dialog. Now the dialog is in front. This is true for each panel that opens a dialog.
+
+- **A download from a widget says when it failed.** A download of a long table reads the rows that are not on the page yet. When one of those reads failed, no file came and nothing was said. The widget now says "The file was not downloaded." and why, with **Try again**.
+
+- **A new draft no longer replaces a resource that a deploy brings.** This was about a new draft at
+  the old path of a renamed resource, for example `orders`. It has a key with a number, such as
+  `orders-2`. When the repository then brought a new resource at the path `orders-2`, the **Deploy**
+  screen showed the draft as a change of that resource. The deploy of the draft put it in the place
+  of that resource. The same happened when you renamed a new draft before its first deploy, and the
+  repository brought a resource at the first path. Now the draft stays a new resource. It gets the
+  next free key, and its history stays with it.
+  When you push a new draft, rename it and then pull, you now get both: the resource from the
+  repository at the first path, and your draft at the new one.
+
+- **Delete draft opens the saved query or dashboard that you renamed.** After you deleted a draft
+  with a new path, the page said that there was no such query or dashboard. Now it opens the
+  deployed one at its own path.
+
+- **A draft that only changes a title stays until you deploy it.** Before, it disappeared when
+  someone deployed another draft, and the new title was lost.
+- **A draft that deletes a resource stays until you deploy it.** Before, a deploy of another draft
+  removed it when the resource was written straight to the workspace, for example through the API.
+  The resource stayed, and nobody saw that the delete did not happen.
+
+- **You can change a flow or a schedule directly after you deploy it.** Now the change becomes a new draft. Before, the editor refused it and said that someone else had saved the draft. Connections, variables, events, data sources and triggers had the same fault.
+- **You can change a query, a script or a flow directly after you change its title in Name and path.** Before, the editor refused the next change here too.
+- **Text that you type during a deploy stays in the editor.** The editor saves it as a new draft when the deploy ends. Before, a model went back to the deployed SQL and your text was lost.
+- **Text that you type in a model directly after Name and path closes stays in the editor.** Before, the editor loaded the model again and your text was lost.
+- **An editor looks for a newer draft directly before it deploys.** The draft can be from someone else, or from you in another tab. Then the editor deploys nothing, and you can load that version. Before, the model editor could replace the other SQL without a message.
+- **If the connection breaks during a deploy, the editor finds out if the deploy went through.** Before, it refused the next change and said that someone else had saved the draft. Sometimes Volvel cannot find out. Then it says so and keeps your text, and you can select **Check again**.
+
+- **An editor says what happened to a draft that is gone.** Someone else can deploy or delete a draft while you change it. The editor now says which of the two it was, and you can load what is deployed. Before, it always said that someone else had saved the draft.
+- **You can select Try again when an editor cannot load.** This applies to flows, scripts, connectors, schedules, connections and the other settings with an editor. Before, the page showed only an error such as "Failed to fetch".
+- **You can read the name of a saved query that is a draft.** In the **Saved queries** list, the mark "Draft, never deployed" now goes under a name that has no room beside it. Before, it hid the name.
+- **Your own deploy is not called someone else's.** Sometimes a deploy takes so long that its answer does not arrive, and it ends later. Before, the next change was refused with "Someone else saved this", although nobody else did. Now the editor sees that the deploy was yours, and saves your change as a new draft.
+- **A version that cannot be read no longer replaces your work.** This is about **Load their version** in the page editor and in **Queries**. If the connection fails, the editor says so and keeps what you wrote. Before, the page editor showed the published app and said nothing.
+- **A pipeline says when it cannot read a draft.** Before, the pipeline's page and the lineage showed the deployed version of the model as if it was the draft.
+
+- **What a person types for one record is never saved in another.** On a page where a Record detail
+  shows the row chosen in a table, a field stayed open when another row was chosen, and its text was
+  then saved in that other record. Look at such pages if people edit records there.
+- **A field of a Record detail is saved when the person leaves it,** as a cell of the grid is: with a
+  click somewhere else, the Tab key, or another row. It is saved in the record it was opened for.
+  Escape still puts back what was there. If it cannot be saved after the person left, a notice says
+  so, with what was typed when it is short.
+- **Half a number or half a date is not saved as empty.** A field or a form with `5e`, or with a date
+  that cannot be read, is not saved, and the field says "This is not a number." or "This is not a
+  date." Before, it saved an empty value over the one the record had. Look at your records if people
+  edit numbers and dates in forms.
+- **A refresh that fails keeps the record on screen,** with the error above it. A field or a form
+  that is open keeps what was typed.
+- **An amount of money with other letters is refused.** `12abc` was read as 12, and so was `€12` in a
+  field for dollars. The code, sign and name of the field's own currency may still be typed with the
+  amount, such as `12 USD`.
+- **A form says what was not saved.** When another record is chosen before the form is sent, a notice
+  says that what was typed for the first one was not saved.
+- **A record that a person may no longer read leaves the screen.** What was being typed for it is not
+  sent, and a notice says so.
+- **An action waits for the record that was chosen.** While the next record loads, the buttons of the
+  one before are gray, and say why.
+
+- **A deploy that Volvel refuses because of a merge key named `r` now says why.** The model merges
+  on the column `r`, and rows of its table already have the same value in it. Before, the deploy
+  failed with an internal server error.
+
+- **A person who can read a row can open its file, also when the workspace has a removed table or
+  column that held files.** Before, the answer was "The file was not found", and the person was not
+  able to give the file to another row.
+
+- **A person who can read a row can open its file, also when the tenant has a database of its
+  own.** Before, the answer was "The file was not found."
+- **The buttons of an app can change rows, also when the tenant has a database of its own.**
+  Before, a button that creates, changes or deletes a row answered that the table was not found.
+
+- **A new route says how a page's number filters are typed.** `GET /tenants/{t}/workspaces/{w}/filter-formats` gives the format of each number filter, such as money kept in cents. The value that you send in `filters` does not change: it is the number that the column keeps.
+
+- **Delete, Retire, Rename, and Name and path are off for a person who may not make the change.** Point at the button to see which permission it needs. Before, the buttons looked usable, and Volvel refused only after the person confirmed.
+- **Shift and an arrow move the flow step that has the focus.** Before, you had to select the step first with Enter or a click, and the keys did nothing until then.
+- **The flow editor keeps the flow in view when its window becomes narrower or wider.** Before, when you turned a tablet, the flow could jump to a corner with its first step under **Add step**.
+
+- **The flow editor does not show old step positions as if they were the newest.** When the editor cannot read where the steps were last arranged, it now shows the error and does not open the flow. Before, it showed the older positions. If you then moved a step and deployed, they replaced the newer ones. If you do not have permission to read the flow's page, the editor opens and tells you that the positions can be older. A renamed flow that you open by its old address shows its newest positions.
+
+- **A flow with a value where an expression belongs is refused with its place.** An example is `input: {}` in a script step. The build, the upload and the deploy of a draft now name the flow, the step and the field. Before, the build stopped with an error of its own code, and the upload and the deploy with an unexpected error.
+
+- **The focus ring of a button is whole.** In an app, the ring around a button that stands on the page
+  or in a sheet was cut off at its edges, so it was hard to see for a person who uses the keyboard.
+
+- **One row with a future date no longer stops an incremental model.** Before, a first run, a full refresh or a backfill could read a row dated next year. Every later run then read nothing until next year. Now a row waits until its date, and the first run after that date reads it. This applies to SQL models and to extracts.
+- **A model that stopped starts again at its next run.** That run reads the rows that the model missed. You do not need a full refresh. There is one exception: the future date passed while you used an older release. The model then started again from that date and skipped the rows before it. To get those rows, run a full refresh or backfill the missing days.
+- **Rows with a future date can leave a table at its first run after this update.** This applies to an incremental model that replaces its rows. It also applies to an incremental history that takes the date of each change (`history.at`) from the column in `incremental.by`. The run's page counts these rows as deleted. Each row comes back at the first run after its date, if the SELECT still gives it. If you need future rows in the table now, remove `incremental` from the model. A model that merges keeps its future rows until a full refresh.
+- **An extract reads up to the time you start it.** If the clock of the source is one hour ahead, its newest rows arrive one hour later than before. A wrong time zone in `zones` also delays rows in this way. In a run's `window`, `to` is now the time that the read started.
+
+- **A history shows one version of a key at a time.** This applies to a model with `history.at`. Before, a key could leave the SELECT and come back later with its old date. The table then had two versions of the key for the same period. Now the new version starts when the last version ended. If a later change has a date before that start, the version takes the new values in place. The values it held since the key came back are then not kept as a version. Versions already in your tables do not change. If a key already has versions that overlap, a later change to it can add one more. This happens when the change has a date before the old version ended. To get a history with no overlaps, deploy the model at a new path. The new table starts its history again, so it does not have the versions of the old table.
+- **A history run stops if the SELECT gives a key twice.** Before, the run could succeed and keep the values of either row. Now the run fails, writes nothing and names the keys. If a model starts to fail after this update, make its SELECT give one row for each key.
+- **A full refresh of a merge model names the keys that its SELECT gives twice.** Before, it failed with a general database error. The table keeps its rows, as before.
+
+- **A clone with data no longer adds rows to a model's table twice.** This is about models that add rows on each run (`writeMode: append`) and run when their inputs change. They ran once more in a clone, and also when their last run was older than the period that runs are kept. Look in the tables of these models for rows that are there twice, in three places: a clone that you made with data, a tenant that was imported, and a workspace where a model had not run for 30 days or more. To correct a table, use **Run a full refresh…** on its model, if the tables that it reads still hold all the rows.
+- **A model that adds rows waits in a copy when Volvel does not know what it had read.** This happens when the model ran, or its inputs were written, while the clone or the export was made. The model says **Stale** and why. The result of the clone or the import names it. If rows are missing in its table, use **Run a full refresh…**. A plain run adds all the rows that the SELECT gives, also those that the table has already.
+- **In older copies, check the models that add rows before you resume the triggers.** After the update, such a model waits in a clone with data, or in an imported tenant, if it has had no good run there. Volvel finds an old import in the audit log. If that part of the log is deleted already, the model does not wait, and can add its rows once more.
+- **Run a full refresh… is now offered for each model that adds rows.** It is in the **Run** menu of the pipeline's page and of the model's editor. It makes the table again from the rows that the inputs hold now. Rows that the SELECT no longer gives are deleted, and you cannot get them back, so the console asks first and says how many rows the table has. It also says so before it runs a full refresh again. In the API, `rowsReplaced` in the answer to `check: true` is that number.
+- **A model in a clone or an imported tenant no longer says "Never built" when its table has rows.** It now says **Fresh** or **Stale**.
+- **The page of a derived table says when its model is behind.** Before, it said **Fresh** though an input had changed after the last run, and the model's own page said **Stale**. Now both say **Stale**.
+
+- **A model no longer misses rows that were being saved while it ran.** Before, a row saved at the wrong moment stayed out of the model's table until its input changed again. Now that row starts a new run.
+- **A backfill of old days no longer hides new rows.** Before, a model that runs when its inputs change did not run for rows that arrived just before a backfill ended. A schedule was also skipped while a backfill waited. Now the model runs after the backfill. A backfill of old days also no longer makes a stale table count as fresh.
+- **One change starts a failing model once.** Before, a model that runs when its inputs change started again every few seconds while it failed. Now it waits for a new change, for a new version of the model, or for a person to run it.
+- **A model that the database stopped runs again by itself.** This is for a model that runs when its inputs change. The database can stop a run when it restarts or when its disk is full. Volvel first checks whether the rows were saved, so that they are not added twice. If they were not, it tries the model again after 30 seconds. After each new failure it waits longer, up to 30 minutes. The run's page now says what happened in plain words.
+- **You can end a run whose database does not answer.** If the connection is lost while the rows are being saved, the run waits until the database says whether they were saved. After 5 minutes, Volvel sends the workspace's failure alert once. You can cancel the run. If Volvel still gets no answer, the run says that it does not know if the rows were saved. Look at the table before the model runs again. A person can start it, and so can its schedule or a new change in its inputs.
+- **A renamed model keeps its runs.** Before, its status said that it had never run until the next run. Now its last run, its freshness and its list of runs stay with it.
+
+- **The console says that "is not" leaves out rows with no value.** A filter "Status is not Done" does not show a row that has no status. This did not change. The App Builder and the dashboards now say it below the test, and the **Keys** help of a table and the reference pages say it too. A condition on one record is different: "is not" is also true when the record has no value.
+- **A filter "is not" with a name that no row has leaves out the rows that point nowhere.** This is for a **Row of another table** column. Before, a filter such as `!riversde`, with a typing error, also showed the rows that point to no row. A correct name did not.
+
+- **An idempotency key now belongs to the script or flow, not to its path.** Before, a new script at
+  the old path of another script could get the other script's run as its answer, and did not run.
+  Now it runs. This is also true for a script that you delete and make again.
+- **A renamed script or flow still finds its first run.** This is now also true after another script
+  or flow takes the old path.
+
+- **A code model with retries writes the rows of one attempt only.** Before, a worker that stopped
+  after it sent all its rows caused a second attempt, which sent its own. A model with `append` then
+  sometimes got the rows of both. In other cases the run said that it failed, although its rows were
+  in the table. Now the second attempt sees that the rows are there and does not run the code again.
+
+- **A code model or an extract no longer fails because one answer was lost as it started to send its
+  rows.** The worker now asks up to six times, as it does for the rows and for the end of them.
+  Before, the run failed with "Opening the landing got no answer".
+- **The same request sent twice no longer stops a model run.** Before, a second copy
+  sometimes dropped the rows of the first, and the run said that another attempt had started.
+
+- **A download never holds a part of a table as if it were all of it.** When a later read gave no rows, for example after a change of the widget, the download saved the rows it had. It now fails and says so. A table that loads more rows says it too.
+- **A widget says a dropped connection in plain words.** It showed the words of the browser, such as "Failed to fetch". It now says "The server could not be reached. Check your connection and try again."
+
+- **A model run no longer stays Running after its code or its read ended.** This happened when a
+  control plane stopped, or lost its database, at the moment that the work ended. Each later run of
+  the model then waited. Volvel now looks for such runs each minute and ends them as failed, with the
+  reason that the worker gave. This also ends the ones that hang now.
+
+- **A value of a Set values step is not lost when its name is empty or used twice.** The draft keeps
+  the value under the name it had before, and the row says so. The other value with that name keeps
+  it, so later steps read what they read before. Before, the value was gone after a reload.
+- **An assistant card lists what is inside a value in the order its sentence names it.** Before, the
+  parts of a value could be in another order than in the sentence.
+- **The banner of a flow's test run is true for each person who opens it.** It says "with the input it
+  was given". Before, it said "with the input you gave" to a person who did not start the test. It
+  also no longer covers the edge of the Add step button.
+
+- **Volvel says when a large value of a run is gone.** Volvel keeps a value over 256 KB in the file storage. If its file is not there any more, the page of the run now says so. Before, the page said that a script can read the value.
+- **Nothing starts again without its large value.** A retry, a run with the same input and a test from a step now say which value is missing and what to do. Before, a retry stopped with an unexpected error. When you run it with other input, or open the run's script in the editor, the form asks for a new input.
+- **A script whose input is gone fails at once, with the reason.** Before, it failed later and said that its worker stopped responding.
+
+- **A model that waits for a busy worker no longer fails.** Before, a model written in code, or a model that copies a table from a data source, failed after 10 minutes in the queue. It failed even when a worker was connected and busy with other work. Now it waits for its turn. It fails only when, for 10 minutes, no connected worker can take it.
+- **A canceled model run no longer writes rows.** Before, if you canceled a run just as it started, it could still write its rows. Its page said that it was canceled. Now a canceled run writes nothing.
+- **A cancel that comes too late says so.** If the rows are already being saved, the run finishes and its rows stay. The run's page then says "Succeeded", and it says that the cancel came too late. `volvel run` waits for that end too. Before, it could print "Canceled" for a run that then succeeded.
+
+- **The page of a run says why a model still waits for a worker.** It says one of these: no worker is connected, the connected workers do not take such work, or they are busy.
+- **What happens to a model that waits for a worker depends on the reason:**
+  - The connected workers do not take its kind of work: the run fails after 10 minutes, and its error now says why. An example is an old worker that cannot copy tables from a data source. The error then says to upgrade the workers or to start another one.
+  - No worker is connected: the run fails after 10 minutes, as before.
+  - The workers are busy: the run waits for its turn. After 30 minutes, the workspace's failure alert is sent once.
+
+- **When a model has a wrong value, the refusal names the field and what it takes.** A build and a pull from Git also name the file. An example is a test without a `type`. Before, a pull from Git and an upload of a bundle stopped with an unexpected error.
+- **A value with a wrong or missing `type` has one problem in the list.** The problem names the types that Volvel takes. Before, the list had the problems of each type.
+
+- **A schedule that skips a time while its last run goes also does this after a move or a new
+  name.** Before, a deploy that moved the flow to a folder during a run started a second run at the
+  next time. This change is for the schedule start of a flow, for schedules, for schedules with a
+  source, and for models. If you give a new name to the schedule step of a flow, the step needs a
+  `key` for this.
+
+- **A MySQL `float` keeps all its digits.** Volvel read only six digits of it, so `1234567` became `1234570` in a table and on the source's page. MySQL's `double` and `decimal` were always correct.
+  Your table has this problem if an extract copies a MySQL column of type `float`. The source's page shows the type of each column. Run a full refresh of these tables: `volvel run <model> --full-refresh`. An incremental run corrects only the rows that it reads.
+- **A SQL Server `real` is copied with its own digits.** The number `0.1` came as `0.10000000149011612`. It is now `0.1`, as from PostgreSQL and MySQL. The old number was not wrong, but a comparison with `0.1` did not find it. For the new form in all rows, run a full refresh of tables that copy a `real` column.
+  For a MySQL `float` and a SQL Server `real`, a table that keeps history (`writeMode: history`) gets a new version of each row whose number is corrected, although nothing changed in the source. The earlier versions keep the old number. You do not have to do anything for this.
+  If the history has `history.at`, the run stops instead, and says that versions are written in time order. The cause is that the corrected row has the same date as before. To correct such a table, set `history.track` to the columns that open a version, but leave out the `float` or `real` columns. Deploy, and run a full refresh. Then set `history.track` as it was, and deploy again. You can do the same for any history, if you do not want the new versions.
+- **A MySQL source's page says correctly if a changed column stops an extract.** For some changes, such as `time` to `varchar`, the page said that the next run would fail, and the run was good. For a few changes, it was the opposite.
+
+- **Two new resources that are made at the same moment stay two resources.** This was about a new
+  draft at the old path of a renamed resource, for example `orders`. It gets a key with a number,
+  such as `orders-2`. When someone wrote a new resource straight to the workspace at the path
+  `orders-2` at that moment, both got the same key. The next deploy of the draft then replaced that
+  resource. Now each gets a key of its own.
+
+- **A new resource at the old path of a renamed one no longer replaces it.** When you renamed a
+  resource, and then made a new one with the old name, the deploy put the new one in the place of
+  the renamed one. The rows of a renamed table were hidden. When the new resource was of another
+  kind, the renamed one was deleted. Now you get two resources. The new one gets its own key, such
+  as `orders-2`, because the renamed one keeps the key `orders`. Its file in the repository says
+  that key.
+- **Look at your drafts before the first deploy after this update.** A draft from before the update
+  can still replace the renamed resource. You made such a draft as new, but the
+  **Deploy** screen gives it the tag **Renamed**. Beside the tag is "from" and the path of another
+  resource.
+  Copy what you wrote in it. Press **Delete draft**, then make it again.
+- **If a deploy replaced a renamed resource before, you can get it back.** Find the version before
+  that deploy on the **Deploy** screen, and press **Roll back to this version**. We tried this with
+  a script, a table and a model. Each came back, and so did the rows and the values of the table.
+  The roll back also undoes every later deploy, and it takes away the new resource. Rows that were
+  added to the new table stay in the old one, without their values in the new columns. When the new
+  resource is of another kind, the roll back is refused. Then delete the new resource, deploy, and
+  roll back again.
+- **Restore gives a deleted rename back as a rename.** When you deleted the draft of a rename and
+  restored it from **History**, it came back as a new resource, and a deploy made a second copy.
+  Now it renames the same resource again. When another resource has that path by then, Volvel says
+  so and changes nothing.
+- **History shows the saves of one resource only.** It lists the saves of the resource that is at
+  the path now, also from before a rename. A save from another path says which path it had. Before,
+  it listed every save made at that path, and those can be of another resource.
+
+- **`Form` and `SchemaForm` of `@volvel/ui` do not send a number that has too many digits.** The field says why, as it does for half a number.
+
+- **A run keeps its error and its log lines when they contain a null character or half of a character.** Such characters come from binary data, or from a text that a script cut in the middle of an emoji. Before, the run stayed "running" for about two minutes. It then failed with "The run timed out, or its worker stopped responding". One such log line also lost the lines sent with it. Volvel now removes the null character, and shows "�" in place of half of a character. This also applies to what a connection test, a data source or a sign-in provider answers.
+- **A null character in a request gets the answer 400, not 500.** The message names the query parameter, or the field of the body, that contains it.
+
+- **An app that you rename and then rename back opens again.** Before, a browser that knew the first
+  rename went from one address to the other and showed "Redirected you too many times". This also
+  helps a browser that still keeps the old redirect.
+- **An old link to a renamed app works when it has a special character in it.** An example is the
+  page of a record whose ID is an email address. Before, such a link said "Nothing here".
+- **A hostname whose app is deleted has no "Go to the start" button.** Before, that button opened
+  the same page again.
+
+- **The frame of a custom widget is loaded once.** It stays while the widget is on the page and shows the same version. A change of `state`, such as from `loading` to `ready` or to `failed`, comes to the view as new props. Before, such a change loaded the frame again.
+
+- **Git sync no longer deletes pages when `volvel.yaml` names a folder for them.** When `docs:` in
+  `volvel.yaml` named a folder such as `handbook`, a push wrote each page made in the console to
+  `platform/docs`. Nothing reads that folder then, so the next pull deleted the page from the
+  workspace. Volvel now writes the page to `handbook`, and `volvel pull` does the same. A push or a
+  pull that would lose a page now stops, and names the file.
+- **To get back a page that a pull deleted, move its file.** The file is still in `platform/docs`
+  on the branch of the workspace. Move it to the folder that `docs:` names, and pull again.
+
+- **A connection accepts a path whose first part contains a colon.** Google's APIs use such paths, for example `/messages:send`. Before, `client.post("/messages:send")` failed with "A connection can only call its own base URL, not null." The connection now sends the request under its base URL. This applies to `http` and `oauth2` connections, to a connection's test path, and to a script that you run locally. A connection still refuses a full address of another site.
+
+- **A PostgreSQL source that writes dates in another style is read correctly.** A PostgreSQL server has a setting for how it writes dates, `DateStyle`. When it was `SQL` or `German`, an extract stopped with "date/time field value out of range", and times were empty on the data source's page. The extract wrote no wrong date, so no table needs a full refresh for this.
+- **Decimal numbers from an old PostgreSQL source keep all their digits.** PostgreSQL before version 12 rounds `real` and `double precision` numbers when it writes them. For example, `1234567` in a `real` column became `1234570`. A newer server does the same if its setting `extra_float_digits` is 0 or less.
+  The tables you already have keep the rounded numbers until their rows are copied again. To find out if your source is one of them, run `SELECT version()` and `SHOW extra_float_digits` on it. If the version is below 12, or the setting is 0 or less, look for `real` and `double precision` columns in your extracts of this source. For each such extract that reads only new rows, run a full refresh: `volvel run <model> --full-refresh`. An extract that replaces or merges the whole table corrects it at its next run.
+  A table that keeps history (`writeMode: history`) gets a new version of each row whose number is corrected, although nothing changed in the source. The earlier versions keep the rounded number. You do not have to do anything for this.
+  If the history has `history.at`, the run stops instead, and says that versions are written in time order. The cause is that the corrected row has the same date as before. To correct such a table, set `history.track` to the columns that open a version, but leave out the `real` and `double precision` columns. Deploy, and run a full refresh. Then set `history.track` as it was, and deploy again. You can do the same for any history, if you do not want the new versions.
+
+- **A push from Git sync no longer replaces a file or a symlink that you made by hand.** Before, a
+  file with the name of a folder that the push writes to, such as `platform/orders`, was replaced by
+  that folder. A folder with the name of a file was replaced too, with everything in it. The push said
+  that it was done. It now writes nothing and names the path. Rename or remove what is there, and push
+  again. The release branch and the branch for the tenant's access are kept in the same way. For the
+  access branch, the reason is only in the log of the server.
+- **To get back a file that such a push replaced, look in the history of the branch.** The commit
+  before the push still has it.
+
+- **The Queries screen shows only the rows of the query that is open.** Before, if you opened another query during a run, the rows of the first query showed below the second.
+- **The Queries screen asks before you leave it with SQL that is not saved.** Before, a click on a link, Back or a closed tab lost the SQL. A query that you opened and did not change no longer shows "Not saved".
+- **Undo takes back a step that you moved with Shift and an arrow key.** Several presses in quick succession are one change.
+- **A flow that you can only read does not change.** Before, you could duplicate, cut or paste steps in a flow that a draft removes. The editor then showed "Saving…" and the text did not go away.
+- **Ctrl+S saves a flow that you took over from the repository.** Before, the shortcut did nothing until you selected **Save draft** one time.
+- **An empty page of a table says that the page is empty.** Before, it said that the table has no rows, also when earlier pages had rows.
+
+- **A chart by day now uses the reader's day.** A visit at 21:30 on 22 November in Boise now counts on 22 November for a reader in Boise. Before, it counted on 23 November, the day in UTC. This applies to charts, pivots, goals and the trend of a stat, for each period from a day to a year. A bar now shows the same number as the rows behind it. For readers who are not in UTC, the numbers on your charts can change.
+- **A day filter on a table over a saved query finds the rows of the reader's day.** Before, it used the day in UTC. A row that showed the chosen day was sometimes left out.
+- **A date filter works on a time column of a data source.** Before, a page's date range, a column filter by day and the condition "in the last" gave an error on such a column.
+- **Pages with date filters work for readers in India and other places whose time zone has an older name.** Chrome sends the older name, such as `Asia/Calcutta`. Some Postgres servers do not know that name, and the page showed an error.
+- **The counts beside a filter's choices use the reader's days.** A dashboard widget that shows figures uses them too, for its range of dates and for its days.
+- **The SQL that you write still counts days in UTC.** The `aggregate` route of the API does too. A date column has no time zone, and its days do not move.
+
+- **A deploy of many tables that refer to one another is faster.** Before, Volvel looked at each
+  reference of the workspace again for each table that the deploy applied. Now it looks at them once,
+  after the last table. A clone of such a workspace is faster for the same reason. The more tables
+  and references a workspace has, the bigger the difference.
+- **A deploy that gives a table the name of one it removes is no longer refused by mistake.** This
+  occurred when another table referred to the removed table, and the same deploy took that reference
+  out. The refusal said that a column "cannot refer to" the table. Sometimes it named an internal
+  table, such as `~swap/` with an ID. Now Volvel looks when every table has its new name.
+
+- **A flow is not deployed while the name of a value is refused.** This is for a name in a Set values
+  step that is empty or used twice. The flow editor lists it as a problem, and Deploy names the step
+  and the row. Before, the flow was deployed with the earlier name
+  of the value.
+- **The refused name is still there when you come back to the step.** Before, the editor forgot it
+  when you selected another step. If you leave the editor, it asks first, because the draft does not
+  hold that name.
+- **"Go to the first" puts the cursor in the field on a narrow screen too.** Before, the settings of
+  the step opened, but at times the cursor was not in the field.
+
+- **A renamed app keeps its own hostname.** This is for an app that you rename to the path of a
+  deleted app that still has a hostname. Both hostnames now open the renamed app. Before, the
+  deploy deleted the hostname of the renamed app and did not say so. If a hostname is missing after
+  such a rename, add it again in **Domains** and prove it again.
+- **A rename keeps more of what the workspace knows.** The calls that a webhook refused stay in its
+  list, and so do the changes found in a data source that break an extract. Before, a rename to the
+  path of a deleted resource deleted some of them.
+
+- **A webhook or a form that is called while a deploy renames its step starts the flow.** Before,
+  the call was refused with "has no trigger" and the old name of the step. **Last fired** and
+  refused requests are now kept under the new name.
+- **A webhook answers 503 with the new code `webhook_changing` when deploys change it again and
+  again at the moment it is called.** This is rare: Volvel first tries the call five times. The
+  request started nothing. The sender must send it again after the time in `Retry-After`.
+- **A form that a deploy changes before it is sent loses no answer without a word.** Before, an
+  answer whose field was gone was left out, and the person read "Thank you". Now the page shows the
+  form as it is, keeps the answers that still have a field, and lists the others above the form. The
+  person checks the answers and sends the form again. When the form is gone or paused, the page shows
+  the answers too.
+- **A form that needs a sign-in shows the answers before the person signs in.** The answers are not
+  kept at the sign-in, so the person can copy them first.
+
+- **A new name for a table no longer starts the models that read it.** This is about models that run when their inputs change. Volvel kept what a model had read by the name of each table. After a rename it could take all the rows for new ones and run the model again. A model that adds rows on each run (`writeMode: append`) then added them a second time. If you renamed a table or moved its folder, look for rows that are twice in the tables of these models. To correct a table, use **Run a full refresh…** on its model, if the tables that it reads still hold all the rows.
+- **After a rename, a model that adds rows can wait.** This happens only when its last good run is from before this update, and Volvel cannot tell if that run had read the newest rows. The model says **Stale** and why. If rows are missing in its table, use **Run a full refresh…**. The next change in a table that it reads starts it again.
+- **A model that adds rows and is made again does not start by itself.** If you delete a model and then make it again at the same path, it gets its old table back with its rows. A run adds all the rows that the SELECT gives, also those that the table has already. So this model now waits and says why. To make its table again, use **Run a full refresh…**. After that, the model starts by itself again. If a model that it reads runs with all the models after it, this model is left out, and its run says why. The check before a run says it too, in the console and in `volvel run --check`.
+- **The number of model runs in a check no longer counts paused models.** `volvel run --check`, the API and the card of the assistant counted a model that a pause holds, though the run skips it. Now they count only the models that run. The card also names the models that the run skips.
+
+- **A start step that you rename while its trigger source runs still gets the source's answer.**
+  This holds when the step keeps its `key`, or when you give it its old name as its `key`. The
+  answer starts the flow from the renamed step. If the step is gone, nothing starts, and the output
+  of the source's run says so.
+
+- **Volvel can read back each model file that it writes.** Before, a model whose SQL ended in a line
+  of spaces, or held a control character, was written to a file that the next build or pull refused.
+  You do not have to change your models. If the SQL holds a control character, the file has the SQL
+  in quotes, and a problem in the SQL is reported on the line of `sql:`.
+- **Text of only spaces and line breaks stays the same in a resource file.** Before, such text came
+  back changed, or the build refused the whole file.
+- **The settings of a folder in `docs` stay with that folder.** The file of the folder `docs/guide` is
+  now `platform/docs/docs/guide/folder.yaml`, because `platform/docs/guide/folder.yaml` is the file
+  of the folder of pages `guide`. Before, a build refused the file, or gave its settings to the
+  folder `guide`. If your repository has such a file in the wrong place, run `volvel pull` again. Or
+  move the file to `platform/docs/docs/guide/folder.yaml` yourself.
+- **The editor schemas refuse three more mistakes.** A `path` or a `key` over 255 characters and a
+  `title` of only spaces are now marked in the editor. The build and the deploy already refused them.
+  Run `volvel schemas` to get the new schemas.
+- **A push writes a file only where Volvel reads it back.** Before, the file of a folder that `roots:`
+  in `volvel.yaml` also names was written to a place where the next build refused it. Volvel now
+  writes it to a place where it is read as that folder. If `volvel.yaml` leaves no such place, the
+  push writes nothing and names the file. This happens when `ignore:` names the folder.
+- **A pull from Git asks before it deletes what is in a folder that Volvel does not read.** This is
+  a folder that `ignore:` names, or a folder named `build`, `dist` or `node_modules`. Before, a file
+  there was taken as deleted, though it was still on the branch. The next pull deleted its resource from
+  the workspace: a page or an app was gone, a schedule stopped, and a table was retired with its rows
+  kept. The pull now changes nothing, names the files, and says how to keep the resources. To delete
+  them, press **Delete them anyway**.
+- **To get back a resource that such a pull deleted, let Volvel read its file again.** The file is
+  still on the branch. Take its folder out of `ignore:` in `volvel.yaml`, or move the file out of the
+  folder named `build`, `dist` or `node_modules`. Then pull again.
+- **`volvel pull` checks every file before it writes.** It puts each file where your `volvel.yaml` has
+  it read back, also with an older instance. If a file has no such place, the pull writes nothing. It
+  names the file, and says what to change in `volvel.yaml`. Before, a later deploy could delete what
+  the file held.
+- **A list in `volvel.yaml` holds at most 1,000 folders.** This applies to `roots`, `docs` and
+  `ignore`. If you have more, name a folder that holds several of them.
+- **A field named `__proto__` is no longer lost when a resource file is written.**
+
+- **A retry on a new version runs every step after the failed one.** Before, the retry could leave out a step and still end as succeeded. This happened when the new version gave the failed step another name, had a new step after it, or had no error path any more for a failure that the first run handled. The question before the retry now names the steps as the new version has them. In the API, the list `again` of `GET …/flow-runs/<id>/retry-plan` has these names, and new steps too. **Run from this step again** in the flow editor had the same fault, and it is corrected too.
+
+- **The question before a retry says when a large value of a kept step is gone.** A retry from the failed step is refused then, and a retry from the start runs every step again. Before, the question listed the step as kept, and only the refusal said it. `GET …/flow-runs/<id>/retry-plan` names these steps in `missing`.
+
+- **You can run a pipeline run again after one of its models was renamed.** Before, Volvel looked for the model at its old path and answered that it was not found. If another model had that path, Volvel ran the other model. Now it runs the model that ran before, at its new path. This is also true for a pipeline that was renamed. If a model moved to another pipeline, a new run of its old pipeline leaves it out, and the page of the run names it. If the model was deleted, Volvel says so and runs nothing.
+
+- **A text with several lines keeps its lines when you edit it in a table.** Before, a change of one letter in the cell joined all the lines. This applies to the rows of a table and of a data source in the console. In the cell, Enter saves and Shift+Enter adds a line. A text whose lines were already joined stays joined.
+- **You can select a choice in a table cell with the arrow keys.** The cell saves the choice when you press Enter or leave the cell. Escape puts the old value back. Before, each press of an arrow key saved a value.
+- **A cell that you open and leave without a change saves nothing.** This is also true when another person changes the value while the cell is open. Their value stays.
+- **Text that you type in a second cell stays while the first cell is saved.** Before, the second cell closed when the save of the first one ended, and the text was lost.
+- **Text that you type while a row is saved stays in its field.** Before, the text was lost when the console said "Row saved."
+- **The cell that you type in stays with its row when the rows change places.** If the row leaves the list, because someone deleted it or a filter does not match it any more, the console says which change was not saved. **Copy what I entered** gives you the text back.
+
+- **The page of a model's run says how many rows of each table it read.** Before, a join that went over
+  the same table again and again counted its rows each time. The page said 9 for a table of 3 rows. The
+  number is now never more than the rows that the table holds.
+
+- **Run again with other input shows the fields of the script the first time.** The dialog opened with JSON, and showed the fields only when you opened it again. It now waits until the fields are loaded. If they cannot be loaded, the dialog says so and asks for JSON.
+
+- **Two starts sent at the same moment with the same idempotency key both get the first run.**
+  Before, the second one got the error 409. This change is for scripts, flows, models, webhooks,
+  forms and the tools of an agent (MCP).
+- **An agent (MCP) gets an error in plain words when the database fails.** The details are in the
+  instance's log.
+
+- **A JSON Schema that is nested very deeply is now refused with a clear message.** A schema sits in a script, a connector, a flow or a widget. When one nests thousands of levels deep, the check for costly patterns now stops early. It says the schema is nested too deeply. Before, it failed with no clear reason. A schema a person writes never reaches this depth.
+- **A schema written as `true` or `false` now reads correctly.** A field whose schema is `true` takes any value. A field whose schema is `false` takes no value. Volvel now turns each into a type. Before, such a schema, or one that points back to itself, stopped the tool that writes the types.
+
+- **`@volvel/widgets` exports `MAX_SEARCH_WORDS`.** It is the most words that a search on a page takes.
+
+- **A script that writes many short log lines keeps them all.** Before, a script that wrote 12,000 short lines in eight seconds lost about 4,900 of them, and the instance worked all the time. The worker now sends the lines each time 500 of them wait. A loop that writes more than 5,000 lines and never waits for anything can still lose the oldest lines. The page "How scripts run" says why, and what to do.
+
+- **The list of runs keeps the runs of a renamed script, flow or model.** Before, the list that you open from a script or a flow showed only the runs since the rename.
+- **A pipeline's page says what a run wrote, by kind.** For example, "4 new and 40 changed". Before, it added the numbers, so a table of 2 rows could say "Rewrote 3 rows".
+- **A preview that waits behind busy workers says so.** Before, it said that no worker is running.
+- **A data source whose name cannot be looked up for a moment says that it could not be reached.** This is also true for a network that cannot be reached. Before, these two faults had no words of their own.
+
+- **A very large or very small number from a data source is a number, not text.** Before, a script
+  or a page got some values of a `double` column as text, such as `"1.2345678901234568e17"`. This
+  happened with a MySQL source, and with a PostgreSQL source that only workers reach. A copy was
+  always right.
+- **The page of a MySQL source writes bytes as the other sources do.** The bytes of a `blob` or a
+  `binary` column are now `\xab`. Before, they were `0xAB`.
+
+- **Accents, emoji and other letters outside English are now right in a MySQL `json` column.** Before, `{"name": "ñ"}` showed as `{"name": "Ã±"}`, on the data source's page and in the tables that an extract writes. Other MySQL columns, such as `varchar` and `enum`, were right.
+  The tables you already have keep the wrong letters until their rows are copied again. To find such a table, search the `json` columns of your MySQL extracts for `Ã`, `Â` or `ð`. Then compare with the source. If the source has another letter there, the table is one of them. For an extract that reads only new rows, run a full refresh: `volvel run <model> --full-refresh`. An extract that replaces or merges the whole table corrects it at its next run. A table that keeps history gets a new version of each corrected row, and its earlier versions keep the wrong letters. If the history has `history.at`, the run stops instead, and says that versions are written in time order. To correct such a table, leave the `json` columns out of `history.track`, deploy, and run a full refresh. Then set `history.track` as it was, and deploy again.
+- **A copy of only new rows from SQL Server no longer leaves out the newest row.** This happened when the extract reads new rows by a `datetime` column and `ALLOW_SNAPSHOT_ISOLATION` is off in the database. It is off by default in SQL Server. The row stayed out until a newer row arrived.
+  You do not have to run a full refresh. The next run copies the row.
+
+- **A syntax error in SQL shows its right place.** The line and column are now those of the first word or sign that Postgres does not accept. Before, the place was one character too early. An error at the start of a line showed on the line before it. An error in the first word showed no place. This applies to queries and models, in the console, the CLI and the API.
+
+- **Next shows every row of a SQL Server table whose key is a `varchar` or a `char`.** Before, it left out some rows, or showed a row two times, and nothing said so. A table sorted by such a column had the same fault.
+  It happened when the column's collation has a name that starts with `SQL_`. A collation is the set of rules that compares text, and the default of SQL Server is one of these.
+  An API client that reads page by page missed the same rows. So did a script with its own filter, such as "`code` more than the last code". If a script or a client of yours copied such a table, run it again.
+  The tables that an extract writes have all their rows. They do not need a full refresh.
+- **A SQL Server column of an alias type is no longer left out.** An alias type is a type that somebody made in the database with `create type … from …`. Before, the column was missing from the data source's page and from copies when the source's user can only read tables, as with `db_datareader`.
+  To find these columns, open the extract and select **Read the tables again**. Volvel then says "New column" and its name. If the extract lists its `columns`, add the column to the list. Deploy the extract again, then run a full refresh: `volvel run <model> --full-refresh`.
+
+- **A step named `input` or `output` keeps its own values.** Volvel keeps a value over 256 KB in the file storage. Before, a large output of a step with one of these names shared a file with the input or the answer of the flow run itself. One of the two was then lost, and a retry sometimes ran with the wrong input. Now each has a file of its own. Runs from earlier versions stay readable.
+
+- **A chart of more than 1,000 groups is drawn whole.** A chart, a pivot or a goal reads up to 10,000 groups. Before, it read the first 1,000 and said nothing. A year by day for three clinics lost its newest weeks. When there are more than 10,000 groups, the widget says "There are too many groups to show them all. Some are left out."
+- **Next works in a data source's table sorted by very long numbers.** This applies to whole numbers past 9,007,199,254,740,991, decimals of more than 15 digits, and `infinity` in Postgres. Before, the second page gave the error "The cursor is not valid."
+- **Next shows every row of a data source's table sorted by a list.** This applies to an `enum` in Postgres, and to an `enum` or a `set` in MySQL. Before, some rows were left out, and some came twice. In Postgres, such a column now sorts in the order of its list, as it does in MySQL.
+- **A download has names where the screen has names.** A table with more than 200 different owners had long IDs in place of some names. A chart grouped by a row of another table had an ID for each group.
+- **A column filter takes a fraction for a column of whole numbers.** From 1.5 finds 2 and more. A range that ends before it begins finds no rows. Before, both gave an error in place of the table.
+- **The API deletes a row by its ID in capital letters, and says so.** The list route deleted the row and answered that it was missing. The route for one row answered that the row was not found, and kept it. The answer now gives the ID in small letters.
+
+- **You can take over a shared dashboard whose owner was removed from the tenant.** Before, nobody
+  was able to change or delete it. Press **Take over…** on **Dashboards**, or on the dashboard. You
+  need `workspace:write` and `dashboard:write` in the workspace, and the dashboard must be shared
+  with you. It becomes yours, and the same people see it. You cannot give it back: if the earlier
+  owner is added again, the dashboard stays yours.
+
+- **This flow opens at every width.** In a window from 640 to 1023 pixels wide, the flow editor had no
+  way to open the flow's own settings, such as **What it does**. The header now has the button
+  **This flow**.
+- **A menu closes when it opens something else.** On a phone, the **⋯** menu of the flow editor stayed
+  over the page after you selected **This flow**. The **⋯** menu of a dashboard covered the **Share**
+  dialog, and the ⓘ beside a page's title covered the help that **Learn more** opens.
+
+- **`logoUrl()` gives a new address when the tenant's logo changes.** An app then shows the new logo
+  the next time its page is opened. An app you wrote as code gets this when you build it again with
+  this version of `@volvel/app`. Until then it can show the old logo for up to five minutes.
+
+- **`GET /access/releases` gives all access changes, a page at a time.** Without `limit`, a page
+  still has 200 changes. Send `nextCursor` as `cursor` to get the next page. `status` gives only the
+  changes with that status. `GET /access/releases/<id>` reads one change.
+
+- **`Form` of `@volvel/ui` keeps the seconds of a date and time that nobody changed.** Before, a change of any other field cut the time to its minute in `onSubmit`.
+
+- **`volvel build` accepts pictures in a docs app that a YAML file defines.** Before, the build
+  stopped with "belongs to "handbook", which is not an app or a widget in this bundle" when a
+  picture was beside the pages. `volvel deploy` stopped in the same way.
+
+### Changes
+
+- **A setting that you change just before you leave a page stays changed.** Volvel remembers
+  settings such as the theme or the **Lineage** view of Pipelines. Before, a setting was lost if you
+  opened another page at once. Now this browser keeps the change and sends it again from the next
+  page. If you gave the same setting a later value in another browser, the later value stays.
+
+- **A list that you search by typing keeps your choice.** The Escape key closes the open list. When
+  the list is closed, Escape no longer removes what you selected. This applies to each such list in
+  the console and in the forms of your apps, for example **Zone** in the workspace settings.
+- **The box shows the value that is saved.** If a field has a default, **Clear** shows the default. If
+  you type text and leave the box without a selection, the text goes away.
+- **A list that you open again shows all its options.** The option that you selected has a check mark.
+  Before, some lists showed only that option.
+
+- **In an app, closing a window puts the keyboard back on the button that opened it.** Before, the
+  next press of Tab started at the top of the page. This is true for the buttons above a table, the
+  Actions widget, and the actions of a row and of a record. While its work runs, the button that you
+  pressed says to a screen reader that it is busy, and a second press does nothing.
+
+- **An app that changed while it was open says to reload.** Before, a form whose page a deploy
+  removed said only that the page was not found. What you typed stays in the form. The message tells
+  you to copy it before you reload.
+- **An old link to a page that was removed from an app says so.** The first page of the app opens, as
+  before, with a short notice above it.
+- **A console tab that was open during an upgrade says that Volvel was updated, with Reload.** Before,
+  it showed a technical sentence, and **Try again** did not help. If you have changes that are not
+  saved, **Reload** asks first.
+
+- **The colors of a chart are easy to tell apart with your own brand color too.** The first color of
+  a chart is the brand color of the tenant. Before, a second color of the same chart was sometimes
+  almost the same, such as two greens in one pie. Now another color takes the place of the one that
+  is too near to the brand color. A tenant with no brand color sees the same colors as before.
+- **The App Builder says that its canvas does not show your brand color.** The note is under
+  **Colors**, in the settings of a chart.
+
+- **A chart that compares with the period before draws each earlier figure on the right date.** Before, one day without rows moved the whole dashed line, so days showed the figures of other days. Each figure is now drawn at the same distance from the start of its period. With several lines or side-by-side bars, each has its own dashed line. Stacked bars and areas have one dashed line for the total.
+- **A row without a date does not stop "Include periods with nothing".** Before, a chart left out all empty days when one row had no date. The empty days now show as zero, and the rows without a date come last.
+
+- **A push after Push with drafts leaves the work of the drafts on the branch.** Before, if a draft renamed or moved a resource, the next push failed. If a draft deleted a resource, the next push put its file back. Now, while the drafts are saved, a push leaves alone the files that they wrote and removed. After you delete the drafts, the next push makes the branch the same as what is deployed.
+- **A push that would leave files that do not build says what you can do.** The message names the files. It then says how to correct them, in the console or on the branch.
+
+- **A promotion request that is promoted stays promoted.** Before, if its author withdrew the request at the moment that someone promoted it, the request said "withdrawn", but production had changed. Now the withdrawal is refused, and the request says "promoted".
+
+- **Two people can change different settings of a workspace at the same moment.** Volvel now keeps
+  both changes. Before, one change sometimes undid the other, although both people saw that their change
+  was saved. For example, a new name was able to turn paused triggers on again.
+
 ## 0.14.0, released 2026-12-19
 
 ### For operators
