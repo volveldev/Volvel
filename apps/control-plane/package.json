@@ -46,7 +46,7 @@
   },
   "devDependencies": {
     "@types/xml-encryption": "^1.2.4",
-    "fast-check": "^4.11.0",
+    "fast-check": "^5.0.1",
     "xml-crypto": "^6.4.0",
     "xml-encryption": "^6.0.2"
   }
