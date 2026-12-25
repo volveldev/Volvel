@@ -40,11 +40,11 @@
     "access": "public"
   },
   "dependencies": {
-    "@base-ui/react": "^1.9.0",
-    "@tanstack/react-virtual": "3.15.3",
+    "@base-ui/react": "^1.10.0",
+    "@tanstack/react-virtual": "3.15.4",
     "@volvel/markup": "workspace:*",
     "@volvel/widgets": "workspace:*",
-    "lucide-react": "^1.94.0",
+    "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "vega": "^6.4.3",
