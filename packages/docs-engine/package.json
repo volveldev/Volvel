@@ -31,7 +31,7 @@
   },
   "dependencies": {
     "@volvel/markup": "workspace:*",
-    "minisearch": "^7.2.0",
+    "minisearch": "^7.3.0",
     "yaml": "^2.9.1"
   }
 }
